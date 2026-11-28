@@ -1,0 +1,82 @@
+# qd-market-data: the only holder of the data credentials (the data-only key pair) and of the login's one SIP and
+# one OPRA stream. Its egress is the proxy, which lets its source IP reach data.alpaca.markets and
+# stream.data.alpaca.markets on 443 only; the trading host is denied (make proxy-test proves it).
+name: qd-market-data
+
+x-hardening: &hardening
+  cgroup_parent: quantdesk.slice
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  logging:
+    driver: local
+    options: {max-size: "10m", max-file: "5"}
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+
+x-health-timing: &health-timing          # the test itself is the image's own HEALTHCHECK
+  interval: 10s
+  timeout: 5s
+  retries: 3
+  start_period: 30s
+
+services:
+  market-data:
+    <<: *hardening
+    restart: unless-stopped
+    image: ${QD_IMAGE_MARKET_DATA:-ghcr.io/algorythmos-ai/quantdesk-market-data:not-deployed}
+    user: "10021:10021"
+    environment:
+      TZ: UTC
+      HTTPS_PROXY: http://172.30.0.2:3128
+      https_proxy: http://172.30.0.2:3128
+      NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
+      no_proxy: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
+    secrets:
+      - {source: alpaca_data_key_id, target: alpaca_data_key_id}
+      - {source: alpaca_data_secret_key, target: alpaca_data_secret_key}
+    volumes:
+      - /srv/quantdesk/market-data:/data
+      - /srv/quantdesk/control:/control:ro
+    stop_grace_period: 30s
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 200
+    healthcheck: *health-timing
+    networks:
+      qd-internal: {ipv4_address: 172.30.0.21}
+      qd-engines: {ipv4_address: 172.30.1.21}
+
+  job:
+    # Scheduled work (jobs.yaml -> qd-render-units -> `docker compose run --rm job <args>`). Never started by `up`.
+    <<: *hardening
+    profiles: [jobs]
+    restart: "no"
+    image: ${QD_IMAGE_MARKET_DATA:-ghcr.io/algorythmos-ai/quantdesk-market-data:not-deployed}
+    user: "10021:10021"
+    environment:
+      TZ: UTC
+      HTTPS_PROXY: http://172.30.0.2:3128
+      https_proxy: http://172.30.0.2:3128
+      NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
+      no_proxy: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
+    volumes:
+      - /srv/quantdesk/market-data:/data
+      - /srv/quantdesk/control:/control:ro
+    secrets:
+      - {source: alpaca_data_key_id, target: alpaca_data_key_id}
+      - {source: alpaca_data_secret_key, target: alpaca_data_secret_key}
+    mem_limit: ${QD_JOB_MEMORY_MAX:-512m}
+    cpus: 1.0
+    pids_limit: 200
+    networks:
+      qd-internal: {ipv4_address: 172.30.0.31}
+
+networks:
+  qd-internal: {external: true}
+  qd-engines: {external: true}
+
+secrets:
+  alpaca_data_key_id: {file: /run/quantdesk/secrets/market-data/alpaca_data_key_id}
+  alpaca_data_secret_key: {file: /run/quantdesk/secrets/market-data/alpaca_data_secret_key}

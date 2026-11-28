@@ -1,0 +1,62 @@
+# qd-execution: the order gateway, the ONLY holder of the live trading key. Its egress is the proxy, which lets
+# its source IP reach api.alpaca.markets:443 and nothing else. Never deployed in session or while armed.
+name: qd-execution
+
+x-hardening: &hardening
+  cgroup_parent: quantdesk.slice
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  logging:
+    driver: local
+    options: {max-size: "10m", max-file: "5"}
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+
+x-health-timing: &health-timing          # the test itself is the image's own HEALTHCHECK
+  interval: 10s
+  timeout: 5s
+  retries: 3
+  start_period: 30s
+
+services:
+  execution:
+    <<: *hardening
+    restart: unless-stopped
+    image: ${QD_IMAGE_EXECUTION:-ghcr.io/algorythmos-ai/quantdesk-execution:not-deployed}
+    user: "10020:10020"
+    environment:
+      TZ: UTC
+      QD_DB_HOST: postgres
+      QD_DB_NAME: quantdesk
+      QD_DB_USER: qd_execution
+      HTTPS_PROXY: http://172.30.0.2:3128
+      https_proxy: http://172.30.0.2:3128
+      NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
+      no_proxy: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
+    secrets:
+      - {source: alpaca_live_key_id, target: alpaca_live_key_id}
+      - {source: alpaca_live_secret_key, target: alpaca_live_secret_key}
+      - {source: execution_db_password, target: execution_db_password}
+    volumes:
+      - /srv/quantdesk/execution:/data          # outbox and journal (fsynced); /data/armed is the armed marker
+      - /srv/quantdesk/control:/control:ro      # the root KILL
+    stop_grace_period: 60s
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 200
+    oom_score_adj: -500
+    healthcheck: *health-timing
+    networks:
+      qd-internal: {ipv4_address: 172.30.0.20}
+      qd-engines: {ipv4_address: 172.30.1.20}
+
+networks:
+  qd-internal: {external: true}
+  qd-engines: {external: true}
+
+secrets:
+  alpaca_live_key_id: {file: /run/quantdesk/secrets/execution/alpaca_live_key_id}
+  alpaca_live_secret_key: {file: /run/quantdesk/secrets/execution/alpaca_live_secret_key}
+  execution_db_password: {file: /run/quantdesk/secrets/execution/execution_db_password}

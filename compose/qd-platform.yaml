@@ -1,0 +1,185 @@
+# qd-platform: postgres (read model only), api, console, cloudflared (the console's tunnel) and the egress proxy.
+# api and console are deployed by digest (qd-deploy api|console <digest>, releases/<app>.env); postgres,
+# egress-proxy and cloudflared are pinned here by digest and started with `qd-deploy base`.
+# Networks are created once by qd-networks (fixed subnets, so the proxy and the firewall can name source IPs).
+name: qd-platform
+
+x-hardening: &hardening
+  cgroup_parent: quantdesk.slice
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  restart: unless-stopped
+  logging:
+    driver: local
+    options: {max-size: "10m", max-file: "5"}
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+
+x-health-timing: &health-timing
+  interval: 15s
+  timeout: 5s
+  retries: 3
+  start_period: 30s
+
+services:
+  postgres:
+    <<: *hardening
+    image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    user: "70:70"
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=512MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - max_connections=40
+      - -c
+      - log_min_duration_statement=500
+    environment:
+      POSTGRES_USER: qd_admin
+      POSTGRES_DB: quantdesk
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      PGDATA: /var/lib/postgresql/data/pgdata
+      TZ: UTC
+    secrets:
+      - postgres_password
+      - {source: api_db_password_for_postgres, target: api_db_password}
+      - {source: research_db_password_for_postgres, target: research_db_password}
+      - {source: execution_db_password_for_postgres, target: execution_db_password}
+    volumes:
+      - /srv/quantdesk/postgres/data:/var/lib/postgresql/data
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /var/run/postgresql:size=4m,uid=70,gid=70,mode=0775
+    shm_size: 128m
+    mem_limit: 768m
+    cpus: 1.0
+    pids_limit: 200
+    healthcheck:
+      <<: *health-timing
+      test: ["CMD", "pg_isready", "-U", "qd_admin", "-d", "quantdesk", "-h", "127.0.0.1"]
+    networks:
+      qd-internal: {ipv4_address: 172.30.0.10}
+
+  api:
+    <<: *hardening
+    image: ${QD_IMAGE_API:-ghcr.io/algorythmos-ai/quantdesk-api:not-deployed}
+    user: "10010:10010"
+    environment:
+      TZ: UTC
+      QD_DB_HOST: postgres
+      QD_DB_NAME: quantdesk
+      QD_DB_USER: qd_api
+      HTTPS_PROXY: http://172.30.0.2:3128
+      NO_PROXY: localhost,127.0.0.1,postgres,console,execution,market-data,gap-hunter,options-clone,172.30.0.0/16
+    secrets:
+      - api_db_password
+      - {source: api_ntfy_topic, target: ntfy_topic}
+      - {source: api_hc_ping_key, target: hc_ping_key}
+      - {source: api_ingest_keys, target: ingest_keys}
+    volumes:
+      - /srv/quantdesk/api:/data
+      - /srv/quantdesk/control:/control         # the owner's kill controls write the root KILL here
+    depends_on:
+      postgres: {condition: service_healthy}
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 200
+    healthcheck: *health-timing          # the test is the image's own HEALTHCHECK
+    networks:
+      qd-internal: {ipv4_address: 172.30.0.11}
+      qd-engines: {ipv4_address: 172.30.1.11}
+
+  console:
+    <<: *hardening
+    image: ${QD_IMAGE_CONSOLE:-ghcr.io/algorythmos-ai/quantdesk-console:not-deployed}
+    user: "10011:10011"
+    environment:
+      TZ: UTC
+      QD_API_URL: http://api:8000
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /app/.next/cache:size=64m,uid=10011,gid=10011
+    depends_on:
+      api: {condition: service_healthy}
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 200
+    healthcheck: *health-timing
+    networks:
+      qd-internal: {ipv4_address: 172.30.0.12}
+
+  cloudflared:
+    <<: *hardening
+    image: cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
+    user: "65532:65532"
+    # The edge connection is TCP 7844 (http2). It does not go through the proxy: qd-firewall allows this container
+    # only Cloudflare's published tunnel ranges on 7844 (docs/architecture.md, "Egress").
+    command:
+      - tunnel
+      - --no-autoupdate
+      - --protocol
+      - http2
+      - --metrics
+      - 127.0.0.1:2000
+      - run
+      - --token-file
+      - /run/secrets/tunnel_token
+    secrets:
+      - {source: cloudflared_tunnel_token, target: tunnel_token}
+    depends_on:
+      console: {condition: service_healthy}
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 100
+    healthcheck:
+      <<: *health-timing
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:2000", "ready"]
+    networks:
+      qd-internal: {ipv4_address: 172.30.0.13}
+      qd-egress: {ipv4_address: 172.30.2.13}
+
+  egress-proxy:
+    <<: *hardening
+    image: ubuntu/squid:7.2-26.04_stable@sha256:51e524f1b8c72b5ce15c288ba0b1618771cee09dc1a317b0dd7d81dc4f441312
+    user: "13:13"
+    entrypoint: ["/usr/sbin/squid-gnutls", "-N", "-f", "/etc/squid/squid.conf"]
+    volumes:
+      - ../egress-proxy/squid.conf:/etc/squid/squid.conf:ro
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+      - /run/squid:size=4m,uid=13,gid=13,mode=0755
+      - /var/spool/squid:size=16m,uid=13,gid=13,mode=0755
+      - /var/log/squid:size=16m,uid=13,gid=13,mode=0755
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 100
+    healthcheck:
+      <<: *health-timing
+      test: ["CMD", "/usr/sbin/squid-gnutls", "-k", "check", "-f", "/etc/squid/squid.conf"]
+    networks:
+      qd-internal: {ipv4_address: 172.30.0.2}
+      qd-egress: {ipv4_address: 172.30.2.2}
+
+networks:
+  qd-internal: {external: true}
+  qd-engines: {external: true}
+  qd-egress: {external: true}
+
+# Rendered by qd-render-secrets: /run/quantdesk/secrets/<app>/<name>, 0400, owned by the app's uid (docs/secrets.md).
+secrets:
+  postgres_password: {file: /run/quantdesk/secrets/postgres/postgres_password}
+  api_db_password_for_postgres: {file: /run/quantdesk/secrets/postgres/api_db_password}
+  research_db_password_for_postgres: {file: /run/quantdesk/secrets/postgres/research_db_password}
+  execution_db_password_for_postgres: {file: /run/quantdesk/secrets/postgres/execution_db_password}
+  api_db_password: {file: /run/quantdesk/secrets/api/api_db_password}
+  api_ntfy_topic: {file: /run/quantdesk/secrets/api/ntfy_topic}
+  api_hc_ping_key: {file: /run/quantdesk/secrets/api/hc_ping_key}
+  api_ingest_keys: {file: /run/quantdesk/secrets/api/ingest_keys}
+  cloudflared_tunnel_token: {file: /run/quantdesk/secrets/cloudflared/tunnel_token}

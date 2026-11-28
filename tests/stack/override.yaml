@@ -1,0 +1,14 @@
+# make stack-test: the real compose/qd-platform.yaml, with only what a laptop lacks swapped out: generated test
+# passwords instead of rendered secrets, and a named volume instead of /srv/quantdesk/postgres/data.
+services:
+  postgres:
+    volumes: !override
+      - pgdata:/var/lib/postgresql/data
+      - ../compose/postgres/initdb:/docker-entrypoint-initdb.d:ro
+volumes:
+  pgdata: {}
+secrets:
+  postgres_password: {file: "${QD_TEST_SECRETS}/postgres_password"}
+  api_db_password_for_postgres: {file: "${QD_TEST_SECRETS}/api_db_password"}
+  research_db_password_for_postgres: {file: "${QD_TEST_SECRETS}/research_db_password"}
+  execution_db_password_for_postgres: {file: "${QD_TEST_SECRETS}/execution_db_password"}

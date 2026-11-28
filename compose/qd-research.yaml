@@ -1,0 +1,60 @@
+# qd-research: batch only (replays, TCA, attribution, drift). It never places an order and holds no broker key.
+# It reads the read model (qd_research, read-only) and production's backups through a read-only R2 token; its
+# proxy allowlist is the R2 endpoint only.
+name: qd-research
+
+x-hardening: &hardening
+  cgroup_parent: quantdesk.slice
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  logging:
+    driver: local
+    options: {max-size: "10m", max-file: "5"}
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+
+x-health-timing: &health-timing          # the test itself is the image's own HEALTHCHECK
+  interval: 10s
+  timeout: 5s
+  retries: 3
+  start_period: 30s
+
+services:
+  job:
+    # Scheduled work (jobs.yaml -> qd-render-units -> `docker compose run --rm job <args>`). Never started by `up`.
+    <<: *hardening
+    profiles: [jobs]
+    restart: "no"
+    image: ${QD_IMAGE_RESEARCH:-ghcr.io/algorythmos-ai/quantdesk-research:not-deployed}
+    user: "10040:10040"
+    environment:
+      TZ: UTC
+      HTTPS_PROXY: http://172.30.0.2:3128
+      https_proxy: http://172.30.0.2:3128
+      NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
+      no_proxy: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
+      QD_DB_HOST: postgres
+      QD_DB_NAME: quantdesk
+      QD_DB_USER: qd_research
+    volumes:
+      - /srv/quantdesk/research:/data
+      - /srv/quantdesk/control:/control:ro
+    secrets:
+      - {source: research_db_password, target: research_db_password}
+      - {source: r2_prod_readonly_key_id, target: r2_prod_readonly_key_id}
+      - {source: r2_prod_readonly_secret, target: r2_prod_readonly_secret}
+    mem_limit: ${QD_JOB_MEMORY_MAX:-512m}
+    cpus: 1.0
+    pids_limit: 200
+    networks:
+      qd-internal: {ipv4_address: 172.30.0.22}
+
+networks:
+  qd-internal: {external: true}
+
+secrets:
+  research_db_password: {file: /run/quantdesk/secrets/research/research_db_password}
+  r2_prod_readonly_key_id: {file: /run/quantdesk/secrets/research/r2_prod_readonly_key_id}
+  r2_prod_readonly_secret: {file: /run/quantdesk/secrets/research/r2_prod_readonly_secret}

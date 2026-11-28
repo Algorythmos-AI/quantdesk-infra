@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Proves the egress allowlist with the shipped squid.conf. Needs a Docker daemon; needs no internet: an allowed
+# request is one the proxy did not refuse (it may still fail upstream offline), a denied one is the proxy's 403.
+set -euo pipefail
+cd "$(dirname "$0")"
+dc() { docker compose -f compose.yaml "$@"; }
+trap 'dc down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
+dc up -d --wait --wait-timeout 60
+fail=0
+
+# connect_code <client> <url> [extra curl args]: the proxy's answer to the CONNECT (000 = no answer).
+connect_code() {
+  local client="$1" url="$2"; shift 2
+  dc exec -T "$client" curl -s -o /dev/null --max-time 8 -x http://172.30.0.2:3128 -w '%{http_connect}' "$@" "$url" 2>/dev/null || true
+}
+http_code() {
+  dc exec -T "$1" curl -s -o /dev/null --max-time 8 -x http://172.30.0.2:3128 -w '%{http_code}' "$2" 2>/dev/null || true
+}
+expect_denied() {   # <what> <code>
+  if [[ "$2" == 403 ]]; then echo "ok   denied:  $1"; else echo "FAIL denied:  $1 (proxy answered '$2', expected 403)"; fail=1; fi
+}
+expect_allowed() {
+  if [[ "$2" != 403 && "$2" != 000 ]]; then echo "ok   allowed: $1 (proxy answered $2)"; else echo "FAIL allowed: $1 (proxy answered '$2')"; fail=1; fi
+}
+
+# The acceptance test of phase P1: market-data cannot reach the trading host.
+expect_denied  "market-data -> api.alpaca.markets:443"            "$(connect_code as-market-data https://api.alpaca.markets/v2/account)"
+expect_denied  "market-data -> paper-api.alpaca.markets:443"      "$(connect_code as-market-data https://paper-api.alpaca.markets/v2/account)"
+expect_allowed "market-data -> data.alpaca.markets:443"           "$(connect_code as-market-data https://data.alpaca.markets/v2/stocks/bars)"
+expect_allowed "market-data -> stream.data.alpaca.markets:443"    "$(connect_code as-market-data https://stream.data.alpaca.markets/v2/sip)"
+expect_denied  "market-data -> IP literal 1.1.1.1:443"            "$(connect_code as-market-data https://1.1.1.1/)"
+expect_denied  "market-data -> data.alpaca.markets:8443"          "$(connect_code as-market-data https://data.alpaca.markets:8443/)"
+expect_denied  "market-data -> plain http data.alpaca.markets"    "$(http_code as-market-data http://data.alpaca.markets/)"
+# Positive control for the trading host: a dead or deny-all proxy cannot pass this file.
+expect_allowed "execution -> api.alpaca.markets:443"              "$(connect_code as-execution https://api.alpaca.markets/v2/account)"
+expect_denied  "execution -> data.alpaca.markets:443"             "$(connect_code as-execution https://data.alpaca.markets/v2/stocks/bars)"
+expect_denied  "execution -> example.com:443"                     "$(connect_code as-execution https://example.com/)"
+expect_denied  "unknown container -> api.alpaca.markets:443"      "$(connect_code as-unknown https://api.alpaca.markets/)"
+expect_denied  "unknown container -> data.alpaca.markets:443"     "$(connect_code as-unknown https://data.alpaca.markets/)"
+
+# No way round the proxy: the internal network has no route out.
+if dc exec -T as-market-data curl -s -o /dev/null --max-time 5 --noproxy '*' https://1.1.1.1/ 2>/dev/null; then
+  echo "FAIL direct:   market-data reached the internet without the proxy"; fail=1
+else
+  echo "ok   direct:   market-data has no route out except the proxy"
+fi
+
+# Denials are logged, with the source.
+logged=no
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if dc logs egress-proxy 2>/dev/null | grep -q '"src":"172.30.0.21".*api.alpaca.markets.*TCP_DENIED'; then logged=yes; break; fi
+  sleep 1
+done
+if [[ "$logged" == yes ]]; then
+  echo "ok   logged:  the market-data -> trading-host denial is in the proxy log"
+else
+  echo "FAIL logged:  no denial line for market-data -> api.alpaca.markets"; fail=1
+fi
+
+exit "$fail"
