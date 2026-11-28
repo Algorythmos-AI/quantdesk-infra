@@ -1,0 +1,10 @@
+line-length = 120
+target-version = "py312"
+include = ["bin/qd-render-units", "ci/*.py", "tests/*.py"]
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "RUF"]
+ignore = ["S603", "S607"]          # subprocess with fixed argv (systemd-analyze, docker, git) is the point
+
+[lint.per-file-ignores]
+"tests/*.py" = ["S101"]

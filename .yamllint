@@ -1,0 +1,13 @@
+extends: default
+ignore: |
+  .venv/
+rules:
+  line-length: {max: 160}
+  document-start: disable
+  truthy: {check-keys: false}
+  comments:
+    min-spaces-from-content: 1
+    ignore: gcp/vm/cloud-init.yaml   # line 1 must be exactly '#cloud-config'
+  braces: {max-spaces-inside: 1}
+  brackets: {max-spaces-inside: 1}
+  indentation: {spaces: 2, indent-sequences: consistent}
