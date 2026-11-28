@@ -142,7 +142,7 @@ fails to start and pages).
 - **`qd-firewall`** (systemd `qd-firewall.service`, before Docker and again after every Docker start) owns two
   chains and touches none of Docker's. `QD-CONTAINERS`, jumped to from `DOCKER-USER`: the metadata server
   (169.254.169.254) is dropped and logged for every container, **with no exception** (the secrets agent is not a
-  container); from `qd-egress` only the two flows above. `QD-HOST`, from `OUTPUT`: the metadata server's HTTP port
+  container), except DNS on port 53 for the proxy and cloudflared, because on GCE that address is also the resolver; from `qd-egress` only the two flows above. `QD-HOST`, from `OUTPUT`: the metadata server's HTTP port
   is open to root (the guest agent) and `qd-secrets` only. The rules persist by being re-applied by the unit, never
   by `iptables-save`, which would also save Docker's dynamic chains.
 - **Host processes** (backup, anchor, paging, deploy pulls) are not behind the proxy; they run as root from

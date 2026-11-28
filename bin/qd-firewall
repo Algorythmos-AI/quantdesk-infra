@@ -9,6 +9,8 @@
 #   QD-CONTAINERS (from DOCKER-USER: traffic that containers send through the host)
 #     * the metadata server (169.254.169.254) is dropped and logged for EVERY container: no exception. The secrets
 #       agent is not a container; it runs on the host (qd-render-secrets, uid qd-secrets for the network calls).
+#       The one carve-out is DNS (port 53 only) for the proxy and cloudflared: on GCE that address is also the
+#       resolver. Its HTTP metadata port stays closed to them.
 #     * qd-egress may leave only as: the proxy (172.30.2.2) to TCP 443 on public addresses; cloudflared
 #       (172.30.2.13) to Cloudflare's published tunnel ranges on TCP 7844. Anything else from qd-egress is dropped
 #       and logged. qd-internal and qd-engines are internal networks: Docker gives them no route out at all.
@@ -46,6 +48,13 @@ jump_first() {   # <from> <to>: exactly one jump, at position 1
 chain QD-CONTAINERS
 C=("${IPT[@]}" -A QD-CONTAINERS)
 "${C[@]}" -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+# DNS: Docker's embedded resolver forwards from the container's namespace, and on GCE the upstream resolver IS
+# the metadata address. Only the two qd-egress clients resolve external names, so only they may ask it, port 53 only.
+for src in "$PROXY" "$TUNNEL"; do
+  for proto in udp tcp; do
+    "${C[@]}" -i qd-egress -s "$src" -d "$META" -p "$proto" --dport 53 -j RETURN
+  done
+done
 "${C[@]}" -d "$META" -m limit --limit 6/min -j LOG --log-prefix "qd-drop-metadata: "
 "${C[@]}" -d "$META" -j DROP
 for net in "${PRIVATE[@]}"; do

@@ -59,6 +59,7 @@ sudo git -C /srv/quantdesk/infra checkout <RELEASE_COMMIT_OF_MAIN>
 ```bash
 printf '%s\n' '<GHCR_ACCOUNT_NAME>' | sudo tee /etc/quantdesk/ghcr-user >/dev/null
 sudo /srv/quantdesk/infra/bin/qd-install-units     # firewall first, then Docker, networks, timers
+                                                    # (refuses Mon-Fri 09:00-16:30 New York and while armed)
 sudo qd-firewall --check | head -20                 # QD-CONTAINERS and QD-HOST present, jumps first
 sudo systemctl start qd-secrets.service && journalctl -u qd-secrets -n 5 --no-pager
 sudo qd-status
@@ -66,10 +67,10 @@ sudo qd-status
 Check: `qd-render-secrets` reports the files current (names only), `/etc/quantdesk/paging` exists (root 0600),
 `docker network ls` shows `qd-internal`, `qd-engines`, `qd-egress`.
 
-Metadata block check (must be refused):
+Metadata block check (both must fail: the `qd` user, and a container on Docker's routed default bridge):
 ```bash
 sudo -u qd curl -s -m 3 -H 'Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/project/project-id; echo " rc=$?"
-sudo docker run --rm --network qd-internal curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93 -s -m 3 http://169.254.169.254/ ; echo " rc=$?"
+sudo docker run --rm curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93 -s -m 3 http://169.254.169.254/ ; echo " rc=$?"
 ```
 
 ## 5. Base services and the platform
@@ -91,7 +92,8 @@ Digests come from each repository's CI job summary on `main`. Unpause `qd-api-al
 2. **Restore test passes:** `sudo systemctl start qd-backup.service` and then `sudo systemctl start qd-restore-test.service`;
    `journalctl -u qd-restore-test -n 5` ends with "repository checked". (It also runs every Saturday.)
 3. **The dead-man page fires:** on healthchecks.io unpause `qd-drill`; ping it once
-   (`curl -fsS -m 5 -o /dev/null -K - <<< 'url = "https://hc-ping.com/<PING_KEY>/qd-drill"'`, typed, not saved);
+   with the host's own ping key, which never appears on screen:
+   `sudo bash -c '. /usr/local/sbin/qd-lib.sh; qd_hc qd-drill'`;
    wait 3 minutes without pinging: the phone receives the page. Pause `qd-drill` again.
 4. **The proxy blocks the trading host from market-data:** `sudo qd-proxy-check` (before market-data and execution
    are deployed) prints `ok denied: market-data -> api.alpaca.markets` and the positive controls.

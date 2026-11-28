@@ -19,6 +19,11 @@ repos:
         entry: make shellcheck
         language: system
         pass_filenames: false
+      - id: ruff-mypy
+        name: ruff and mypy --strict
+        entry: make python-lint
+        language: system
+        pass_filenames: false
       - id: prod-names
         name: no production secret names
         entry: python3 ci/check-no-prod-secret-names.py

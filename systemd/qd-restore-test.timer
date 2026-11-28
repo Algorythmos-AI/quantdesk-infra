@@ -1,3 +1,4 @@
+# Ported from trading-lab-research@96b66c09 deploy/oci/systemd/wt-restore-test.timer; changes: QuantDesk names.
 [Unit]
 Description=QuantDesk: weekly restore test, Saturday 12:00 New York (no session)
 

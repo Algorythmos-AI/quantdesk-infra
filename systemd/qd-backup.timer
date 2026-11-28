@@ -1,3 +1,4 @@
+# Ported from trading-lab-research@96b66c09 deploy/oci/systemd/wt-backup.timer; changes: QuantDesk names.
 [Unit]
 Description=QuantDesk: nightly backup at 19:30 New York (every day, so a weekend write is covered too)
 
