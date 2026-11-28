@@ -1,0 +1,287 @@
+#cloud-config
+# Ported from trading-lab-research@96b66c09 deploy/gcp/cloud-init.yaml; changes: Docker host, pinned vendor packages, qd users, no clone.
+#
+# First boot of quantdesk-host (Ubuntu 24.04, e2-standard-2, us-east1), passed once as the instance's user-data
+# (gcp/project-bootstrap.md). Later changes ship through the infra checkout and `sudo qd-install-units`.
+# No secrets here and none on disk: the apps' secrets are rendered from Secret Manager into tmpfs.
+#
+# Pinning: the third-party packages (Docker, cloudflared) come from their vendors' apt repositories, signed by the
+# keys embedded below, at exact versions, and are held. Ubuntu's own archive keeps only the newest version of a
+# package, so pinning a distro package would break the next first boot; those take security updates only
+# (unattended-upgrades, Saturdays, no automatic reboot).
+#
+# Docker is installed but left STOPPED and disabled: it starts only after the owner runs `sudo qd-install-units`,
+# which installs qd-firewall (the metadata block and the egress limits) and makes docker.service require it.
+
+timezone: Etc/UTC
+locale: C.UTF-8
+package_update: true
+package_upgrade: true
+
+apt:
+  sources:
+    docker.list:
+      source: "deb [arch=amd64 signed-by=$KEY_FILE] https://download.docker.com/linux/ubuntu $RELEASE stable"
+      # Docker Release (CE deb), fingerprint 9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88 (fetched 2026-11-29)
+      key: |
+        -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+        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
+        YT90qFF93M3v01BbxP+EIY2/9tiIPbrd
+        =0YYh
+        -----END PGP PUBLIC KEY BLOCK-----
+    cloudflared.list:
+      source: "deb [arch=amd64 signed-by=$KEY_FILE] https://pkg.cloudflare.com/cloudflared $RELEASE main"
+      # CloudFlare Software Packaging 2025, fingerprint CC94 B39C 77AE 7342 A68B 8962 8A68 2D30 8D4E 5E73 (fetched 2026-11-29)
+      key: |
+        -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+        mQINBGj6O3gBEADAVnpoS3rSuWSyl6f2qxi4Tf0rDt/JnYpz+knBogapCQ8ziver
+        iUbYtMUWRktuy5N9LVWUn+RXJIUm10NwDWhPIGQbaTkxuZe4809Cq+QXIfjKHSlz
+        OnS1KP2o1zGtzbiUFi8upPagrjebP3t/Y8vQ5dfM2qLFmSZccoMS+xT+cG1yOkk1
+        acWtJkxstuGPS6leEJkgeqWeZ1MmCiPWp5iyDVIoXzY1PzZIDqRJu0m3675luqEH
+        tafCTJuiC5aEBKfzSwXwlcygjVvsmMjzeKhqHxk3SFbPTn8HZOr6htg9GO3fqT64
+        3S5rmEljXBuUchwbrOktW02gKvgjJJTkkZ4r0Rv9Q/mnArUF5DXe7L7aUmyl8qon
+        ngnOlgUnsDrpMKhCDMIFh0x4Rq4/7EUw1rrBPyyO7FQUp6eTkBcgiMimyQF4PGQz
+        x462HrgWuK+FcmoTHFDRLhfo6HRXPIHfv+ewhihyeZKMoFG1tPsjQLfmyVdHiL6u
+        aXPke18HEVNhaRmTI7UqmilqSu+R5O+iPc6gpVYqYLrJ8WsbnZHqpB6NVZkEuU2u
+        7M6cwKFk9OhHfSgCOV/t9I1YhOdZD+bK0zwbg1fNeCqZPA/woBvNax7jo9wgbQrQ
+        NNv2s/q+pE25Y2TGpkpQKvsNiNYC0FN+xJ2cl76hAhBmZgHq1DWZlZjcOQARAQAB
+        tDhDbG91ZEZsYXJlIFNvZnR3YXJlIFBhY2thZ2luZyAyMDI1IDxoZWxwQGNsb3Vk
+        ZmxhcmUuY29tPokCUQQTAQgAOxYhBMyUs5x3rnNCpouJYopoLTCNTl5zBQJo+jt4
+        AhsDBQsJCAcCAiICBhUKCQgLAgQWAgMBAh4HAheAAAoJEIpoLTCNTl5zlDAP/3mr
+        YIwcvNNmN1W9sFFdUdS0QfhSNyYYbTZP9GGjZIS3ZznchBRO1suEUK+FWiwUeld8
+        0+z61CfPz5e5uKszZHI/5KyFedR1BGfSEKdwQDnYGOL0RBU5f+zdVb184r4Om3mh
+        9hOpk0Vk0+byy046xrRXYDxkvYxdIczYs4AU423wgCppAQIv1gnmuJph1JGywFXh
+        OMbwNz6RPRzgdkj5XgW3+TEg9k2Kqc87JGZdh4JIfl2PAkbcsXx/eRfHIm6bPeft
+        /uBnlCs1XWH1xbAxeqWpwRDmyLBOEdeibP8S+NNhvMDOXtz8AXjOA2KG9FkCgYbJ
+        F54XBJ6LbqM+zgEXOUukXVMKZSZtTVOBi2vEAUyyzXvsL2PSctKb7qchXbkcva96
+        zEHL2/AeXOwdKBPqMrikB5jCMCivtPQ55d//lpMAShgQxtkHM1S7AxA1cDR7IPRr
+        qtIIIAJPo6dA5/fyftu5PIObzw4F6+zx7l6LQOI+XPErCE6CeSq3jjEcTTjeA6Mk
+        Kb4YiL6uMrz81qyMykcqACYcajbXmrFEjvLbtISnmtEdPT4Z7uTy1a0yZz3Kdh3w
+        1T++DGk7b3LXmyYMcl+OVA8hEZgVwqcs3OhDYSwsijvVRvks02h7f36G/B029tRM
+        CKgQBIlP1VVy4XiarP6ylA0+ehxv03TnwYDcx/0yuQINBGj6O3gBEADYZ1xGjQ8o
+        0DhZS1Oq6CQXJfOzFH3b8SyPuguJEdEx57rrjWzS9cV9lrDhTESM5S1LabYFoYSy
+        Y599mO81pfl0D5+VBc+YKO9CgjraV4NjO0kWc72GXBLfZSJSgIPE68mrB9Skh/Z2
+        ivdUuoy/eIKy6mO4YvClRVCXqr/uhceQn81QoECeNvdG4D5xPp4pFx2AwttHzNzo
+        1d7468ZujZFpdyw9ochXrHhBcucPijEznEFL5P4KD6uSH5HqjBunDvQIpasEV4uf
+        cKwBO+uyD7/D/6snfd1uyUGPl/9gONd2mwpG8ZFDgCwht8/R0wdCMYB19R6unfPh
+        e6cCcO0RYoOILLq7jaWTe+PjDw3gSRzx1A/As9fRyExzUDQp+1AfM6bpyZ3MYIAI
+        CH7MLocDCyIZjpUosgf29BpYvyJYlDh2ibbVMOMOymBdJfHEMoVyzwTST9O8mtHJ
+        OjJD7A7IlXF18vMszNS0Gm6GQnLAntmQbl9Ac5a8BgyHcz1aLrV/OGiSlNKOwSZD
+        dTvhWjvpYAEJddJZqesBzB6sJmGvXg5+ddQb3N2xFxZKN3yJvFn2rotKZo4Jzqpy
+        gj8EhlA2oDjBn2hfIRIABgtAopnh9Cer4FwIVrG6gSKJ1FkL0cHPB4H5nppO/r7l
+        ABABt+PurYTuqb7AIUONNh2wSWEZdMp/zQARAQABiQI2BBgBCAAgFiEEzJSznHeu
+        c0Kmi4liimgtMI1OXnMFAmj6O3gCGwwACgkQimgtMI1OXnOAww/+LfbNJe64MPPo
+        6IvA1sQgmisHCszSQPEPFWUsfsIsoKEPFesP4Dz9KwVSn41aJQCkGw0CEl+eWPiD
+        aXUzcBFoPA8BuHdATN6tErBVbGUGPSx7PtOoH9vd6SRSU237N8u3n/CXC8m3JQkM
+        pAlJGIO9I8+Fd57Yq9XoTIy86NbbF+bUihqNQLZ4b/hlTJqfBCPYP1fZ4K0sUx1v
+        ohpaFNxryENW2YFQjPnzaTMvtE4VZ4Ow6D+kYovUwfBihe01+PEkq2cXzmImAcZ8
+        HZwwJChoOcnwftop6xXx9IjuaNsoA+Q6fbF2f3xaY8nFhh9D52itQdyNm286GhdL
+        j6Vz05Z/T737s6z7j8EKvIGiByRHNKMhUIA54qNEwESXcyrxWUpkF+buE1bEyAAr
+        3OaCVnagd/WPibyjAXW2QA9mlMjQUR5B2coCyWkRiaTD5v0yu2TF43CBEirUrZLu
+        adjD9k91uwrBybYtOTaObWY7q3/tidJ9aHeLel8l2Jqqao76WCRg/r0iqc5WmwKI
+        pqWOABYfGx46Fhm8xluk4TZR7qiJGyIEX2XmkMm8fdrX+/8wr+c2zWgL4enWQ2gu
+        /YLcwvAMYRMz4PNfwoyuTKibJqgEX9iSJhwtTQo0ys2ikIqaU3TmBsXyzNbyacyp
+        K7vjJOTAR+ty9S7V8cnajnIWAlcTDg4=
+        =Gm8h
+        -----END PGP PUBLIC KEY BLOCK-----
+
+groups:
+  - docker
+
+users:
+  - default
+  - name: qd
+    gecos: QuantDesk operator (compose projects)
+    shell: /bin/bash
+    lock_passwd: true
+    groups: [docker]
+  - name: qd-secrets
+    gecos: QuantDesk secrets reader (the only non-root uid allowed to the metadata server)
+    system: true
+    shell: /usr/sbin/nologin
+    lock_passwd: true
+    no_create_home: true
+
+packages:
+  # Vendor repositories, exact versions (read from their Packages indexes for noble on 2026-11-29), then held.
+  - [docker-ce, "5:29.10.1-1~ubuntu.24.04~noble"]
+  - [docker-ce-cli, "5:29.10.1-1~ubuntu.24.04~noble"]
+  - [containerd.io, "2.4.2-4~ubuntu.24.04~noble"]
+  - [docker-compose-plugin, "5.8.1-1~ubuntu.24.04~noble"]
+  - [docker-buildx-plugin, "0.39.1-1~ubuntu.24.04~noble"]
+  - [cloudflared, "2026.11.2"]
+  # Ubuntu archive (security updates only; see the header).
+  - chrony
+  - jq
+  - curl
+  - ca-certificates
+  - git
+  - restic
+  - sysstat
+  - systemd-zram-generator
+  - unattended-upgrades
+  - python3-yaml
+  - iptables
+
+write_files:
+  # Docker: local log driver with rotation, containers survive a daemon restart, no userland proxy.
+  - path: /etc/docker/daemon.json
+    permissions: "0644"
+    content: |
+      {
+        "log-driver": "local",
+        "log-opts": {"max-size": "10m", "max-file": "5"},
+        "live-restore": true,
+        "userland-proxy": false,
+        "no-new-privileges": true,
+        "icc": false,
+        "ipv6": false,
+        "ip6tables": false,
+        "iptables": true,
+        "default-ulimits": {"nofile": {"Name": "nofile", "Soft": 65536, "Hard": 65536}}
+      }
+  # Time from Google's metadata-server NTP. qd-clock-check pages over 100 ms; execution disarms at 2 s.
+  - path: /etc/chrony/sources.d/gce.sources
+    content: |
+      server 169.254.169.254 iburst prefer minpoll 4 maxpoll 6
+  - path: /etc/chrony/conf.d/90-quantdesk.conf
+    content: |
+      # Step the clock only in the first minutes after boot; slew afterwards (no jump in session).
+      makestep 0.1 3
+  # Compressed swap in RAM only, so nothing (tmpfs secrets included) is ever paged to disk.
+  - path: /etc/systemd/zram-generator.conf
+    content: |
+      [zram0]
+      zram-size = min(ram / 4, 2048)
+      compression-algorithm = zstd
+  - path: /etc/sysctl.d/90-quantdesk.conf
+    content: |
+      vm.swappiness = 100
+      kernel.kptr_restrict = 2
+      kernel.dmesg_restrict = 1
+      net.ipv4.conf.all.rp_filter = 1
+  # Logs cannot fill the disk.
+  - path: /etc/systemd/journald.conf.d/90-quantdesk.conf
+    content: |
+      [Journal]
+      SystemMaxUse=500M
+      MaxRetentionSec=30day
+  # Upgrades never restart Docker or the containers.
+  - path: /etc/needrestart/conf.d/quantdesk.conf
+    content: |
+      $nrconf{restart} = 'l';
+      $nrconf{override_rc}{qr(^docker)} = 0;
+      $nrconf{override_rc}{qr(^containerd)} = 0;
+      $nrconf{kernelhints} = -1;
+  # Security updates only, never an automatic reboot, and only on Saturdays (no US session).
+  - path: /etc/apt/apt.conf.d/52quantdesk-unattended
+    content: |
+      Unattended-Upgrade::Allowed-Origins { "${distro_id}:${distro_codename}-security"; };
+      Unattended-Upgrade::Package-Blacklist { "docker-ce"; "docker-ce-cli"; "containerd.io"; "docker-compose-plugin"; "docker-buildx-plugin"; "cloudflared"; };
+      Unattended-Upgrade::Automatic-Reboot "false";
+  - path: /etc/systemd/system/apt-daily.timer.d/saturday.conf
+    content: |
+      [Timer]
+      OnCalendar=
+      OnCalendar=Sat 15:00 UTC
+      RandomizedDelaySec=0
+  - path: /etc/systemd/system/apt-daily-upgrade.timer.d/saturday.conf
+    content: |
+      [Timer]
+      OnCalendar=
+      OnCalendar=Sat 16:00 UTC
+      RandomizedDelaySec=0
+  # sysstat: CPU, memory and disk history (sar) for sizing the VM on measurement.
+  - path: /etc/default/sysstat
+    content: |
+      ENABLED="true"
+
+runcmd:
+  - [systemctl, disable, --now, systemd-timesyncd]
+  - [systemctl, enable, --now, chrony]
+  - [sh, -c, "modprobe zram || apt-get install -y linux-modules-extra-$(uname -r)"]
+  - [sysctl, --system]
+  - [systemctl, daemon-reload]
+  - [systemctl, restart, systemd-zram-setup@zram0]
+  - [systemctl, enable, --now, sysstat]
+  - [snap, set, system, "refresh.timer=sat,16:00"]
+  # Hold the vendor packages at the pinned versions.
+  - [apt-mark, hold, docker-ce, docker-ce-cli, containerd.io, docker-compose-plugin, docker-buildx-plugin, cloudflared]
+  # Docker stays off until qd-firewall is installed (sudo qd-install-units). Fail closed.
+  - [systemctl, disable, --now, docker.service, docker.socket, containerd.service]
+  # cloudflared on the host is installed and held but never enabled: the console's tunnel runs as a container.
+  - [sh, -c, "systemctl disable --now cloudflared.service 2>/dev/null || true"]
+  # The second lock on the metadata server until qd-firewall replaces it (not persisted: qd-firewall is).
+  - [sh, -c, "iptables -I OUTPUT 1 -d 169.254.169.254/32 -p tcp -m owner --uid-owner qd -j REJECT"]
+  # State directories, each owned by the uid its container runs as (docs/architecture.md, "Users and uids").
+  - [install, -d, -m, "0755", -o, root, -g, root, /srv/quantdesk, /srv/quantdesk/releases, /srv/quantdesk/deploy, /etc/quantdesk]
+  - [install, -d, -m, "0775", -o, root, -g, "10010", /srv/quantdesk/control]
+  - [install, -d, -m, "0700", -o, "70", -g, "70", /srv/quantdesk/postgres, /srv/quantdesk/postgres/data]
+  - [install, -d, -m, "0700", -o, "10010", -g, "10010", /srv/quantdesk/api]
+  - [install, -d, -m, "0700", -o, "10020", -g, "10020", /srv/quantdesk/execution]
+  - [install, -d, -m, "0700", -o, "10021", -g, "10021", /srv/quantdesk/market-data]
+  - [install, -d, -m, "0700", -o, "10030", -g, "10030", /srv/quantdesk/gap-hunter]
+  - [install, -d, -m, "0700", -o, "10031", -g, "10031", /srv/quantdesk/options-clone]
+  - [install, -d, -m, "0700", -o, "10040", -g, "10040", /srv/quantdesk/research]
+  - [install, -d, -m, "0700", -o, root, -g, root, /var/cache/restic]
+  - [touch, /var/lib/quantdesk-bootstrap-done]
+
+final_message: "quantdesk-host bootstrapped; Docker is off. Next: docs/runbooks/owner-p1-checklist.md, step 'infra checkout'."
