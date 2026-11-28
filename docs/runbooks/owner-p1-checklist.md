@@ -1,0 +1,104 @@
+# Owner checklist: phase P1 (platform)
+
+Every step is the owner's. Placeholders are `<LIKE_THIS>`; **never put a real value in this file, a ticket, a
+pull request or a chat.** Values are typed at hidden prompts. The order matters: each step's check passes before
+the next starts.
+
+P1's acceptance (plan, section 8): **the console behind Access; the restore test passes; the dead-man page fires;
+the proxy blocks the trading host from market-data.**
+
+## 1. GCP project, identity, network, VM
+
+Follow [../../gcp/project-bootstrap.md](../../gcp/project-bootstrap.md) sections 0–7 (project, budget alert,
+owner-only IAM, no default service account, the `qd-host-secrets` account, the IAP-only firewall, the shielded
+VM from `gcp/vm/cloud-init.yaml`, the snapshot schedule). Leave the live-key secrets out until P5.
+
+Check: `cloud-init status` is `done` and Docker is disabled:
+```bash
+gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap -- \
+  'cloud-init status; systemctl is-enabled docker; ls -ld /srv/quantdesk/*'
+```
+
+## 2. The accounts that live outside GCP (all new; nothing of production's)
+
+1. **ntfy:** choose a new long random topic (`openssl rand -hex 16`), subscribe to it on the phone →
+   `qd-ntfy-topic`.
+2. **healthchecks.io:** a new project "quantdesk"; Settings → API Access → a ping key → `qd-hc-ping-key`;
+   Integrations → ntfy (the QuantDesk topic) and email; create the checks of
+   [../../monitoring/healthchecks.md](../../monitoring/healthchecks.md), the app `*-alive` checks paused.
+3. **Cloudflare R2:** buckets, locks and tokens as in [backup-restore.md](backup-restore.md) "R2 setup" →
+   `qd-host-r2-*`, `qd-host-restic-*`.
+4. **GHCR:** a fine-grained GitHub token, **read-only**, Packages: read, on the `quantdesk-*` packages only →
+   `qd-host-ghcr-read-token`; the account name it belongs to goes in `/etc/quantdesk/ghcr-user` (step 4).
+5. **Cloudflare Tunnel and Access** (Zero Trust dashboard):
+   - Networks → Tunnels → Create a tunnel (cloudflared, remotely managed) named `quantdesk-console`. Copy the
+     token it shows → `qd-cloudflared-tunnel-token`. Do not run the install command it suggests: the tunnel runs
+     as the `cloudflared` container.
+   - Public hostname: `<CONSOLE_HOSTNAME>` → service `http://console:3000`.
+   - Access → Applications → Self-hosted, `<CONSOLE_HOSTNAME>`, policy: allow `<OWNER_EMAIL>` only, with a
+     hardware-key or one-time-PIN method; session duration short (e.g. 8 h). Copy the application's AUD tag for the
+     api's configuration (not a secret).
+   - Optionally a second Access application for the api's ingest path, with a service token for the cloud
+     routines' second target → `qd-api-ingest-keys` as the api's README describes.
+   - Notifications → tunnel health alert to the owner's email.
+
+Put each value into Secret Manager with `add_secret <name>` from project-bootstrap.md section 4.
+
+## 3. Infra checkout on the host
+
+```bash
+gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap
+sudo git clone https://github.com/Algorythmos-AI/quantdesk-infra.git /srv/quantdesk/infra
+#   (username: your GitHub account; password: a fine-grained token with Contents: read on quantdesk-infra only,
+#    typed at the prompt; do not store it: `sudo git -C /srv/quantdesk/infra config credential.helper ""`)
+sudo git -C /srv/quantdesk/infra checkout <RELEASE_COMMIT_OF_MAIN>
+```
+
+## 4. Install the units, the firewall and Docker
+
+```bash
+printf '%s\n' '<GHCR_ACCOUNT_NAME>' | sudo tee /etc/quantdesk/ghcr-user >/dev/null
+sudo /srv/quantdesk/infra/bin/qd-install-units     # firewall first, then Docker, networks, timers
+sudo qd-firewall --check | head -20                 # QD-CONTAINERS and QD-HOST present, jumps first
+sudo systemctl start qd-secrets.service && journalctl -u qd-secrets -n 5 --no-pager
+sudo qd-status
+```
+Check: `qd-render-secrets` reports the files current (names only), `/etc/quantdesk/paging` exists (root 0600),
+`docker network ls` shows `qd-internal`, `qd-engines`, `qd-egress`.
+
+Metadata block check (must be refused):
+```bash
+sudo -u qd curl -s -m 3 -H 'Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/project/project-id; echo " rc=$?"
+sudo docker run --rm --network qd-internal curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93 -s -m 3 http://169.254.169.254/ ; echo " rc=$?"
+```
+
+## 5. Base services and the platform
+
+```bash
+sudo bash -c '. /usr/local/sbin/qd-lib.sh; qd_restic_env; restic init'   # once
+sudo qd-deploy base                                  # postgres, egress-proxy, cloudflared (pinned digests)
+sudo qd-deploy api sha256:<API_DIGEST_FROM_CI_SUMMARY>
+sudo qd-deploy console sha256:<CONSOLE_DIGEST_FROM_CI_SUMMARY>
+sudo qd-status
+```
+Digests come from each repository's CI job summary on `main`. Unpause `qd-api-alive` on healthchecks.io.
+
+## 6. Acceptance
+
+1. **Console behind Access:** open `https://<CONSOLE_HOSTNAME>` in a private window: Access asks for the owner's
+   login; another account is refused. `curl -sI https://<CONSOLE_HOSTNAME>` from anywhere shows a redirect to
+   Access, never the console.
+2. **Restore test passes:** `sudo systemctl start qd-backup.service` and then `sudo systemctl start qd-restore-test.service`;
+   `journalctl -u qd-restore-test -n 5` ends with "repository checked". (It also runs every Saturday.)
+3. **The dead-man page fires:** on healthchecks.io unpause `qd-drill`; ping it once
+   (`curl -fsS -m 5 -o /dev/null -K - <<< 'url = "https://hc-ping.com/<PING_KEY>/qd-drill"'`, typed, not saved);
+   wait 3 minutes without pinging: the phone receives the page. Pause `qd-drill` again.
+4. **The proxy blocks the trading host from market-data:** `sudo qd-proxy-check` (before market-data and execution
+   are deployed) prints `ok denied: market-data -> api.alpaca.markets` and the positive controls.
+
+P1 is done when all four are true. Record the date of each in the owner's notes.
+
+## Rollback of P1
+
+Delete the workloads: `sudo docker compose -p qd-platform -f /srv/quantdesk/infra/compose/qd-platform.yaml down`,
+or delete the instance (project-bootstrap.md "Rebuild").

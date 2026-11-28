@@ -1,0 +1,45 @@
+# Incident
+
+For any page about money, protection, reconciliation, the journal or the gateway: act first, then write it down.
+
+## 1. Act (minutes)
+
+1. **Are positions open, and are they protected at the broker?** Console Live page, or `sudo qd-status` and the
+   Alpaca app. If anything is unprotected or behaving oddly: [kill-and-flatten.md](kill-and-flatten.md) state 1
+   at least.
+2. **Is it still happening?** A burst of orders, a stale feed, a clock jump: kill state 2 or 3.
+3. Do not deploy, roll back or restart execution while armed; `qd-deploy` refuses anyway. Disarm first.
+
+## 2. Look (read-only)
+
+```bash
+sudo qd-status
+journalctl -u 'qd-*' --since '1 hour ago'
+sudo docker compose -p qd-execution logs --since 1h execution
+sudo docker compose -p qd-platform logs --since 1h egress-proxy | grep TCP_DENIED   # who tried to go where
+tail -n 20 /srv/quantdesk/deploy/deploys.jsonl
+chronyc tracking
+```
+Logs are JSON, one event per line, with no secrets. Pages carry no symbol or price: the detail is on the host.
+
+## 3. Decide
+
+| Page | First step |
+|---|---|
+| reconcile mismatch | arming is blocked by itself; compare execution's journal with Alpaca's activities for the day; explain every line |
+| journal write failure | entries stopped by themselves; check the disk (`df -h /srv`), the journal's last lines, the chain |
+| gateway silent (`qd-execution-alive`) | Alpaca app: positions and their stops; then the host |
+| data stale | entries stop by themselves; `qd-market-data` logs, the stream status, any 429 ([shared-login.md](shared-login.md)) |
+| clock skew | `chronyc sources`; execution disarms at 2 s |
+| deploy rolled back | nothing urgent: the previous image runs; read the deploy record |
+| anchor, backup, restore test | fix before the next session ([backup-restore.md](backup-restore.md)) |
+
+## 4. Write it down (same day)
+
+A written postmortem is **required** for any loss outside the model and for any reconcile mismatch (plan,
+section 9). In `quantdesk-research` (RESTRICTED): what happened (UTC times), what the desk did by itself, what the
+owner did, the cost in dollars, the cause, and **the test that now fails without the fix**: every lesson becomes a
+named test in the repository that owns the cause.
+
+Before the next arming: the fix merged and deployed outside the session, the reconciliation clean, `KILL` removed
+by the owner.
