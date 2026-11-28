@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Create the three Docker networks every compose project joins, or check the ones that exist. Idempotent.
+#   qd-internal  172.30.0.0/24  internal  platform, execution, market-data, research, the proxy, cloudflared
+#   qd-engines   172.30.1.0/24  internal  engines <-> execution, market-data, api
+#   qd-egress    172.30.2.0/24  routed    the proxy and cloudflared only; qd-firewall limits what leaves it
+# The subnets are fixed because squid.conf and qd-firewall name source addresses. IPv6 is off on all three.
+#   sudo qd-networks
+set -euo pipefail
+[[ "$(id -u)" -eq 0 ]] || { echo "qd-networks: run with sudo" >&2; exit 2; }
+
+ensure() {   # name subnet internal(true|false) bridge-name
+  local name="$1" subnet="$2" internal="$3" br="$4" got
+  if docker network inspect "$name" >/dev/null 2>&1; then
+    got=$(docker network inspect "$name" --format '{{(index .IPAM.Config 0).Subnet}} {{.Internal}} {{.EnableIPv6}}')
+    if [[ "$got" != "$subnet $internal false" ]]; then
+      echo "qd-networks: $name exists as '$got', expected '$subnet $internal false'; remove it by hand" >&2
+      exit 1
+    fi
+    echo "qd-networks: $name ok"
+    return
+  fi
+  local -a args=(--driver bridge --subnet "$subnet" --opt "com.docker.network.bridge.name=$br"
+                 --opt com.docker.network.bridge.enable_icc=true)
+  [[ "$internal" == true ]] && args+=(--internal)
+  docker network create "${args[@]}" "$name" >/dev/null
+  echo "qd-networks: $name created"
+}
+
+ensure qd-internal 172.30.0.0/24 true  qd-internal
+ensure qd-engines  172.30.1.0/24 true  qd-engines
+ensure qd-egress   172.30.2.0/24 false qd-egress

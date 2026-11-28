@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# QuantDesk's own netfilter rules, applied by qd-firewall.service at boot and every time docker.service (re)starts.
+# Idempotent: it owns two chains, flushes and refills them, and keeps one jump to each at the top.
+#
+# Persistence is this script, not iptables-save: saving the tables would also save Docker's dynamic chains
+# (DOCKER, DOCKER-ISOLATION-*, DOCKER-FORWARD), which then fight the daemon at the next boot. Nothing here touches
+# Docker's chains except one jump in DOCKER-USER, the chain Docker leaves to the administrator.
+#
+#   QD-CONTAINERS (from DOCKER-USER: traffic that containers send through the host)
+#     * the metadata server (169.254.169.254) is dropped and logged for EVERY container: no exception. The secrets
+#       agent is not a container; it runs on the host (qd-render-secrets, uid qd-secrets for the network calls).
+#     * qd-egress may leave only as: the proxy (172.30.2.2) to TCP 443 on public addresses; cloudflared
+#       (172.30.2.13) to Cloudflare's published tunnel ranges on TCP 7844. Anything else from qd-egress is dropped
+#       and logged. qd-internal and qd-engines are internal networks: Docker gives them no route out at all.
+#   QD-HOST (from OUTPUT: host processes)
+#     * the metadata server's HTTP port only for root (the guest agent) and qd-secrets; every other uid, qd
+#       included, is rejected. NTP (UDP 123) to the same address stays open for chrony.
+#
+#   sudo qd-firewall          apply
+#   sudo qd-firewall --check  print the live chains
+set -euo pipefail
+[[ "$(id -u)" -eq 0 ]] || { echo "qd-firewall: run with sudo" >&2; exit 2; }
+IPT=(iptables -w 5)
+META=169.254.169.254/32
+PROXY=172.30.2.2
+TUNNEL=172.30.2.13
+# Cloudflare Tunnel edge, region1 and region2 (developers.cloudflare.com, "Tunnel with firewall", read 2026-11-29).
+CF_TUNNEL_RANGES=(198.41.192.0/24 198.41.200.0/24)
+PRIVATE=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 127.0.0.0/8)
+
+if [[ "${1:-}" == --check ]]; then
+  "${IPT[@]}" -S QD-CONTAINERS; "${IPT[@]}" -S QD-HOST; "${IPT[@]}" -S DOCKER-USER
+  exit 0
+fi
+
+chain() {   # create or flush
+  "${IPT[@]}" -N "$1" 2>/dev/null || "${IPT[@]}" -F "$1"
+}
+jump_first() {   # <from> <to>: exactly one jump, at position 1
+  while "${IPT[@]}" -C "$1" -j "$2" 2>/dev/null; do "${IPT[@]}" -D "$1" -j "$2"; done
+  "${IPT[@]}" -I "$1" 1 -j "$2"
+}
+
+# ---- containers ----------------------------------------------------------------------------------------------
+"${IPT[@]}" -N DOCKER-USER 2>/dev/null || true      # Docker creates it; before Docker's first start we do
+chain QD-CONTAINERS
+C=("${IPT[@]}" -A QD-CONTAINERS)
+"${C[@]}" -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+"${C[@]}" -d "$META" -m limit --limit 6/min -j LOG --log-prefix "qd-drop-metadata: "
+"${C[@]}" -d "$META" -j DROP
+for net in "${PRIVATE[@]}"; do
+  "${C[@]}" -i qd-egress -s "$PROXY" -d "$net" -j DROP
+done
+"${C[@]}" -i qd-egress -s "$PROXY" -p tcp --dport 443 -j RETURN
+for r in "${CF_TUNNEL_RANGES[@]}"; do
+  "${C[@]}" -i qd-egress -s "$TUNNEL" -d "$r" -p tcp --dport 7844 -j RETURN
+done
+"${C[@]}" -i qd-egress -m limit --limit 6/min -j LOG --log-prefix "qd-drop-egress: "
+"${C[@]}" -i qd-egress -j DROP
+"${C[@]}" -j RETURN
+jump_first DOCKER-USER QD-CONTAINERS
+
+# ---- host ------------------------------------------------------------------------------------------------------
+chain QD-HOST
+H=("${IPT[@]}" -A QD-HOST)
+"${H[@]}" -d "$META" -p tcp -m owner --uid-owner 0 -j RETURN
+if id -u qd-secrets >/dev/null 2>&1; then
+  "${H[@]}" -d "$META" -p tcp -m owner --uid-owner qd-secrets -j RETURN
+fi
+"${H[@]}" -d "$META" -p tcp -m limit --limit 6/min -j LOG --log-prefix "qd-reject-metadata: "
+"${H[@]}" -d "$META" -p tcp -j REJECT --reject-with tcp-reset
+"${H[@]}" -j RETURN
+jump_first OUTPUT QD-HOST
+
+echo "qd-firewall: applied"

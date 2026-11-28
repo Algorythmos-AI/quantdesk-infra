@@ -1,0 +1,9 @@
+[Unit]
+Description=QuantDesk: page when chrony is unsynchronised or the clock is over 100 ms off
+After=chrony.service
+OnFailure=qd-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/qd-clock-check
+TimeoutStartSec=20

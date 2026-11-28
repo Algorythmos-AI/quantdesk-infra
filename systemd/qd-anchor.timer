@@ -1,0 +1,11 @@
+[Unit]
+Description=QuantDesk: anchor the journals every 15 minutes in session (09:00-16:45 New York, Mon-Fri)
+
+[Timer]
+OnCalendar=Mon..Fri 09..16:00/15:00 America/New_York
+AccuracySec=1s
+Persistent=false
+Unit=qd-anchor.service
+
+[Install]
+WantedBy=timers.target

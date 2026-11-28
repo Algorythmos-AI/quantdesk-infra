@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Every minute (qd-clock-check.timer): page when chrony is unsynchronised or the clock is more than 100 ms off.
+# (Execution disarms by itself at 2 s; this page comes long before that.) Pages on the change into the bad state,
+# and again hourly through qd-alert's limit, never once a minute.
+set -uo pipefail
+QD_PROG=qd-clock-check
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+LIMIT_S=0.100
+
+out=$(chronyc -n tracking 2>/dev/null) || { qd_log "chronyc not answering"; exit 1; }
+leap=$(printf '%s\n' "$out" | sed -n 's/^Leap status *: *//p')
+offset=$(printf '%s\n' "$out" | sed -n 's/^System time *: *\([0-9.]*\) seconds.*/\1/p')
+[[ -n "$offset" ]] || { qd_log "cannot read the offset"; exit 1; }
+if [[ "$leap" != "Normal" ]] || awk -v o="$offset" -v l="$LIMIT_S" 'BEGIN {exit !(o > l)}'; then
+  qd_log "clock skew: offset ${offset}s, leap status '$leap' (limit ${LIMIT_S}s)"
+  exit 1       # OnFailure=qd-alert@ pages
+fi
+exit 0

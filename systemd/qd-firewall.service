@@ -1,0 +1,15 @@
+[Unit]
+Description=QuantDesk: netfilter rules (metadata block, egress limits) before Docker starts any container
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target docker.service
+After=local-fs.target
+OnFailure=qd-alert@%n.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/qd-firewall
+
+[Install]
+WantedBy=multi-user.target

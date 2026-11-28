@@ -1,0 +1,11 @@
+[Unit]
+Description=QuantDesk: nightly backup at 19:30 New York (every day, so a weekend write is covered too)
+
+[Timer]
+OnCalendar=*-*-* 19:30 America/New_York
+AccuracySec=1s
+Persistent=true
+Unit=qd-backup.service
+
+[Install]
+WantedBy=timers.target

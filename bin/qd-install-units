@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Ported from trading-lab-research@96b66c09 deploy/oci/bin/wt-install-units; changes: QuantDesk paths, job units rendered from jobs/*.yaml, no Webull or per-desk branches.
+# OWNER ONLY (sudo), from the infra checkout at /srv/quantdesk/infra: install everything the host runs from this
+# repository, then enable the timers. Refuses while armed or in session.
+#   * the helpers (bin/, secrets/qd-render-secrets, secrets/qd-sm-read) -> /usr/local/sbin, so a changed helper
+#     (qd-deploy itself included) is never left stale;
+#   * the static units (systemd/) -> /etc/systemd/system, and docker.service's drop-in;
+#   * the job units rendered from jobs/*.yaml (qd-render-units); job units no file names any more are stopped,
+#     disabled and removed (the list of what was installed is /etc/quantdesk/installed-job-units);
+#   * /etc/quantdesk/installed.sha256: a fingerprint of all of it, kept as a record.
+#   sudo qd-install-units
+set -euo pipefail
+QD_PROG=qd-install-units
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+[[ "$(id -u)" -eq 0 ]] || qd_die "run with sudo"
+cd "$QD_INFRA"
+
+if [[ -e "$QD_ARMED" ]]; then qd_die "refused: trading is armed"; fi
+if qd_in_session; then qd_die "refused: units are not installed in session"; fi
+
+# Render first: a bad jobs file changes nothing.
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+shopt -s nullglob
+jobs_files=(jobs/*.yaml)
+if (( ${#jobs_files[@]} )); then
+  /usr/bin/python3 bin/qd-render-units --out "$out" "${jobs_files[@]}"
+fi
+mapfile -t new < <(cd "$out" && ls)
+
+install -d -m 0755 /etc/quantdesk /usr/local/sbin /etc/systemd/system/docker.service.d
+install -m 0755 bin/qd-* secrets/qd-render-secrets secrets/qd-sm-read /usr/local/sbin/
+chmod 0644 /usr/local/sbin/qd-lib.sh
+install -m 0644 systemd/*.slice systemd/*.service systemd/*.timer /etc/systemd/system/
+install -m 0644 systemd/docker.service.d/*.conf /etc/systemd/system/docker.service.d/
+
+list=/etc/quantdesk/installed-job-units
+if [[ -r "$list" ]]; then
+  for u in $(comm -23 <(sort "$list") <(printf '%s\n' "${new[@]}" | sort)); do
+    [[ "$u" =~ ^qd-[a-z0-9-]+\.(service|timer)$ ]] || continue
+    echo "removing $u (no jobs file names it)"
+    systemctl disable --now "$u" 2>/dev/null || true
+    rm -f "/etc/systemd/system/$u"
+  done
+fi
+if (( ${#new[@]} )); then install -m 0644 "${new[@]/#/$out/}" /etc/systemd/system/; fi
+printf '%s\n' "${new[@]}" > "$list"
+
+systemctl daemon-reload
+systemctl enable chrony-wait.service 2>/dev/null || true
+# The firewall first; Docker requires it (systemd/docker.service.d/qd-firewall.conf). Cloud-init left Docker off.
+systemctl enable --now qd-firewall.service
+systemctl enable containerd.service docker.socket docker.service
+systemctl restart docker.service
+/usr/local/sbin/qd-networks
+systemctl enable qd-secrets.service
+systemctl enable --now qd-secrets.timer qd-clock-check.timer qd-anchor.timer qd-backup.timer \
+  qd-restore-test.timer qd-deploy-notify.timer
+for t in "${new[@]}"; do
+  if [[ "$t" == *.timer ]]; then systemctl enable --now "$t"; fi
+done
+
+{
+  find /usr/local/sbin -maxdepth 1 -name 'qd-*' -type f
+  find /etc/systemd/system -maxdepth 1 \( -name 'qd-*' -o -name 'quantdesk.slice' \) -type f
+  find /etc/systemd/system/docker.service.d -maxdepth 1 -name 'qd-*.conf' -type f
+} | sort | xargs sha256sum > /etc/quantdesk/installed.sha256
+chmod 0644 /etc/quantdesk/installed.sha256
+systemctl list-timers 'qd-*' --no-pager

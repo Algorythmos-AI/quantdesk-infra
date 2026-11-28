@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Weekdays after the close (qd-deploy-notify.timer): for each app, compare the digest of the image CI pushed for
+# `main` (ghcr.io/algorythmos-ai/quantdesk-<app>:main) with the digest the host runs, and tell the owner when a
+# release is waiting. It never deploys: the owner runs the qd-deploy command the page names. (The notice of
+# trading-lab-research ADR 0007; there is no automatic deploy here.)
+set -uo pipefail
+QD_PROG=qd-deploy-notify
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+[[ "$(id -u)" -eq 0 ]] || qd_die "run as root"
+
+token_file="$QD_RUN/secrets/host/ghcr_read_token"
+user=$(cat /etc/quantdesk/ghcr-user 2>/dev/null || true)
+[[ -r "$token_file" && -n "$user" ]] || { qd_log "no GHCR read token or user: nothing checked"; exit 1; }
+
+waiting=()
+for app in $(qd_app_names); do
+  repo="algorythmos-ai/$(qd_app_field "$app" 4)"
+  bearer=$(printf 'user = "%s:%s"\nurl = "https://ghcr.io/token?scope=repository:%s:pull"\n' "$user" "$(cat "$token_file")" "$repo" \
+    | curl -fsS --max-time 10 -K - | jq -r '.token // empty') || bearer=""
+  [[ -n "$bearer" ]] || { qd_log "$app: no registry token"; continue; }
+  digest=$(printf 'header = "Authorization: Bearer %s"\nurl = "https://ghcr.io/v2/%s/manifests/main"\n' "$bearer" "$repo" \
+    | curl -fsSI --max-time 10 -K - \
+      -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json' \
+    | tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p') || digest=""
+  qd_valid_digest "$digest" || continue
+  cur=$(qd_current_ref "$app")
+  [[ "${cur##*@}" == "$digest" ]] && continue
+  waiting+=("$app $digest")
+done
+
+if (( ${#waiting[@]} )); then
+  body="Releases waiting (run each outside the session, disarmed):"
+  for w in "${waiting[@]}"; do body+=$'\n'"sudo qd-deploy ${w% *} ${w#* }"; done
+  qd_page "release ready" "$body" 2
+fi
+exit 0

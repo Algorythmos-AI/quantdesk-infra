@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+# Ported from trading-lab-research@96b66c09 src/wt/ops/units.py; changes: jobs.yaml in, docker compose run out.
+"""Render each app's jobs.yaml into systemd units.
+
+    qd-render-units --out DIR JOBS.yaml [JOBS.yaml ...]
+
+For every job: qd-<project>-<name>.service and qd-<project>-<name>.timer. The service runs
+`qd-job <project> <name> <service> [args...]`, which is `docker compose -p qd-<project> run --rm --no-deps
+--name qd-<project>-<name> <service> [args...]` on the app's current release.
+
+Design (from the production renderer, adapted to containers):
+  * Timers fire in America/New_York (the expression is written without a zone; the zone is appended here), with
+    AccuracySec=1s and Persistent=false: a start missed while the host was down is not replayed.
+  * The limits act on the container, not on the docker CLI: memory_max goes in as QD_JOB_MEMORY_MAX (the job
+    service's mem_limit); timeout_s is RuntimeMaxSec, and ExecStopPost removes the named container, so a timeout
+    or a stop never leaves it running.
+  * OnFailure pages through qd-alert@, which does not depend on the secrets unit.
+  * Every field is checked here with strict patterns as well as by jobs.schema.json: this text becomes root's
+    ExecStart. A bad file renders nothing.
+
+Exit 0 rendered; 2 invalid input (nothing written).
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+PROJECTS = ("api", "console", "execution", "market-data", "gap-hunter", "options-clone", "research")
+NAME = re.compile(r"^[a-z][a-z0-9-]{0,30}[a-z0-9]$")
+CALENDAR = re.compile(r"^[A-Za-z0-9 ,.:*/~-]{3,80}$")
+ZONE_WORDS = re.compile(r"UTC|America|Europe|Asia|Australia|Etc|GMT")
+ARG = re.compile(r"^[A-Za-z0-9._=:/-]{1,64}$")
+MEMORY = re.compile(r"^[1-9][0-9]{0,5}[MG]$")
+DESCRIPTION = re.compile(r"^[A-Za-z0-9 ,.:;()/'_-]{0,120}$")
+REQUIRED = ("name", "calendar", "project", "service", "timeout_s", "memory_max")
+OPTIONAL = ("args", "description")
+ZONE = "America/New_York"
+JOB_RUNNER = "/usr/local/sbin/qd-job"
+
+
+class Invalid(ValueError):
+    pass
+
+
+def check_calendar(expr: str) -> None:
+    """systemd-analyze is the authority where it exists (Linux); the pattern above is the floor everywhere."""
+    exe = shutil.which("systemd-analyze")
+    if exe is None:
+        return
+    r = subprocess.run([exe, "calendar", f"{expr} {ZONE}"], capture_output=True, text=True, timeout=10)
+    if r.returncode != 0:
+        raise Invalid(f"calendar {expr!r} is not a valid OnCalendar expression: {r.stderr.strip()}")
+
+
+def validate(doc: Any, source: str) -> list[dict[str, Any]]:
+    if not isinstance(doc, dict) or set(doc) != {"jobs"} or not isinstance(doc["jobs"], list) or not doc["jobs"]:
+        raise Invalid(f"{source}: the file must be a mapping with one key, 'jobs', a non-empty list")
+    if len(doc["jobs"]) > 40:
+        raise Invalid(f"{source}: at most 40 jobs")
+    out: list[dict[str, Any]] = []
+    for i, job in enumerate(doc["jobs"]):
+        where = f"{source}: jobs[{i}]"
+        if not isinstance(job, dict):
+            raise Invalid(f"{where}: not a mapping")
+        missing = [k for k in REQUIRED if k not in job]
+        extra = sorted(set(job) - set(REQUIRED) - set(OPTIONAL))
+        if missing or extra:
+            raise Invalid(f"{where}: missing {missing}, unknown {extra}")
+        name, cal, project, service = job["name"], job["calendar"], job["project"], job["service"]
+        for key, val in (("name", name), ("service", service)):
+            if not isinstance(val, str) or not NAME.match(val):
+                raise Invalid(f"{where}: {key} must match {NAME.pattern}")
+        if project not in PROJECTS:
+            raise Invalid(f"{where}: project must be one of {', '.join(PROJECTS)}")
+        if not isinstance(cal, str) or not CALENDAR.match(cal) or ZONE_WORDS.search(cal):
+            raise Invalid(f"{where}: calendar must be an OnCalendar expression without a time zone")
+        t = job["timeout_s"]
+        if not isinstance(t, int) or isinstance(t, bool) or not 30 <= t <= 43200:
+            raise Invalid(f"{where}: timeout_s must be an integer from 30 to 43200")
+        if not isinstance(job["memory_max"], str) or not MEMORY.match(job["memory_max"]):
+            raise Invalid(f"{where}: memory_max must look like 512M or 2G")
+        args = job.get("args", [])
+        if not isinstance(args, list) or len(args) > 16 or not all(isinstance(a, str) and ARG.match(a) for a in args):
+            raise Invalid(f"{where}: args must be at most 16 strings matching {ARG.pattern}")
+        desc = job.get("description", "")
+        if not isinstance(desc, str) or not DESCRIPTION.match(desc):
+            raise Invalid(f"{where}: description has characters outside {DESCRIPTION.pattern}")
+        check_calendar(cal)
+        out.append({**job, "args": args, "description": desc})
+    return out
+
+
+def unit_base(job: dict[str, Any]) -> str:
+    return f"qd-{job['project']}-{job['name']}"
+
+
+def service(job: dict[str, Any]) -> str:
+    base = unit_base(job)
+    what = job["description"] or f"{job['project']} job {job['name']}"
+    argv = " ".join([JOB_RUNNER, job["project"], job["name"], job["service"], *job["args"]])
+    return "\n".join(
+        [
+            "[Unit]",
+            f"Description=QuantDesk {base}: {what}",
+            "Wants=docker.service network-online.target time-sync.target qd-secrets.service",
+            "After=docker.service network-online.target time-sync.target qd-secrets.service",
+            "OnFailure=qd-alert@%n.service",
+            "StartLimitIntervalSec=6h",
+            "StartLimitBurst=3",
+            "",
+            "[Service]",
+            "Type=exec",
+            "Slice=quantdesk.slice",
+            "Environment=TZ=UTC",
+            f"Environment=QD_JOB_MEMORY_MAX={job['memory_max']}",
+            f"ExecStartPre=-/usr/bin/docker rm -f {base}",
+            f"ExecStart={argv}",
+            f"ExecStopPost=-/usr/bin/docker rm -f {base}",
+            f"RuntimeMaxSec={job['timeout_s']}",
+            "KillMode=mixed",
+            "TimeoutStopSec=60",
+            "Restart=no",
+            "LimitCORE=0",
+            "NoNewPrivileges=yes",
+            "",
+        ]
+    )
+
+
+def timer(job: dict[str, Any]) -> str:
+    base = unit_base(job)
+    return "\n".join(
+        [
+            "[Unit]",
+            f"Description=Start QuantDesk {base}",
+            "",
+            "[Timer]",
+            f"OnCalendar={job['calendar']} {ZONE}",
+            "AccuracySec=1s",
+            "Persistent=false",
+            f"Unit={base}.service",
+            "",
+            "[Install]",
+            "WantedBy=timers.target",
+            "",
+        ]
+    )
+
+
+def render(files: list[Path]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for f in files:
+        try:
+            doc = yaml.safe_load(f.read_text())
+        except (OSError, yaml.YAMLError) as e:
+            raise Invalid(f"{f}: cannot read: {e}") from e
+        for job in validate(doc, str(f)):
+            base = unit_base(job)
+            if f"{base}.service" in out:
+                raise Invalid(f"{f}: job {base} is defined twice")
+            out[f"{base}.service"] = service(job)
+            out[f"{base}.timer"] = timer(job)
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="qd-render-units", description=__doc__.splitlines()[1] if __doc__ else None)
+    ap.add_argument("--out", type=Path, required=True, help="directory to write the units into")
+    ap.add_argument("files", type=Path, nargs="+", help="jobs.yaml files")
+    a = ap.parse_args(argv)
+    try:
+        units = render(a.files)
+    except Invalid as e:
+        print(f"qd-render-units: {e}", file=sys.stderr)
+        return 2
+    a.out.mkdir(parents=True, exist_ok=True)
+    for name, text in sorted(units.items()):
+        (a.out / name).write_text(text)
+    print(f"qd-render-units: {len(units)} units written to {a.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

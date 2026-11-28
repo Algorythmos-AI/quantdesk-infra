@@ -1,0 +1,12 @@
+[Unit]
+Description=QuantDesk: write the journals' digests to a write-once object on R2
+Wants=qd-secrets.service network-online.target
+After=qd-secrets.service network-online.target
+OnFailure=qd-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/qd-anchor
+TimeoutStartSec=120
+LimitCORE=0
+PrivateTmp=yes

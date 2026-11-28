@@ -1,0 +1,16 @@
+# Ported from trading-lab-research@96b66c09 deploy/oci/systemd/wt-backup.service; changes: restic of /srv/quantdesk plus pg_dump, run as root for the containers' files.
+[Unit]
+Description=QuantDesk: nightly restic snapshot of /srv/quantdesk and a pg_dump, to R2
+Wants=qd-secrets.service network-online.target
+After=qd-secrets.service network-online.target docker.service
+OnFailure=qd-alert@%n.service
+
+[Service]
+Type=exec
+Slice=quantdesk.slice
+ExecStart=/usr/local/sbin/qd-backup
+RuntimeMaxSec=7200
+Nice=10
+IOWeight=20
+LimitCORE=0
+PrivateTmp=yes
