@@ -31,6 +31,7 @@ services:
     user: "10040:10040"
     environment:
       TZ: UTC
+      QD_CONTROL_DIR: /control
       HTTPS_PROXY: http://172.30.0.2:3128
       https_proxy: http://172.30.0.2:3128
       NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
@@ -43,6 +44,9 @@ services:
       - /srv/quantdesk/control:/control:ro
     secrets:
       - {source: research_db_password, target: research_db_password}
+      - {source: qd_r2_account_id, target: qd_r2_account_id}
+      - {source: qd_r2_key_id, target: qd_r2_key_id}
+      - {source: qd_r2_secret_key, target: qd_r2_secret_key}
       - {source: r2_prod_readonly_key_id, target: r2_prod_readonly_key_id}
       - {source: r2_prod_readonly_secret, target: r2_prod_readonly_secret}
     mem_limit: ${QD_JOB_MEMORY_MAX:-512m}
@@ -56,5 +60,8 @@ networks:
 
 secrets:
   research_db_password: {file: /run/quantdesk/secrets/research/research_db_password}
+  qd_r2_account_id: {file: /run/quantdesk/secrets/research/qd_r2_account_id}
+  qd_r2_key_id: {file: /run/quantdesk/secrets/research/qd_r2_key_id}
+  qd_r2_secret_key: {file: /run/quantdesk/secrets/research/qd_r2_secret_key}
   r2_prod_readonly_key_id: {file: /run/quantdesk/secrets/research/r2_prod_readonly_key_id}
   r2_prod_readonly_secret: {file: /run/quantdesk/secrets/research/r2_prod_readonly_secret}

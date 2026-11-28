@@ -28,6 +28,8 @@ services:
     user: "10031:10031"
     environment:
       TZ: UTC
+      QD_CONTROL_DIR: /control
+      QD_ALERT_RELAY_URL: http://api:8000/internal/alerts   # engines have no egress: pages go through api
     volumes:
       - /srv/quantdesk/options-clone:/data
       - /srv/quantdesk/control:/control:ro
@@ -48,6 +50,8 @@ services:
     user: "10031:10031"
     environment:
       TZ: UTC
+      QD_CONTROL_DIR: /control
+      QD_ALERT_RELAY_URL: http://api:8000/internal/alerts   # engines have no egress: pages go through api
     volumes:
       - /srv/quantdesk/options-clone:/data
       - /srv/quantdesk/control:/control:ro

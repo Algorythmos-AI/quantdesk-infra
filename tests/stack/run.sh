@@ -28,6 +28,11 @@ fail=0
 cid=$(dc ps -q postgres)
 roles=$(docker exec "$cid" psql -U qd_admin -d quantdesk -Atc "select string_agg(rolname, ',' order by rolname) from pg_roles where rolname like 'qd_%'")
 if [[ "$roles" == "qd_admin,qd_api,qd_execution,qd_research" ]]; then echo "ok   postgres: roles $roles"; else echo "FAIL postgres roles: $roles"; fail=1; fi
+# The api migrates on `serve`: qd_api must be able to create tables (public and readmodel); research reads them.
+ddl=$(docker exec "$cid" psql -U qd_api -d quantdesk -Atc "create table public.t_ddl(x int); create table readmodel.t_ddl(x int); select 'ddl-ok'" 2>&1 | tail -1)
+if [[ "$ddl" == ddl-ok ]]; then echo "ok   postgres: qd_api has DDL rights"; else echo "FAIL qd_api DDL: $ddl"; fail=1; fi
+rd=$(docker exec "$cid" psql -U qd_research -d quantdesk -Atc "select count(*) from public.t_ddl" 2>&1 | tail -1)
+if [[ "$rd" == 0 ]]; then echo "ok   postgres: qd_research reads the api's tables"; else echo "FAIL qd_research read: $rd"; fail=1; fi
 for svc in postgres egress-proxy; do
   c=$(dc ps -q "$svc")
   ro=$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.Config.User}} {{.HostConfig.CgroupParent}}' "$c")

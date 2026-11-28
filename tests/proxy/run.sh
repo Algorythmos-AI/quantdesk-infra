@@ -31,9 +31,19 @@ expect_allowed "market-data -> stream.data.alpaca.markets:443"    "$(connect_cod
 expect_denied  "market-data -> IP literal 1.1.1.1:443"            "$(connect_code as-market-data https://1.1.1.1/)"
 expect_denied  "market-data -> data.alpaca.markets:8443"          "$(connect_code as-market-data https://data.alpaca.markets:8443/)"
 expect_denied  "market-data -> plain http data.alpaca.markets"    "$(http_code as-market-data http://data.alpaca.markets/)"
+# Paging and the tape (integration decisions 2026-11-29): market-data may page and write to R2, nothing more.
+expect_allowed "market-data -> ntfy.sh:443"                       "$(connect_code as-market-data https://ntfy.sh/)"
+expect_allowed "market-data -> hc-ping.com:443"                   "$(connect_code as-market-data https://hc-ping.com/)"
+expect_allowed "market-data -> <account>.r2.cloudflarestorage.com" "$(connect_code as-market-data https://abc123.r2.cloudflarestorage.com/)"
+expect_denied  "market-data -> r2.cloudflarestorage.com.evil.example" "$(connect_code as-market-data https://abc.r2.cloudflarestorage.com.evil.example/)"
+expect_denied  "market-data -> api.cloudflare.com:443"            "$(connect_code as-market-data https://api.cloudflare.com/)"
 # Positive control for the trading host: a dead or deny-all proxy cannot pass this file.
 expect_allowed "execution -> api.alpaca.markets:443"              "$(connect_code as-execution https://api.alpaca.markets/v2/account)"
 expect_denied  "execution -> data.alpaca.markets:443"             "$(connect_code as-execution https://data.alpaca.markets/v2/stocks/bars)"
+expect_allowed "execution -> ntfy.sh:443"                         "$(connect_code as-execution https://ntfy.sh/)"
+expect_allowed "execution -> hc-ping.com:443"                     "$(connect_code as-execution https://hc-ping.com/)"
+expect_denied  "execution -> <account>.r2.cloudflarestorage.com"  "$(connect_code as-execution https://abc123.r2.cloudflarestorage.com/)"
+expect_denied  "unknown container -> ntfy.sh:443"                 "$(connect_code as-unknown https://ntfy.sh/)"
 expect_denied  "execution -> example.com:443"                     "$(connect_code as-execution https://example.com/)"
 expect_denied  "unknown container -> api.alpaca.markets:443"      "$(connect_code as-unknown https://api.alpaca.markets/)"
 expect_denied  "unknown container -> data.alpaca.markets:443"     "$(connect_code as-unknown https://data.alpaca.markets/)"
@@ -48,7 +58,8 @@ fi
 # Denials are logged, with the source.
 logged=no
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if dc logs egress-proxy 2>/dev/null | grep -q '"src":"172.30.0.21".*api.alpaca.markets.*TCP_DENIED'; then logged=yes; break; fi
+  log=$(dc logs egress-proxy 2>/dev/null || true)     # not piped into grep -q: with pipefail, SIGPIPE would fail it
+  if grep -q '"src":"172.30.0.21".*api.alpaca.markets.*TCP_DENIED' <<<"$log"; then logged=yes; break; fi
   sleep 1
 done
 if [[ "$logged" == yes ]]; then

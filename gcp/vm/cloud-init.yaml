@@ -273,9 +273,11 @@ runcmd:
   - [sh, -c, "iptables -I OUTPUT 1 -d 169.254.169.254/32 -p tcp -m owner --uid-owner qd -j REJECT"]
   # State directories, each owned by the uid its container runs as (docs/architecture.md, "Users and uids").
   - [install, -d, -m, "0755", -o, root, -g, root, /srv/quantdesk, /srv/quantdesk/releases, /srv/quantdesk/deploy, /etc/quantdesk]
-  - [install, -d, -m, "0775", -o, root, -g, "10010", /srv/quantdesk/control]
+  # Kill files (core's kill module: ROOT and one per engine), written by api, read-only for everyone else.
+  - [install, -d, -m, "0755", -o, "10010", -g, "10010", /srv/quantdesk/control]
   - [install, -d, -m, "0700", -o, "70", -g, "70", /srv/quantdesk/postgres, /srv/quantdesk/postgres/data]
   - [install, -d, -m, "0700", -o, "10010", -g, "10010", /srv/quantdesk/api]
+  - [install, -d, -m, "0700", -o, "10010", -g, "10010", /srv/quantdesk/api/config]
   - [install, -d, -m, "0700", -o, "10020", -g, "10020", /srv/quantdesk/execution]
   - [install, -d, -m, "0700", -o, "10021", -g, "10021", /srv/quantdesk/market-data]
   - [install, -d, -m, "0700", -o, "10030", -g, "10030", /srv/quantdesk/gap-hunter]

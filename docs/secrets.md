@@ -32,22 +32,28 @@ The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI check
 | **execution** (10020) | `alpaca_live_key_id` | `qd-execution-alpaca-live-key-id` | from go-live (P5); until then execution cannot start |
 | execution | `alpaca_live_secret_key` | `qd-execution-alpaca-live-secret-key` | from go-live (P5) |
 | execution | `execution_db_password` | `qd-db-execution-password` | yes |
-| **market-data** (10021) | `alpaca_data_key_id` | `qd-market-data-alpaca-key-id` | yes |
-| market-data | `alpaca_data_secret_key` | `qd-market-data-alpaca-secret-key` | yes |
-| api (10010) | `api_db_password` | `qd-db-api-password` | yes |
-| api | `ntfy_topic` | `qd-ntfy-topic` | yes |
-| api | `hc_ping_key` | `qd-hc-ping-key` | yes |
-| api | `ingest_keys` | `qd-api-ingest-keys` | yes |
+| execution | `qd_ntfy_topic`, `qd_hc_ping_key` | `qd-ntfy-topic`, `qd-hc-ping-key` | yes |
+| **market-data** (10021) | `qd_data_key_id` | `qd-market-data-alpaca-key-id` | yes |
+| market-data | `qd_data_secret_key` | `qd-market-data-alpaca-secret-key` | yes |
+| market-data | `qd_r2_account_id`, `qd_r2_key_id`, `qd_r2_secret_key` (the tape bucket `QD_MD_TAPE_BUCKET`) | `qd-r2-account-id`, `qd-market-data-r2-key-id`, `qd-market-data-r2-secret-key` | yes |
+| market-data | `qd_ntfy_topic`, `qd_hc_ping_key` | `qd-ntfy-topic`, `qd-hc-ping-key` | yes |
+| api (10010) | `qd_api_db_password` | `qd-db-api-password` | yes |
+| api | `qd_ntfy_topic` | `qd-ntfy-topic` | yes |
+| api | `qd_hc_ping_key` | `qd-hc-ping-key` | yes |
+| api | `qd_ingest_keys` | `qd-api-ingest-keys` | yes |
+| api | `qd_totp_secret` (the owner's step-up; base32, created by the owner) | `qd-api-totp-secret` | yes |
 | postgres (70) | `postgres_password` | `qd-db-admin-password` | yes |
 | postgres | `api_db_password`, `research_db_password`, `execution_db_password` | the three `qd-db-*-password` | yes (first start only: role creation) |
 | cloudflared (65532) | `tunnel_token` | `qd-cloudflared-tunnel-token` | yes |
 | research (10040) | `research_db_password` | `qd-db-research-password` | yes |
+| research | `qd_r2_account_id`, `qd_r2_key_id`, `qd_r2_secret_key` (its reports) | `qd-r2-account-id`, `qd-research-r2-key-id`, `qd-research-r2-secret-key` | yes |
 | research | `r2_prod_readonly_key_id`, `r2_prod_readonly_secret` | `qd-research-r2-prod-ro-key-id`, `qd-research-r2-prod-ro-secret` | no (until the owner creates the read-only token on production's backups) |
 | gap-hunter, options-clone, console | none | | |
 | host (root) | `restic_password`, `restic_repository`, `r2_endpoint`, `r2_backup_key_id`, `r2_backup_secret`, `r2_anchor_key_id`, `r2_anchor_secret`, `ntfy_topic`, `hc_ping_key`, `ghcr_read_token` | `qd-host-*`, `qd-ntfy-topic`, `qd-hc-ping-key` | yes |
 
 **The two rules CI enforces:**
-- The live trading key (`alpaca_live_*`) is rendered **only for execution**.
+- The live trading key (`alpaca_live_*`) is rendered **only for execution**. File names follow core's `qd_` prefix;
+  the live key's two files keep the names execution reads (`alpaca_live_key_id`, `alpaca_live_secret_key`).
 - The market-data key pair (the copied, data-only paper pair) is rendered **only for market-data**. It is a
   trading-capable key in principle (Alpaca has no read-only keys); the egress proxy is what keeps market-data off
   the trading host, and `make proxy-test` proves it.

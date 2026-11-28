@@ -42,7 +42,28 @@ gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap -- \
      routines' second target → `qd-api-ingest-keys` as the api's README describes.
    - Notifications → tunnel health alert to the owner's email.
 
+6. **The api's step-up secret** (`qd-api-totp-secret`): generate a base32 TOTP seed on a trusted machine, e.g.
+   `python3 -c 'import base64,secrets; print(base64.b32encode(secrets.token_bytes(20)).decode())'`, add it to the
+   authenticator app on the phone (manual entry, TOTP, SHA-1, 6 digits, 30 s), and type the same seed into
+   `add_secret qd-api-totp-secret`. Do not keep it anywhere else.
+7. **R2 for market-data's tape and research's reports:** a bucket for the tape (the name in compose,
+   `QD_MD_TAPE_BUCKET`, default `qd-md-tape`; change it in `compose/qd-market-data.yaml` by pull request if you name
+   it otherwise) and one for research's reports; one token per app → `qd-market-data-r2-key-id` /
+   `qd-market-data-r2-secret-key`, `qd-research-r2-key-id` / `qd-research-r2-secret-key`; the account id →
+   `qd-r2-account-id`.
+
 Put each value into Secret Manager with `add_secret <name>` from project-bootstrap.md section 4.
+
+## 2b. GitHub (before any CI can pass)
+
+1. **Actions billing.** GitHub refuses to start jobs on these private repositories ("recent account payments have
+   failed or your spending limit needs to be increased"): Organization settings → Billing and plans → fix the
+   payment method and set the Actions spending limit above zero. Then re-run the open pull requests' checks.
+2. **`CORE_READ_TOKEN`.** The other repositories' CI checks out the pinned `quantdesk-core` (private). Create a
+   fine-grained personal access token (or a GitHub App) owned by the organisation: repository access
+   `quantdesk-core` only, permission Contents: read-only, an expiry you will diary. Add it as an organisation
+   Actions secret named `CORE_READ_TOKEN`, available to the `quantdesk-*` repositories (Settings → Secrets and
+   variables → Actions). It never goes to the host.
 
 ## 3. Infra checkout on the host
 
@@ -74,6 +95,11 @@ sudo docker run --rm curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f
 ```
 
 ## 5. Base services and the platform
+
+The api's configuration first: copy `config/api.example.json` and `config/scopes.example.json` from
+quantdesk-api to `/srv/quantdesk/api/config/api.json` and `scopes.json`, fill in the Access team, AUD tag and
+scopes (no secret goes in them), then `sudo chown 10010:10010 /srv/quantdesk/api/config/*`.
+
 
 ```bash
 sudo bash -c '. /usr/local/sbin/qd-lib.sh; qd_restic_env; restic init'   # once

@@ -1,6 +1,7 @@
 # qd-market-data: the only holder of the data credentials (the data-only key pair) and of the login's one SIP and
 # one OPRA stream. Its egress is the proxy, which lets its source IP reach data.alpaca.markets and
-# stream.data.alpaca.markets on 443 only; the trading host is denied (make proxy-test proves it).
+# stream.data.alpaca.markets, R2 (the tape), ntfy.sh and hc-ping.com, on 443 only; the trading host is denied
+# (make proxy-test proves it). The calendar and clock come from execution over qd-internal.
 name: qd-market-data
 
 x-hardening: &hardening
@@ -29,13 +30,21 @@ services:
     user: "10021:10021"
     environment:
       TZ: UTC
+      QD_CONTROL_DIR: /control
+      QD_MD_TAPE_BUCKET: qd-md-tape        # the owner's R2 bucket for the tape (a name, not a secret)
+      QD_CALENDAR_URL: http://execution:8000   # GET /calendar, GET /clock (internal relay; docs/architecture.md)
       HTTPS_PROXY: http://172.30.0.2:3128
       https_proxy: http://172.30.0.2:3128
       NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
       no_proxy: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
     secrets:
-      - {source: alpaca_data_key_id, target: alpaca_data_key_id}
-      - {source: alpaca_data_secret_key, target: alpaca_data_secret_key}
+      - {source: qd_data_key_id, target: qd_data_key_id}
+      - {source: qd_data_secret_key, target: qd_data_secret_key}
+      - {source: qd_r2_account_id, target: qd_r2_account_id}
+      - {source: qd_r2_key_id, target: qd_r2_key_id}
+      - {source: qd_r2_secret_key, target: qd_r2_secret_key}
+      - {source: qd_ntfy_topic, target: qd_ntfy_topic}
+      - {source: qd_hc_ping_key, target: qd_hc_ping_key}
     volumes:
       - /srv/quantdesk/market-data:/data
       - /srv/quantdesk/control:/control:ro
@@ -57,6 +66,9 @@ services:
     user: "10021:10021"
     environment:
       TZ: UTC
+      QD_CONTROL_DIR: /control
+      QD_MD_TAPE_BUCKET: qd-md-tape        # the owner's R2 bucket for the tape (a name, not a secret)
+      QD_CALENDAR_URL: http://execution:8000   # GET /calendar, GET /clock (internal relay; docs/architecture.md)
       HTTPS_PROXY: http://172.30.0.2:3128
       https_proxy: http://172.30.0.2:3128
       NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
@@ -65,8 +77,13 @@ services:
       - /srv/quantdesk/market-data:/data
       - /srv/quantdesk/control:/control:ro
     secrets:
-      - {source: alpaca_data_key_id, target: alpaca_data_key_id}
-      - {source: alpaca_data_secret_key, target: alpaca_data_secret_key}
+      - {source: qd_data_key_id, target: qd_data_key_id}
+      - {source: qd_data_secret_key, target: qd_data_secret_key}
+      - {source: qd_r2_account_id, target: qd_r2_account_id}
+      - {source: qd_r2_key_id, target: qd_r2_key_id}
+      - {source: qd_r2_secret_key, target: qd_r2_secret_key}
+      - {source: qd_ntfy_topic, target: qd_ntfy_topic}
+      - {source: qd_hc_ping_key, target: qd_hc_ping_key}
     mem_limit: ${QD_JOB_MEMORY_MAX:-512m}
     cpus: 1.0
     pids_limit: 200
@@ -78,5 +95,10 @@ networks:
   qd-engines: {external: true}
 
 secrets:
-  alpaca_data_key_id: {file: /run/quantdesk/secrets/market-data/alpaca_data_key_id}
-  alpaca_data_secret_key: {file: /run/quantdesk/secrets/market-data/alpaca_data_secret_key}
+  qd_data_key_id: {file: /run/quantdesk/secrets/market-data/qd_data_key_id}
+  qd_data_secret_key: {file: /run/quantdesk/secrets/market-data/qd_data_secret_key}
+  qd_r2_account_id: {file: /run/quantdesk/secrets/market-data/qd_r2_account_id}
+  qd_r2_key_id: {file: /run/quantdesk/secrets/market-data/qd_r2_key_id}
+  qd_r2_secret_key: {file: /run/quantdesk/secrets/market-data/qd_r2_secret_key}
+  qd_ntfy_topic: {file: /run/quantdesk/secrets/market-data/qd_ntfy_topic}
+  qd_hc_ping_key: {file: /run/quantdesk/secrets/market-data/qd_hc_ping_key}

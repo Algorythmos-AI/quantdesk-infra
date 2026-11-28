@@ -41,5 +41,5 @@ section 9). In `quantdesk-research` (RESTRICTED): what happened (UTC times), wha
 owner did, the cost in dollars, the cause, and **the test that now fails without the fix**: every lesson becomes a
 named test in the repository that owns the cause.
 
-Before the next arming: the fix merged and deployed outside the session, the reconciliation clean, `KILL` removed
-by the owner.
+Before the next arming: the fix merged and deployed outside the session, the reconciliation clean, the kill cleared
+by the owner (console `kill_clear`).

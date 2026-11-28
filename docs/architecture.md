@@ -89,7 +89,7 @@ in `/srv/quantdesk/<app>` (mounted at `/data`), owned by its uid, created at fir
 
 | Project | Services | Deployed by | Gated in session |
 |---|---|---|---|
-| `qd-platform` | postgres, api, console, cloudflared, egress-proxy | `qd-deploy api|console <digest>`; `qd-deploy base` for the three infra-owned images, pinned by digest in the compose file | base: yes; api, console: no |
+| `qd-platform` | postgres, api (+ `job`), console, cloudflared, egress-proxy | `qd-deploy api|console <digest>`; `qd-deploy base` for the three infra-owned images, pinned by digest in the compose file | base: yes; api, console: no |
 | `qd-execution` | execution | `qd-deploy execution <digest>` | yes |
 | `qd-market-data` | market-data (+ `job`) | `qd-deploy market-data <digest>` | yes |
 | `qd-gap-hunter` | gap-hunter (+ `job`) | `qd-deploy gap-hunter <digest>` | yes |
@@ -109,7 +109,7 @@ sit behind the `jobs` profile, so `up` never starts them; their memory limit is 
 
 | Network | Subnet | Internal | Members (address) |
 |---|---|---|---|
-| `qd-internal` | 172.30.0.0/24 | yes | egress-proxy .2, postgres .10, api .11, console .12, cloudflared .13, execution .20, market-data .21, research job .22, market-data job .31 |
+| `qd-internal` | 172.30.0.0/24 | yes | egress-proxy .2, postgres .10, api .11, console .12, cloudflared .13, api job .14, execution .20, market-data .21, research job .22, market-data job .31 |
 | `qd-engines` | 172.30.1.0/24 | yes | api .11, execution .20, market-data .21, gap-hunter .30, options-clone .31 (jobs: any free address) |
 | `qd-egress` | 172.30.2.0/24 | no | egress-proxy .2, cloudflared .13 |
 
@@ -126,10 +126,10 @@ fails to start and pages).
 
   | Client | Allowed |
   |---|---|
-  | execution | `api.alpaca.markets` (REST and the trade_updates stream) |
-  | market-data | `data.alpaca.markets`, `stream.data.alpaca.markets` |
+  | execution | `api.alpaca.markets` (REST and the trade_updates stream); `ntfy.sh`, `hc-ping.com` |
+  | market-data | `data.alpaca.markets`, `stream.data.alpaca.markets`; `<account>.r2.cloudflarestorage.com` (the tape); `ntfy.sh`, `hc-ping.com` |
   | research | `<account>.r2.cloudflarestorage.com` |
-  | api | `ntfy.sh`, `hc-ping.com` (paging and dead-man pings on behalf of the containers, which have no other way out) |
+  | api (and its job) | `ntfy.sh`, `hc-ping.com` (its own pages and the engines' relayed ones); `<team>.cloudflareaccess.com` (the Access JWKS) |
   | cloudflared | `api.cloudflare.com` (update checks; it runs with `--no-autoupdate`) |
   | anyone else | nothing |
 
@@ -156,12 +156,16 @@ fails to start and pages).
 | User | the uid in the table above |
 | Health | the image's `HEALTHCHECK`; `qd-deploy` waits for it (`docker compose up --wait`) and rolls back if it fails |
 | State | `/data` (= `/srv/quantdesk/<app>`); journals are append-only `*.jsonl` files under it (anchored and backed up) |
-| Root kill | `/control/KILL` (= `/srv/quantdesk/control/KILL`), read-only for execution and the engines, written by the api's owner controls |
+| Kill files | core's kill module (`quantdesk_core.kill`): `QD_CONTROL_DIR=/control` (= `/srv/quantdesk/control`); `/control/ROOT` covers every engine, `/control/<engine>` one engine; each is a `quantdesk/control@1` record of `type: kill` with `state` 1, 2 or 3. Written by the api's owner controls (read-write mount), read-only for execution, market-data, the engines and research. An unreadable file, or a missing folder, counts as state 1. Host fallback: `sudo qd-kill 1|2|3` |
+| Calendar and clock | **execution** serves `GET /calendar?start&end` and `GET /clock` on :8000 (a read-only relay of the live trading API; no key leaves it). **market-data** reads them from `http://execution:8000` over `qd-internal` (`QD_CALENDAR_URL`); it never reaches the trading host. No weekday fallback anywhere |
+| Alerts from the engines | the engines have no egress: they POST to `http://api:8000/internal/alerts` on `qd-engines` (`QD_ALERT_RELAY_URL`); api validates the body with core's sanitiser and forwards to ntfy. execution, market-data and api page ntfy and ping healthchecks directly through the proxy |
+| api config | `/data/config` (= `/srv/quantdesk/api/config`): `api.json`, `scopes.json` (examples in quantdesk-api `config/`) and the Access JWKS file, which the api's hourly `jwks` job refreshes (its proxy allowlist includes `<team>.cloudflareaccess.com`) |
+| api database | role `qd_api` owns schema `readmodel` and may create tables in `public` (it migrates on `serve`); `qd_research` reads both |
 | Armed marker | execution writes `/data/armed` (= `/srv/quantdesk/execution/armed`) while a session is armed and removes it on disarm; every deploy and unit install refuses while it exists |
 | Secrets | files under `/run/secrets/`, names as in [secrets.md](secrets.md); read at start (a rotation needs a restart) |
 | Egress | `HTTPS_PROXY=http://172.30.0.2:3128` is set for the clients that have an allowlist; streams must use it too |
 | Jobs | `jobs.yaml` per [../jobs.schema.json](../jobs.schema.json) (`jobs:` list of `name`, `calendar` (New York, no zone), `project`, `service`, `timeout_s`, `memory_max`, optional `args`, `description`), vendored here as `jobs/<app>.yaml` by pull request and rendered by `qd-render-units` |
-| Ports | api 8000, console 3000 inside the networks (nothing is published on the host) |
+| Ports | api 8000, execution 8000, market-data 8081 (its `docs/api.md`), console 3000, inside the networks only (nothing is published on the host). Checked across projects: market-data reaches `execution:8000` on qd-internal; an engine reaches `api:8000` and `execution:8000` on qd-engines and cannot reach a qd-internal address |
 
 ## 6. The execution gateway (owned by quantdesk-execution; summary)
 

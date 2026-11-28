@@ -6,9 +6,10 @@ never production's.
 
 ## The ping contract
 
-- **Who pings.** Host helpers ping directly (`qd_hc` in `bin/qd-lib.sh`). Containers have no route to
-  healthchecks.io; the **api** pings on their behalf, from the heartbeats they publish to it, and is the only
-  container whose proxy allowlist includes `hc-ping.com`.
+- **Who pings.** Host helpers ping directly (`qd_hc` in `bin/qd-lib.sh`). execution, market-data and api may
+  reach `hc-ping.com` through the proxy and ping their own checks. The engines have no egress; the **api** pings
+  their checks from the heartbeats they publish to it. The `*-alive` checks of the gateway and the engines are
+  pinged by the api, so a dead gateway cannot keep its own check green.
 - **URL.** `https://hc-ping.com/<ping key>/<slug>` for success, `…/<slug>/fail` for a failure or a refusal,
   `…/<slug>/start` optionally at the start of a long run. The ping key is a secret (`qd-hc-ping-key`); it goes to
   curl in a config on stdin, never on a command line or in a log.

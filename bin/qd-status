@@ -11,7 +11,17 @@ QD_PROG=qd-status
 echo "== QuantDesk host status ($(qd_now_utc))"
 if [[ -e "$QD_ARMED" ]]; then echo "armed:        YES (deploys refused)"; else echo "armed:        no"; fi
 if qd_in_session; then echo "session gate: closed for execution, market-data, engines, base"; else echo "session gate: open"; fi
-if [[ -e "$QD_ROOT/control/KILL" ]]; then echo "root KILL:    present (no new entries on any engine)"; fi
+kd="$QD_ROOT/control"
+if [[ ! -d "$kd" ]]; then
+  echo "kill:         control folder missing: every engine counts as kill state 1"
+else
+  for f in "$kd"/*; do
+    n=$(basename "$f")
+    [[ -f "$f" && ( "$n" == ROOT || "$n" =~ ^[a-z][a-z0-9_]{1,23}$ ) ]] || continue
+    st=$(jq -r 'select(.type == "kill") | .state' "$f" 2>/dev/null)
+    if [[ "$st" =~ ^[123]$ ]]; then echo "kill:         $n state $st"; else echo "kill:         $n UNREADABLE (counts as state 1)"; fi
+  done
+fi
 
 short() { local d="${1##*@}"; if [[ -n "$1" ]]; then printf '%s' "${d:7:12}"; else printf 'none'; fi; }
 

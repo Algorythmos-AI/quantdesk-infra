@@ -76,16 +76,21 @@ services:
       QD_DB_HOST: postgres
       QD_DB_NAME: quantdesk
       QD_DB_USER: qd_api
+      QD_DATA_DIR: /data
+      QD_CONTROL_DIR: /control
+      QD_API_CONFIG: /data/config/api.json
+      QD_API_SCOPES: /data/config/scopes.json
       HTTPS_PROXY: http://172.30.0.2:3128
       NO_PROXY: localhost,127.0.0.1,postgres,console,execution,market-data,gap-hunter,options-clone,172.30.0.0/16
     secrets:
-      - api_db_password
-      - {source: api_ntfy_topic, target: ntfy_topic}
-      - {source: api_hc_ping_key, target: hc_ping_key}
-      - {source: api_ingest_keys, target: ingest_keys}
+      - {source: api_db_password, target: qd_api_db_password}
+      - {source: api_ntfy_topic, target: qd_ntfy_topic}
+      - {source: api_hc_ping_key, target: qd_hc_ping_key}
+      - {source: api_ingest_keys, target: qd_ingest_keys}
+      - {source: api_totp_secret, target: qd_totp_secret}
     volumes:
-      - /srv/quantdesk/api:/data
-      - /srv/quantdesk/control:/control         # the owner's kill controls write the root KILL here
+      - /srv/quantdesk/api:/data                # /data/config holds api.json, scopes.json and the Access JWKS
+      - /srv/quantdesk/control:/control         # kill files (core's kill module: /control/ROOT, /control/<engine>)
     depends_on:
       postgres: {condition: service_healthy}
     mem_limit: 512m
@@ -95,6 +100,39 @@ services:
     networks:
       qd-internal: {ipv4_address: 172.30.0.11}
       qd-engines: {ipv4_address: 172.30.1.11}
+
+  job:
+    # The api's scheduled work (jobs/api.yaml: audit anchor, health digest, JWKS refresh). Never started by `up`.
+    <<: *hardening
+    profiles: [jobs]
+    restart: "no"
+    image: ${QD_IMAGE_API:-ghcr.io/algorythmos-ai/quantdesk-api:not-deployed}
+    user: "10010:10010"
+    environment:
+      TZ: UTC
+      QD_DB_HOST: postgres
+      QD_DB_NAME: quantdesk
+      QD_DB_USER: qd_api
+      QD_DATA_DIR: /data
+      QD_CONTROL_DIR: /control
+      QD_API_CONFIG: /data/config/api.json
+      QD_API_SCOPES: /data/config/scopes.json
+      HTTPS_PROXY: http://172.30.0.2:3128
+      NO_PROXY: localhost,127.0.0.1,postgres,console,execution,market-data,gap-hunter,options-clone,172.30.0.0/16
+    secrets:
+      - {source: api_db_password, target: qd_api_db_password}
+      - {source: api_ntfy_topic, target: qd_ntfy_topic}
+      - {source: api_hc_ping_key, target: qd_hc_ping_key}
+      - {source: api_ingest_keys, target: qd_ingest_keys}
+      - {source: api_totp_secret, target: qd_totp_secret}
+    volumes:
+      - /srv/quantdesk/api:/data                # /data/config holds api.json, scopes.json and the Access JWKS
+      - /srv/quantdesk/control:/control         # kill files (core's kill module: /control/ROOT, /control/<engine>)
+    mem_limit: ${QD_JOB_MEMORY_MAX:-256m}
+    cpus: 0.5
+    pids_limit: 100
+    networks:
+      qd-internal: {ipv4_address: 172.30.0.14}
 
   console:
     <<: *hardening
@@ -178,8 +216,9 @@ secrets:
   api_db_password_for_postgres: {file: /run/quantdesk/secrets/postgres/api_db_password}
   research_db_password_for_postgres: {file: /run/quantdesk/secrets/postgres/research_db_password}
   execution_db_password_for_postgres: {file: /run/quantdesk/secrets/postgres/execution_db_password}
-  api_db_password: {file: /run/quantdesk/secrets/api/api_db_password}
-  api_ntfy_topic: {file: /run/quantdesk/secrets/api/ntfy_topic}
-  api_hc_ping_key: {file: /run/quantdesk/secrets/api/hc_ping_key}
-  api_ingest_keys: {file: /run/quantdesk/secrets/api/ingest_keys}
+  api_db_password: {file: /run/quantdesk/secrets/api/qd_api_db_password}
+  api_ntfy_topic: {file: /run/quantdesk/secrets/api/qd_ntfy_topic}
+  api_hc_ping_key: {file: /run/quantdesk/secrets/api/qd_hc_ping_key}
+  api_ingest_keys: {file: /run/quantdesk/secrets/api/qd_ingest_keys}
+  api_totp_secret: {file: /run/quantdesk/secrets/api/qd_totp_secret}
   cloudflared_tunnel_token: {file: /run/quantdesk/secrets/cloudflared/tunnel_token}

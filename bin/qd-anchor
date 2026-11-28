@@ -5,7 +5,7 @@
 # src/wt/ops/backup.py, made intraday; nothing is copied.
 #
 # Per journal: path, line count, bytes, sha256 of the file and sha256 of its last line. Journals are the *.jsonl
-# files under /srv/quantdesk/<app>/ for execution, market-data and the engines (docs/architecture.md).
+# files under /srv/quantdesk/<app>/ for execution, market-data, the engines and api (its control audit chain) (docs/architecture.md).
 # Credentials go to curl in a config on stdin, never on a command line. Pings qd-anchor (success or /fail).
 set -euo pipefail
 QD_PROG=qd-anchor
@@ -20,7 +20,7 @@ endpoint=$(cat "$S/r2_endpoint")
 bucket="${QD_ANCHOR_BUCKET:-qd-anchors}"
 
 entries=()
-for app in execution market-data gap-hunter options-clone; do
+for app in execution market-data gap-hunter options-clone api; do
   [[ -d "$QD_ROOT/$app" ]] || continue
   while IFS= read -r -d '' f; do
     lines=$(wc -l < "$f" | tr -d ' ')

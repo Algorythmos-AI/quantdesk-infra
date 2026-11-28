@@ -10,7 +10,9 @@ Who: the owner. Agents never arm, kill or place an order. Keep this page on the 
 | **2** | Cancel all working orders. (Whether the resting protective stops of open positions count as working orders is execution's definition: read its README before relying on state 2 with positions open.) | a burst of bad orders, or before stopping an engine |
 | **3** | Flatten: cancel, wait for the confirmation, then close with collared marketable limits. A market order only as a last resort, never into a halt. | you want to be flat now |
 
-The root kill (state 1 for every engine) is the file `/srv/quantdesk/control/KILL`. Caps never block exits.
+Kill files are core's (`quantdesk_core.kill`): `/srv/quantdesk/control/ROOT` covers every engine and
+`/srv/quantdesk/control/<engine>` one engine; each holds a JSON record with `state` 1, 2 or 3, and an engine obeys
+the higher of the two. A file that cannot be read counts as state 1. Caps never block exits.
 
 ## 1. From the console (normal path)
 
@@ -22,12 +24,11 @@ until the end. Every action is in the audit log.
 
 ```bash
 gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap
-sudo touch /srv/quantdesk/control/KILL          # state 1 for every engine, at once
-sudo qd-status                                   # armed? which apps run?
+sudo qd-kill 1          # or 2, or 3: writes the ROOT record in core's format, for every engine at once
+sudo qd-status          # shows each kill file and its state; armed? which apps run?
 ```
-States 2 and 3 from the host use execution's own kill command inside its container; its exact form is in
-`quantdesk-execution`'s README ("kill from the host"). Do not stop execution to "kill": stopping it does **not**
-flatten. Broker-side stops stay, but nothing manages the positions.
+Do not stop execution to "kill": stopping it does **not** flatten. Broker-side stops stay, but nothing manages the
+positions.
 
 Stopping an engine (its entries stop; execution cancels that engine's working orders when its heartbeat is lost):
 ```bash
@@ -46,7 +47,7 @@ The broker-side stops are already protecting every position. This is for getting
 3. **Positions:** close each position. Prefer a limit near the bid (sells) or ask (buys) over a market order; never
    send a market order into a halted symbol.
 4. Check Orders again: nothing left working that you did not intend.
-5. Then on a computer: `sudo touch /srv/quantdesk/control/KILL` as soon as the host is reachable, so nothing
+5. Then on a computer: `sudo qd-kill 1` as soon as the host is reachable, so nothing
    re-enters, and write the incident ([incident.md](incident.md)).
 
 **Options:** closing a long option means selling it to close. On expiry day, an in-the-money contract left open is
@@ -54,7 +55,7 @@ exercised automatically; if the host is down near the close on expiry day, close
 
 ## After any kill
 
-- Leave `KILL` in place until the cause is understood. Remove it by hand (`sudo rm /srv/quantdesk/control/KILL`)
-  only before the next arming.
+- Leave the kill in place until the cause is understood. Clear it from the console (it records the `kill_clear`
+  in the audit log) only before the next arming; `sudo qd-kill clear` (moves ROOT aside, kept) is the fallback.
 - The end-of-day reconciliation must be clean before the next arming.
 - Write the incident: [incident.md](incident.md).

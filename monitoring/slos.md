@@ -16,5 +16,6 @@ Host-side objectives that support them (paged by the units in `systemd/`):
 - nightly backup and the Saturday restore test (`qd-backup`, `qd-restore-test`).
 
 **Where the numbers live.** Apps publish their measurements to the api (contracts in `quantdesk-core/contracts`);
-the api keeps them in the read model and pages through ntfy (it is the one container allowed to reach ntfy). This
+the api keeps them in the read model and pages through ntfy (execution and market-data may also page directly;
+the engines page through the api's `/internal/alerts` relay). This
 repository fixes the objectives and the paging path; the measuring code lives in the apps.

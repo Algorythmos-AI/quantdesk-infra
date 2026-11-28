@@ -2,7 +2,7 @@
 """secrets/manifest agrees with the compose projects and keeps the two key rules.
 
 * the live trading key (alpaca_live_*) is rendered for execution only;
-* the market-data key pair (alpaca_data_*) is rendered for market-data only;
+* the market-data key pair (qd_data_*) is rendered for market-data only;
 * every compose secret file /run/quantdesk/secrets/<app>/<file> has a manifest line, and every manifest line
   (except host ones) is used by a compose file;
 * the uid a file is rendered for is the uid the consuming container runs as.
@@ -31,7 +31,7 @@ def main() -> int:
         if "alpaca_live" in file or "alpaca-live" in sm:
             if app != "execution":
                 errs.append(f"the live trading key is rendered for {app}: only execution may have it")
-        if "alpaca_data" in file or "alpaca-key" in sm or "alpaca-secret" in sm:
+        if file.startswith("qd_data_") or sm.startswith("qd-market-data-alpaca-"):
             if app != "market-data":
                 errs.append(f"the market-data key pair is rendered for {app}: only market-data may have it")
     used: set[tuple[str, str]] = set()

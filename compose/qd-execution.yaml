@@ -1,5 +1,6 @@
 # qd-execution: the order gateway, the ONLY holder of the live trading key. Its egress is the proxy, which lets
-# its source IP reach api.alpaca.markets:443 and nothing else. Never deployed in session or while armed.
+# its source IP reach api.alpaca.markets:443, ntfy.sh and hc-ping.com, and nothing else. It serves GET /calendar
+# and GET /clock (a read-only relay of the trading API) on :8000 for market-data. Never deployed in session or while armed.
 name: qd-execution
 
 x-hardening: &hardening
@@ -28,6 +29,7 @@ services:
     user: "10020:10020"
     environment:
       TZ: UTC
+      QD_CONTROL_DIR: /control
       QD_DB_HOST: postgres
       QD_DB_NAME: quantdesk
       QD_DB_USER: qd_execution
@@ -39,9 +41,11 @@ services:
       - {source: alpaca_live_key_id, target: alpaca_live_key_id}
       - {source: alpaca_live_secret_key, target: alpaca_live_secret_key}
       - {source: execution_db_password, target: execution_db_password}
+      - {source: qd_ntfy_topic, target: qd_ntfy_topic}
+      - {source: qd_hc_ping_key, target: qd_hc_ping_key}
     volumes:
       - /srv/quantdesk/execution:/data          # outbox and journal (fsynced); /data/armed is the armed marker
-      - /srv/quantdesk/control:/control:ro      # the root KILL
+      - /srv/quantdesk/control:/control:ro      # kill files: /control/ROOT and /control/<engine> (core's kill module)
     stop_grace_period: 60s
     mem_limit: 512m
     cpus: 1.0
@@ -60,3 +64,5 @@ secrets:
   alpaca_live_key_id: {file: /run/quantdesk/secrets/execution/alpaca_live_key_id}
   alpaca_live_secret_key: {file: /run/quantdesk/secrets/execution/alpaca_live_secret_key}
   execution_db_password: {file: /run/quantdesk/secrets/execution/execution_db_password}
+  qd_ntfy_topic: {file: /run/quantdesk/secrets/execution/qd_ntfy_topic}
+  qd_hc_ping_key: {file: /run/quantdesk/secrets/execution/qd_hc_ping_key}
