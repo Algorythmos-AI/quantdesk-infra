@@ -52,6 +52,20 @@ gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap -- \
    `qd-market-data-r2-secret-key`, `qd-research-r2-key-id` / `qd-research-r2-secret-key`; the account id →
    `qd-r2-account-id`.
 
+8. **Signing keys** (one per signer, each `openssl rand -hex 32`, typed, never stored elsewhere):
+   `qd-gap-hunter-publish-key`, `qd-options-clone-publish-key`, `qd-execution-publish-key`, `qd-console-key`
+   (key id `console`). Then the two maps that verify them: `qd-execution-engine-keys`
+   (`{"<engine key id>": {"engine": "<engine>", "key": "<the engine's key>"}}` for both engines) and the api's
+   `qd-api-ingest-keys` (every signer that publishes to the api; its format is in quantdesk-api's README).
+9. **The account policy** (not a secret manager value: a file on the host, written by you, never committed):
+   ```bash
+   sudo install -m 0640 -o root -g 10020 /dev/stdin /srv/quantdesk/policy/accounts.json <<'JSON'
+   {"allow": {"<ACCOUNT_REF>": "<LIVE_ACCOUNT_NUMBER>"}, "deny": ["<PAPER_ACCOUNT_1>", "<PAPER_ACCOUNT_2>", "<PAPER_ACCOUNT_3>"]}
+   JSON
+   ```
+   `deny` lists the paper production's accounts. Before P5 the live account does not exist yet: write the file at
+   P5 with the real numbers; execution refuses to arm without it.
+
 Put each value into Secret Manager with `add_secret <name>` from project-bootstrap.md section 4.
 
 ## 2b. GitHub (before any CI can pass)

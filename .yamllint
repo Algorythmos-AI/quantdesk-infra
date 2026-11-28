@@ -2,7 +2,9 @@ extends: default
 ignore: |
   .venv/
 rules:
-  line-length: {max: 160}
+  line-length:
+    max: 160
+    ignore: jobs/          # vendored verbatim from the app repositories
   document-start: disable
   truthy: {check-keys: false}
   comments:

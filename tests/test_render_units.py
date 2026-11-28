@@ -144,3 +144,22 @@ def test_a_bad_file_writes_nothing(tmp_path: Path) -> None:
 def test_the_same_job_twice_is_refused(tmp_path: Path) -> None:
     out = tmp_path / "out"
     assert ru.main(["--out", str(out), str(VALID), str(VALID)]) == 2
+
+
+PROJECT_FILE = {"api": "qd-platform", "console": "qd-platform"}
+
+
+def test_every_vendored_jobs_file_renders_and_names_a_real_job_service(tmp_path: Path) -> None:
+    files = sorted((ROOT / "jobs").glob("*.yaml"))
+    assert files, "jobs/ holds no vendored jobs.yaml"
+    assert ru.main(["--out", str(tmp_path), *map(str, files)]) == 0
+    for f in files:
+        for job in yaml.safe_load(f.read_text())["jobs"]:
+            project = job["project"]
+            compose = yaml.safe_load(
+                (ROOT / "compose" / f"{PROJECT_FILE.get(project, 'qd-' + project)}.yaml").read_text()
+            )
+            svc = compose["services"].get(job["service"])
+            assert svc is not None, f"{f.name}: {job['name']} runs service {job['service']!r}, absent from compose"
+            assert "jobs" in svc.get("profiles", []), f"{f.name}: {job['service']} is not a profile-only job service"
+            assert (tmp_path / f"qd-{project}-{job['name']}.timer").exists()

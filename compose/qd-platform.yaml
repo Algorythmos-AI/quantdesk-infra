@@ -50,7 +50,7 @@ services:
       - postgres_password
       - {source: api_db_password_for_postgres, target: api_db_password}
       - {source: research_db_password_for_postgres, target: research_db_password}
-      - {source: execution_db_password_for_postgres, target: execution_db_password}
+      - {source: execution_db_password_for_postgres, target: qd_execution_db_password}
     volumes:
       - /srv/quantdesk/postgres/data:/var/lib/postgresql/data
       - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
@@ -141,6 +141,9 @@ services:
     environment:
       TZ: UTC
       QD_API_URL: http://api:8000
+      QD_CONSOLE_KEY_ID: console
+    secrets:
+      - {source: console_key, target: qd_console_key}
     tmpfs:
       - /tmp:size=64m,mode=1777
       - /app/.next/cache:size=64m,uid=10011,gid=10011
@@ -215,10 +218,11 @@ secrets:
   postgres_password: {file: /run/quantdesk/secrets/postgres/postgres_password}
   api_db_password_for_postgres: {file: /run/quantdesk/secrets/postgres/api_db_password}
   research_db_password_for_postgres: {file: /run/quantdesk/secrets/postgres/research_db_password}
-  execution_db_password_for_postgres: {file: /run/quantdesk/secrets/postgres/execution_db_password}
+  execution_db_password_for_postgres: {file: /run/quantdesk/secrets/postgres/qd_execution_db_password}
   api_db_password: {file: /run/quantdesk/secrets/api/qd_api_db_password}
   api_ntfy_topic: {file: /run/quantdesk/secrets/api/qd_ntfy_topic}
   api_hc_ping_key: {file: /run/quantdesk/secrets/api/qd_hc_ping_key}
   api_ingest_keys: {file: /run/quantdesk/secrets/api/qd_ingest_keys}
   api_totp_secret: {file: /run/quantdesk/secrets/api/qd_totp_secret}
+  console_key: {file: /run/quantdesk/secrets/console/qd_console_key}
   cloudflared_tunnel_token: {file: /run/quantdesk/secrets/cloudflared/tunnel_token}

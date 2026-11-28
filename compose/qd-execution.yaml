@@ -23,6 +23,8 @@ x-health-timing: &health-timing          # the test itself is the image's own HE
 
 services:
   execution:
+    # Port 8000 on BOTH networks: the engine API (/v1/intents, /v1/heartbeat, /v1/state, /v1/reconcile) on
+    # qd-engines, and the read-only relays (/calendar, /clock, /option/contracts/<root>, /assets) on qd-internal.
     <<: *hardening
     restart: unless-stopped
     image: ${QD_IMAGE_EXECUTION:-ghcr.io/algorythmos-ai/quantdesk-execution:not-deployed}
@@ -30,6 +32,7 @@ services:
     environment:
       TZ: UTC
       QD_CONTROL_DIR: /control
+      QD_POLICY_FILE: /data/policy/accounts.json
       QD_DB_HOST: postgres
       QD_DB_NAME: quantdesk
       QD_DB_USER: qd_execution
@@ -38,14 +41,17 @@ services:
       NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
       no_proxy: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
     secrets:
-      - {source: alpaca_live_key_id, target: alpaca_live_key_id}
-      - {source: alpaca_live_secret_key, target: alpaca_live_secret_key}
-      - {source: execution_db_password, target: execution_db_password}
+      - {source: qd_alpaca_live_key_id, target: qd_alpaca_live_key_id}
+      - {source: qd_alpaca_live_secret_key, target: qd_alpaca_live_secret_key}
+      - {source: qd_execution_db_password, target: qd_execution_db_password}
+      - {source: qd_engine_keys, target: qd_engine_keys}
+      - {source: qd_publish_key, target: qd_publish_key}
       - {source: qd_ntfy_topic, target: qd_ntfy_topic}
       - {source: qd_hc_ping_key, target: qd_hc_ping_key}
     volumes:
       - /srv/quantdesk/execution:/data          # outbox and journal (fsynced); /data/armed is the armed marker
-      - /srv/quantdesk/control:/control:ro      # kill files: /control/ROOT and /control/<engine> (core's kill module)
+      - /srv/quantdesk/policy:/data/policy:ro   # accounts.json, written by the owner (docs/architecture.md)
+      - /srv/quantdesk/control:/control         # kill files (core's kill module); execution writes them too
     stop_grace_period: 60s
     mem_limit: 512m
     cpus: 1.0
@@ -56,13 +62,53 @@ services:
       qd-internal: {ipv4_address: 172.30.0.20}
       qd-engines: {ipv4_address: 172.30.1.20}
 
+  job:
+    # Scheduled work (jobs/execution.yaml: arm-window check, expiry sweep, end-of-day reconcile). Never started by
+    # `up`. Its qd-internal address is in the proxy's execution allowlist.
+    <<: *hardening
+    profiles: [jobs]
+    restart: "no"
+    image: ${QD_IMAGE_EXECUTION:-ghcr.io/algorythmos-ai/quantdesk-execution:not-deployed}
+    user: "10020:10020"
+    environment:
+      TZ: UTC
+      QD_CONTROL_DIR: /control
+      QD_POLICY_FILE: /data/policy/accounts.json
+      QD_DB_HOST: postgres
+      QD_DB_NAME: quantdesk
+      QD_DB_USER: qd_execution
+      HTTPS_PROXY: http://172.30.0.2:3128
+      https_proxy: http://172.30.0.2:3128
+      NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
+      no_proxy: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
+    secrets:
+      - {source: qd_alpaca_live_key_id, target: qd_alpaca_live_key_id}
+      - {source: qd_alpaca_live_secret_key, target: qd_alpaca_live_secret_key}
+      - {source: qd_execution_db_password, target: qd_execution_db_password}
+      - {source: qd_engine_keys, target: qd_engine_keys}
+      - {source: qd_publish_key, target: qd_publish_key}
+      - {source: qd_ntfy_topic, target: qd_ntfy_topic}
+      - {source: qd_hc_ping_key, target: qd_hc_ping_key}
+    volumes:
+      - /srv/quantdesk/execution:/data          # outbox and journal (fsynced); /data/armed is the armed marker
+      - /srv/quantdesk/policy:/data/policy:ro   # accounts.json, written by the owner (docs/architecture.md)
+      - /srv/quantdesk/control:/control         # kill files (core's kill module); execution writes them too
+    mem_limit: ${QD_JOB_MEMORY_MAX:-512m}
+    cpus: 1.0
+    pids_limit: 200
+    networks:
+      qd-internal: {ipv4_address: 172.30.0.32}
+      qd-engines: {}
+
 networks:
   qd-internal: {external: true}
   qd-engines: {external: true}
 
 secrets:
-  alpaca_live_key_id: {file: /run/quantdesk/secrets/execution/alpaca_live_key_id}
-  alpaca_live_secret_key: {file: /run/quantdesk/secrets/execution/alpaca_live_secret_key}
-  execution_db_password: {file: /run/quantdesk/secrets/execution/execution_db_password}
+  qd_alpaca_live_key_id: {file: /run/quantdesk/secrets/execution/qd_alpaca_live_key_id}
+  qd_alpaca_live_secret_key: {file: /run/quantdesk/secrets/execution/qd_alpaca_live_secret_key}
+  qd_execution_db_password: {file: /run/quantdesk/secrets/execution/qd_execution_db_password}
+  qd_engine_keys: {file: /run/quantdesk/secrets/execution/qd_engine_keys}
+  qd_publish_key: {file: /run/quantdesk/secrets/execution/qd_publish_key}
   qd_ntfy_topic: {file: /run/quantdesk/secrets/execution/qd_ntfy_topic}
   qd_hc_ping_key: {file: /run/quantdesk/secrets/execution/qd_hc_ping_key}

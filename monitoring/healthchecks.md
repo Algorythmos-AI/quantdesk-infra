@@ -24,16 +24,17 @@ never production's.
 |---|---|---|---|---|
 | `qd-execution-alive` | api, every 30 s while execution's heartbeat is fresh | period 1 min (Simple) | 1 min | **the gateway went silent: paged within 2 minutes** (plan, section 4). The broker-side stops are the backstop; see kill-and-flatten.md |
 | `qd-market-data-alive` | api, while market-data's freshness is inside its SLO | period 1 min (Simple) | 2 min | market data stale or down (entries stop by themselves) |
-| `qd-gap-hunter-alive` | api, from the engine's heartbeat, in session | `*/1 9-16 * * 1-5` | 3 min | the engine stopped in session (its working orders are cancelled by execution) |
+| `qd-gap-hunter-alive` | api, from the engine's heartbeat to execution (every ≤ 10 s; 30 s silence = kill 1), in session | `*/1 9-16 * * 1-5` | 3 min | the engine stopped in session (its working orders are cancelled by execution) |
 | `qd-options-clone-alive` | api, from the engine's heartbeat, in session | `*/1 9-16 * * 1-5` | 3 min | as above |
 | `qd-api-alive` | api itself | period 1 min (Simple) | 2 min | the api, the tunnel's backend or the host is down |
+| `qd-expiry-sweep` | api, when execution reports the 14:55 DNE sweep (expiry days; on other days the job reports "nothing expiring") | `55 14 * * 1-5` | 20 min | the do-not-exercise sweep did not run: act before 15:00 ET (kill-and-flatten.md) |
 | `qd-reconcile` | api, when execution reports the end-of-day reconciliation | `25 16 * * 1-5` | 1 h 30 min | the broker reconciliation did not run or did not end clean (a mismatch also pages by itself and blocks the next arming) |
 | `qd-anchor` | `qd-anchor` (host) | `*/15 9-16 * * 1-5` | 20 min | journals not anchored off the host |
 | `qd-backup` | `qd-backup` (host) | `30 19 * * *` | 2 h | the nightly backup did not finish |
 | `qd-restore-test` | `qd-restore-test` (host) | `0 12 * * 6` | 3 h | the backups could not be read back: fix before the next session |
 | `qd-drill` | the owner, by hand | period 1 min (Simple) | 1 min | the drill in owner-p1-checklist.md (P1 acceptance: "the dead-man page fires"); paused afterwards |
 
-Ten checks, inside the free plan's twenty. The four `*-alive` checks of the apps are created at P1 but stay
+Eleven checks, inside the free plan's twenty. The four `*-alive` checks of the apps are created at P1 but stay
 **paused** until the app is deployed, or they page for something that does not run yet.
 
 ## What the owner does when one pages

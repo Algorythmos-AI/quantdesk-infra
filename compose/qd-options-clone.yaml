@@ -30,6 +30,8 @@ services:
       TZ: UTC
       QD_CONTROL_DIR: /control
       QD_ALERT_RELAY_URL: http://api:8000/internal/alerts   # engines have no egress: pages go through api
+    secrets:
+      - {source: qd_publish_key, target: qd_publish_key}   # this engine's own key (intents, publishes)
     volumes:
       - /srv/quantdesk/options-clone:/data
       - /srv/quantdesk/control:/control:ro
@@ -52,6 +54,8 @@ services:
       TZ: UTC
       QD_CONTROL_DIR: /control
       QD_ALERT_RELAY_URL: http://api:8000/internal/alerts   # engines have no egress: pages go through api
+    secrets:
+      - {source: qd_publish_key, target: qd_publish_key}   # this engine's own key (intents, publishes)
     volumes:
       - /srv/quantdesk/options-clone:/data
       - /srv/quantdesk/control:/control:ro
@@ -63,3 +67,6 @@ services:
 
 networks:
   qd-engines: {external: true}
+
+secrets:
+  qd_publish_key: {file: /run/quantdesk/secrets/options-clone/qd_publish_key}

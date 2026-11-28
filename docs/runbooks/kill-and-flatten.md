@@ -51,7 +51,27 @@ The broker-side stops are already protecting every position. This is for getting
    re-enters, and write the incident ([incident.md](incident.md)).
 
 **Options:** closing a long option means selling it to close. On expiry day, an in-the-money contract left open is
-exercised automatically; if the host is down near the close on expiry day, close it by hand.
+exercised automatically; if the host is down near the close on expiry day, close it by hand **before 14:45 ET**,
+and if anything expiring is still open at 14:55 ET submit a do-not-exercise instruction in the app (Alpaca's cut-off
+for it is 15:00 ET).
+
+## Expiry day (options; all times New York)
+
+| Time | What the desk does by itself | If it did not |
+|---|---|---|
+| 14:30 | no openings on contracts expiring today | kill 1 for options-clone (`sudo qd-kill 1` covers every engine) |
+| **14:45** | **flat** on every contract expiring today (collared exits) | close by hand in the Alpaca app |
+| **14:55** | **do-not-exercise sweep**: execution's `expiry-sweep` job submits DNE for anything expiring still held | submit DNE in the app before 15:00 |
+| evening | the end-of-day reconcile checks exercises and assignments | incident, before the next arming |
+
+Check the sweep: `journalctl -u qd-execution-expiry-sweep --since today`. A failure pages (`qd-alert@`).
+
+## Engine heartbeats
+
+Each engine posts `POST /v1/heartbeat` to execution at least every 10 seconds while it runs. **30 seconds of
+silence puts that engine into kill 1** (no entries; its working entries are cancelled), and the api stops pinging
+its `qd-<engine>-alive` check, which pages. Exits stay managed by execution and the broker-side stops. A heartbeat
+that comes back does not clear the kill by itself: the owner clears it from the console after reading why.
 
 ## After any kill
 

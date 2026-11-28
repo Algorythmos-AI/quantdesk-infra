@@ -1,6 +1,6 @@
-# Vendored from quantdesk-api jobs.yaml (feat/foundation, 2026-11-29). The host renders it with qd-render-units.
+# Vendored from quantdesk-api jobs.yaml at 98d51a5 (feat/foundation). Change it there, then copy here by pull request.
 # Scheduled work for the api (rendered into qd-api-<name>.timer/.service by quantdesk-infra's qd-render-units).
-# Calendars are read in America/New_York. Each job runs `docker compose -p qd-api run --rm job <args>` and exits
+# Calendars are read in America/New_York. Each job runs `docker compose -p qd-platform run --rm job <args>` (the api lives in the qd-platform compose project) and exits
 # non-zero on failure, so OnFailure pages.
 jobs:
   - name: audit-anchor

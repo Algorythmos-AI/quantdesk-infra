@@ -7,7 +7,7 @@
 set -eu
 api_pw=$(cat /run/secrets/api_db_password)
 research_pw=$(cat /run/secrets/research_db_password)
-execution_pw=$(cat /run/secrets/execution_db_password)
+execution_pw=$(cat /run/secrets/qd_execution_db_password)
 psql -v ON_ERROR_STOP=1 -q --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
   -v api_pw="$api_pw" -v research_pw="$research_pw" -v execution_pw="$execution_pw" <<'SQL'
 \set QUIET on

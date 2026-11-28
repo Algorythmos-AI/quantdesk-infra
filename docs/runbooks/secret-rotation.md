@@ -11,6 +11,7 @@ the session, **disarmed**.
 | R2 tokens, GHCR read token | yearly, and when the issuing account changes |
 | healthchecks ping key, ntfy topic | when exposed (the ntfy topic is public by nature; change it if it gets noisy) |
 | database passwords | yearly (also requires `ALTER ROLE`, below) |
+| signing keys (`qd-*-publish-key`, `qd-console-key`, `qd-execution-engine-keys`, the api's `qd-api-ingest-keys`) | yearly; a key changes in its holder's secret and in the verifier's map in the same window, then both restart |
 
 ## How a rotation works
 
@@ -38,6 +39,6 @@ the api.
 
 **Removing a secret entirely** (for example the live key after closing the account): disable its versions in Secret
 Manager, then remove the rendered file at once, because a missing optional secret leaves the old file in tmpfs
-until reboot: `sudo rm /run/quantdesk/secrets/execution/alpaca_live_*` and stop execution.
+until reboot: `sudo rm /run/quantdesk/secrets/execution/qd_alpaca_live_*` and stop execution.
 
 **Suspected exposure:** kill state 1, disarm, revoke at the issuer first (that is what stops misuse), then rotate.
