@@ -1,0 +1,68 @@
+# quantdesk-infra. `make ci` is the same gate the CI workflow runs. A tool that is not installed is SKIPPED with a
+# loud line (never silently passed); CI installs every one of them.
+SHELL := /bin/bash
+.SHELLFLAGS := -euo pipefail -c
+PY ?= $(shell [ -x ../.venv/bin/python ] && echo ../.venv/bin/python || echo python3)
+SHELL_SCRIPTS := $(shell grep -lE '^\#!.*(bash|/sh)' bin/* secrets/* compose/postgres/initdb/* ci/*.sh tests/*.sh tests/*/*.sh tests/stubs/* tests/stubs-secrets/* 2>/dev/null) bin/qd-lib.sh
+PROJECTS := qd-platform qd-execution qd-market-data qd-gap-hunter qd-options-clone qd-research
+TRIVY_IMAGE := aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+
+.PHONY: ci python-lint shellcheck yamllint actionlint compose-config hardening secrets-check prod-names test cloud-init-schema \
+        trivy-config proxy-test stack-test
+
+ci: shellcheck python-lint yamllint actionlint compose-config hardening secrets-check prod-names test cloud-init-schema trivy-config
+	@echo "make ci: done (any SKIP line above is a check this machine could not run; CI runs it)"
+
+shellcheck:
+	shellcheck -x $(SHELL_SCRIPTS)
+	@echo "shellcheck: $(words $(SHELL_SCRIPTS)) scripts clean"
+
+PY_FILES := bin/qd-render-units ci/check-compose-hardening.py ci/check-secrets-manifest.py ci/check-no-prod-secret-names.py tests/test_render_units.py tests/test_compose_hardening.py
+
+python-lint:
+	$(PY) -m ruff check $(PY_FILES)
+	$(PY) -m ruff format --check $(PY_FILES)
+	$(PY) -m mypy --strict --scripts-are-modules $(PY_FILES)
+
+yamllint:
+	$(PY) -m yamllint --strict .
+
+actionlint:
+	@if command -v actionlint >/dev/null; then actionlint; echo "actionlint: clean"; \
+	else echo "SKIP actionlint: not installed"; fi
+
+compose-config:
+	@for p in $(PROJECTS); do docker compose -p $$p -f compose/$$p.yaml --profile jobs config -q; echo "compose config: $$p ok"; done
+	@docker compose -f tests/proxy/compose.yaml config -q && echo "compose config: proxy-test ok"
+
+hardening:
+	$(PY) ci/check-compose-hardening.py
+
+secrets-check:
+	$(PY) ci/check-secrets-manifest.py
+
+prod-names:
+	$(PY) ci/check-no-prod-secret-names.py
+
+test:
+	$(PY) -m pytest -q tests
+	tests/test_deploy.sh
+	@if [ "$$(uname -s)" = Linux ] && sudo -n true 2>/dev/null; then sudo env "PATH=$$PATH" tests/test_render_secrets.sh; \
+	else tests/test_render_secrets.sh; fi
+	PY=$(PY) ci/units-verify.sh
+
+cloud-init-schema:
+	@if command -v cloud-init >/dev/null; then cloud-init schema --config-file gcp/vm/cloud-init.yaml; \
+	else echo "SKIP cloud-init schema: cloud-init is not installed here"; fi
+
+trivy-config:
+	@if command -v trivy >/dev/null; then trivy fs --scanners misconfig,secret --exit-code 1 --severity HIGH,CRITICAL .; \
+	elif docker info >/dev/null 2>&1; then docker run --rm -v "$$PWD:/src:ro" $(TRIVY_IMAGE) fs --scanners misconfig,secret --exit-code 1 --severity HIGH,CRITICAL /src; \
+	else echo "SKIP trivy config: neither trivy nor a Docker daemon is available"; fi
+
+# Needs a Docker daemon (and is not part of `make ci` locally; CI runs both). Never on quantdesk-host.
+proxy-test:
+	tests/proxy/run.sh
+
+stack-test:
+	tests/stack/run.sh
