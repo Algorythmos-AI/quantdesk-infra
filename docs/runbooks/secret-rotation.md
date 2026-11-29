@@ -8,10 +8,26 @@ the session, **disarmed**.
 | Live trading key (`qd-execution-alpaca-live-*`) | **every 90 days**, on the owner's calendar; at once if exposure is suspected |
 | Market-data key pair (`qd-market-data-alpaca-*`) | **never regenerate while it is lent** ([shared-login.md](shared-login.md)); a new copy only when the paper production rotates its own pair |
 | Cloudflare tunnel token | yearly, or when a device that saw it is lost |
-| R2 tokens, GHCR read token | yearly, and when the issuing account changes |
+| R2 tokens | yearly, and when the issuing account changes |
+| GHCR read token (classic, `read:packages`) | **before GitHub expires it** (90-day tokens, see the dates below), and when the issuing account changes |
 | healthchecks ping key, ntfy topic | when exposed (the ntfy topic is public by nature; change it if it gets noisy) |
 | database passwords | yearly (also requires `ALTER ROLE`, below) |
 | signing keys (`qd-*-publish-key`, `qd-console-key`, `qd-execution-engine-keys`, the api's `qd-api-ingest-keys`) | yearly; a key changes in its holder's secret and in the verifier's map in the same window, then both restart |
+
+## Due dates
+
+The dates of the values that exist now. Each row is also on the owner's calendar; when a value is renewed, change
+its row here in the same pull request that records it.
+
+| Secret | Issued | Expires by itself | Renew by |
+|---|---|---|---|
+| `qd-host-ghcr-read-token` (GitHub classic token, `read:packages` only, the owner's GitHub account) | 2026-11-29 | **2027-02-27** (GitHub stops it) | **2027-02-20** |
+| R2 account tokens `qd-host-backup`, `qd-host-anchor`, `qd-market-data-tape` (`qd-host-r2-*`, `qd-market-data-r2-*`) | 2026-11-29 | never (no TTL) | 2027-11-29 (yearly) |
+| `qd-hc-ping-key`, `qd-ntfy-topic` | 2026-11-29 | never | only when exposed |
+
+What a missed GHCR renewal breaks: `qd-deploy` can no longer pull once the `quantdesk-*` packages are private (while
+they are public the pull works anonymously). Renew early: a new classic token, a new Secret Manager version of
+`qd-host-ghcr-read-token`, `sudo qd-render-secrets`, then revoke the old token on GitHub.
 
 ## How a rotation works
 
