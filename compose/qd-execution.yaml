@@ -36,7 +36,7 @@ services:
       QD_DB_HOST: postgres
       QD_DB_NAME: quantdesk
       QD_DB_USER: qd_execution
-      QD_PROXY_URL: http://172.30.0.2:3128     # core's clients (trust_env off)
+      QD_PROXY_URL: http://egress-proxy:3128   # core: a host name (it refuses numeric hosts)
       HTTPS_PROXY: http://172.30.0.2:3128      # other libraries
       https_proxy: http://172.30.0.2:3128
       NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
@@ -78,7 +78,7 @@ services:
       QD_DB_HOST: postgres
       QD_DB_NAME: quantdesk
       QD_DB_USER: qd_execution
-      QD_PROXY_URL: http://172.30.0.2:3128     # core's clients (trust_env off)
+      QD_PROXY_URL: http://egress-proxy:3128   # core: a host name (it refuses numeric hosts)
       HTTPS_PROXY: http://172.30.0.2:3128      # other libraries
       https_proxy: http://172.30.0.2:3128
       NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16

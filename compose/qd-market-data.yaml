@@ -36,7 +36,7 @@ services:
       QD_MD_CONTRACTS_URL: http://execution:8000/option/contracts/{root}
       QD_MD_ASSETS_URL: http://execution:8000/assets
       QD_MD_CALENDAR_INTERNAL_HOSTS: execution
-      QD_PROXY_URL: http://172.30.0.2:3128     # core's clients (trust_env off)
+      QD_PROXY_URL: http://egress-proxy:3128   # core: a host name (it refuses numeric hosts)
       HTTPS_PROXY: http://172.30.0.2:3128      # other libraries
       https_proxy: http://172.30.0.2:3128
       NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
@@ -77,7 +77,7 @@ services:
       QD_MD_CONTRACTS_URL: http://execution:8000/option/contracts/{root}
       QD_MD_ASSETS_URL: http://execution:8000/assets
       QD_MD_CALENDAR_INTERNAL_HOSTS: execution
-      QD_PROXY_URL: http://172.30.0.2:3128     # core's clients (trust_env off)
+      QD_PROXY_URL: http://egress-proxy:3128   # core: a host name (it refuses numeric hosts)
       HTTPS_PROXY: http://172.30.0.2:3128      # other libraries
       https_proxy: http://172.30.0.2:3128
       NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16

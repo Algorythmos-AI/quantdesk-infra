@@ -275,6 +275,8 @@ runcmd:
   - [install, -d, -m, "0755", -o, root, -g, root, /srv/quantdesk, /srv/quantdesk/releases, /srv/quantdesk/deploy, /etc/quantdesk]
   # Kill files (core's kill module: ROOT and one per engine), written by api and execution, read by the rest.
   - [install, -d, -m, "0775", -o, "10010", -g, "10020", /srv/quantdesk/control]
+  # Cleared kill records, kept OUTSIDE the kill folder (core reads every file in it as a kill).
+  - [install, -d, -m, "0750", -o, root, -g, root, /srv/quantdesk/control-audit]
   # The account policy (accounts.json), written by the owner; execution reads it.
   - [install, -d, -m, "0750", -o, root, -g, "10020", /srv/quantdesk/policy]
   # Gap Hunter's owner files (overlay.yaml, shares_outstanding.json, catalyst_rules.yaml), read-only for the engine.

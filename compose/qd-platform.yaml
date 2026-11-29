@@ -79,7 +79,7 @@ services:
       QD_CONTROL_DIR: /control
       QD_API_CONFIG: /data/config/api.json
       QD_API_SCOPES: /data/config/scopes.json
-      QD_PROXY_URL: http://172.30.0.2:3128     # core's clients (trust_env off)
+      QD_PROXY_URL: http://egress-proxy:3128   # core: a host name (it refuses numeric hosts)
       HTTPS_PROXY: http://172.30.0.2:3128      # other libraries
       NO_PROXY: localhost,127.0.0.1,postgres,console,execution,market-data,gap-hunter,options-clone,172.30.0.0/16
     secrets:
@@ -117,7 +117,7 @@ services:
       QD_CONTROL_DIR: /control
       QD_API_CONFIG: /data/config/api.json
       QD_API_SCOPES: /data/config/scopes.json
-      QD_PROXY_URL: http://172.30.0.2:3128     # core's clients (trust_env off)
+      QD_PROXY_URL: http://egress-proxy:3128   # core: a host name (it refuses numeric hosts)
       HTTPS_PROXY: http://172.30.0.2:3128      # other libraries
       NO_PROXY: localhost,127.0.0.1,postgres,console,execution,market-data,gap-hunter,options-clone,172.30.0.0/16
     secrets:

@@ -78,6 +78,8 @@ that comes back does not clear the kill by itself: the owner clears it from the 
 ## After any kill
 
 - Leave the kill in place until the cause is understood. Clear it from the console (it records the `kill_clear`
-  in the audit log) only before the next arming; `sudo qd-kill clear` (moves ROOT aside, kept) is the fallback.
+  in the audit log) only before the next arming; `sudo qd-kill clear` is the fallback: it moves ROOT to
+  `/srv/quantdesk/control-audit/ROOT.cleared-<time>` (kept as evidence, shown by `qd-status`). Never leave any other
+  file in `/srv/quantdesk/control`: core reads every file there except an engine's own as a kill.
 - The end-of-day reconciliation must be clean before the next arming.
 - Write the incident: [incident.md](incident.md).

@@ -39,6 +39,11 @@ expect_denied  "market-data -> r2.cloudflarestorage.com.evil.example" "$(connect
 expect_denied  "market-data -> api.cloudflare.com:443"            "$(connect_code as-market-data https://api.cloudflare.com/)"
 # Positive control for the trading host: a dead or deny-all proxy cannot pass this file.
 expect_allowed "execution -> api.alpaca.markets:443"              "$(connect_code as-execution https://api.alpaca.markets/v2/account)"
+# Core's QD_PROXY_URL names the proxy by its service name: it must resolve on qd-internal and behave the same.
+by_name=$(dc exec -T as-execution curl -s -o /dev/null --max-time 8 -x http://egress-proxy:3128 -w '%{http_connect}' https://api.alpaca.markets/v2/account 2>/dev/null || true)
+expect_allowed "execution via http://egress-proxy:3128 -> api.alpaca.markets" "$by_name"
+by_name=$(dc exec -T as-market-data curl -s -o /dev/null --max-time 8 -x http://egress-proxy:3128 -w '%{http_connect}' https://api.alpaca.markets/v2/account 2>/dev/null || true)
+expect_denied  "market-data via http://egress-proxy:3128 -> api.alpaca.markets" "$by_name"
 expect_denied  "execution -> data.alpaca.markets:443"             "$(connect_code as-execution https://data.alpaca.markets/v2/stocks/bars)"
 expect_allowed "execution -> ntfy.sh:443"                         "$(connect_code as-execution https://ntfy.sh/)"
 expect_allowed "execution -> hc-ping.com:443"                     "$(connect_code as-execution https://hc-ping.com/)"

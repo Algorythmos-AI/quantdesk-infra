@@ -26,7 +26,7 @@ services:
     user: "10031:10031"
     environment:
       TZ: UTC
-      QD_PROXY_URL: http://172.30.0.2:3128     # core's setting; engines have no route to it and page through api
+      QD_PROXY_URL: http://egress-proxy:3128   # core: a host name; engines cannot reach it and page through api
     secrets:
       - {source: qd_publish_key, target: qd_publish_key}   # this engine's own key (intents, publishes)
     volumes:

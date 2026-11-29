@@ -26,7 +26,7 @@ services:
     user: "10030:10030"
     environment:
       TZ: UTC
-      QD_PROXY_URL: http://172.30.0.2:3128     # core's setting; engines have no route to it and page through api
+      QD_PROXY_URL: http://egress-proxy:3128   # core: a host name; engines cannot reach it and page through api
       QD_ALERT_RELAY_URL: http://api:8000/internal/alerts   # read by gap-hunter; pages go through api
       QD_GAP_HUNTER_CONFIG: /data/owner/overlay.yaml        # the owner's overlay (decision_record, file paths)
     secrets:

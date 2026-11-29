@@ -22,6 +22,10 @@ else
     if [[ "$st" =~ ^[123]$ ]]; then echo "kill:         $n state $st"; else echo "kill:         $n UNREADABLE (counts as state 1)"; fi
   done
 fi
+if [[ -d "$QD_ROOT/control-audit" ]]; then
+  last=$(find "$QD_ROOT/control-audit" -maxdepth 1 -name 'ROOT.cleared-*' -type f | sort | tail -3 | xargs -n1 basename 2>/dev/null | paste -sd, -)
+  [[ -n "$last" ]] && echo "kill clears:  $last (in $QD_ROOT/control-audit)"
+fi
 
 short() { local d="${1##*@}"; if [[ -n "$1" ]]; then printf '%s' "${d:7:12}"; else printf 'none'; fi; }
 
