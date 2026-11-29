@@ -1,0 +1,109 @@
+# P1 record: the platform brought up (owner evidence)
+
+The log of [owner-p1-checklist.md](owner-p1-checklist.md) being carried out. This repository is public, so the
+record holds **dates, statuses, commits, digests, counts and exit codes only**: never a project id, an address, an
+email, a token, an account number or a host name. The owner keeps the raw pastes in their own notes.
+
+Started 2026-11-29 (Sydney). Each row is ticked only against output the owner pasted after running the step.
+
+## Inputs fixed for P1
+
+Nothing has been released to `main` yet (every `quantdesk-*` `main` is the initial commit and publishes no image),
+so P1 runs from the `integration` commits that passed CI on 2026-11-29. From the first Release PR on, `main` only.
+
+| Repository | `integration` commit | Image digest (CI "image" job, pushed manifest) | CI run |
+|---|---|---|---|
+| quantdesk-infra | `cae6042` (plus this record's PRs) | n/a | [#3](https://github.com/Algorythmos-AI/quantdesk-infra/pull/3) |
+| quantdesk-api | `0e6d0b89dbf4f7c2378a111db5e2f53d4fa6b6cd` | `sha256:d3da34dde87d9475eaf91127b84dc8de831dfde461bae0beb5ef203b86ecdb5b` | [46216631838](https://github.com/Algorythmos-AI/quantdesk-api/actions/runs/46216631838) |
+| quantdesk-console | `0343479419c3c6767a76ad65e5737ca801dc7991` | `sha256:45fc08860b7a132f36b4982d27cbe8c893b1b3deae9dbe1c9309e140786b943c` | [46219656094](https://github.com/Algorythmos-AI/quantdesk-console/actions/runs/46219656094) |
+| quantdesk-market-data | `85cbd0bef8def8742b04329bed228ee831364c7f` | `sha256:b8e138903931b918c795141d4420f3fe44af6be286a74743df909090760d2ffc` | [46216616785](https://github.com/Algorythmos-AI/quantdesk-market-data/actions/runs/46216616785) |
+
+The digests were read from each run's `image` job ("Digest in the job summary" step, the pushed manifest, not the
+local build digest). Cross-check them against the run's summary page before deploying.
+
+Base images are pinned by digest in `compose/qd-platform.yaml` (postgres 16.16-alpine3.24, ubuntu/squid 7.2,
+cloudflared 2026.11.2) and start with `qd-deploy base`.
+
+## Checklist
+
+| # | Step | Status | Evidence (owner's paste, reduced to SAFE facts) | Date |
+|---|---|---|---|---|
+| 1 | GCP project, IAM, network, VM (bootstrap §0–3, 5–7) | pending | | |
+| 1c | `cloud-init status` done; Docker disabled; `/srv/quantdesk/*` present | pending | | |
+| 2.1 | ntfy topic → `qd-ntfy-topic` | pending | | |
+| 2.2 | healthchecks.io project; 7 checks created, paused | pending | | |
+| 2.3 | R2 `qd-backups` (30 d lock), `qd-anchors` (400 d lock), tokens, restic repo and password | pending | | |
+| 2.4 | GHCR classic token `read:packages` → `qd-host-ghcr-read-token` | pending | | |
+| 2.5 | Cloudflare tunnel `quantdesk-console`, public hostname → `console:3000`, Access app (owner only, short session), AUD tag noted | pending | | |
+| 2.6 | TOTP seed → `qd-api-totp-secret`, added to the authenticator | pending | | |
+| 2.7 | R2 `qd-md-tape` bucket and token → `qd-market-data-r2-*`, `qd-r2-account-id` | pending | | |
+| 2.8 | Signing keys and the two maps (5 keys, `qd-execution-engine-keys`, `qd-api-ingest-keys`) | pending | | |
+| 2.9 | `/srv/quantdesk/policy/accounts.json` | deferred to P5 by the checklist (no live account yet; no placeholder value is ever written) | | |
+| 2b | GitHub: Actions billing; `QD_CORE_READ_TOKEN` (needed once core is private) | pending | | |
+| 4s | Bootstrap §4: every required secret name has a version (live-key pair excluded) | pending | `gcloud secrets list` count = 27 (the 29 names of bootstrap §4 minus the two live-key names) | |
+| 3 | Infra checkout at the `integration` commit on the host | pending | | |
+| 4 | `qd-install-units`; firewall chains; `qd-secrets` rendered; networks; metadata block (both fail) | pending | | |
+| 5a | `api.json` (with `jwks_url`), `scopes.json` in place, owned 10010, 0600 | pending | | |
+| 5b | `restic init`; `qd-deploy base` healthy | pending | | |
+| 5c | api `serve --init` (2 journals), `qd-deploy api`, `/readyz` ready, JWKS fetched | pending | | |
+| 5d | `qd-deploy console` healthy | pending | | |
+| A1 | Console behind Access (private window, `curl -sI` → 302, forged header → 302) | pending | | |
+| A2 | `qd-backup` then `qd-restore-test` ends "repository checked" | pending | | |
+| A3 | `qd-drill` unpaused, pinged once, page received after 3 min, paused again | pending | | |
+| A4 | `qd-proxy-check` exit 0 (5 lines `ok`) before market-data is deployed | pending | | |
+| 5e | `qd-deploy market-data` (outside both sessions); `/health` 503 with codes is the P1 state | pending | | |
+
+## Owner decisions taken during P1
+
+| Decision | Choice | Date |
+|---|---|---|
+| `expected_services` in `api.json` during P1 (keep `execution` listed and take the daily digest page, or `market-data` alone until P5) | pending | |
+| Second Access application for the api's ingest path (cloud routines' second target) now or later | pending | |
+| Cloud NAT instead of the ephemeral external address (bootstrap §3) | pending | |
+
+## Checklist defects found and fixed
+
+Fixed in the first P1 pull request (same branch as this record):
+
+1. Secrets ordering: step 1 sent the owner through bootstrap §4 before step 2 had produced any value. The loop now
+   runs after step 2, and the record says `qd-render-secrets` refuses to render until every required name exists.
+2. GHCR: ghcr.io does not accept a fine-grained token for pulls; the step now asks for a classic token with
+   `read:packages` only, with an expiry.
+3. `main` versus `integration`: step 3 and step 5 assumed a release on `main`; nothing is released yet. A P1 note
+   says where the commit and digests come from until the first Release PR.
+4. The api's journals: no step created them. `serve --init` is the only command that does and it then serves, so the
+   checklist runs it under a `timeout -s INT` before the first `qd-deploy api`, and checks `/readyz`.
+5. JWKS: the api example config has no `access.jwks_url`; without it the api never fetches the Access keys and refuses
+   every owner request. The step adds it and fetches once with the `jwks-refresh` job.
+6. How the example configs reach a host without an api checkout.
+7. Acceptance 4 must run before `qd-deploy market-data` (the check refuses once the address is in use).
+8. Acceptance 1 adds a forged-header curl: the console only presence-checks `Cf-Access-Jwt-Assertion`, so the edge
+   must be shown to be the gate.
+9. Market-data: no journal to initialise; its calendar is execution's relay, so it serves nothing until P5.
+
+Found, not fixable here:
+
+- The task's wording "the dead-man page fires when the api is stopped" cannot be proven: no check is pinged by the
+  api's liveness (`monitoring/healthchecks.md`, "Wanted"). Acceptance 3 proves the page path with `qd-drill`.
+- quantdesk-api's README says a deploy waits on `/readyz`; infra's `qd-deploy` waits on the image's HEALTHCHECK
+  (`/livez`). Doc drift in quantdesk-api.
+- quantdesk-api has no `init` command of its own; `serve --init` serves after creating the journals (hence the
+  timeout above). A dedicated `init` would remove the workaround.
+
+## What P2 needs (market data on the host, 5 sessions)
+
+1. **A calendar source without execution.** market-data reads `/calendar` from execution's relay; execution is not
+   deployed until P5 (its compose project needs the live key). Until then market-data's health is `CALENDAR_*` down
+   and every data route answers 503, so no session can be verified. Options: deploy execution unarmed with a relay-only
+   mode that needs no key (quantdesk-execution change), or give market-data a second calendar source for P2 only
+   (quantdesk-market-data change; the plan forbids reaching the trading host from market-data, so not Alpaca's
+   `/v2/calendar`).
+2. **Checks that something pings.** `monitoring/healthchecks.md` "Wanted": a market-data liveness check and checks
+   for its `probe` and `archive` jobs (quantdesk-market-data has the key and the allowlist, but pings nothing).
+3. **The entitlement probe** at 06:30 New York (`qd-market-data-entitlement-probe.timer`) must page and exit 1 on a
+   non-200 from SIP or OPRA: watch the first weekday run.
+4. **Production's logs** checked for 429s for the 5 sessions (the shared login; `docs/runbooks/shared-login.md`),
+   and QuantDesk's REST budget left at 1,000 calls a minute.
+5. **The tape** lands in `qd-md-tape` after the 17:00 archive job; completeness compared with production's recorder.
+6. **The health heartbeat** from market-data reaches the api (`market-data-1`, scope `health`), so the console shows
+   market-data `ok`, not `NEVER_REPORTED`.

@@ -13,6 +13,11 @@ Follow [../../gcp/project-bootstrap.md](../../gcp/project-bootstrap.md) sections
 owner-only IAM, no default service account, the `qd-host-secrets` account, the IAP-only firewall, the shielded
 VM from `gcp/vm/cloud-init.yaml`, the snapshot schedule). Leave the live-key secrets out until P5.
 
+**Section 4 (the secrets loop) waits for step 2**: its values (topic, ping key, tokens, signing keys) do not exist
+yet. Do sections 0–3 and 5–7 now, then step 2 below, then section 4 with every value in hand. `qd-render-secrets`
+(step 4) renders nothing until every `required` name of `secrets/manifest` has a version, the engines' and
+execution's signing keys included; only the two `qd-execution-alpaca-live-*` names stay absent until P5.
+
 Check: `cloud-init status` is `done` and Docker is disabled:
 ```bash
 gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap -- \
@@ -28,8 +33,11 @@ gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap -- \
    [../../monitoring/healthchecks.md](../../monitoring/healthchecks.md), each paused until the app that pings it is deployed.
 3. **Cloudflare R2:** buckets, locks and tokens as in [backup-restore.md](backup-restore.md) "R2 setup" →
    `qd-host-r2-*`, `qd-host-restic-*`.
-4. **GHCR:** a fine-grained GitHub token, **read-only**, Packages: read, on the `quantdesk-*` packages only →
-   `qd-host-ghcr-read-token`; the account name it belongs to goes in `/etc/quantdesk/ghcr-user` (step 4).
+4. **GHCR:** a personal access token **(classic)** with the single scope `read:packages` (ghcr.io does not accept
+   fine-grained tokens for pulls; the scope cannot be narrowed to the `quantdesk-*` packages, so give it an expiry
+   and diary it) → `qd-host-ghcr-read-token`; the account name it belongs to goes in `/etc/quantdesk/ghcr-user`
+   (step 4). While the packages are public the pull works without it, but `qd-render-secrets` still needs the
+   name to exist.
 5. **Cloudflare Tunnel and Access** (Zero Trust dashboard):
    - Networks → Tunnels → Create a tunnel (cloudflared, remotely managed) named `quantdesk-console`. Copy the
      token it shows → `qd-cloudflared-tunnel-token`. Do not run the install command it suggests: the tunnel runs
@@ -68,6 +76,34 @@ gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap -- \
    api's `qd-api-ingest-keys` holding every id in the table that the api verifies, the same key under the same id
    (its format and each id's scopes are in quantdesk-api's README and `config/scopes.example.json`; `gap-hunter-1`
    needs the `alerts` scope).
+
+   A key typed twice at hidden prompts must match byte for byte, so generate each once in the shell and write every
+   place it goes from the same variable, in one Cloud Shell session, echoing nothing (`SA` as in section 4):
+   ```bash
+   put_secret() {   # put_secret <name>: the value on stdin, never on a command line
+     gcloud secrets describe "$1" >/dev/null 2>&1 || \
+       gcloud secrets create "$1" --replication-policy=user-managed --locations=us-east1
+     gcloud secrets versions add "$1" --data-file=-
+     gcloud secrets add-iam-policy-binding "$1" --member="serviceAccount:${SA}" \
+       --role=roles/secretmanager.secretAccessor >/dev/null
+   }
+   k_ex=$(openssl rand -hex 32); k_md=$(openssl rand -hex 32); k_gh=$(openssl rand -hex 32)
+   k_oc=$(openssl rand -hex 32); k_co=$(openssl rand -hex 32)
+   printf '%s' "$k_ex" | put_secret qd-execution-publish-key
+   printf '%s' "$k_md" | put_secret qd-market-data-publish-key
+   printf '%s' "$k_gh" | put_secret qd-gap-hunter-publish-key
+   printf '%s' "$k_oc" | put_secret qd-options-clone-publish-key
+   printf '%s' "$k_co" | put_secret qd-console-key
+   jq -cn --arg gh "$k_gh" --arg oc "$k_oc" \
+     '{"gap-hunter-1": {engine: "gap_hunter", key: $gh}, "options-clone-1": {engine: "options_clone", key: $oc}}' \
+     | put_secret qd-execution-engine-keys
+   read -rs -p "routine key (from the routine's own store; empty = add it later as a new version): " k_rt; echo
+   jq -cn --arg ex "$k_ex" --arg md "$k_md" --arg gh "$k_gh" --arg oc "$k_oc" --arg co "$k_co" --arg rt "$k_rt" \
+     '{"gateway-1": $ex, "market-data-1": $md, "gap-hunter-1": $gh, "options-clone-1": $oc, "console": $co, routine: $rt}
+      | if .routine == "" then del(.routine) else . end' | put_secret qd-api-ingest-keys
+   unset k_ex k_md k_gh k_oc k_co k_rt
+   ```
+   (`research` is in the scopes example but reads no secret today: no key for it until quantdesk-research sends.)
 9. **The account policy** (not a secret manager value: a file on the host, written by you, never committed):
    ```bash
    sudo install -m 0640 -o root -g 10020 /dev/stdin /srv/quantdesk/policy/accounts.json <<'JSON'
@@ -101,6 +137,11 @@ sudo git clone https://github.com/Algorythmos-AI/quantdesk-infra.git /srv/quantd
 #    typed at the prompt; do not store it: `sudo git -C /srv/quantdesk/infra config credential.helper ""`)
 sudo git -C /srv/quantdesk/infra checkout <RELEASE_COMMIT_OF_MAIN>
 ```
+**P1 note:** until the first Release PR lands, `main` of every `quantdesk-*` repository is the initial commit and
+publishes no image. P1 therefore checks out the `integration` commit that passed CI, and step 5's digests come from
+the `integration` CI runs; write the commit and digests in `p1-record.md`. From the first release on, `main` only.
+While the repositories are public the clone needs no credential; once they are private, use the token exactly as
+above.
 
 ## 4. Install the units, the firewall and Docker
 
@@ -123,24 +164,57 @@ sudo docker run --rm curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f
 
 ## 5. Base services and the platform
 
-The api's configuration first: copy `config/api.example.json` and `config/scopes.example.json` from
-quantdesk-api to `/srv/quantdesk/api/config/api.json` and `scopes.json`, fill in the Access team, AUD tag and
-scopes (no secret goes in them), then `sudo chown 10010:10010 /srv/quantdesk/api/config/*`.
-
+The api's configuration first. The host has no quantdesk-api checkout; fetch the two examples at the commit you
+deploy (host processes are not behind the proxy):
+```bash
+for f in api scopes; do
+  sudo curl -fsSL -o /srv/quantdesk/api/config/$f.json \
+    https://raw.githubusercontent.com/Algorythmos-AI/quantdesk-api/<API_COMMIT>/config/$f.example.json
+done
+sudoedit /srv/quantdesk/api/config/api.json     # team_domain, audience (the AUD tag), owner_email, the ceilings
+sudoedit /srv/quantdesk/api/config/scopes.json  # one entry per key id of step 2.8; no secret goes in either file
+sudo chown 10010:10010 /srv/quantdesk/api/config/*; sudo chmod 0600 /srv/quantdesk/api/config/*
+```
+In `api.json` also add `"jwks_url": "https://<TEAM>.cloudflareaccess.com/cdn-cgi/access/certs"` inside `access`:
+without it the api never fetches the Access keys and refuses every owner request. The JWKS file itself
+(`/data/config/access-jwks.json`) is written by the api on its first fetch, and hourly by the `jwks-refresh` job.
+`expected_services` lists what must heartbeat: in P1 only `market-data` reports, so a listed `execution` is `down`
+until P5 and the 07:00 health digest pages priority 4 every weekday. Keep it listed and accept the daily page, or
+list `market-data` alone until P5 (the owner's call; record it).
 
 ```bash
 sudo bash -c '. /usr/local/sbin/qd-lib.sh; qd_restic_env; restic init'   # once
 sudo qd-deploy base                                  # postgres, egress-proxy, cloudflared (pinned digests)
-sudo qd-deploy api sha256:<API_DIGEST_FROM_CI_SUMMARY>
-sudo qd-deploy console sha256:<CONSOLE_DIGEST_FROM_CI_SUMMARY>
+# The api's two journals (control-fallback, audit-anchors), once, before its first deploy: `serve --init` creates
+# them and then serves, so it is stopped by the timeout (SIGINT = Ctrl-C: compose stops and removes the container).
+sudo env QD_IMAGE_API=ghcr.io/algorythmos-ai/quantdesk-api@sha256:<API_DIGEST> \
+  timeout -s INT --kill-after=15 60 docker compose -p qd-platform -f /srv/quantdesk/infra/compose/qd-platform.yaml \
+  run --rm --no-deps --name qd-api-init job serve --init
+sudo ls -l /srv/quantdesk/api/*.jsonl              # two files, each non-empty
+sudo qd-deploy api sha256:<API_DIGEST>
+curl -s http://172.30.0.11:8000/readyz; echo        # {"status":"ready", ...}: database, migrations, journals true
+sudo qd-job api jwks-refresh job jwks               # the first JWKS fetch, through the proxy; exit 0
+sudo ls -l /srv/quantdesk/api/config/access-jwks.json
+sudo qd-deploy console sha256:<CONSOLE_DIGEST>
 sudo qd-status
 ```
-Digests come from each repository's CI job summary on `main`.
+Digests come from each repository's CI job summary (`main` from the first release; `integration` in P1, see step
+3). The api's container health check is `/livez`, so a deploy before `serve --init` passes but `/readyz` stays 503,
+`/health` shows the journals down and the 16:50 `audit-anchor` job exits 1 and pages: hence the order above.
 
 ## 5b. Engines, market-data and execution (when their phase comes)
 
+**Market-data (P1, after acceptance 4 below):** it has no journal to initialise. Its calendar is execution's relay
+(`QD_MD_CALENDAR_URL`), so until P5 its `/health` reports the calendar unavailable and it serves nothing; the
+container still counts as alive. It is the first container that uses the shared Alpaca login, so deploy it outside
+both sessions (the gate refuses Mon–Fri 09:00–16:30 New York):
+```bash
+sudo qd-deploy market-data sha256:<MARKET_DATA_DIGEST>
+curl -s http://172.30.0.21:8081/health; echo       # 503 with codes is the expected P1 state
+```
+
 **Journals first, once per app, before its first start or first job** (core's `ledger.create`: an append refuses a
-missing journal). Each init refuses to overwrite an existing journal.
+missing journal). Each init refuses to overwrite an existing journal. (The api's are in step 5.)
 
 Engines: `qd-deploy` only pulls and pins them, so the job runner can use the pinned image straight away:
 ```bash
@@ -175,17 +249,25 @@ entries on is changing `decision_record` in `overlay.yaml`; it applies from the 
 
 1. **Console behind Access:** open `https://<CONSOLE_HOSTNAME>` in a private window: Access asks for the owner's
    login; another account is refused. `curl -sI https://<CONSOLE_HOSTNAME>` from anywhere shows a redirect to
-   Access, never the console.
+   Access, never the console. The console itself only checks that the Access header is present, so the edge must
+   be the gate: `curl -s -o /dev/null -w '%{http_code}\n' -H 'Cf-Access-Jwt-Assertion: x' https://<CONSOLE_HOSTNAME>/`
+   must also answer 302 (never 200 or 401 from the console).
 2. **Restore test passes:** `sudo systemctl start qd-backup.service` and then `sudo systemctl start qd-restore-test.service`;
    `journalctl -u qd-restore-test -n 5` ends with "repository checked". (It also runs every Saturday.)
 3. **The dead-man page fires:** on healthchecks.io unpause `qd-drill`; ping it once
    with the host's own ping key, which never appears on screen:
    `sudo bash -c '. /usr/local/sbin/qd-lib.sh; qd_hc qd-drill'`;
    wait 3 minutes without pinging: the phone receives the page. Pause `qd-drill` again.
-4. **The proxy blocks the trading host from market-data:** `sudo qd-proxy-check` (before market-data and execution
-   are deployed) prints `ok denied: market-data -> api.alpaca.markets` and the positive controls.
+4. **The proxy blocks the trading host from market-data:** `sudo qd-proxy-check` **before** `qd-deploy market-data`
+   (it refuses once market-data's address is in use) prints `ok denied: market-data -> api.alpaca.markets` and the
+   positive controls, exit 0. Then deploy market-data (step 5b).
 
-P1 is done when all four are true. Record the date of each in the owner's notes.
+P1 is done when all four are true. Record the date of each in the owner's notes and in
+[p1-record.md](p1-record.md) (dates, statuses, commits and digests only).
+
+What acceptance 3 proves is the page path (healthchecks.io → ntfy → phone) with a check the owner pings by hand.
+No check is pinged by the api's liveness today (`monitoring/healthchecks.md`, "Wanted"), so "the page fires when
+the api is stopped" is not yet provable; the daily `qd-api-health-digest` is the nearest signal.
 
 ## Rollback of P1
 
