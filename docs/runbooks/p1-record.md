@@ -30,13 +30,13 @@ cloudflared 2026.11.2) and start with `qd-deploy base`.
 |---|---|---|---|---|
 | 1 | GCP project, IAM, network, VM (bootstrap §0–3, 5–7) | **in progress** | project created under the organisation (id `quantdesk-prod-<4 hex>`; `quantdesk-prod` was already taken globally), state ACTIVE, IAM policy = one `roles/owner` user; `qd-host-secrets` created, enabled. **Blocked at billing**: `gcloud billing projects link` refused with "Cloud billing quota exceeded" and the account lists as `open: False`; APIs, firewall, VM and snapshot schedule wait on it. | 2026-11-29 |
 | 1c | `cloud-init status` done; Docker disabled; `/srv/quantdesk/*` present | pending | | |
-| 2.1 | ntfy topic → `qd-ntfy-topic` | pending | | |
-| 2.2 | healthchecks.io project; 7 checks created, paused | **done (checks); ping key and ntfy integration pending** | a new healthchecks.io account (not production's, whose Hobbyist plan was at 19 of 20 checks); project renamed `quantdesk`; the 7 checks of `monitoring/healthchecks.md` created with their slugs, schedules (2 Simple 1 min, 5 Cron) and graces, time zone America/New_York, all 7 paused; the default email integration is attached to each. Left for the owner: delete the sign-up's default check, Settings → API Access → ping key → `qd-hc-ping-key`, the ntfy integration (its topic is a secret) | 2026-11-29 |
-| 2.3 | R2 `qd-backups` (30 d lock), `qd-anchors` (400 d lock), tokens, restic repo and password | **done (buckets and locks); tokens and password pending** | buckets created in the owner's existing Cloudflare account (new buckets, never production's; the doc allows this), Standard class, location hint Eastern North America (the host is in us-east1): `qd-backups` with lock rules `qd-backups-data-30d` (prefix `data/`, 30 days) and `qd-backups-snapshots-30d` (prefix `snapshots/`, 30 days); `qd-anchors` with `qd-anchors-all-400d` (whole bucket, 400 days). Left for the owner: the two API tokens, the endpoint, the restic repository string and password | 2026-11-29 |
-| 2.4 | GHCR classic token `read:packages` → `qd-host-ghcr-read-token` | pending | | |
-| 2.5 | Cloudflare tunnel `quantdesk-console`, public hostname → `console:3000`, Access app (owner only, short session), AUD tag noted | pending | | |
+| 2.1 | ntfy topic → `qd-ntfy-topic` | **generated; owner saves it** | 32 hex characters generated on the owner's machine straight into the clipboard (never printed); the owner pastes it into the password manager, the healthchecks ntfy integration and the phone's ntfy subscription | 2026-11-29 |
+| 2.2 | healthchecks.io project; 7 checks created, paused | **done (checks, ping key); ntfy integration awaits the owner's paste** | a new healthchecks.io account (not production's, whose Hobbyist plan was at 19 of 20 checks); project renamed `quantdesk`; the 7 checks of `monitoring/healthchecks.md` created with their slugs, schedules (2 Simple 1 min, 5 Cron) and graces, time zone America/New_York, all 7 paused; the default email integration is attached to each. Ping key created (the page that shows it was not read); the ntfy integration form is open with server `https://ntfy.sh` and down-priority High, waiting for the owner to paste the topic and save. Left for the owner: delete the sign-up's default check, copy the ping key from Settings → API Access into the password manager as `qd-hc-ping-key` | 2026-11-29 |
+| 2.3 | R2 `qd-backups` (30 d lock), `qd-anchors` (400 d lock), tokens, restic repo and password | **done (buckets, locks, tokens); values with the owner** | buckets created in the owner's existing Cloudflare account (new buckets, never production's; the doc allows this), Standard class, location hint Eastern North America (the host is in us-east1): `qd-backups` with lock rules `qd-backups-data-30d` (prefix `data/`, 30 days) and `qd-backups-snapshots-30d` (prefix `snapshots/`, 30 days); `qd-anchors` with `qd-anchors-all-400d` (whole bucket, 400 days). Account API tokens `qd-host-backup` (bucket `qd-backups` only) and `qd-host-anchor` (`qd-anchors` only), Object Read & Write, no TTL, no IP filter, both Active in the token list; each was created as the last action in its own tab and the page showing the values was never read. Left for the owner: copy each key id and secret into the password manager (`qd-host-r2-backup-key-id`/`-secret`, `qd-host-r2-anchor-key-id`/`-secret`), the endpoint and restic repository strings, and generate the restic password (`openssl rand -base64 32 \| pbcopy`) | 2026-11-29 |
+| 2.4 | GHCR classic token `read:packages` → `qd-host-ghcr-read-token` | **generated; value with the owner** | classic token, scope `read:packages` only, expiry 90 days (2027-02-27, diaried in the record's P2 needs), generated as the last action in its tab after the owner confirmed access themselves; the value was not read. The owner copies it into the password manager; the account name goes in `/etc/quantdesk/ghcr-user` at step 4 | 2026-11-29 |
+| 2.5 | Cloudflare tunnel `quantdesk-console`, public hostname → `console:3000`, Access app (owner only, short session), AUD tag noted | **blocked on Zero Trust onboarding (owner)** | the Cloudflare account has never used Zero Trust: its dashboard shows the "Get started" onboarding (team name, plan, terms), which only the owner accepts. Decided meanwhile: hostname `console.algorythmos.com`, policy = the owner's main address only (one-time PIN), session 8 h. Access application first, tunnel and public hostname second | 2026-11-29 |
 | 2.6 | TOTP seed → `qd-api-totp-secret`, added to the authenticator | pending | | |
-| 2.7 | R2 `qd-md-tape` bucket and token → `qd-market-data-r2-*`, `qd-r2-account-id` | **done (bucket); token pending** | `qd-md-tape` created, Standard class, location hint Eastern North America, no lock (none specified). Left for the owner: the token and the account id | 2026-11-29 |
+| 2.7 | R2 `qd-md-tape` bucket and token → `qd-market-data-r2-*`, `qd-r2-account-id` | **done (bucket, token); values with the owner** | `qd-md-tape` created, Standard class, location hint Eastern North America, no lock (none specified). Account API token `qd-market-data-tape` (`qd-md-tape` only, Object Read & Write) Active; value page not read. The owner copies key id, secret and the account id into the password manager | 2026-11-29 |
 | 2.8 | Signing keys and the two maps (5 keys, `qd-execution-engine-keys`, `qd-api-ingest-keys`) | pending | | |
 | 2.9 | `/srv/quantdesk/policy/accounts.json` | deferred to P5 by the checklist (no live account yet; no placeholder value is ever written) | | |
 | 2b | GitHub: Actions billing; `QD_CORE_READ_TOKEN` (needed once core is private) | pending | | |
@@ -68,6 +68,14 @@ owner's signed-in browser. Everything that is a secret or produces one (the ping
 integration, the R2 API tokens, the restic password, the GHCR token, the tunnel, the Access application, the TOTP
 seed, the signing keys) stays the owner's, and no token page was opened.
 
+Later still the owner asked the agent to create the tokens too and "copy the value in the clipboard". Done blind: the
+agent filled each token form (name, permission, bucket, expiry) and made the Create click the last action in a tab
+of its own, took no screenshot and read no page after it, so no value entered any transcript or note; the owner
+copies each value from the page with its own Copy button. Locally generated values (the ntfy topic, the restic
+password) go from `openssl` straight into the clipboard with nothing printed. The owner did the GitHub access
+confirmation, and does the Zero Trust onboarding, the TOTP seed and the signing keys (Cloud Shell, once billing
+is linked, under a fresh yes).
+
 ## Owner decisions taken during P1
 
 | Decision | Choice | Date |
@@ -78,6 +86,7 @@ seed, the signing keys) stays the owner's, and no token page was opened.
 | Project id: `quantdesk-prod` with a random 4-hex suffix (the bare id was taken); budget alert 60 USD | taken | 2026-11-29 |
 | healthchecks.io: production's account is on the Hobbyist plan at 19 of 20 checks, so the seven QuantDesk checks did not fit. A new account on a second address of the owner's (the address is in the owner's notes, not here) rather than a plan upgrade; it matches `monitoring/healthchecks.md` ("never the paper production's") | taken | 2026-11-29 |
 | Cloudflare R2: the owner's existing account with new `qd-*` buckets and new tokens, not a second Cloudflare account (`backup-restore.md` allows "at least new buckets and tokens"); location hint Eastern North America for all three, since the host is in us-east1 | taken | 2026-11-29 |
+| Console hostname `console.algorythmos.com`; Access policy allows the owner's main address only (one-time PIN), 8 h session | taken | 2026-11-29 |
 | Billing: the organisation's billing account is at its five-project quota; the owner chose a quota increase over unlinking a project. The request was submitted on Google's billing-quota form (5 more projects, paid services, the new project named); Google answers by email in about 2 business days | taken; answer pending | 2026-11-29 |
 
 ## Checklist defects found and fixed
@@ -124,5 +133,6 @@ Found, not fixable here:
 4. **Production's logs** checked for 429s for the 5 sessions (the shared login; `docs/runbooks/shared-login.md`),
    and QuantDesk's REST budget left at 1,000 calls a minute.
 5. **The tape** lands in `qd-md-tape` after the 17:00 archive job; completeness compared with production's recorder.
-6. **The health heartbeat** from market-data reaches the api (`market-data-1`, scope `health`), so the console shows
+6. **Token expiry.** The GHCR classic token expires 2027-02-27: renew it and add a new Secret Manager version before then.
+7. **The health heartbeat** from market-data reaches the api (`market-data-1`, scope `health`), so the console shows
    market-data `ok`, not `NEVER_REPORTED`.
