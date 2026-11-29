@@ -28,7 +28,7 @@ cloudflared 2026.11.2) and start with `qd-deploy base`.
 
 | # | Step | Status | Evidence (owner's paste, reduced to SAFE facts) | Date |
 |---|---|---|---|---|
-| 1 | GCP project, IAM, network, VM (bootstrap §0–3, 5–7) | pending | | |
+| 1 | GCP project, IAM, network, VM (bootstrap §0–3, 5–7) | **in progress** | project created under the organisation (id `quantdesk-prod-<4 hex>`; `quantdesk-prod` was already taken globally), state ACTIVE, IAM policy = one `roles/owner` user; `qd-host-secrets` created, enabled. **Blocked at billing**: `gcloud billing projects link` refused with "Cloud billing quota exceeded" and the account lists as `open: False`; APIs, firewall, VM and snapshot schedule wait on it. | 2026-11-29 |
 | 1c | `cloud-init status` done; Docker disabled; `/srv/quantdesk/*` present | pending | | |
 | 2.1 | ntfy topic → `qd-ntfy-topic` | pending | | |
 | 2.2 | healthchecks.io project; 7 checks created, paused | pending | | |
@@ -53,6 +53,15 @@ cloudflared 2026.11.2) and start with `qd-deploy base`.
 | A4 | `qd-proxy-check` exit 0 (5 lines `ok`) before market-data is deployed | pending | | |
 | 5e | `qd-deploy market-data` (outside both sessions); `/health` 503 with codes is the P1 state | pending | | |
 
+## Deviation from D-030, recorded
+
+On 2026-11-29 the owner asked the agent to run step 1 itself, in the owner's own signed-in Chrome session (Cloud
+Shell on the organisation's account), rather than paste commands. The owner confirmed the deviation in writing after
+the conflict with `AGENTS.md` ("agents never call any API of the QuantDesk project") was put to them. Scope of the
+deviation: bootstrap sections 0–3 and 5–7 only; no secret value was seen or typed (section 4 stays the owner's);
+nothing in any other project was opened or touched. The agent did not keep any credential: Cloud Shell's
+authorisation is the owner's browser session.
+
 ## Owner decisions taken during P1
 
 | Decision | Choice | Date |
@@ -60,6 +69,8 @@ cloudflared 2026.11.2) and start with `qd-deploy base`.
 | `expected_services` in `api.json` during P1 (keep `execution` listed and take the daily digest page, or `market-data` alone until P5) | pending | |
 | Second Access application for the api's ingest path (cloud routines' second target) now or later | pending | |
 | Cloud NAT instead of the ephemeral external address (bootstrap §3) | pending | |
+| Project id: `quantdesk-prod` with a random 4-hex suffix (the bare id was taken); budget alert 60 USD | taken | 2026-11-29 |
+| Billing: reopen or raise the quota of the organisation's billing account, or use another one | pending | |
 
 ## Checklist defects found and fixed
 

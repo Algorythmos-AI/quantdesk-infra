@@ -12,7 +12,8 @@ before running, and fix this file by pull request if one has changed.
 
 | Placeholder | What |
 |---|---|
-| `<PROJECT_ID>` | a new id, e.g. `quantdesk-<random>`; never shared with another product |
+| `<PROJECT_ID>` | a new id, e.g. `quantdesk-prod-<4 hex>`; ids are global, so a bare name is usually taken; never shared with another product |
+| `<ORG_ID>` | the organisation's numeric id (`gcloud organizations list`), when the account has one; the project is created under it so it shows in the organisation's resource list |
 | `<BILLING_ACCOUNT_ID>` | from `gcloud billing accounts list` |
 | `<OWNER_EMAIL>` | the owner's Google account, the only principal in the project |
 | `<BUDGET_USD>` | the monthly budget the owner chooses (an e2-standard-2 with a 60 GB disk is in the tens of dollars) |
@@ -20,12 +21,15 @@ before running, and fix this file by pull request if one has changed.
 ## 1. Project, billing, budget
 
 ```bash
-gcloud projects create <PROJECT_ID> --name="QuantDesk"
+gcloud projects create <PROJECT_ID> --name="QuantDesk" --organization=<ORG_ID>   # omit the flag with no organisation
+gcloud billing accounts describe <BILLING_ACCOUNT_ID> --format='value(open)'    # must print True before the link
 gcloud billing projects link <PROJECT_ID> --billing-account=<BILLING_ACCOUNT_ID>
 gcloud config set project <PROJECT_ID>
 gcloud services enable compute.googleapis.com secretmanager.googleapis.com iap.googleapis.com \
   billingbudgets.googleapis.com oslogin.googleapis.com
 
+# The link is refused with "Cloud billing quota exceeded" when the billing account has reached its project quota:
+# unlink a project you no longer use, or ask for the increase at the link in the error, then retry.
 # Email alerts at 50 / 90 / 100 % of the budget (alerts only: a budget never stops the VM).
 gcloud billing budgets create --billing-account=<BILLING_ACCOUNT_ID> --display-name="quantdesk monthly" \
   --budget-amount=<BUDGET_USD>USD --filter-projects=projects/<PROJECT_ID> \
