@@ -33,7 +33,7 @@ and bounded in cost (section 9). The gateway first meets a real broker with real
 | `quantdesk-core` | Safety and arming checks, types, ids, the hash-chained ledger, the NY clock and broker-checked calendar, config, alert and healthcheck clients, `contracts/` (JSON Schemas, the source of truth). Pinned by hash in every consumer. |
 | `quantdesk-execution` | The only holder of the live trading key. Order gateway and OMS (section 4). One writer per account. |
 | `quantdesk-market-data` | The only holder of the data credentials and of the login's two streams (SIP, OPRA); REST, halts and LULD, calendar, quality checks, the rate budget. |
-| `quantdesk-gap-hunter`, `quantdesk-options-clone` | Decision logic only. They emit intents; they hold no credential. |
+| `quantdesk-gap-hunter`, `quantdesk-options-clone` | Decision logic only, **jobs-only** (each run is a timer-started job that exits). They emit intents; they hold no credential but their own signing key. |
 | `quantdesk-research` | Golden replays, TCA, P&L attribution, live-vs-paper drift, the `QD-` registry and the evidence gates. RESTRICTED. Never places orders. |
 | `quantdesk-api` | FastAPI control plane: ingest (including the routines' second target), the Postgres read model, SSE, owner controls with an audit log, health aggregation. |
 | `quantdesk-console` | The Next.js live desk (section 7). |
@@ -84,7 +84,7 @@ in `/srv/quantdesk/<app>` (mounted at `/data`), owned by its uid, created at fir
  options-clone ┴──────────► execution ──────────────────┘
         ▲ bars / quotes / halts / LULD      ▲ account, positions, fills
  market-data ─ egress-proxy ─ data.alpaca.markets, stream.data.alpaca.markets (the data-only key pair)
- cloud routines ─(2nd target, through the tunnel)─► api       research (batch) ─ egress-proxy ─ R2 (read-only)
+ cloud routines ─(2nd target, through the tunnel)─► api       research (batch jobs, no network) ─ /data only
 ```
 
 | Project | Services | Deployed by | Gated in session |
@@ -92,9 +92,9 @@ in `/srv/quantdesk/<app>` (mounted at `/data`), owned by its uid, created at fir
 | `qd-platform` | postgres, api (+ `job`), console, cloudflared, egress-proxy | `qd-deploy api|console <digest>`; `qd-deploy base` for the three infra-owned images, pinned by digest in the compose file | base: yes; api, console: no |
 | `qd-execution` | execution | `qd-deploy execution <digest>` | yes |
 | `qd-market-data` | market-data (+ `job`) | `qd-deploy market-data <digest>` | yes |
-| `qd-gap-hunter` | gap-hunter (+ `job`) | `qd-deploy gap-hunter <digest>` | yes |
-| `qd-options-clone` | options-clone (+ `job`) | `qd-deploy options-clone <digest>` | yes |
-| `qd-research` | `job` only | `qd-deploy research <digest>` | no |
+| `qd-gap-hunter` | `job` only (premarket, session) | `qd-deploy gap-hunter <digest>`: pull and pin; the next job uses it | refused while one of its jobs runs |
+| `qd-options-clone` | `job` only (radar-select, pipeline checks, session, review) | `qd-deploy options-clone <digest>`: pull and pin | refused while one of its jobs runs |
+| `qd-research` | `job` only, `network_mode: none` | `qd-deploy research <digest>` | no |
 
 Every service, without exception (checked by `ci/check-compose-hardening.py`):
 `cgroup_parent: quantdesk.slice`; `read_only: true` with explicit tmpfs; `cap_drop: [ALL]`; `no-new-privileges`;
@@ -109,8 +109,8 @@ sit behind the `jobs` profile, so `up` never starts them; their memory limit is 
 
 | Network | Subnet | Internal | Members (address) |
 |---|---|---|---|
-| `qd-internal` | 172.30.0.0/24 | yes | egress-proxy .2, postgres .10, api .11, console .12, cloudflared .13, api job .14, execution .20, market-data .21, research job .22, market-data job .31 |
-| `qd-engines` | 172.30.1.0/24 | yes | api .11, execution .20, market-data .21, gap-hunter .30, options-clone .31 (jobs: any free address) |
+| `qd-internal` | 172.30.0.0/24 | yes | egress-proxy .2, postgres .10, api .11, console .12, cloudflared .13, api job .14, execution .20, market-data .21, market-data job .31, execution job .32 |
+| `qd-engines` | 172.30.1.0/24 | yes | api .11, execution .20, market-data .21; engine jobs and execution's job take any free address |
 | `qd-egress` | 172.30.2.0/24 | no | egress-proxy .2, cloudflared .13 |
 
 The plan's two internal networks cannot let anything out, so the proxy needs a third, routed network; only the
@@ -128,7 +128,7 @@ fails to start and pages).
   |---|---|
   | execution | `api.alpaca.markets` (REST and the trade_updates stream); `ntfy.sh`, `hc-ping.com` |
   | market-data | `data.alpaca.markets`, `stream.data.alpaca.markets`; `<account>.r2.cloudflarestorage.com` (the tape); `ntfy.sh`, `hc-ping.com` |
-  | research | `<account>.r2.cloudflarestorage.com` |
+  | research | nothing: it has no network |
   | api (and its job) | `ntfy.sh`, `hc-ping.com` (its own pages and the engines' relayed ones); `<team>.cloudflareaccess.com` (the Access JWKS) |
   | cloudflared | `api.cloudflare.com` (update checks; it runs with `--no-autoupdate`) |
   | anyone else | nothing |
@@ -156,13 +156,16 @@ fails to start and pages).
 | User | the uid in the table above |
 | Health | the image's `HEALTHCHECK`; `qd-deploy` waits for it (`docker compose up --wait`) and rolls back if it fails |
 | State | `/data` (= `/srv/quantdesk/<app>`); journals are append-only `*.jsonl` files under it (anchored and backed up) |
-| Kill files | core's kill module (`quantdesk_core.kill`): `QD_CONTROL_DIR=/control` (= `/srv/quantdesk/control`, owned 10010:10020, mode 0775); `/control/ROOT` covers every engine, `/control/<engine>` one engine; each is a `quantdesk/control@1` record of `type: kill` with `state` 1, 2 or 3. Read-write for the api (owner controls) and execution (its own kill writer, e.g. a lost engine heartbeat); read-only for market-data, the engines and research. An unreadable file, or a missing folder, counts as state 1. Host fallback: `sudo qd-kill 1|2|3` |
+| Kill files | core's kill module (`quantdesk_core.kill`): `QD_CONTROL_DIR=/control` (= `/srv/quantdesk/control`, owned 10010:10020, mode 0775); `/control/ROOT` covers every engine, `/control/<engine>` one engine; each is a `quantdesk/control@1` record of `type: kill` with `state` 1, 2 or 3. Read-write for the api (owner controls) and execution (its own kill writer, e.g. a lost engine heartbeat); read-only for market-data and the engines (research does not mount it). An unreadable file, or a missing folder, counts as state 1. Host fallback: `sudo qd-kill 1|2|3` |
 | Account policy | `/data/policy/accounts.json` in execution (= `/srv/quantdesk/policy/accounts.json`, read-only mount; owner-written, root:10020 0640, never in this repository). Shape (core's `AccountPolicy.from_file`): exactly `{"allow": {"<account_ref>": "<ACCOUNT_NUMBER>"}, "deny": ["<ACCOUNT_NUMBER>", ...]}`: `allow` maps the arming record's `account_ref` to the one live account; `deny` lists the paper production's accounts. Missing, unreadable, a number both allowed and denied, or one account under two refs: execution refuses to arm |
 | Engine API | execution on `http://execution:8000` over qd-engines (quantdesk-execution `docs/engine-api.md`): `POST /v1/intents`, `POST /v1/heartbeat` (at least every 10 s; 30 s of silence → kill 1 for that engine), `GET /v1/intents/{id}`, `GET /v1/state/{engine}`, `GET /v1/reconcile/{engine}`; HMAC with the engine's own `qd_publish_key`, verified against execution's `qd_engine_keys`. Execution listens on :8000 on both of its networks |
+| Env names | execution reads `QD_DATA` (/data) and `QD_CONTROL` (/control); its policy path stays at the default `<QD_DATA>/policy/accounts.json`. The api reads `QD_CONTROL_DIR`. gap-hunter reads `QD_ALERT_RELAY_URL` and `QD_GAP_HUNTER_CONFIG`; options-clone takes its relay URL from its own config. Names nobody reads are not set |
+| Gap Hunter owner files | `/srv/quantdesk/owner/gap-hunter` (root:10030, 0750) mounted read-only at `/data/owner`: `overlay.yaml` (named by `QD_GAP_HUNTER_CONFIG`; may set only `decision_record` and `paths.{catalyst_rules,shares_file,entries_off_file}`), `shares_outstanding.json` (`{"SYMBOL": shares}`), `catalyst_rules.yaml` (the owner's phrase list, RESTRICTED, never committed). The engine's own state stays in `/data/gap_hunter` (read-write), so the overlay points the two owner files at `/data/owner/...`. An empty `decision_record` means no entries, exits only |
+| Journal init | each journal is created once before first use (core's `ledger.create`; an append refuses a missing file): execution `init`, gap-hunter `init-journal`, options-clone `init-journal`, run as one-off jobs (owner-p1-checklist.md) |
 | Relays to market-data | **execution** serves `GET /calendar?start&end`, `GET /clock`, `GET /option/contracts/<root>` and `GET /assets` on :8000 (read-only relays of the live trading API; no key leaves it). **market-data** reads them over qd-internal: `QD_MD_CALENDAR_URL=http://execution:8000/calendar`, `QD_MD_CONTRACTS_URL=http://execution:8000/option/contracts/{root}` (a template; `{root}` is literal), `QD_MD_ASSETS_URL=http://execution:8000/assets`, `QD_MD_CALENDAR_INTERNAL_HOSTS=execution`. It never reaches the trading host. No weekday fallback anywhere |
 | Alerts from the engines | the engines have no egress: they POST to `http://api:8000/internal/alerts` on `qd-engines` (`QD_ALERT_RELAY_URL`); api validates the body with core's sanitiser and forwards to ntfy. execution, market-data and api page ntfy and ping healthchecks directly through the proxy |
 | api config | `/data/config` (= `/srv/quantdesk/api/config`): `api.json`, `scopes.json` (examples in quantdesk-api `config/`) and the Access JWKS file, which the api's hourly `jwks` job refreshes (its proxy allowlist includes `<team>.cloudflareaccess.com`) |
-| api database | role `qd_api` owns schema `readmodel` and may create tables in `public` (it migrates on `serve`); `qd_research` reads both |
+| api database | role `qd_api` owns schema `readmodel` and may create tables in `public` (it migrates on `serve`). There is no research role: research reads no database |
 | Armed marker | execution writes `/data/armed` (= `/srv/quantdesk/execution/armed`) while a session is armed and removes it on disarm; every deploy and unit install refuses while it exists |
 | Secrets | files under `/run/secrets/`, names as in [secrets.md](secrets.md); read at start (a rotation needs a restart) |
 | Egress | `HTTPS_PROXY=http://172.30.0.2:3128` is set for the clients that have an allowlist; streams must use it too |
@@ -207,7 +210,8 @@ final refusal; any 429 halves it and pages. Details and the rules for the lent k
   the running image, and **rolls back by itself** to the previous digest if the health check fails, then pages.
   With nothing to roll back to, it stops the service and pages. Every outcome is a JSON record in
   `/srv/quantdesk/deploy/` and a line in `deploys.jsonl`.
-- **Refusals:** any app while the armed marker exists; execution, market-data, the engines and `base` in session
+- **Refusals:** any app while the armed marker exists; the jobs-only engines while one of their jobs runs;
+  execution, market-data and `base` in session
   (Mon–Fri 09:00–16:30 New York; holidays count as sessions; an unreadable clock counts as in session); a second
   deploy while one runs.
 - `sudo qd-rollback <app>` swaps the two release files through the same gates. `sudo qd-status` shows it all.

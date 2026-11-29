@@ -1,4 +1,4 @@
-# Vendored from quantdesk-options-clone jobs.yaml at 4fe1c7a (feat/foundation). Change it there, then copy here by pull request.
+# Vendored from quantdesk-options-clone jobs.yaml at 157bdd4 (feat/foundation). Change it there, then copy here by pull request.
 # Scheduled work of quantdesk-options-clone, in the shape quantdesk-infra renders into qd-*.timer units: `calendar` is a
 # systemd OnCalendar in New York time (no zone suffix), `service` is the compose service of a batch repository (`job`),
 # `args` follow the image's entry point, output goes under /data. The session job waits for its own arm time (09:25 New

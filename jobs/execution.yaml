@@ -1,4 +1,4 @@
-# Vendored from quantdesk-execution jobs.yaml at 8b44868 (feat/foundation). Change it there, then copy here by pull request.
+# Vendored from quantdesk-execution jobs.yaml at 62d565f (feat/foundation). Change it there, then copy here by pull request.
 # Scheduled work of quantdesk-execution, in quantdesk-infra's jobs.schema.json shape. qd-render-units turns each job
 # into qd-execution-<name>.timer/.service running `docker compose -p qd-execution run --rm job <args>`. Calendars are
 # New York time (no zone suffix: infra always reads them in America/New_York). Exit codes: 0 ok, 3 refused (pages),
@@ -13,13 +13,13 @@ jobs:
     memory_max: 256M
     description: "Would an arming be accepted now: journal chain, reconcile block, lease, contracts, calendar"
   - name: expiry-sweep
-    calendar: "Mon..Fri 15:12"
+    calendar: "Mon..Fri 11:55,14:55"
     project: execution
     service: job
     args: ["expiry-sweep"]
     timeout_s: 120
     memory_max: 256M
-    description: "Expiry day: do-not-exercise on any option still held that expires today (H8)"
+    description: "Expiry day backstop: do-not-exercise on any option still held that expires today (H8)"
   - name: eod-reconcile
     calendar: "Mon..Fri 16:45"
     project: execution

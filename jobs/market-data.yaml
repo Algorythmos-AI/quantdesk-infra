@@ -1,4 +1,4 @@
-# Vendored from quantdesk-market-data jobs.yaml at a94034b (feat/foundation). Change it there, then copy here by pull request.
+# Vendored from quantdesk-market-data jobs.yaml at 36c84f7 (feat/foundation). Change it there, then copy here by pull request.
 # Scheduled work. bin/qd-render-units in quantdesk-infra turns each job into a systemd timer that runs
 # `docker compose -p qd-market-data run --rm job <args>`. Calendars are read in America/New_York (no zone here).
 jobs:

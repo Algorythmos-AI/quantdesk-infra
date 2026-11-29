@@ -6,10 +6,9 @@ never production's.
 
 ## The ping contract
 
-- **Who pings.** Host helpers ping directly (`qd_hc` in `bin/qd-lib.sh`). execution, market-data and api may
-  reach `hc-ping.com` through the proxy and ping their own checks. The engines have no egress; the **api** pings
-  their checks from the heartbeats they publish to it. The `*-alive` checks of the gateway and the engines are
-  pinged by the api, so a dead gateway cannot keep its own check green.
+- **Who pings.** Host helpers ping directly (`qd_hc` in `bin/qd-lib.sh`). Apps ping with core's `HealthChecks`
+  through the proxy (execution, market-data and api have `hc-ping.com` in their allowlist). The engines and
+  research have no egress and send nothing themselves.
 - **URL.** `https://hc-ping.com/<ping key>/<slug>` for success, `…/<slug>/fail` for a failure or a refusal,
   `…/<slug>/start` optionally at the start of a long run. The ping key is a secret (`qd-hc-ping-key`); it goes to
   curl in a config on stdin, never on a command line or in a log.
@@ -20,22 +19,29 @@ never production's.
 
 ## The checks
 
-| Slug | Who pings | Schedule (Cron, NY) | Grace | A page means |
+Only slugs something actually pings are created. Read from the code at the final heads (2026-11-29).
+
+| Slug | Who pings (where) | Schedule (Cron, NY) | Grace | A page means |
 |---|---|---|---|---|
-| `qd-execution-alive` | api, every 30 s while execution's heartbeat is fresh | period 1 min (Simple) | 1 min | **the gateway went silent: paged within 2 minutes** (plan, section 4). The broker-side stops are the backstop; see kill-and-flatten.md |
-| `qd-market-data-alive` | api, while market-data's freshness is inside its SLO | period 1 min (Simple) | 2 min | market data stale or down (entries stop by themselves) |
-| `qd-gap-hunter-alive` | api, from the engine's heartbeat to execution (every ≤ 10 s; 30 s silence = kill 1), in session | `*/1 9-16 * * 1-5` | 3 min | the engine stopped in session (its working orders are cancelled by execution) |
-| `qd-options-clone-alive` | api, from the engine's heartbeat, in session | `*/1 9-16 * * 1-5` | 3 min | as above |
-| `qd-api-alive` | api itself | period 1 min (Simple) | 2 min | the api, the tunnel's backend or the host is down |
-| `qd-expiry-sweep` | api, when execution reports the 14:55 DNE sweep (expiry days; on other days the job reports "nothing expiring") | `55 14 * * 1-5` | 20 min | the do-not-exercise sweep did not run: act before 15:00 ET (kill-and-flatten.md) |
-| `qd-reconcile` | api, when execution reports the end-of-day reconciliation | `25 16 * * 1-5` | 1 h 30 min | the broker reconciliation did not run or did not end clean (a mismatch also pages by itself and blocks the next arming) |
+| `qd-execution` | execution, every 60 s while its journal is healthy (`quantdesk-execution` `jobs.HC_SLUG`) | period 1 min (Simple) | 1 min | **the gateway went silent or its journal is unhealthy: paged within 2 minutes.** The broker-side stops are the backstop; see kill-and-flatten.md |
+| `qd-api-audit-anchor` | api's `audit-anchor` job (`/fail` on a broken chain) | `50 16 * * 1-5` | 30 min | the control audit chain was not verified and anchored |
+| `qd-api-health-digest` | api's `health-digest` job (`/fail` when something is stale or down) | `0 7 * * 1-5` | 30 min | the morning digest did not run, or found a service down |
 | `qd-anchor` | `qd-anchor` (host) | `*/15 9-16 * * 1-5` | 20 min | journals not anchored off the host |
 | `qd-backup` | `qd-backup` (host) | `30 19 * * *` | 2 h | the nightly backup did not finish |
 | `qd-restore-test` | `qd-restore-test` (host) | `0 12 * * 6` | 3 h | the backups could not be read back: fix before the next session |
-| `qd-drill` | the owner, by hand | period 1 min (Simple) | 1 min | the drill in owner-p1-checklist.md (P1 acceptance: "the dead-man page fires"); paused afterwards |
+| `qd-drill` | the owner, by hand | period 1 min (Simple) | 1 min | the P1 drill ("the dead-man page fires"); paused afterwards |
 
-Eleven checks, inside the free plan's twenty. The four `*-alive` checks of the apps are created at P1 but stay
-**paused** until the app is deployed, or they page for something that does not run yet.
+### Wanted, but nothing pings them yet (do not create them until the named repo sends the ping)
+
+| Wanted check | Why | Who must add the ping |
+|---|---|---|
+| a market-data liveness check, and the `probe` and `archive` jobs | stale data stops entries by itself, but a dead market-data container or a failed tape archive is silent off the host | **quantdesk-market-data** (it has the key and the allowlist; today it pings nothing) |
+| the engines' session jobs (gap-hunter `session`, options-clone `session`) | a session that never started is silent: the engine is jobs-only and has no egress | **quantdesk-api**, from the heartbeats it already receives (or the job's exit, through the api relay); the engines cannot reach healthchecks.io |
+| the expiry sweep (11:55, 14:55) and the end-of-day reconcile | a missed do-not-exercise or reconcile is only seen in the journal | **quantdesk-execution** (its jobs run with the ping key in place) |
+| a check of the gateway that the gateway cannot keep green itself | `qd-execution` is pinged by execution, so a gateway that is alive but wrong keeps it green | **quantdesk-api**, from execution's published snapshots |
+
+Unit failures of every rendered job still page through `qd-alert@` (systemd `OnFailure`), so a job that crashes or
+times out is never silent; the table above is about jobs that never start or a host that is gone.
 
 ## What the owner does when one pages
 

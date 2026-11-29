@@ -30,7 +30,7 @@ services:
     user: "10021:10021"
     environment:
       TZ: UTC
-      QD_CONTROL_DIR: /control
+      QD_API_URL: http://api:8000                 # health@1 heartbeat (key id market-data-1)
       QD_MD_TAPE_BUCKET: qd-md-tape        # the owner's R2 bucket for the tape (a name, not a secret)
       QD_MD_CALENDAR_URL: http://execution:8000/calendar           # execution's read-only relays on qd-internal
       QD_MD_CONTRACTS_URL: http://execution:8000/option/contracts/{root}
@@ -49,6 +49,7 @@ services:
       - {source: qd_r2_secret_key, target: qd_r2_secret_key}
       - {source: qd_ntfy_topic, target: qd_ntfy_topic}
       - {source: qd_hc_ping_key, target: qd_hc_ping_key}
+      - {source: qd_publish_key, target: qd_publish_key}   # signs its health publishes to api
     volumes:
       - /srv/quantdesk/market-data:/data
       - /srv/quantdesk/control:/control:ro
@@ -70,7 +71,7 @@ services:
     user: "10021:10021"
     environment:
       TZ: UTC
-      QD_CONTROL_DIR: /control
+      QD_API_URL: http://api:8000                 # health@1 heartbeat (key id market-data-1)
       QD_MD_TAPE_BUCKET: qd-md-tape        # the owner's R2 bucket for the tape (a name, not a secret)
       QD_MD_CALENDAR_URL: http://execution:8000/calendar           # execution's read-only relays on qd-internal
       QD_MD_CONTRACTS_URL: http://execution:8000/option/contracts/{root}
@@ -92,6 +93,7 @@ services:
       - {source: qd_r2_secret_key, target: qd_r2_secret_key}
       - {source: qd_ntfy_topic, target: qd_ntfy_topic}
       - {source: qd_hc_ping_key, target: qd_hc_ping_key}
+      - {source: qd_publish_key, target: qd_publish_key}   # signs its health publishes to api
     mem_limit: ${QD_JOB_MEMORY_MAX:-512m}
     cpus: 1.0
     pids_limit: 200
@@ -110,3 +112,4 @@ secrets:
   qd_r2_secret_key: {file: /run/quantdesk/secrets/market-data/qd_r2_secret_key}
   qd_ntfy_topic: {file: /run/quantdesk/secrets/market-data/qd_ntfy_topic}
   qd_hc_ping_key: {file: /run/quantdesk/secrets/market-data/qd_hc_ping_key}
+  qd_publish_key: {file: /run/quantdesk/secrets/market-data/qd_publish_key}

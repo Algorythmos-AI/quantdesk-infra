@@ -1,4 +1,4 @@
-# Vendored from quantdesk-research jobs.yaml at 2bbd083 (feat/foundation). Change it there, then copy here by pull request.
+# Vendored from quantdesk-research jobs.yaml at 832853d (feat/foundation). Change it there, then copy here by pull request.
 # Scheduled work of quantdesk-research, in the shape quantdesk-infra's bin/qd-render-units reads (jobs.schema.json).
 # Calendars are New York time, written without a zone. Output goes under /data. A missing input exits 3, so the
 # calendar gate that skips non-session days belongs to the scheduler, not to the job.

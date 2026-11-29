@@ -7,7 +7,8 @@
 #                                           egress-proxy, cloudflared) on the digests pinned in compose/qd-platform.yaml
 #
 # Refuses: while the armed marker exists (any app); in session (Mon-Fri 09:00-16:30 New York) for execution,
-# market-data, the engines and base; while another deploy runs. On a failed health check it rolls back to the
+# market-data and base; for the jobs-only engines, while one of their job containers runs (the new image is used
+# from the next job: pull and pin only); while another deploy runs. On a failed health check it rolls back to the
 # previous digest by itself and pages. Every outcome is recorded in /srv/quantdesk/deploy/.
 #
 # Exit: 0 deployed; 1 failed (rolled back, or stopped when there was nothing to roll back to); 2 refused or misused.

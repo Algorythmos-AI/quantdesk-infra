@@ -28,8 +28,8 @@ Logs are JSON, one event per line, with no secrets. Pages carry no symbol or pri
 |---|---|
 | reconcile mismatch | arming is blocked by itself; compare execution's journal with Alpaca's activities for the day; explain every line |
 | journal write failure | entries stopped by themselves; check the disk (`df -h /srv`), the journal's last lines, the chain |
-| gateway silent (`qd-execution-alive`) | Alpaca app: positions and their stops; then the host |
-| engine heartbeat lost (`qd-<engine>-alive`, kill 1 set by execution) | `docker compose -p qd-<engine> logs`; the kill stays until the owner clears it |
+| gateway silent (`qd-execution`) | Alpaca app: positions and their stops; then the host |
+| engine heartbeat lost (kill 1 set by execution, paged by execution) | `journalctl -u 'qd-<engine>-*' --since today`; the kill stays until the owner clears it |
 | expiry sweep failed (`qd-execution-expiry-sweep`) | before 15:00 ET: do-not-exercise by hand in the Alpaca app ([kill-and-flatten.md](kill-and-flatten.md), "Expiry day") |
 | data stale | entries stop by themselves; `qd-market-data` logs, the stream status, any 429 ([shared-login.md](shared-login.md)) |
 | clock skew | `chronyc sources`; execution disarms at 2 s |

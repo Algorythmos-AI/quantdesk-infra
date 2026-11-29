@@ -16,14 +16,15 @@ QD_ARMED="$QD_ROOT/execution/armed"          # written by execution while a sess
 QD_REGISTRY="ghcr.io/algorythmos-ai"
 QD_HEALTH_WAIT_S="${QD_HEALTH_WAIT_S:-180}"
 
-# app | compose project | service started by `up` ("-" = jobs only) | image repository | gated in session
+# app | compose project | service started by `up` ("-" = jobs only) | image repository | gate:
+#   yes = refused in session (Mon-Fri 09:00-16:30 NY); job = refused while one of its job containers runs; no
 QD_APPS="
 api|qd-platform|api|quantdesk-api|no
 console|qd-platform|console|quantdesk-console|no
 execution|qd-execution|execution|quantdesk-execution|yes
 market-data|qd-market-data|market-data|quantdesk-market-data|yes
-gap-hunter|qd-gap-hunter|gap-hunter|quantdesk-gap-hunter|yes
-options-clone|qd-options-clone|options-clone|quantdesk-options-clone|yes
+gap-hunter|qd-gap-hunter|-|quantdesk-gap-hunter|job
+options-clone|qd-options-clone|-|quantdesk-options-clone|job
 research|qd-research|-|quantdesk-research|no
 "
 
@@ -200,6 +201,16 @@ qd_gate() {
   if [[ "$gated" == yes ]] && qd_in_session; then
     qd_log "refused: $app is not deployed in session (Mon-Fri 09:00-16:30 America/New_York)."
     return 1
+  fi
+  if [[ "$gated" == job ]]; then
+    # Jobs-only engines: the new image takes effect at the next job. Refused while one runs (its container is named
+    # qd-<app>-<job> by qd-job), and fail closed if Docker cannot be asked.
+    local running
+    running=$(docker ps -q --filter "name=^qd-$app-" 2>/dev/null) || { qd_log "refused: cannot list running jobs"; return 1; }
+    if [[ -n "$running" ]]; then
+      qd_log "refused: a $app job is running (sudo qd-status); deploy after it ends."
+      return 1
+    fi
   fi
 }
 

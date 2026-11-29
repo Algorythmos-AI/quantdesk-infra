@@ -36,23 +36,22 @@ The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI check
 | execution | `qd_publish_key` (signs execution's calls to the api) | `qd-execution-publish-key` | yes |
 | gap-hunter (10030) | `qd_publish_key` (its own key: intents to execution, publishes to api) | `qd-gap-hunter-publish-key` | yes |
 | options-clone (10031) | `qd_publish_key` (its own key) | `qd-options-clone-publish-key` | yes |
+| research (10040) | none: it reads no secret, database or network (its README); add rows only when its code does | | |
 | console (10011) | `qd_console_key` (key id `console`, set as `QD_CONSOLE_KEY_ID`) | `qd-console-key` | yes |
 | execution | `qd_ntfy_topic`, `qd_hc_ping_key` | `qd-ntfy-topic`, `qd-hc-ping-key` | yes |
 | **market-data** (10021) | `qd_data_key_id` | `qd-market-data-alpaca-key-id` | yes |
 | market-data | `qd_data_secret_key` | `qd-market-data-alpaca-secret-key` | yes |
 | market-data | `qd_r2_account_id`, `qd_r2_key_id`, `qd_r2_secret_key` (the tape bucket `QD_MD_TAPE_BUCKET`) | `qd-r2-account-id`, `qd-market-data-r2-key-id`, `qd-market-data-r2-secret-key` | yes |
 | market-data | `qd_ntfy_topic`, `qd_hc_ping_key` | `qd-ntfy-topic`, `qd-hc-ping-key` | yes |
+| market-data | `qd_publish_key` (signs its `health@1` publishes to the api) | `qd-market-data-publish-key` | yes |
 | api (10010) | `qd_api_db_password` | `qd-db-api-password` | yes |
 | api | `qd_ntfy_topic` | `qd-ntfy-topic` | yes |
 | api | `qd_hc_ping_key` | `qd-hc-ping-key` | yes |
 | api | `qd_ingest_keys` | `qd-api-ingest-keys` | yes |
 | api | `qd_totp_secret` (the owner's step-up; base32, created by the owner) | `qd-api-totp-secret` | yes |
 | postgres (70) | `postgres_password` | `qd-db-admin-password` | yes |
-| postgres | `api_db_password`, `research_db_password`, `qd_execution_db_password` | the three `qd-db-*-password` | yes (first start only: role creation) |
+| postgres | `api_db_password`, `qd_execution_db_password` | `qd-db-api-password`, `qd-db-execution-password` | yes (first start only: role creation) |
 | cloudflared (65532) | `tunnel_token` | `qd-cloudflared-tunnel-token` | yes |
-| research (10040) | `research_db_password` | `qd-db-research-password` | yes |
-| research | `qd_r2_account_id`, `qd_r2_key_id`, `qd_r2_secret_key` (its reports) | `qd-r2-account-id`, `qd-research-r2-key-id`, `qd-research-r2-secret-key` | yes |
-| research | `r2_prod_readonly_key_id`, `r2_prod_readonly_secret` | `qd-research-r2-prod-ro-key-id`, `qd-research-r2-prod-ro-secret` | no (until the owner creates the read-only token on production's backups) |
 | host (root) | `restic_password`, `restic_repository`, `r2_endpoint`, `r2_backup_key_id`, `r2_backup_secret`, `r2_anchor_key_id`, `r2_anchor_secret`, `ntfy_topic`, `hc_ping_key`, `ghcr_read_token` | `qd-host-*`, `qd-ntfy-topic`, `qd-hc-ping-key` | yes |
 
 **The two rules CI enforces:**

@@ -25,7 +25,7 @@ gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap -- \
    `qd-ntfy-topic`.
 2. **healthchecks.io:** a new project "quantdesk"; Settings → API Access → a ping key → `qd-hc-ping-key`;
    Integrations → ntfy (the QuantDesk topic) and email; create the checks of
-   [../../monitoring/healthchecks.md](../../monitoring/healthchecks.md), the app `*-alive` checks paused.
+   [../../monitoring/healthchecks.md](../../monitoring/healthchecks.md), each paused until the app that pings it is deployed.
 3. **Cloudflare R2:** buckets, locks and tokens as in [backup-restore.md](backup-restore.md) "R2 setup" →
    `qd-host-r2-*`, `qd-host-restic-*`.
 4. **GHCR:** a fine-grained GitHub token, **read-only**, Packages: read, on the `quantdesk-*` packages only →
@@ -46,17 +46,28 @@ gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap -- \
    `python3 -c 'import base64,secrets; print(base64.b32encode(secrets.token_bytes(20)).decode())'`, add it to the
    authenticator app on the phone (manual entry, TOTP, SHA-1, 6 digits, 30 s), and type the same seed into
    `add_secret qd-api-totp-secret`. Do not keep it anywhere else.
-7. **R2 for market-data's tape and research's reports:** a bucket for the tape (the name in compose,
-   `QD_MD_TAPE_BUCKET`, default `qd-md-tape`; change it in `compose/qd-market-data.yaml` by pull request if you name
-   it otherwise) and one for research's reports; one token per app → `qd-market-data-r2-key-id` /
-   `qd-market-data-r2-secret-key`, `qd-research-r2-key-id` / `qd-research-r2-secret-key`; the account id →
-   `qd-r2-account-id`.
+7. **R2 for market-data's tape:** a bucket (the name in compose, `QD_MD_TAPE_BUCKET`, default `qd-md-tape`;
+   change it in `compose/qd-market-data.yaml` by pull request if you name it otherwise) and one token for that
+   bucket only → `qd-market-data-r2-key-id` / `qd-market-data-r2-secret-key`; the account id → `qd-r2-account-id`.
+   (Research reads no secret today, so it gets no token.)
 
-8. **Signing keys** (one per signer, each `openssl rand -hex 32`, typed, never stored elsewhere):
-   `qd-gap-hunter-publish-key`, `qd-options-clone-publish-key`, `qd-execution-publish-key`, `qd-console-key`
-   (key id `console`). Then the two maps that verify them: `qd-execution-engine-keys`
-   (`{"<engine key id>": {"engine": "<engine>", "key": "<the engine's key>"}}` for both engines) and the api's
-   `qd-api-ingest-keys` (every signer that publishes to the api; its format is in quantdesk-api's README).
+8. **Signing keys** (one per signer, each `openssl rand -hex 32`, typed, never stored elsewhere), and the key id
+   each signer sends (from its code or config):
+
+   | Signer | Secret | Key id | Verified by |
+   |---|---|---|---|
+   | execution | `qd-execution-publish-key` | `gateway-1` (`QD_API_KEY_ID` default) | api (`qd-api-ingest-keys`) |
+   | market-data | `qd-market-data-publish-key` | `market-data-1` | api |
+   | gap-hunter | `qd-gap-hunter-publish-key` | `gap-hunter-1` (to execution **and** to the api's alert relay) | execution (`qd-execution-engine-keys`) and api |
+   | options-clone | `qd-options-clone-publish-key` | `options-clone-1` (to execution and the api) | execution and api |
+   | console | `qd-console-key` | `console` | api |
+   | cloud routines | (in the routine's own store) | `routine` | api |
+
+   Then the two maps: `qd-execution-engine-keys` = `{"gap-hunter-1": {"engine": "gap_hunter", "key": "<…>"},
+   "options-clone-1": {"engine": "options_clone", "key": "<…>"}}` (engine names as in each engine's config), and the
+   api's `qd-api-ingest-keys` holding every id in the table that the api verifies, the same key under the same id
+   (its format and each id's scopes are in quantdesk-api's README and `config/scopes.example.json`; `gap-hunter-1`
+   needs the `alerts` scope).
 9. **The account policy** (not a secret manager value: a file on the host, written by you, never committed):
    ```bash
    sudo install -m 0640 -o root -g 10020 /dev/stdin /srv/quantdesk/policy/accounts.json <<'JSON'
@@ -122,7 +133,39 @@ sudo qd-deploy api sha256:<API_DIGEST_FROM_CI_SUMMARY>
 sudo qd-deploy console sha256:<CONSOLE_DIGEST_FROM_CI_SUMMARY>
 sudo qd-status
 ```
-Digests come from each repository's CI job summary on `main`. Unpause `qd-api-alive` on healthchecks.io.
+Digests come from each repository's CI job summary on `main`.
+
+## 5b. Engines, market-data and execution (when their phase comes)
+
+**Journals first, once per app, before its first start or first job** (core's `ledger.create`: an append refuses a
+missing journal). Each init refuses to overwrite an existing journal.
+
+Engines: `qd-deploy` only pulls and pins them, so the job runner can use the pinned image straight away:
+```bash
+sudo qd-deploy gap-hunter sha256:<DIGEST>    && sudo qd-job gap-hunter init-journal job init-journal
+sudo qd-deploy options-clone sha256:<DIGEST> && sudo qd-job options-clone init-journal job init-journal
+```
+Execution: `qd-deploy` starts the gateway, which needs its journal, so initialise it with the digest you are about to
+deploy, then deploy (its compose project needs every secret file in place, the live key included, so this is P5):
+```bash
+sudo env QD_IMAGE_EXECUTION=ghcr.io/algorythmos-ai/quantdesk-execution@sha256:<DIGEST> \
+  docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml \
+  run --rm --no-deps --name qd-execution-init job init          # python -m quantdesk_execution init
+sudo qd-deploy execution sha256:<DIGEST>
+```
+
+**Gap Hunter's owner files** in `/srv/quantdesk/owner/gap-hunter/` (root:10030, 0640 each; never committed):
+```bash
+sudo install -m 0640 -o root -g 10030 /dev/stdin /srv/quantdesk/owner/gap-hunter/overlay.yaml <<'YAML'
+decision_record: ""            # QD-DEC-nnnn only after that record reads ACCEPTED; empty = exits only
+paths:
+  shares_file: /data/owner/shares_outstanding.json
+  catalyst_rules: /data/owner/catalyst_rules.yaml
+YAML
+```
+plus `shares_outstanding.json` (`{"SYMBOL": shares, ...}`) and `catalyst_rules.yaml` (your phrase list) in the same
+folder. The engine reads them read-only at `/data/owner` (`QD_GAP_HUNTER_CONFIG=/data/owner/overlay.yaml`). Turning
+entries on is changing `decision_record` in `overlay.yaml`; it applies from the next job.
 
 ## 6. Acceptance
 

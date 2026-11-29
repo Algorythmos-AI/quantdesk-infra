@@ -30,9 +30,11 @@ sudo qd-status          # shows each kill file and its state; armed? which apps 
 Do not stop execution to "kill": stopping it does **not** flatten. Broker-side stops stay, but nothing manages the
 positions.
 
-Stopping an engine (its entries stop; execution cancels that engine's working orders when its heartbeat is lost):
+Stopping an engine: the engines are jobs-only, so stop the running job and its timer (its heartbeat stops, and
+execution puts that engine into kill 1 within 30 seconds):
 ```bash
-sudo docker compose -p qd-gap-hunter stop        # or qd-options-clone
+sudo systemctl stop qd-gap-hunter-gap-hunter-session.service     # or qd-options-clone-session.service
+sudo systemctl stop qd-gap-hunter-gap-hunter-session.timer       # so it does not start again today
 ```
 
 ## 3. Manual fallback: the Alpaca app (host unreachable, or execution not answering)
@@ -69,8 +71,8 @@ Check the sweep: `journalctl -u qd-execution-expiry-sweep --since today`. A fail
 ## Engine heartbeats
 
 Each engine posts `POST /v1/heartbeat` to execution at least every 10 seconds while it runs. **30 seconds of
-silence puts that engine into kill 1** (no entries; its working entries are cancelled), and the api stops pinging
-its `qd-<engine>-alive` check, which pages. Exits stay managed by execution and the broker-side stops. A heartbeat
+silence puts that engine into kill 1** (no entries; its working entries are cancelled), and execution pages through ntfy.
+(No off-host check covers an engine yet: monitoring/healthchecks.md, "Wanted"). Exits stay managed by execution and the broker-side stops. A heartbeat
 that comes back does not clear the kill by itself: the owner clears it from the console after reading why.
 
 ## After any kill

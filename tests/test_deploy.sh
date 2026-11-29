@@ -14,7 +14,7 @@ setup() {
   T=$(mktemp -d)
   export QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_LOG="$T/docker.log" STUB_STATE="$T" \
          STUB_PAGES="$T/pages" PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000" QD_HEALTH_WAIT_S=1
-  unset STUB_BAD_REFS STUB_PULL_FAIL STUB_DATE_FAIL STUB_LOCKED
+  unset STUB_BAD_REFS STUB_PULL_FAIL STUB_DATE_FAIL STUB_LOCKED STUB_RUNNING_JOB STUB_PS_FAIL
   mkdir -p "$QD_ROOT/execution" "$QD_ROOT/infra/compose"
   printf 'QD_NTFY_TOPIC=test-topic\n' > "$QD_PAGING"
   : > "$STUB_PAGES"
@@ -41,10 +41,24 @@ setup; touch "$QD_ROOT/execution/armed"; rc=$(run "$BIN/qd-deploy" api "$A")
 check "armed marker: even api is refused" test "$rc" = 2
 check "armed marker: nothing pulled" test ! -s "$STUB_LOG"
 
-for app in execution market-data gap-hunter options-clone; do
+for app in execution market-data; do
   setup; STUB_NOW="3 1000" rc=$(STUB_NOW="3 1000" run "$BIN/qd-deploy" "$app" "$A")
   check "in session (Wed 10:00 NY): $app is refused" test "$rc" = 2
 done
+for app in gap-hunter options-clone; do
+  setup; export STUB_NOW="3 1000"; rc=$(run "$BIN/qd-deploy" "$app" "$A")
+  check "jobs-only $app, no job running, in session: pulled and pinned (exit 0)" test "$rc" = 0 -a "$(rel "$app")" = "$REG/quantdesk-$app@$A"
+  check "jobs-only $app: nothing started by up" bash -c "! grep -q ' up ' '$STUB_LOG'"
+  setup; export STUB_RUNNING_JOB="$app-session"; rc=$(run "$BIN/qd-deploy" "$app" "$A")
+  check "jobs-only $app: refused while its job runs" test "$rc" = 2 -a ! -e "$QD_ROOT/releases/$app.env"
+  unset STUB_RUNNING_JOB
+  setup; export STUB_PS_FAIL=1; rc=$(run "$BIN/qd-deploy" "$app" "$A")
+  check "jobs-only $app: refused when running jobs cannot be listed (fail closed)" test "$rc" = 2
+  unset STUB_PS_FAIL
+done
+setup; export STUB_RUNNING_JOB="options-clone-session"; rc=$(run "$BIN/qd-deploy" gap-hunter "$A")
+check "another engine's running job does not block gap-hunter" test "$rc" = 0
+unset STUB_RUNNING_JOB
 setup; export STUB_NOW="1 0900"; rc=$(run "$BIN/qd-deploy" execution "$A")
 check "the gate opens at 09:00 sharp (Mon 09:00 refused)" test "$rc" = 2
 setup; export STUB_NOW="5 1630"; rc=$(run "$BIN/qd-deploy" execution "$A")

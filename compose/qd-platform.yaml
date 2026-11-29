@@ -49,7 +49,6 @@ services:
     secrets:
       - postgres_password
       - {source: api_db_password_for_postgres, target: api_db_password}
-      - {source: research_db_password_for_postgres, target: research_db_password}
       - {source: execution_db_password_for_postgres, target: qd_execution_db_password}
     volumes:
       - /srv/quantdesk/postgres/data:/var/lib/postgresql/data
@@ -219,7 +218,6 @@ networks:
 secrets:
   postgres_password: {file: /run/quantdesk/secrets/postgres/postgres_password}
   api_db_password_for_postgres: {file: /run/quantdesk/secrets/postgres/api_db_password}
-  research_db_password_for_postgres: {file: /run/quantdesk/secrets/postgres/research_db_password}
   execution_db_password_for_postgres: {file: /run/quantdesk/secrets/postgres/qd_execution_db_password}
   api_db_password: {file: /run/quantdesk/secrets/api/qd_api_db_password}
   api_ntfy_topic: {file: /run/quantdesk/secrets/api/qd_ntfy_topic}

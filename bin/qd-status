@@ -10,7 +10,7 @@ QD_PROG=qd-status
 
 echo "== QuantDesk host status ($(qd_now_utc))"
 if [[ -e "$QD_ARMED" ]]; then echo "armed:        YES (deploys refused)"; else echo "armed:        no"; fi
-if qd_in_session; then echo "session gate: closed for execution, market-data, engines, base"; else echo "session gate: open"; fi
+if qd_in_session; then echo "session gate: closed for execution, market-data, base"; else echo "session gate: open"; fi
 kd="$QD_ROOT/control"
 if [[ ! -d "$kd" ]]; then
   echo "kill:         control folder missing: every engine counts as kill state 1"
@@ -31,7 +31,10 @@ for app in $(qd_app_names); do
   cur=$(qd_current_ref "$app"); prev=$(qd_previous_ref "$app")
   project=$(qd_app_field "$app" 2); service=$(qd_app_field "$app" 3)
   health="-"
-  if [[ "$service" != "-" && -n "$cur" ]]; then
+  if [[ "$service" == "-" ]]; then
+    jobs_running=$(docker ps --format '{{.Names}}' --filter "name=^qd-$app-" 2>/dev/null | paste -sd, -)
+    health="jobs only${jobs_running:+; running: $jobs_running}"
+  elif [[ -n "$cur" ]]; then
     cid=$(qd_compose "$project" ps -q "$service" 2>/dev/null | head -1)
     if [[ -n "$cid" ]]; then
       health=$(docker inspect --format '{{.State.Status}}/{{if .State.Health}}{{.State.Health.Status}}{{else}}no-check{{end}}' "$cid" 2>/dev/null || echo unknown)
