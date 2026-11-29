@@ -10,7 +10,7 @@ export QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_LOG="$T/log" 
 mkdir -p "$QD_ROOT/control"
 printf 'QD_NTFY_TOPIC=test-topic\n' > "$QD_PAGING"
 check() { local n="$1"; shift; if "$@"; then echo "ok   $n"; else echo "FAIL $n"; fails=$((fails+1)); fi; }
-# shellcheck disable=SC2329  # called through check
+# shellcheck disable=SC2317,SC2329  # called through check
 only_kill_files() {   # every entry in the kill folder is ROOT or an engine name
   local f n
   for f in "$QD_ROOT/control"/* "$QD_ROOT/control"/.[!.]*; do

@@ -12,7 +12,7 @@ for n in postgres_password qd_api_db_password qd_execution_db_password; do
 done
 chmod 0644 "$QD_TEST_SECRETS"/*        # test passwords; on the host they are 0400 and owned by uid 70
 dc() { docker compose -p qd-stack-test -f ../../compose/qd-platform.yaml -f override.yaml "$@"; }
-# shellcheck disable=SC2329  # called by the EXIT trap
+# shellcheck disable=SC2317,SC2329  # called by the EXIT trap
 cleanup() {
   dc down -v --remove-orphans >/dev/null 2>&1 || true
   for n in qd-internal qd-engines qd-egress; do docker network rm "$n" >/dev/null 2>&1 || true; done

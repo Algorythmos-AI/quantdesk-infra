@@ -84,10 +84,12 @@ Put each value into Secret Manager with `add_secret <name>` from project-bootstr
 1. **Actions billing.** GitHub refuses to start jobs on these private repositories ("recent account payments have
    failed or your spending limit needs to be increased"): Organization settings → Billing and plans → fix the
    payment method and set the Actions spending limit above zero. Then re-run the open pull requests' checks.
-2. **`CORE_READ_TOKEN`.** The other repositories' CI checks out the pinned `quantdesk-core` (private). Create a
+2. **`QD_CORE_READ_TOKEN`.** The other repositories' CI checks out the pinned `quantdesk-core`. The token is optional
+   while `quantdesk-core` is public (an empty or unset secret means an anonymous checkout) and required again once it
+   is private. Create a
    fine-grained personal access token (or a GitHub App) owned by the organisation: repository access
    `quantdesk-core` only, permission Contents: read-only, an expiry you will diary. Add it as an organisation
-   Actions secret named `CORE_READ_TOKEN`, available to the `quantdesk-*` repositories (Settings → Secrets and
+   Actions secret named `QD_CORE_READ_TOKEN`, available to the `quantdesk-*` repositories (Settings → Secrets and
    variables → Actions). It never goes to the host.
 
 ## 3. Infra checkout on the host

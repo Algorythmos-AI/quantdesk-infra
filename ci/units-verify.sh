@@ -19,6 +19,6 @@ trap unlink_helpers EXIT
 cp systemd/*.slice systemd/*.service systemd/*.timer "$work"/
 "$PY" bin/qd-render-units --out "$work" tests/fixtures/jobs-valid.yaml >/dev/null
 for b in "${helpers[@]}"; do sudo ln -sf "$PWD/$b" /usr/local/sbin/; done
-out=$(cd "$work" && systemd-analyze verify --man=no ./*.service ./*.timer ./*.slice 2>&1 | grep -v 'docker.service' || true)
+out=$(cd "$work" && { systemd-analyze verify --man=no ./*.service ./*.timer ./*.slice 2>&1 || true; } | { grep -v 'docker.service' || true; })
 if [[ -n "$out" ]]; then echo "$out"; exit 1; fi
 echo "units-verify: $(find "$work" -type f | wc -l | tr -d ' ') units clean"
