@@ -5,8 +5,9 @@
     qd-render-units --out DIR JOBS.yaml [JOBS.yaml ...]
 
 For every job: qd-<project>-<name>.service and qd-<project>-<name>.timer. The service runs
-`qd-job <project> <name> <service> [args...]`, which is `docker compose -p qd-<project> run --rm --no-deps
---name qd-<project>-<name> <service> [args...]` on the app's current release.
+`qd-job <project> <name> <service> [args...]`, which is `docker compose -p <compose project> run --rm --no-deps
+--name qd-<project>-<name> <service> [args...]` on the app's current release. The compose project is qd-<project>,
+except api (and console), which live in qd-platform (bin/qd-lib.sh, QD_APPS).
 
 Design (from the production renderer, adapted to containers):
   * Timers fire in America/New_York (the expression is written without a zone; the zone is appended here), with
