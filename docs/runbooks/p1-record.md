@@ -70,7 +70,7 @@ authorisation is the owner's browser session.
 | Second Access application for the api's ingest path (cloud routines' second target) now or later | pending | |
 | Cloud NAT instead of the ephemeral external address (bootstrap §3) | pending | |
 | Project id: `quantdesk-prod` with a random 4-hex suffix (the bare id was taken); budget alert 60 USD | taken | 2026-11-29 |
-| Billing: reopen or raise the quota of the organisation's billing account, or use another one | pending | |
+| Billing: the organisation's billing account is at its five-project quota; the owner chose a quota increase over unlinking a project. The request was submitted on Google's billing-quota form (5 more projects, paid services, the new project named); Google answers by email in about 2 business days | taken; answer pending | 2026-11-29 |
 
 ## Checklist defects found and fixed
 
