@@ -4,6 +4,11 @@ Off the VM, so a dead host, a dead Docker daemon or a dead gateway still pages. 
 project ("quantdesk"), never the paper production's. Its ntfy integration uses the QuantDesk topic (`qd-ntfy-topic`),
 never production's.
 
+The QuantDesk account was created on 2026-11-29 on a **second address of the owner's, not the address production's
+account uses**. The address is private and is not written in this repository: it is in the owner's password manager
+(entry "healthchecks.io quantdesk") and in the owner's agent notes. Anyone signed in to healthchecks.io who does not
+see the `quantdesk` project is in the wrong account.
+
 ## The ping contract
 
 - **Who pings.** Host helpers ping directly (`qd_hc` in `bin/qd-lib.sh`). Apps ping with core's `HealthChecks`

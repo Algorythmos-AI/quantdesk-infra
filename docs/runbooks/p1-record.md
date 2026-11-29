@@ -28,15 +28,15 @@ cloudflared 2026.11.2) and start with `qd-deploy base`.
 
 | # | Step | Status | Evidence (owner's paste, reduced to SAFE facts) | Date |
 |---|---|---|---|---|
-| 1 | GCP project, IAM, network, VM (bootstrap §0–3, 5–7) | pending | | |
+| 1 | GCP project, IAM, network, VM (bootstrap §0–3, 5–7) | **in progress** | project created under the organisation (id `quantdesk-prod-<4 hex>`; `quantdesk-prod` was already taken globally), state ACTIVE, IAM policy = one `roles/owner` user; `qd-host-secrets` created, enabled. **Blocked at billing**: `gcloud billing projects link` refused with "Cloud billing quota exceeded" and the account lists as `open: False`; APIs, firewall, VM and snapshot schedule wait on it. | 2026-11-29 |
 | 1c | `cloud-init status` done; Docker disabled; `/srv/quantdesk/*` present | pending | | |
 | 2.1 | ntfy topic → `qd-ntfy-topic` | pending | | |
-| 2.2 | healthchecks.io project; 7 checks created, paused | pending | | |
-| 2.3 | R2 `qd-backups` (30 d lock), `qd-anchors` (400 d lock), tokens, restic repo and password | pending | | |
+| 2.2 | healthchecks.io project; 7 checks created, paused | **done (checks); ping key and ntfy integration pending** | a new healthchecks.io account (not production's, whose Hobbyist plan was at 19 of 20 checks); project renamed `quantdesk`; the 7 checks of `monitoring/healthchecks.md` created with their slugs, schedules (2 Simple 1 min, 5 Cron) and graces, time zone America/New_York, all 7 paused; the default email integration is attached to each. Left for the owner: delete the sign-up's default check, Settings → API Access → ping key → `qd-hc-ping-key`, the ntfy integration (its topic is a secret) | 2026-11-29 |
+| 2.3 | R2 `qd-backups` (30 d lock), `qd-anchors` (400 d lock), tokens, restic repo and password | **done (buckets and locks); tokens and password pending** | buckets created in the owner's existing Cloudflare account (new buckets, never production's; the doc allows this), Standard class, location hint Eastern North America (the host is in us-east1): `qd-backups` with lock rules `qd-backups-data-30d` (prefix `data/`, 30 days) and `qd-backups-snapshots-30d` (prefix `snapshots/`, 30 days); `qd-anchors` with `qd-anchors-all-400d` (whole bucket, 400 days). Left for the owner: the two API tokens, the endpoint, the restic repository string and password | 2026-11-29 |
 | 2.4 | GHCR classic token `read:packages` → `qd-host-ghcr-read-token` | pending | | |
 | 2.5 | Cloudflare tunnel `quantdesk-console`, public hostname → `console:3000`, Access app (owner only, short session), AUD tag noted | pending | | |
 | 2.6 | TOTP seed → `qd-api-totp-secret`, added to the authenticator | pending | | |
-| 2.7 | R2 `qd-md-tape` bucket and token → `qd-market-data-r2-*`, `qd-r2-account-id` | pending | | |
+| 2.7 | R2 `qd-md-tape` bucket and token → `qd-market-data-r2-*`, `qd-r2-account-id` | **done (bucket); token pending** | `qd-md-tape` created, Standard class, location hint Eastern North America, no lock (none specified). Left for the owner: the token and the account id | 2026-11-29 |
 | 2.8 | Signing keys and the two maps (5 keys, `qd-execution-engine-keys`, `qd-api-ingest-keys`) | pending | | |
 | 2.9 | `/srv/quantdesk/policy/accounts.json` | deferred to P5 by the checklist (no live account yet; no placeholder value is ever written) | | |
 | 2b | GitHub: Actions billing; `QD_CORE_READ_TOKEN` (needed once core is private) | pending | | |
@@ -53,6 +53,21 @@ cloudflared 2026.11.2) and start with `qd-deploy base`.
 | A4 | `qd-proxy-check` exit 0 (5 lines `ok`) before market-data is deployed | pending | | |
 | 5e | `qd-deploy market-data` (outside both sessions); `/health` 503 with codes is the P1 state | pending | | |
 
+## Deviation from D-030, recorded
+
+On 2026-11-29 the owner asked the agent to run step 1 itself, in the owner's own signed-in Chrome session (Cloud
+Shell on the organisation's account), rather than paste commands. The owner confirmed the deviation in writing after
+the conflict with `AGENTS.md` ("agents never call any API of the QuantDesk project") was put to them. Scope of the
+deviation: bootstrap sections 0–3 and 5–7 only; no secret value was seen or typed (section 4 stays the owner's);
+nothing in any other project was opened or touched. The agent did not keep any credential: Cloud Shell's
+authorisation is the owner's browser session.
+
+Later the same day the owner extended the deviation to the non-secret parts of step 2 ("you do non-secret parts"):
+the agent created the healthchecks.io project and checks and the three R2 buckets with their lock rules in the
+owner's signed-in browser. Everything that is a secret or produces one (the ping key, the ntfy topic and
+integration, the R2 API tokens, the restic password, the GHCR token, the tunnel, the Access application, the TOTP
+seed, the signing keys) stays the owner's, and no token page was opened.
+
 ## Owner decisions taken during P1
 
 | Decision | Choice | Date |
@@ -60,6 +75,10 @@ cloudflared 2026.11.2) and start with `qd-deploy base`.
 | `expected_services` in `api.json` during P1 (keep `execution` listed and take the daily digest page, or `market-data` alone until P5) | pending | |
 | Second Access application for the api's ingest path (cloud routines' second target) now or later | pending | |
 | Cloud NAT instead of the ephemeral external address (bootstrap §3) | pending | |
+| Project id: `quantdesk-prod` with a random 4-hex suffix (the bare id was taken); budget alert 60 USD | taken | 2026-11-29 |
+| healthchecks.io: production's account is on the Hobbyist plan at 19 of 20 checks, so the seven QuantDesk checks did not fit. A new account on a second address of the owner's (the address is in the owner's notes, not here) rather than a plan upgrade; it matches `monitoring/healthchecks.md` ("never the paper production's") | taken | 2026-11-29 |
+| Cloudflare R2: the owner's existing account with new `qd-*` buckets and new tokens, not a second Cloudflare account (`backup-restore.md` allows "at least new buckets and tokens"); location hint Eastern North America for all three, since the host is in us-east1 | taken | 2026-11-29 |
+| Billing: the organisation's billing account is at its five-project quota; the owner chose a quota increase over unlinking a project. The request was submitted on Google's billing-quota form (5 more projects, paid services, the new project named); Google answers by email in about 2 business days | taken; answer pending | 2026-11-29 |
 
 ## Checklist defects found and fixed
 
