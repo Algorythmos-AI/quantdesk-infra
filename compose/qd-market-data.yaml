@@ -33,10 +33,11 @@ services:
       QD_CONTROL_DIR: /control
       QD_MD_TAPE_BUCKET: qd-md-tape        # the owner's R2 bucket for the tape (a name, not a secret)
       QD_MD_CALENDAR_URL: http://execution:8000/calendar           # execution's read-only relays on qd-internal
-      QD_MD_CONTRACTS_URL: http://execution:8000/option/contracts
+      QD_MD_CONTRACTS_URL: http://execution:8000/option/contracts/{root}
       QD_MD_ASSETS_URL: http://execution:8000/assets
       QD_MD_CALENDAR_INTERNAL_HOSTS: execution
-      HTTPS_PROXY: http://172.30.0.2:3128
+      QD_PROXY_URL: http://172.30.0.2:3128     # core's clients (trust_env off)
+      HTTPS_PROXY: http://172.30.0.2:3128      # other libraries
       https_proxy: http://172.30.0.2:3128
       NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
       no_proxy: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
@@ -72,10 +73,11 @@ services:
       QD_CONTROL_DIR: /control
       QD_MD_TAPE_BUCKET: qd-md-tape        # the owner's R2 bucket for the tape (a name, not a secret)
       QD_MD_CALENDAR_URL: http://execution:8000/calendar           # execution's read-only relays on qd-internal
-      QD_MD_CONTRACTS_URL: http://execution:8000/option/contracts
+      QD_MD_CONTRACTS_URL: http://execution:8000/option/contracts/{root}
       QD_MD_ASSETS_URL: http://execution:8000/assets
       QD_MD_CALENDAR_INTERNAL_HOSTS: execution
-      HTTPS_PROXY: http://172.30.0.2:3128
+      QD_PROXY_URL: http://172.30.0.2:3128     # core's clients (trust_env off)
+      HTTPS_PROXY: http://172.30.0.2:3128      # other libraries
       https_proxy: http://172.30.0.2:3128
       NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
       no_proxy: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16

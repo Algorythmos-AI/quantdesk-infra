@@ -80,7 +80,8 @@ services:
       QD_CONTROL_DIR: /control
       QD_API_CONFIG: /data/config/api.json
       QD_API_SCOPES: /data/config/scopes.json
-      HTTPS_PROXY: http://172.30.0.2:3128
+      QD_PROXY_URL: http://172.30.0.2:3128     # core's clients (trust_env off)
+      HTTPS_PROXY: http://172.30.0.2:3128      # other libraries
       NO_PROXY: localhost,127.0.0.1,postgres,console,execution,market-data,gap-hunter,options-clone,172.30.0.0/16
     secrets:
       - {source: api_db_password, target: qd_api_db_password}
@@ -117,7 +118,8 @@ services:
       QD_CONTROL_DIR: /control
       QD_API_CONFIG: /data/config/api.json
       QD_API_SCOPES: /data/config/scopes.json
-      HTTPS_PROXY: http://172.30.0.2:3128
+      QD_PROXY_URL: http://172.30.0.2:3128     # core's clients (trust_env off)
+      HTTPS_PROXY: http://172.30.0.2:3128      # other libraries
       NO_PROXY: localhost,127.0.0.1,postgres,console,execution,market-data,gap-hunter,options-clone,172.30.0.0/16
     secrets:
       - {source: api_db_password, target: qd_api_db_password}

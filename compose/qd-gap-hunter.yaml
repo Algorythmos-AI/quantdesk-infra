@@ -28,6 +28,7 @@ services:
     user: "10030:10030"
     environment:
       TZ: UTC
+      QD_PROXY_URL: http://172.30.0.2:3128     # core's setting; engines have no route to it and page through api
       QD_CONTROL_DIR: /control
       QD_ALERT_RELAY_URL: http://api:8000/internal/alerts   # engines have no egress: pages go through api
     secrets:
@@ -52,6 +53,7 @@ services:
     user: "10030:10030"
     environment:
       TZ: UTC
+      QD_PROXY_URL: http://172.30.0.2:3128     # core's setting; engines have no route to it and page through api
       QD_CONTROL_DIR: /control
       QD_ALERT_RELAY_URL: http://api:8000/internal/alerts   # engines have no egress: pages go through api
     secrets:
