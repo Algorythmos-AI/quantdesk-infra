@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Nightly (qd-backup.timer, 19:30 New York): restic snapshot of /srv/quantdesk (postgres's live data directory
+# excluded) and a pg_dump of the read model streamed into the same repository, both to the QuantDesk R2 bucket.
+# The idea is trading-lab-research@96b66c09 src/wt/ops/backup.py; nothing is copied. Credentials come from the
+# rendered host secrets, through files and the environment, never a command line. Pings qd-backup on
+# healthchecks.io: success, or /fail.
+set -euo pipefail
+QD_PROG=qd-backup
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+[[ "$(id -u)" -eq 0 ]] || qd_die "run as root"
+trap 'qd_hc qd-backup fail' ERR
+
+qd_restic_env
+host_tag=quantdesk-host
+
+# 1. Files: journals, outboxes, releases, deploy records. Postgres is covered by the dump below.
+restic backup --quiet --host "$host_tag" --tag files \
+  --exclude "$QD_ROOT/postgres/data" --exclude "$QD_ROOT/infra/.git" "$QD_ROOT"
+
+# 2. The read model, as a custom-format dump (pg_restore can check it without a server).
+cid=$(qd_compose qd-platform ps -q postgres | head -1)
+[[ -n "$cid" ]] || { qd_log "postgres is not running: no dump"; false; }
+docker exec "$cid" pg_dump -U qd_admin -d quantdesk -Fc \
+  | restic backup --quiet --host "$host_tag" --tag pg --stdin --stdin-filename postgres/quantdesk.dump
+
+qd_hc qd-backup
+echo "qd-backup: files and the database dump are in the repository"

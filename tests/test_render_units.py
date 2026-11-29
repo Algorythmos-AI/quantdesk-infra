@@ -1,0 +1,165 @@
+"""bin/qd-render-units: the rendered units, and the refusals that keep jobs.yaml from becoming arbitrary root
+commands. jobs.schema.json is checked to agree with the renderer on every case."""
+
+from __future__ import annotations
+
+import copy
+import importlib.machinery
+import importlib.util
+import json
+from pathlib import Path
+from typing import Any
+
+import jsonschema
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+_loader = importlib.machinery.SourceFileLoader("qd_render_units", str(ROOT / "bin" / "qd-render-units"))
+_spec = importlib.util.spec_from_loader("qd_render_units", _loader)
+assert _spec is not None
+ru = importlib.util.module_from_spec(_spec)
+_loader.exec_module(ru)
+
+SCHEMA = json.loads((ROOT / "jobs.schema.json").read_text())
+VALID = ROOT / "tests" / "fixtures" / "jobs-valid.yaml"
+
+
+def base_job() -> dict[str, Any]:
+    return {
+        "name": "premarket",
+        "calendar": "Mon..Fri 07:30",
+        "project": "gap-hunter",
+        "service": "job",
+        "timeout_s": 600,
+        "memory_max": "512M",
+    }
+
+
+def both_accept(doc: Any) -> tuple[bool, bool]:
+    try:
+        ru.validate(doc, "t")
+        renderer = True
+    except ru.Invalid:
+        renderer = False
+    schema = jsonschema.Draft202012Validator(SCHEMA).is_valid(doc)
+    return renderer, schema
+
+
+def test_valid_file_renders_a_timer_and_a_service_per_job(tmp_path: Path) -> None:
+    assert ru.main(["--out", str(tmp_path), str(VALID)]) == 0
+    names = sorted(p.name for p in tmp_path.iterdir())
+    assert names == [
+        "qd-execution-eod-reconcile.service",
+        "qd-execution-eod-reconcile.timer",
+        "qd-gap-hunter-premarket.service",
+        "qd-gap-hunter-premarket.timer",
+    ]
+
+
+def test_timer_fires_in_new_york_without_catch_up(tmp_path: Path) -> None:
+    ru.main(["--out", str(tmp_path), str(VALID)])
+    t = (tmp_path / "qd-gap-hunter-premarket.timer").read_text()
+    assert "OnCalendar=Mon..Fri 07:30 America/New_York\n" in t
+    assert "Persistent=false" in t and "AccuracySec=1s" in t
+    assert "Unit=qd-gap-hunter-premarket.service" in t
+
+
+def test_service_limits_act_on_the_container(tmp_path: Path) -> None:
+    ru.main(["--out", str(tmp_path), str(VALID)])
+    s = (tmp_path / "qd-gap-hunter-premarket.service").read_text()
+    assert "ExecStart=/usr/local/sbin/qd-job gap-hunter premarket job premarket --session=today\n" in s
+    assert "Environment=QD_JOB_MEMORY_MAX=768M" in s  # the job service's mem_limit
+    assert "RuntimeMaxSec=5400" in s
+    assert "ExecStopPost=-/usr/bin/docker rm -f qd-gap-hunter-premarket" in s  # a timeout leaves no container
+    assert "ExecStartPre=-/usr/bin/docker rm -f qd-gap-hunter-premarket" in s
+    assert "OnFailure=qd-alert@%n.service" in s
+    assert "Slice=quantdesk.slice" in s
+
+
+def test_valid_example_passes_the_schema() -> None:
+    doc = yaml.safe_load(VALID.read_text())
+    assert both_accept(doc) == (True, True)
+
+
+BAD: list[tuple[str, str, Any]] = [
+    ("name", "name", "Premarket"),
+    ("name with a space", "name", "pre market"),
+    ("service with a shell separator", "service", "job;id"),
+    ("service with a newline", "service", "job\nExecStart=/bin/sh"),
+    ("calendar with a newline", "calendar", "Mon..Fri 07:30\nExecStartPre=/bin/sh"),
+    ("calendar with its own zone", "calendar", "Mon..Fri 07:30 UTC"),
+    ("calendar with a New York zone", "calendar", "Mon..Fri 07:30 America/New_York"),
+    ("calendar with shell characters", "calendar", "Mon..Fri 07:30;$(id)"),
+    ("unknown project", "project", "broker"),
+    ("timeout too short", "timeout_s", 5),
+    ("timeout too long", "timeout_s", 86400),
+    ("timeout as text", "timeout_s", "600"),
+    ("timeout as a boolean", "timeout_s", True),
+    ("memory in bytes", "memory_max", "536870912"),
+    ("memory lower-case unit", "memory_max", "512m"),
+    ("memory zero", "memory_max", "0M"),
+    ("args with a space", "args", ["a b"]),
+    ("args with a dollar", "args", ["$(id)"]),
+    ("args not a list", "args", "premarket"),
+    ("description with a newline", "description", "x\nExecStart=/bin/sh"),
+]
+
+
+@pytest.mark.parametrize(("why", "key", "value"), BAD, ids=[b[0] for b in BAD])
+def test_bad_field_is_refused_by_renderer_and_schema(why: str, key: str, value: Any) -> None:
+    job = base_job()
+    job[key] = value
+    assert both_accept({"jobs": [job]}) == (False, False), why
+
+
+@pytest.mark.parametrize("missing", ["name", "calendar", "project", "service", "timeout_s", "memory_max"])
+def test_missing_field_is_refused(missing: str) -> None:
+    job = base_job()
+    del job[missing]
+    assert both_accept({"jobs": [job]}) == (False, False)
+
+
+def test_unknown_field_is_refused() -> None:
+    job = base_job() | {"user": "root"}
+    assert both_accept({"jobs": [job]}) == (False, False)
+
+
+@pytest.mark.parametrize("doc", [[], {"jobs": []}, {"jobs": [base_job()], "extra": 1}, "jobs", None])
+def test_wrong_shape_is_refused(doc: Any) -> None:
+    assert both_accept(doc) == (False, False)
+
+
+def test_a_bad_file_writes_nothing(tmp_path: Path) -> None:
+    good = yaml.safe_load(VALID.read_text())
+    bad = copy.deepcopy(good)
+    bad["jobs"][1]["service"] = "x;y"
+    f = tmp_path / "jobs.yaml"
+    f.write_text(yaml.safe_dump(bad))
+    out = tmp_path / "out"
+    assert ru.main(["--out", str(out), str(f)]) == 2
+    assert not out.exists()
+
+
+def test_the_same_job_twice_is_refused(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    assert ru.main(["--out", str(out), str(VALID), str(VALID)]) == 2
+
+
+PROJECT_FILE = {"api": "qd-platform", "console": "qd-platform"}
+
+
+def test_every_vendored_jobs_file_renders_and_names_a_real_job_service(tmp_path: Path) -> None:
+    files = sorted((ROOT / "jobs").glob("*.yaml"))
+    assert files, "jobs/ holds no vendored jobs.yaml"
+    assert ru.main(["--out", str(tmp_path), *map(str, files)]) == 0
+    for f in files:
+        for job in yaml.safe_load(f.read_text())["jobs"]:
+            project = job["project"]
+            compose = yaml.safe_load(
+                (ROOT / "compose" / f"{PROJECT_FILE.get(project, 'qd-' + project)}.yaml").read_text()
+            )
+            svc = compose["services"].get(job["service"])
+            assert svc is not None, f"{f.name}: {job['name']} runs service {job['service']!r}, absent from compose"
+            assert "jobs" in svc.get("profiles", []), f"{f.name}: {job['service']} is not a profile-only job service"
+            assert (tmp_path / f"qd-{project}-{job['name']}.timer").exists()

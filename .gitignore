@@ -1,0 +1,6 @@
+__pycache__/
+.pytest_cache/
+.venv/
+tests/stack/.secrets.*
+*.env
+!jobs/.gitkeep

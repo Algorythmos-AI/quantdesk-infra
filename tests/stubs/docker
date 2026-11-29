@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Test double for the docker CLI (tests/ only). Records every call; decides health by the image the release file
+# names: STUB_BAD_REFS (space-separated) never become healthy; STUB_PULL_FAIL refs cannot be pulled.
+set -uo pipefail
+echo "docker $*" >> "$STUB_LOG"
+case "$1" in
+  pull)
+    for r in ${STUB_PULL_FAIL:-}; do [[ "$*" == *"$r"* ]] && exit 1; done; exit 0 ;;
+  ps)
+    # docker ps --filter name=^qd-<app>-: STUB_RUNNING_JOB names a running job container; STUB_PS_FAIL=1 fails.
+    [[ "${STUB_PS_FAIL:-}" == 1 ]] && exit 1
+    [[ -n "${STUB_RUNNING_JOB:-}" && "$*" == *"name=^qd-${STUB_RUNNING_JOB%-*}-"* ]] && echo cid-job
+    exit 0 ;;
+  inspect)
+    cat "$STUB_STATE/running" 2>/dev/null; exit 0 ;;
+  compose)
+    shift; envs=(); sub=""
+    while (( $# )); do
+      case "$1" in
+        -p|-f) shift 2 ;;
+        --env-file) envs+=("$2"); shift 2 ;;
+        *) sub="$1"; shift; break ;;
+      esac
+    done
+    case "$sub" in
+      up)
+        ref=$(cat "${envs[@]}" 2>/dev/null | sed -n 's/^QD_IMAGE_[A-Z_]*=//p' | tail -1)
+        printf '%s' "$ref" > "$STUB_STATE/running"
+        for b in ${STUB_BAD_REFS:-}; do [[ "$ref" == *"$b"* ]] && exit 1; done
+        exit 0 ;;
+      ps) echo cid0123; exit 0 ;;
+      stop) rm -f "$STUB_STATE/running"; exit 0 ;;
+      config) exit 0 ;;
+    esac ;;
+esac
+exit 0

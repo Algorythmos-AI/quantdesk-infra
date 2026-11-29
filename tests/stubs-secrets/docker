@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Test double: records docker login calls; reads the password from stdin and drops it.
+cat >/dev/null
+echo "docker ${1:-}" >> "$STUB_LOG"

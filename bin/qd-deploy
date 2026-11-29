@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Pull-based deploy of one app to the digest the owner names (the principle of trading-lab-research ADR 0008: the
+# host pulls, nothing is pushed to it).
+#
+#   sudo qd-deploy <app> sha256:<64 hex>    pull ghcr.io/algorythmos-ai/quantdesk-<app>@<digest>, switch, health-check
+#   sudo qd-deploy base                     (re)start the infra-owned services of qd-platform (postgres,
+#                                           egress-proxy, cloudflared) on the digests pinned in compose/qd-platform.yaml
+#
+# Refuses: while the armed marker exists (any app); in session (Mon-Fri 09:00-16:30 New York) for execution,
+# market-data and base; for the jobs-only engines, while one of their job containers runs (the new image is used
+# from the next job: pull and pin only); while another deploy runs. On a failed health check it rolls back to the
+# previous digest by itself and pages. Every outcome is recorded in /srv/quantdesk/deploy/.
+#
+# Exit: 0 deployed; 1 failed (rolled back, or stopped when there was nothing to roll back to); 2 refused or misused.
+set -euo pipefail
+QD_PROG=qd-deploy
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+
+usage() { qd_die "usage: sudo qd-deploy <app> sha256:<64 hex> | sudo qd-deploy base   (apps: $(qd_app_names | tr '\n' ' '))"; }
+
+[[ "$(id -u)" -eq 0 ]] || qd_die "run with sudo"
+[[ $# -ge 1 ]] || usage
+app="$1"
+
+if [[ "$app" == base ]]; then
+  [[ $# -eq 1 ]] || usage
+  qd_lock || exit 2
+  if [[ -e "$QD_ARMED" ]]; then qd_log "refused: trading is armed"; exit 2; fi
+  # The proxy carries execution's broker connection: restarting it in session is a deploy of execution.
+  if qd_in_session; then qd_log "refused: base is not deployed in session"; exit 2; fi
+  if qd_compose qd-platform up -d --no-deps --wait --wait-timeout "$QD_HEALTH_WAIT_S" postgres egress-proxy cloudflared; then
+    qd_record base deploy ok "" ""
+    echo "qd-deploy: base healthy"
+    exit 0
+  fi
+  qd_record base deploy failed "" ""
+  qd_page "base services unhealthy after deploy" "postgres, egress-proxy or cloudflared failed its health check after qd-deploy base. Run qd-status on the host." 5
+  exit 1
+fi
+
+[[ $# -eq 2 ]] || usage
+digest="$2"
+qd_valid_app "$app" || qd_die "unknown app: '$app'"
+qd_valid_digest "$digest" || qd_die "the digest must be sha256:<64 lowercase hex>"
+
+qd_lock || exit 2
+qd_gate "$app" || exit 2
+
+ref="$QD_REGISTRY/$(qd_app_field "$app" 4)@$digest"
+from=$(qd_current_ref "$app")
+if [[ "$from" == "$ref" ]]; then
+  echo "qd-deploy: $app already runs $digest; nothing to do"
+  exit 0
+fi
+
+if ! docker pull --quiet "$ref" >/dev/null; then
+  qd_record "$app" deploy pull-failed "$from" "$ref"
+  qd_log "could not pull $ref; nothing changed"
+  exit 1
+fi
+
+qd_write_release "$app" "$ref"
+if qd_apply "$app" "$ref"; then
+  qd_release_commit "$app"
+  qd_record "$app" deploy ok "$from" "$ref"
+  echo "qd-deploy: $app now runs $digest (previous: ${from:-none}). Back: sudo qd-rollback $app"
+  exit 0
+fi
+
+qd_log "$app failed its health check on $digest"
+if [[ -n "$from" ]]; then
+  qd_restore_release "$app"
+  if qd_apply "$app" "$from"; then
+    # The release file is back to what it was before; the failed digest lives only in the deploy record, so no
+    # later qd-rollback can put it back by accident.
+    qd_record "$app" deploy rolled-back "$from" "$ref"
+    qd_page "deploy of $app rolled back" "The new $app image failed its health check; the previous image is running again. Nothing to do now; see the deploy record on the host." 4
+    exit 1
+  fi
+  qd_stop_service "$app"
+  qd_record "$app" deploy rollback-failed "$from" "$ref"
+  qd_page "$app is down: deploy and rollback both failed" "Neither the new nor the previous $app image passed its health check, and $app is stopped. If anything is open at the broker, follow kill-and-flatten.md." 5
+  exit 1
+fi
+
+qd_stop_service "$app"
+qd_restore_release "$app"
+qd_record "$app" deploy failed-no-previous "" "$ref"
+qd_page "first deploy of $app failed" "The $app image failed its health check and there is no previous image to return to; $app is stopped." 4
+exit 1

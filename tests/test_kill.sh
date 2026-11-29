@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# bin/qd-kill: the record it writes is core's kill record, and after a clear the kill folder holds only ROOT and
+# engine files (core reads every other file there as a kill, so an audit copy left inside would be a permanent
+# state-1 kill). Uses the test doubles in tests/stubs.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+fails=0
+T=$(mktemp -d)
+export QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_LOG="$T/log" STUB_PAGES="$T/pages" PATH="$HERE/stubs:$PATH"
+mkdir -p "$QD_ROOT/control"
+printf 'QD_NTFY_TOPIC=test-topic\n' > "$QD_PAGING"
+check() { local n="$1"; shift; if "$@"; then echo "ok   $n"; else echo "FAIL $n"; fails=$((fails+1)); fi; }
+# shellcheck disable=SC2317,SC2329  # called through check
+only_kill_files() {   # every entry in the kill folder is ROOT or an engine name
+  local f n
+  for f in "$QD_ROOT/control"/* "$QD_ROOT/control"/.[!.]*; do
+    [[ -e "$f" ]] || continue
+    n=$(basename "$f")
+    [[ "$n" == ROOT || "$n" =~ ^[a-z][a-z0-9_]{1,23}$ ]] || return 1
+  done
+}
+
+"$HERE/../bin/qd-kill" 3 >/dev/null 2>&1; rc=$?
+check "qd-kill 3: exit 0" test "$rc" = 0
+check "ROOT is a kill record, state 3, scope root" test "$(jq -r '[.schema,.type,.state,.scope,.engine] | map(tostring) | join(" ")' "$QD_ROOT/control/ROOT")" = "quantdesk/control@1 kill 3 root null"
+check "no temp file left in the kill folder" only_kill_files
+echo '{"schema":"quantdesk/control@1","type":"kill","state":1,"scope":"engine","engine":"gap_hunter"}' > "$QD_ROOT/control/gap_hunter"
+
+"$HERE/../bin/qd-kill" clear >/dev/null 2>&1; rc=$?
+check "qd-kill clear: exit 0" test "$rc" = 0
+check "after a clear, ROOT is gone" test ! -e "$QD_ROOT/control/ROOT"
+check "after a clear, the kill folder holds only ROOT and engine files" only_kill_files
+check "the engine's own kill is untouched" test -f "$QD_ROOT/control/gap_hunter"
+check "the cleared record is kept in control-audit" bash -c "ls '$QD_ROOT/control-audit'/ROOT.cleared-* >/dev/null 2>&1"
+"$HERE/../bin/qd-kill" clear >/dev/null 2>&1; rc=$?
+check "a second clear with nothing in force is refused" test "$rc" = 2
+"$HERE/../bin/qd-kill" 4 >/dev/null 2>&1; rc=$?
+check "state 4 is refused" test "$rc" = 2 -a ! -e "$QD_ROOT/control/ROOT"
+rm -rf "$T"
+exit "$fails"

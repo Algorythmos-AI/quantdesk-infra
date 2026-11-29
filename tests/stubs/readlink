@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Test double: GNU readlink -f where the system one lacks it.
+if [[ "$1" == -f ]]; then python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$2"; exit; fi
+exec /usr/bin/readlink "$@"

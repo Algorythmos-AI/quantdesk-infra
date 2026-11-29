@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# OWNER ONLY, the host fallback when the console cannot be reached. Writes the ROOT kill file in core's format
+# (quantdesk-core src/quantdesk_core/kill.py: a `quantdesk/control@1` record of `type: kill`, scope root), which
+# execution and every engine read from /control/ROOT. State 1 no entries; 2 cancel all working orders; 3 flatten.
+# The higher of ROOT and an engine's own file wins, so this can raise a kill, never lower another one.
+#
+#   sudo qd-kill 1|2|3            write /srv/quantdesk/control/ROOT (atomic; 0644, owned by api's uid)
+#   sudo qd-kill clear            move ROOT to /srv/quantdesk/control-audit/ROOT.cleared-<UTC time> (kept as
+#                                 evidence, OUTSIDE the kill folder: core reads every other file there as a kill).
+#                                 Prefer the console's kill_clear, which also writes the audit record.
+set -euo pipefail
+QD_PROG=qd-kill
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+[[ "$(id -u)" -eq 0 ]] || qd_die "run with sudo"
+[[ $# -eq 1 ]] || qd_die "usage: sudo qd-kill 1|2|3|clear"
+dir="$QD_ROOT/control"
+[[ -d "$dir" ]] || qd_die "$dir is missing (engines already count that as state 1)"
+ts=$(date -u '+%Y-%m-%dT%H:%M:%S+00:00')
+
+case "$1" in
+  1|2|3)
+    # The temp file is written outside the kill folder (core would read a stray one as a kill), same filesystem.
+    install -d -m 0750 "$QD_ROOT/control-audit"
+    tmp=$(mktemp "$QD_ROOT/control-audit/.ROOT.XXXXXX")
+    jq -cn --argjson state "$1" --arg ts "$ts" \
+      '{schema:"quantdesk/control@1", type:"kill", state:$state, scope:"root", engine:null,
+        actor:"owner.host", reason_code:"OWNER_HOST", ts:$ts}' > "$tmp"
+    chmod 0644 "$tmp"; chown 10010:10010 "$tmp"
+    sync -f "$tmp" 2>/dev/null || sync
+    mv -f "$tmp" "$dir/ROOT"
+    echo "qd-kill: ROOT kill state $1 written; watch the console or: sudo qd-status"
+    qd_page "root kill state $1 set on the host" "The owner set kill state $1 for every engine from the host." 4 ;;
+  clear)
+    [[ -f "$dir/ROOT" ]] || qd_die "no ROOT kill in force"
+    audit="$QD_ROOT/control-audit"
+    install -d -m 0750 "$audit"
+    mv "$dir/ROOT" "$audit/ROOT.cleared-${ts//:/}"
+    echo "qd-kill: ROOT moved to $audit; record the reason in the incident note"
+    qd_page "root kill cleared on the host" "The owner cleared the root kill from the host." 3 ;;
+  *) qd_die "usage: sudo qd-kill 1|2|3|clear" ;;
+esac

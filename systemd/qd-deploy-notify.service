@@ -1,0 +1,10 @@
+[Unit]
+Description=QuantDesk: tell the owner which apps have a newer image on main than the host runs (never deploys)
+Wants=qd-secrets.service network-online.target
+After=qd-secrets.service network-online.target
+OnFailure=qd-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/qd-deploy-notify
+TimeoutStartSec=300

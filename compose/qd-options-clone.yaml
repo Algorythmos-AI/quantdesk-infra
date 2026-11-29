@@ -1,0 +1,46 @@
+# qd-options-clone: decision logic only, jobs-only (radar-select, pipeline checks, session, review). It holds no
+# credential but its own signing key and has no egress at all: it is attached only to qd-engines (internal). Its
+# alert relay URL is in its own config (api.alert_relay_url), not the environment.
+name: qd-options-clone
+
+x-hardening: &hardening
+  cgroup_parent: quantdesk.slice
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  logging:
+    driver: local
+    options: {max-size: "10m", max-file: "5"}
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+
+services:
+  job:
+    # The engine is jobs-only: every run is a timer-started `docker compose run --rm job <args>` (jobs/options-clone.yaml),
+    # which exits when its work is done. There is no long-lived service and nothing for `up` to start.
+    <<: *hardening
+    profiles: [jobs]
+    restart: "no"
+    image: ${QD_IMAGE_OPTIONS_CLONE:-ghcr.io/algorythmos-ai/quantdesk-options-clone:not-deployed}
+    user: "10031:10031"
+    environment:
+      TZ: UTC
+      QD_PROXY_URL: http://egress-proxy:3128   # core: a host name; engines cannot reach it and page through api
+    secrets:
+      - {source: qd_publish_key, target: qd_publish_key}   # this engine's own key (intents, publishes)
+    volumes:
+      - /srv/quantdesk/options-clone:/data
+      - /srv/quantdesk/control:/control:ro      # kill files (core's kill module)
+    stop_grace_period: 30s
+    mem_limit: ${QD_JOB_MEMORY_MAX:-512m}
+    cpus: 1.0
+    pids_limit: 200
+    networks:
+      qd-engines: {}
+
+networks:
+  qd-engines: {external: true}
+
+secrets:
+  qd_publish_key: {file: /run/quantdesk/secrets/options-clone/qd_publish_key}

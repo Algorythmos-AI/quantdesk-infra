@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The ExecStart of every rendered job unit (qd-render-units). Runs one job container on the app's current release:
+#   qd-job <project> <name> <service> [args...]
+#   = docker compose -p qd-<project> run --rm --no-deps --name qd-<project>-<name> <service> [args...]
+# QD_JOB_MEMORY_MAX (set by the unit) is the job service's mem_limit. Refuses when the app has no release.
+set -euo pipefail
+QD_PROG=qd-job
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+
+[[ $# -ge 3 ]] || qd_die "usage: qd-job <project> <name> <service> [args...]"
+app="$1"; name="$2"; service="$3"; shift 3
+qd_valid_app "$app" || qd_die "unknown app '$app'"
+[[ "$name" =~ ^[a-z][a-z0-9-]{0,30}[a-z0-9]$ && "$service" =~ ^[a-z][a-z0-9-]{0,30}[a-z0-9]$ ]] || qd_die "bad job or service name"
+for a in "$@"; do [[ "$a" =~ ^[A-Za-z0-9._=:/-]{1,64}$ ]] || qd_die "bad argument"; done
+[[ -n "$(qd_current_ref "$app")" ]] || qd_die "$app has no release yet (sudo qd-deploy $app <digest>)"
+
+qd_compose "$(qd_app_field "$app" 2)" run --rm --no-deps --name "qd-$app-$name" "$service" "$@"

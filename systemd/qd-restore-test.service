@@ -1,0 +1,15 @@
+# Ported from trading-lab-research@96b66c09 deploy/oci/systemd/wt-restore-test.service; changes: QuantDesk paths, journals checked as prefixes, dump checked with pg_restore.
+[Unit]
+Description=QuantDesk: restore the latest backup into a temp dir and check it
+Wants=qd-secrets.service network-online.target
+After=qd-secrets.service network-online.target docker.service
+OnFailure=qd-alert@%n.service
+
+[Service]
+Type=exec
+Slice=quantdesk.slice
+ExecStart=/usr/local/sbin/qd-restore-test
+RuntimeMaxSec=7200
+Nice=10
+IOWeight=20
+LimitCORE=0

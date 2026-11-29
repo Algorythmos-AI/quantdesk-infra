@@ -1,0 +1,34 @@
+# qd-research: batch only (replays, TCA, attribution, drift). It places no order, holds no credential and has no
+# network at all (network_mode: none): its jobs read /data/research/in and write /data/research/reports
+# (= /srv/quantdesk/research/research/{in,reports}). Secrets, a database role or egress come back only when its
+# code reads them (quantdesk-research README).
+name: qd-research
+
+x-hardening: &hardening
+  cgroup_parent: quantdesk.slice
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  logging:
+    driver: local
+    options: {max-size: "10m", max-file: "5"}
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+
+services:
+  job:
+    # Scheduled work (jobs/research.yaml -> qd-render-units -> `docker compose run --rm job <args>`).
+    <<: *hardening
+    profiles: [jobs]
+    restart: "no"
+    image: ${QD_IMAGE_RESEARCH:-ghcr.io/algorythmos-ai/quantdesk-research:not-deployed}
+    user: "10040:10040"
+    network_mode: none
+    environment:
+      TZ: UTC
+    volumes:
+      - /srv/quantdesk/research:/data
+    mem_limit: ${QD_JOB_MEMORY_MAX:-512m}
+    cpus: 1.0
+    pids_limit: 200

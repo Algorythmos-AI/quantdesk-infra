@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Saturday (qd-restore-test.timer): prove the backups can be read back.
+#   1. restic check, reading a random 5% of the data.
+#   2. Restore the latest files snapshot into a temp dir. Every restored *.jsonl journal must be a byte-for-byte
+#      prefix of the live file (journals are append-only; anything else means one of them was rewritten).
+#   3. Stream the latest database dump into pg_restore --list inside the running postgres container.
+# Pings qd-restore-test on healthchecks.io: success, or /fail.
+set -euo pipefail
+QD_PROG=qd-restore-test
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+[[ "$(id -u)" -eq 0 ]] || qd_die "run as root"
+trap 'qd_hc qd-restore-test fail' ERR
+
+qd_restic_env
+restic check --quiet --read-data-subset=5%
+
+tmp=$(mktemp -d /var/tmp/qd-restore.XXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+restic restore latest --quiet --host quantdesk-host --tag files --target "$tmp"
+
+checked=0
+while IFS= read -r -d '' f; do
+  live="/${f#"$tmp"/}"
+  size=$(stat -c %s "$f")
+  [[ -f "$live" ]] || { qd_log "a restored journal has no live file: $live"; false; }
+  cmp -s -n "$size" "$f" "$live" || { qd_log "a restored journal is not a prefix of the live file: $live"; false; }
+  checked=$((checked + 1))
+done < <(find "$tmp" -type f -name '*.jsonl' -print0)
+
+cid=$(qd_compose qd-platform ps -q postgres | head -1)
+[[ -n "$cid" ]] || { qd_log "postgres is not running: cannot check the dump"; false; }
+tables=$(restic dump --quiet --host quantdesk-host --tag pg latest postgres/quantdesk.dump \
+  | docker exec -i "$cid" pg_restore --list | grep -c ' TABLE ' || true)
+
+qd_hc qd-restore-test
+echo "qd-restore-test: repository checked; $checked journal(s) are prefixes of the live files; dump lists $tables table(s)"

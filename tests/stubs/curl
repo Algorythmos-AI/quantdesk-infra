@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Test double: records pages (the Title header and the body), sends nothing.
+cfg=$(cat)
+title=""; body=""
+while (( $# )); do case "$1" in -H) [[ "$2" == Title:* ]] && title="$2"; shift 2 ;; -d) body="$2"; shift 2 ;; *) shift ;; esac; done
+printf '%s | %s | %s\n' "$title" "$body" "${cfg//$'\n'/ }" >> "$STUB_PAGES"
+exit 0

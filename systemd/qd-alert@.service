@@ -1,0 +1,8 @@
+# Ported from trading-lab-research@96b66c09 deploy/oci/systemd/wt-alert@.service; changes: QuantDesk names.
+[Unit]
+Description=QuantDesk: page the owner that %i failed
+# Deliberately no dependency on qd-secrets: paging must work when the secrets render is what failed.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/qd-alert %i

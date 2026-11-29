@@ -1,0 +1,49 @@
+# qd-gap-hunter: decision logic only, jobs-only (premarket, session). It holds no credential but its own signing
+# key and has no egress at all: it is attached only to qd-engines (internal), where it reaches execution (intents,
+# heartbeat), market-data and api (its alert relay).
+name: qd-gap-hunter
+
+x-hardening: &hardening
+  cgroup_parent: quantdesk.slice
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  logging:
+    driver: local
+    options: {max-size: "10m", max-file: "5"}
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+
+services:
+  job:
+    # The engine is jobs-only: every run is a timer-started `docker compose run --rm job <args>` (jobs/gap-hunter.yaml),
+    # which exits when its work is done. There is no long-lived service and nothing for `up` to start.
+    <<: *hardening
+    profiles: [jobs]
+    restart: "no"
+    image: ${QD_IMAGE_GAP_HUNTER:-ghcr.io/algorythmos-ai/quantdesk-gap-hunter:not-deployed}
+    user: "10030:10030"
+    environment:
+      TZ: UTC
+      QD_PROXY_URL: http://egress-proxy:3128   # core: a host name; engines cannot reach it and page through api
+      QD_ALERT_RELAY_URL: http://api:8000/internal/alerts   # read by gap-hunter; pages go through api
+      QD_GAP_HUNTER_CONFIG: /data/owner/overlay.yaml        # the owner's overlay (decision_record, file paths)
+    secrets:
+      - {source: qd_publish_key, target: qd_publish_key}   # this engine's own key (intents, publishes)
+    volumes:
+      - /srv/quantdesk/gap-hunter:/data
+      - /srv/quantdesk/control:/control:ro      # kill files (core's kill module)
+      - /srv/quantdesk/owner/gap-hunter:/data/owner:ro   # owner files: overlay.yaml, shares_outstanding.json, catalyst_rules.yaml
+    stop_grace_period: 30s
+    mem_limit: ${QD_JOB_MEMORY_MAX:-512m}
+    cpus: 1.0
+    pids_limit: 200
+    networks:
+      qd-engines: {}
+
+networks:
+  qd-engines: {external: true}
+
+secrets:
+  qd_publish_key: {file: /run/quantdesk/secrets/gap-hunter/qd_publish_key}
