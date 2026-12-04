@@ -28,6 +28,11 @@ The first word after `QuantDesk` is the priority: **URGENT** (5: trading-critica
 **NOTICE** (3: a refusal), **INFO** (1-2: summaries, sent silently). Pages are plain text built from fixed words:
 never a symbol, price, quantity, account number or host name.
 
+**Never block or stop the bot, and never revoke its token without adding the new one.** Telegram then refuses
+every page, and the apps treat a refused URGENT page as lost: the caller fails closed (execution and the engines
+stop new entries and keep managing exits) until paging works again. Pages Telegram cannot reach for a while (an
+outage, rate limiting) are kept and re-sent instead.
+
 Telegram has no priority that breaks through Do Not Disturb. If URGENT pages must reach you during a Focus mode,
 allow Telegram in that Focus (iPhone: Settings → Focus → the mode → Apps → add Telegram), and keep notifications on
 for the bot's chat.
@@ -101,7 +106,7 @@ sudo bash -c '. /usr/local/sbin/qd-lib.sh; qd_page "test page" "Paging test from
 The phone shows "QuantDesk NOTICE: test page".
 
 **Deploy the paging change in one window.** The compose files of this change mount the two Telegram files and no
-longer mount `qd_ntfy_topic`; the api, execution and market-data images built on quantdesk-core `0eaa7b0` or later
+longer mount `qd_ntfy_topic`; the api, execution and market-data images built on a quantdesk-core that carries quantdesk-core#2 (Telegram)
 read the Telegram files and no longer read the topic. Either half alone leaves those services with no pager (they
 still run, and log `no_pager`). So the infra checkout and the three images move together: check out the infra
 release, run `qd-install-units`, then `qd-deploy` api, execution and market-data with their Telegram-era digests.
