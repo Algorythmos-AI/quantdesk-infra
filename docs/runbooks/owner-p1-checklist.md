@@ -77,6 +77,10 @@ gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap -- \
    (its format and each id's scopes are in quantdesk-api's README and `config/scopes.example.json`; `gap-hunter-1`
    needs the `alerts` scope).
 
+   **This phase (Options Clone only):** `gap-hunter-1` stays out of both maps and out of the api's `scopes.json`.
+   `qd-gap-hunter-publish-key` is still created, because `secrets/manifest` requires the name for `qd-render-secrets`
+   to render; when Gap Hunter is unparked, add `gap-hunter-1` to both maps (new versions) with that same key.
+
    A key typed twice at hidden prompts must match byte for byte, so generate each once in the shell and write every
    place it goes from the same variable, in one Cloud Shell session, echoing nothing (`SA` as in section 4):
    ```bash
@@ -94,12 +98,12 @@ gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap -- \
    printf '%s' "$k_gh" | put_secret qd-gap-hunter-publish-key
    printf '%s' "$k_oc" | put_secret qd-options-clone-publish-key
    printf '%s' "$k_co" | put_secret qd-console-key
-   jq -cn --arg gh "$k_gh" --arg oc "$k_oc" \
-     '{"gap-hunter-1": {engine: "gap_hunter", key: $gh}, "options-clone-1": {engine: "options_clone", key: $oc}}' \
+   jq -cn --arg oc "$k_oc" \
+     '{"options-clone-1": {engine: "options_clone", key: $oc}}' \
      | put_secret qd-execution-engine-keys
    read -rs -p "routine key (from the routine's own store; empty = add it later as a new version): " k_rt; echo
-   jq -cn --arg ex "$k_ex" --arg md "$k_md" --arg gh "$k_gh" --arg oc "$k_oc" --arg co "$k_co" --arg rt "$k_rt" \
-     '{"gateway-1": $ex, "market-data-1": $md, "gap-hunter-1": $gh, "options-clone-1": $oc, "console": $co, routine: $rt}
+   jq -cn --arg ex "$k_ex" --arg md "$k_md" --arg oc "$k_oc" --arg co "$k_co" --arg rt "$k_rt" \
+     '{"gateway-1": $ex, "market-data-1": $md, "options-clone-1": $oc, "console": $co, routine: $rt}
       | if .routine == "" then del(.routine) else . end' | put_secret qd-api-ingest-keys
    unset k_ex k_md k_gh k_oc k_co k_rt
    ```
@@ -172,7 +176,7 @@ for f in api scopes; do
     https://raw.githubusercontent.com/Algorythmos-AI/quantdesk-api/<API_COMMIT>/config/$f.example.json
 done
 sudoedit /srv/quantdesk/api/config/api.json     # team_domain, audience (the AUD tag), owner_email, the ceilings
-sudoedit /srv/quantdesk/api/config/scopes.json  # one entry per key id of step 2.8; no secret goes in either file
+sudoedit /srv/quantdesk/api/config/scopes.json   # this phase: delete the gap-hunter-1 entry (Options Clone only)  # one entry per key id of step 2.8; no secret goes in either file
 sudo chown 10010:10010 /srv/quantdesk/api/config/*; sudo chmod 0600 /srv/quantdesk/api/config/*
 ```
 In `api.json` also add `"jwks_url": "https://<TEAM>.cloudflareaccess.com/cdn-cgi/access/certs"` inside `access`:
@@ -204,6 +208,13 @@ Digests come from each repository's CI job summary (`main` from the first releas
 
 ## 5b. Engines, market-data and execution (when their phase comes)
 
+**This phase: the Options Clone only** (owner decision 2026-12-05). After the platform and market-data, the deploy
+order is execution, then options-clone. Gap Hunter is built and its image may be pinned, but it stays undeployed
+until the next phase: its jobs file is parked (`jobs/parked/gap-hunter.yaml`, so `qd-install-units` installs no
+Gap Hunter timer), no journal init is run for it, and `gap-hunter-1` is in neither `qd-execution-engine-keys` nor
+the api's ingest keys and scopes. Alpaca options approval (Level 2) on the live account is therefore a hard
+prerequisite for P5: ask support early.
+
 **Market-data (P1, after acceptance 4 below):** it has no journal to initialise. Its calendar is execution's relay
 (`QD_MD_CALENDAR_URL`), so until P5 its `/health` reports the calendar unavailable and it serves nothing; the
 container still counts as alive. It is the first container that uses the shared Alpaca login, so deploy it outside
@@ -218,8 +229,8 @@ missing journal). Each init refuses to overwrite an existing journal. (The api's
 
 Engines: `qd-deploy` only pulls and pins them, so the job runner can use the pinned image straight away:
 ```bash
-sudo qd-deploy gap-hunter sha256:<DIGEST>    && sudo qd-job gap-hunter init-journal job init-journal
 sudo qd-deploy options-clone sha256:<DIGEST> && sudo qd-job options-clone init-journal job init-journal
+# next phase only (not now): sudo qd-deploy gap-hunter sha256:<DIGEST> && sudo qd-job gap-hunter init-journal job init-journal
 ```
 Execution: **the first `qd-deploy execution` must come after this init.** Execution's healthcheck fails until its
 journal exists, so a deploy before the init fails its health check and, with nothing to roll back to, stops the
@@ -232,7 +243,7 @@ sudo env QD_IMAGE_EXECUTION=ghcr.io/algorythmos-ai/quantdesk-execution@sha256:<D
 sudo qd-deploy execution sha256:<DIGEST>
 ```
 
-**Gap Hunter's owner files** in `/srv/quantdesk/owner/gap-hunter/` (root:10030, 0640 each; never committed):
+**Gap Hunter's owner files** (next phase; not needed while it is parked) in `/srv/quantdesk/owner/gap-hunter/` (root:10030, 0640 each; never committed):
 ```bash
 sudo install -m 0640 -o root -g 10030 /dev/stdin /srv/quantdesk/owner/gap-hunter/overlay.yaml <<'YAML'
 decision_record: ""            # QD-DEC-nnnn only after that record reads ACCEPTED; empty = exits only
