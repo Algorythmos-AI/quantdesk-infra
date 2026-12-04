@@ -82,22 +82,26 @@ qd_in_session() {
 
 qd_now_utc() { date -u '+%Y-%m-%dT%H:%M:%SZ'; }
 
-# qd_page <title> <body> [priority]. Fixed words only: the ntfy topic is public, so a page never carries a symbol,
-# price, account number or host name. The topic is passed to curl on stdin (-K -), never on a command line.
-# Never fails its caller.
+# qd_page <title> <body> [priority]. Pages the owner's Telegram chat through the bot (docs/runbooks/telegram-paging.md).
+# Fixed words only: a page leaves the host (Telegram keeps it and shows it on a locked phone), so it never carries a
+# symbol, price, account number or host name. The bot token and chat id go to curl on stdin (-K -), never on a
+# command line. Plain text; priority 5 URGENT, 4 ALERT, 3 NOTICE, 1-2 INFO and silent. At most 5 seconds; never
+# fails its caller.
 qd_page() {
-  local title="$1" body="$2" prio="${3:-4}" topic="" server="https://ntfy.sh" s
+  local title="$1" body="$2" prio="${3:-4}" token="" chat="" label silent=false out=""
   if [[ -r "$QD_PAGING" ]]; then
-    topic=$(sed -n 's/^QD_NTFY_TOPIC=//p' "$QD_PAGING" | head -1)
-    s=$(sed -n 's/^QD_NTFY_SERVER=//p' "$QD_PAGING" | head -1); [[ -n "$s" ]] && server="$s"
+    token=$(sed -n 's/^QD_TELEGRAM_BOT_TOKEN=//p' "$QD_PAGING" | head -1)
+    chat=$(sed -n 's/^QD_TELEGRAM_CHAT_ID=//p' "$QD_PAGING" | head -1)
   fi
-  if [[ ! "$topic" =~ ^[A-Za-z0-9_-]{1,64}$ ]]; then
-    qd_log "no usable ntfy topic configured; page not sent: $title"
+  if [[ ! "$token" =~ ^[0-9]{1,20}:[A-Za-z0-9_-]{20,128}$ || ! "$chat" =~ ^-?[0-9]{1,20}$ ]]; then
+    qd_log "no usable Telegram bot token and chat id configured; page not sent: $title"
     return 0
   fi
-  printf 'url = "%s/%s"\n' "${server%/}" "$topic" | curl -fsS --max-time 10 -K - \
-    -H "Title: QuantDesk: $title" -H "Priority: $prio" -d "$body" >/dev/null 2>&1 \
-    || qd_log "ntfy unreachable; page not sent: $title"
+  case "$prio" in 5) label=URGENT ;; 4) label=ALERT ;; 3) label=NOTICE ;; *) label=INFO; silent=true ;; esac
+  out=$(printf 'url = "https://api.telegram.org/bot%s/sendMessage"\ndata-urlencode = "chat_id=%s"\n' "$token" "$chat" \
+    | curl -fsS --max-time 5 -K - --data-urlencode "text=QuantDesk $label: $title"$'\n'"$body" \
+        --data-urlencode "disable_notification=$silent" 2>/dev/null) || out=""
+  [[ "$out" == *'"ok":true'* ]] || qd_log "Telegram unreachable or refused; page not sent: $title"
   return 0
 }
 

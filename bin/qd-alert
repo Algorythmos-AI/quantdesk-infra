@@ -2,7 +2,7 @@
 # Ported from trading-lab-research@96b66c09 deploy/oci/bin/wt-alert; changes: QuantDesk paging file and names, one page per unit per hour, no test override.
 # Page the owner that a unit failed (qd-alert@<unit>.service, OnFailure=). Reads only /etc/quantdesk/paging, so it
 # works when the secrets render is what failed. Never fails its caller.
-# The ntfy topic is public: the page carries the unit's name and fixed words only, never the host's name, a
+# The page leaves the host (Telegram): it carries the unit's name and fixed words only, never the host's name, a
 # symbol, a price or an account number. A unit name outside [A-Za-z0-9@._-] (at most 80 characters) becomes "a unit".
 set -uo pipefail
 QD_PROG=qd-alert

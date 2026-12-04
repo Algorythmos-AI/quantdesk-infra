@@ -38,21 +38,21 @@ The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI check
 | options-clone (10031) | `qd_publish_key` (its own key) | `qd-options-clone-publish-key` | yes |
 | research (10040) | none: it reads no secret, database or network (its README); add rows only when its code does | | |
 | console (10011) | `qd_console_key` (key id `console`, set as `QD_CONSOLE_KEY_ID`) | `qd-console-key` | yes |
-| execution | `qd_ntfy_topic`, `qd_hc_ping_key` | `qd-ntfy-topic`, `qd-hc-ping-key` | yes |
+| execution | `qd_telegram_bot_token`, `qd_telegram_chat_id`, `qd_hc_ping_key` | `qd-telegram-bot-token`, `qd-telegram-chat-id`, `qd-hc-ping-key` | yes |
 | **market-data** (10021) | `qd_data_key_id` | `qd-market-data-alpaca-key-id` | yes |
 | market-data | `qd_data_secret_key` | `qd-market-data-alpaca-secret-key` | yes |
 | market-data | `qd_r2_account_id`, `qd_r2_key_id`, `qd_r2_secret_key` (the tape bucket `QD_MD_TAPE_BUCKET`) | `qd-r2-account-id`, `qd-market-data-r2-key-id`, `qd-market-data-r2-secret-key` | yes |
-| market-data | `qd_ntfy_topic`, `qd_hc_ping_key` | `qd-ntfy-topic`, `qd-hc-ping-key` | yes |
+| market-data | `qd_telegram_bot_token`, `qd_telegram_chat_id`, `qd_hc_ping_key` | `qd-telegram-bot-token`, `qd-telegram-chat-id`, `qd-hc-ping-key` | yes |
 | market-data | `qd_publish_key` (signs its `health@1` publishes to the api) | `qd-market-data-publish-key` | yes |
 | api (10010) | `qd_api_db_password` | `qd-db-api-password` | yes |
-| api | `qd_ntfy_topic` | `qd-ntfy-topic` | yes |
+| api | `qd_telegram_bot_token`, `qd_telegram_chat_id` | `qd-telegram-bot-token`, `qd-telegram-chat-id` | yes |
 | api | `qd_hc_ping_key` | `qd-hc-ping-key` | yes |
 | api | `qd_ingest_keys` | `qd-api-ingest-keys` | yes |
 | api | `qd_totp_secret` (the owner's step-up; base32, created by the owner) | `qd-api-totp-secret` | yes |
 | postgres (70) | `postgres_password` | `qd-db-admin-password` | yes |
 | postgres | `api_db_password`, `qd_execution_db_password` | `qd-db-api-password`, `qd-db-execution-password` | yes (first start only: role creation) |
 | cloudflared (65532) | `tunnel_token` | `qd-cloudflared-tunnel-token` | yes |
-| host (root) | `restic_password`, `restic_repository`, `r2_endpoint`, `r2_backup_key_id`, `r2_backup_secret`, `r2_anchor_key_id`, `r2_anchor_secret`, `ntfy_topic`, `hc_ping_key`, `ghcr_read_token` | `qd-host-*`, `qd-ntfy-topic`, `qd-hc-ping-key` | yes |
+| host (root) | `restic_password`, `restic_repository`, `r2_endpoint`, `r2_backup_key_id`, `r2_backup_secret`, `r2_anchor_key_id`, `r2_anchor_secret`, `telegram_bot_token`, `telegram_chat_id`, `hc_ping_key`, `ghcr_read_token` | `qd-host-*`, `qd-telegram-bot-token`, `qd-telegram-chat-id`, `qd-hc-ping-key` | yes |
 
 **The two rules CI enforces:**
 - The live trading key (`qd_alpaca_live_*`) is rendered **only for execution**. Every file name follows core's
@@ -67,11 +67,11 @@ The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI check
   the trading host, and `make proxy-test` proves it.
 
 **Not secrets** (plain files, set by the owner): `/etc/quantdesk/ghcr-user` (the GitHub account that owns the
-read-only GHCR token), `/etc/quantdesk/ntfy-server` (optional, default `https://ntfy.sh`).
+read-only GHCR token).
 
 ## Host files derived from the secrets
 
-- `/etc/quantdesk/paging` (root 0600, on disk): `QD_NTFY_TOPIC`, `QD_HC_PING_KEY`, and `QD_NTFY_SERVER` when set.
+- `/etc/quantdesk/paging` (root 0600, on disk): `QD_TELEGRAM_BOT_TOKEN`, `QD_TELEGRAM_CHAT_ID`, `QD_HC_PING_KEY`.
   On disk on purpose, so `qd-alert` can page after a reboot when Secret Manager is what is broken.
 - `/root/.docker/config.json`: the pull credential for GHCR, written by `docker login --password-stdin` when the
   token changes.

@@ -16,7 +16,7 @@ setup() {
          STUB_PAGES="$T/pages" PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000" QD_HEALTH_WAIT_S=1
   unset STUB_BAD_REFS STUB_PULL_FAIL STUB_DATE_FAIL STUB_LOCKED STUB_RUNNING_JOB STUB_PS_FAIL
   mkdir -p "$QD_ROOT/execution" "$QD_ROOT/infra/compose"
-  printf 'QD_NTFY_TOPIC=test-topic\n' > "$QD_PAGING"
+  printf 'QD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\nQD_TELEGRAM_CHAT_ID=-1007\n' > "$QD_PAGING"
   : > "$STUB_PAGES"
 }
 run() { "$@" >"$T/out" 2>&1; echo $?; }
@@ -90,7 +90,9 @@ check "unhealthy digest: the good digest is running again" test "$(cat "$T/runni
 check "unhealthy digest: recorded rolled-back" test "$(last_result)" = rolled-back
 check "unhealthy digest: the owner is paged" grep -q "rolled back" "$STUB_PAGES"
 check "the page names no digest and no host" bash -c "! grep -E 'sha256|quantdesk-host' '$STUB_PAGES' | cut -d'|' -f1-2 | grep -q ."
-check "the ntfy topic never reaches a command line" bash -c "! grep -q 'test-topic' '$STUB_LOG'"
+check "the bot token and chat id never reach a command line" \
+  bash -c "! cut -d'|' -f1-2 '$STUB_PAGES' | grep -qE 'fake-token|-1007' && ! grep -q 'fake-token' '$STUB_LOG'"
+check "the bot token and chat id go to curl on stdin" grep -q 'bot4242:fake-token-for-tests-only_x/sendMessage.*chat_id=-1007' "$STUB_PAGES"
 unset STUB_BAD_REFS
 
 rc=$(run "$BIN/qd-rollback" execution)
@@ -111,12 +113,31 @@ check "first deploy unhealthy: recorded" test "$(last_result)" = failed-no-previ
 setup; export STUB_BAD_REFS="$A $B"; STUB_BAD_REFS="" run "$BIN/qd-deploy" execution "$A" >/dev/null
 rc=$(run "$BIN/qd-deploy" execution "$B")
 check "deploy and rollback both unhealthy: exit 1" test "$rc" = 1
-check "deploy and rollback both unhealthy: stopped and paged at priority 5" grep -q "both failed" "$STUB_PAGES"
+check "deploy and rollback both unhealthy: stopped and paged at priority 5" grep -q "^QuantDesk URGENT: .*both failed" "$STUB_PAGES"
 
 setup; export STUB_PULL_FAIL="$A"; rc=$(run "$BIN/qd-deploy" execution "$A")
 check "pull fails: exit 1 and no release file" test "$rc" = 1 -a ! -e "$QD_ROOT/releases/execution.env"
 
 setup; rc=$(run "$BIN/qd-rollback" execution)
 check "rollback with no previous release: refused" test "$rc" = 2
+
+# ---- qd_page: Telegram (docs/runbooks/telegram-paging.md) -----------------------------------------------------------
+page() { bash -c '. "$1/qd-lib.sh"; qd_page "$2" "$3" "$4"' _ "$BIN" "$@"; }
+
+setup; rc=$(run page "t5" "b5" 5); page "t2" "b2" 2 2>/dev/null
+check "qd_page: returns 0" test "$rc" = 0
+check "qd_page: priority 5 is URGENT and not silent" grep -q "^QuantDesk URGENT: t5 | b5 | .* silent=false$" "$STUB_PAGES"
+check "qd_page: priority 2 is INFO and silent" grep -q "^QuantDesk INFO: t2 | b2 | .* silent=true$" "$STUB_PAGES"
+
+setup; printf 'QD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\n' > "$QD_PAGING"; rc=$(run page "t" "b" 4)
+check "qd_page: no chat id, no send, exit 0" test "$rc" = 0 -a ! -s "$STUB_PAGES"
+check "qd_page: says why it did not send" grep -q "no usable Telegram" "$T/out"
+
+setup; printf 'QD_TELEGRAM_BOT_TOKEN=4242:x"\nQD_TELEGRAM_CHAT_ID=1\n' > "$QD_PAGING"; rc=$(run page "t" "b" 4)
+check "qd_page: a malformed token is never sent" test "$rc" = 0 -a ! -s "$STUB_PAGES"
+
+setup; rc=$(STUB_CURL_ANSWER='{"ok":false,"description":"Forbidden"}' run page "t" "b" 4)
+check "qd_page: a refused send is logged and still exits 0" test "$rc" = 0
+check "qd_page: the refusal is logged" grep -q "Telegram unreachable or refused" "$T/out"
 
 exit "$fails"

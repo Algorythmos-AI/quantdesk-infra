@@ -1,5 +1,5 @@
 # qd-execution: the order gateway, the ONLY holder of the live trading key. Its egress is the proxy, which lets
-# its source IP reach api.alpaca.markets:443, ntfy.sh and hc-ping.com, and nothing else. It serves GET /calendar
+# its source IP reach api.alpaca.markets:443, api.telegram.org and hc-ping.com, and nothing else. It serves GET /calendar
 # and GET /clock (a read-only relay of the trading API) on :8000 for market-data. Never deployed in session or while armed.
 name: qd-execution
 
@@ -47,7 +47,8 @@ services:
       - {source: qd_execution_db_password, target: qd_execution_db_password}
       - {source: qd_engine_keys, target: qd_engine_keys}
       - {source: qd_publish_key, target: qd_publish_key}
-      - {source: qd_ntfy_topic, target: qd_ntfy_topic}
+      - {source: qd_telegram_bot_token, target: qd_telegram_bot_token}
+      - {source: qd_telegram_chat_id, target: qd_telegram_chat_id}
       - {source: qd_hc_ping_key, target: qd_hc_ping_key}
     volumes:
       - /srv/quantdesk/execution:/data          # outbox and journal (fsynced); /data/armed is the armed marker
@@ -89,7 +90,8 @@ services:
       - {source: qd_execution_db_password, target: qd_execution_db_password}
       - {source: qd_engine_keys, target: qd_engine_keys}
       - {source: qd_publish_key, target: qd_publish_key}
-      - {source: qd_ntfy_topic, target: qd_ntfy_topic}
+      - {source: qd_telegram_bot_token, target: qd_telegram_bot_token}
+      - {source: qd_telegram_chat_id, target: qd_telegram_chat_id}
       - {source: qd_hc_ping_key, target: qd_hc_ping_key}
     volumes:
       - /srv/quantdesk/execution:/data          # outbox and journal (fsynced); /data/armed is the armed marker
@@ -112,5 +114,6 @@ secrets:
   qd_execution_db_password: {file: /run/quantdesk/secrets/execution/qd_execution_db_password}
   qd_engine_keys: {file: /run/quantdesk/secrets/execution/qd_engine_keys}
   qd_publish_key: {file: /run/quantdesk/secrets/execution/qd_publish_key}
-  qd_ntfy_topic: {file: /run/quantdesk/secrets/execution/qd_ntfy_topic}
+  qd_telegram_bot_token: {file: /run/quantdesk/secrets/execution/qd_telegram_bot_token}
+  qd_telegram_chat_id: {file: /run/quantdesk/secrets/execution/qd_telegram_chat_id}
   qd_hc_ping_key: {file: /run/quantdesk/secrets/execution/qd_hc_ping_key}

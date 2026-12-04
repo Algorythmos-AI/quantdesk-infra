@@ -1,7 +1,17 @@
 #!/usr/bin/env bash
-# Test double: records pages (the Title header and the body), sends nothing.
+# Test double: records pages as "<first line of the text> | <rest of the text> | <config from stdin> silent=<flag>",
+# sends nothing, and answers as the Bot API does ($STUB_CURL_ANSWER overrides the answer).
 cfg=$(cat)
-title=""; body=""
-while (( $# )); do case "$1" in -H) [[ "$2" == Title:* ]] && title="$2"; shift 2 ;; -d) body="$2"; shift 2 ;; *) shift ;; esac; done
-printf '%s | %s | %s\n' "$title" "$body" "${cfg//$'\n'/ }" >> "$STUB_PAGES"
+text=""; silent=""
+while (( $# )); do
+  case "$1" in
+    --data-urlencode) case "$2" in text=*) text="${2#text=}" ;; disable_notification=*) silent="${2#*=}" ;; esac; shift 2 ;;
+    *) shift ;;
+  esac
+done
+title="${text%%$'\n'*}"; body=""; [[ "$text" == *$'\n'* ]] && body="${text#*$'\n'}"
+printf '%s | %s | %s silent=%s\n' "$title" "${body//$'\n'/ }" "${cfg//$'\n'/ }" "$silent" >> "$STUB_PAGES"
+answer="${STUB_CURL_ANSWER:-}"
+[[ -n "$answer" ]] || answer='{"ok":true,"result":{}}'
+printf '%s' "$answer"
 exit 0

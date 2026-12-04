@@ -8,7 +8,7 @@ fails=0
 T=$(mktemp -d)
 export QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_LOG="$T/log" STUB_PAGES="$T/pages" PATH="$HERE/stubs:$PATH"
 mkdir -p "$QD_ROOT/control"
-printf 'QD_NTFY_TOPIC=test-topic\n' > "$QD_PAGING"
+printf 'QD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\nQD_TELEGRAM_CHAT_ID=-1007\n' > "$QD_PAGING"
 check() { local n="$1"; shift; if "$@"; then echo "ok   $n"; else echo "FAIL $n"; fails=$((fails+1)); fi; }
 # shellcheck disable=SC2317,SC2329  # called through check
 only_kill_files() {   # every entry in the kill folder is ROOT or an engine name

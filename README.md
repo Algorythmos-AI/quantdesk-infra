@@ -14,7 +14,7 @@ project by itself.
 docs/architecture.md     the blueprint (plan sections 1-11, made concrete for this host)
 docs/secrets.md          which app gets which secret (names only)
 docs/runbooks/           go-live, kill and flatten, incident, secret rotation, backup and restore,
-                         the shared login, the owner's P1 checklist
+                         the shared login, Telegram paging, the owner's P1 checklist
 gcp/                     project bootstrap (owner steps) and vm/cloud-init.yaml (first boot)
 compose/                 qd-platform, qd-execution, qd-market-data, qd-gap-hunter, qd-options-clone, qd-research
 egress-proxy/squid.conf  the per-container egress allowlist
