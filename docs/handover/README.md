@@ -20,6 +20,13 @@ Approved plan rev 4 (kept with the owner). Production (`trading-lab-research`, `
 Repos are **temporarily public** (owner decision 2026-11-29) for free Actions; the catalog says so. Images are pushed to GHCR on every `integration` merge.
 Execution's first two `integration` runs failed with GitHub "Internal server error" (correlation ids b0fbf53e…, d71a62de…), not a workflow fault; re-runs passed.
 
+## Phase order (owner decision, 2026-12-05)
+
+- **The Options Clone is the first engine to trade live.** Gap Hunter is built, reviewed and merged, but it is not deployed, scheduled or armed in this phase; it follows in the next phase after the clone has its live record.
+- Starting live capital is **US$500**: under US$2,000 Alpaca gives 1x buying power and no shorting; day-one sizing is 1 contract; dollar latches are small (a 2% day latch is US$10).
+- Consequence: Alpaca **options Level 2 approval on the live account is a hard prerequisite** for P5; ask support early. If it is refused, the phase order is the owner's to revisit.
+- Deploy order on the host: platform (postgres, egress-proxy, api, console) → market-data → execution → options-clone. Gap Hunter's image is pinned only; no timer, no journal init, no engine key this phase.
+
 ## Owner actions, in order
 
 1. **Rulesets** on all nine repos (owner only): require `ci` on `integration` and `main`; two reviews on core and execution; no force-push; `main` takes only release PRs from `integration`.
