@@ -58,11 +58,15 @@ Seven of fourteen guards have no red test. Items 1, 4, 5 and 11 are the ones tha
 
 Stage 2 fixes C1 to C7 and C9 to C15 in one PR with red tests on execution-shaped bodies, behaviour-identical to the paper desk or inside the registered codes (no decision field moves). C8 waits for the owner's numbers and, if a clone-side premium cap is wanted, a QD-DEC-0001 code.
 
-## Stage 2 status (2026-12-05): quantdesk-options-clone#3 `fix/live-review`
+## Stage 2 status (2026-12-05): quantdesk-options-clone#3 `fix/live-review` and #5 `fix/live-review-timer`
 
 Behaviour-identical to the paper desk or to execution's contract as it stands; no decision field moves, so no new
 QD-DEC-0001 code. `make ci` exit 0 on the pinned venv and on the shared `../.venv` (401 tests). Red tests in
 `tests/test_live_review.py`; parser tests run on bodies captured from execution's gateway (`tests/fixtures/execution`).
+
+#3 was merged at ebf4964 (2026-12-04 22:00Z) before its fifth commit, 1ff71e9, reached the branch. #5 carries that one
+commit alone, cherry-picked onto `integration` as cf748e5: the C13 timer clear (third pass, below) and its red test. Until
+#5 is merged, `integration` has the second-pass C13 with the sticky timer.
 
 | Finding | Status | What changed | Red test |
 |---|---|---|---|
@@ -88,7 +92,7 @@ a vanished stop itself and answers the clone's protect with `STOP_NOT_RAISED` (t
 instead); H6 unchanged (owner, C8). The first pass of C13 only passed because the rig answered an unknown protect record;
 the second pass was probed with the execution-shaped record before it was called fixed. Probe 1a (a refused exit, then the flatten) showed four exits and no flatten on the rig: a rig artefact, since the rig's gateway answers `unknown` for any id a test did not set, where execution keeps a record for every refusal it decides after identity (`NO_TRADE`, a broker refusal, a cancelled leg: probed); the identity-class refusals that leave no record are handled as the C3 row says.
 
-Guards broken by hand again on the fix branch at its final head 1ff71e9 (pinned venv, `pytest -x`, each reverted): all fourteen are RED. The seven that had no red test are caught by `test_live_review.py` (1 premium cap, 4 day-loss rule, 5 entry guard, 6 heartbeat posting, 9 bars-read stall, 10 protect re-rest cap, 11 blind exit rule); the other seven by the tests that already caught them.
+Guards broken by hand again on the fix branch at its final head 1ff71e9, and once more on #5's head cf748e5 over `integration` (pinned venv, `pytest -x`, each reverted): all fourteen are RED both times. The seven that had no red test are caught by `test_live_review.py` (1 premium cap, 4 day-loss rule, 5 entry guard, 6 heartbeat posting, 9 bars-read stall, 10 protect re-rest cap, 11 blind exit rule); the other seven by the tests that already caught them.
 
 Still outside the clone (owner, execution, infra): execution's exact `DNE_EXPIRY` match, the missing `protect_given_up`
 field and its own halt hold on every exit kind; `Restart=no` in infra's unit; the clone README's stale "CI billing-blocked" line; C8's numbers. One capture
