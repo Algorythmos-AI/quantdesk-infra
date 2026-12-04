@@ -150,7 +150,7 @@ PROJECT_FILE = {"api": "qd-platform", "console": "qd-platform"}
 
 
 def test_every_vendored_jobs_file_renders_and_names_a_real_job_service(tmp_path: Path) -> None:
-    files = sorted((ROOT / "jobs").glob("*.yaml"))
+    files = sorted((ROOT / "jobs").glob("*.yaml")) + sorted((ROOT / "jobs" / "parked").glob("*.yaml"))
     assert files, "jobs/ holds no vendored jobs.yaml"
     assert ru.main(["--out", str(tmp_path), *map(str, files)]) == 0
     for f in files:
