@@ -46,7 +46,7 @@ Seven of fourteen guards have no red test. Items 1, 4, 5 and 11 are the ones tha
 7. **Settlement.** On a cash account the premium from a sale settles T+1; a second entry the same day may be refused for unsettled funds, which the clone would read as a gateway refusal.
 8. **Alpaca's own same-day cut-offs** (15:15 for new opening orders on same-day contracts, 15:30 for broad-based ETFs) sit after the clone's 14:30 last entry; confirm they still hold.
 
-## Verdict
+## Verdict (2026-12-04)
 
 **Not safe to arm as it stands; safe to fix.** The decider is the paper desk's, rule for rule, and every registered difference is in place. The defects are in the seam with execution and in what the tests can see:
 
@@ -57,3 +57,34 @@ Seven of fourteen guards have no red test. Items 1, 4, 5 and 11 are the ones tha
 - C8 is the owner's: at US$500 the gateway will size almost nothing, and the clone will not know why.
 
 Stage 2 fixes C1 to C7 and C9 to C15 in one PR with red tests on execution-shaped bodies, behaviour-identical to the paper desk or inside the registered codes (no decision field moves). C8 waits for the owner's numbers and, if a clone-side premium cap is wanted, a QD-DEC-0001 code.
+
+## Stage 2 status (2026-12-05): quantdesk-options-clone#3 `fix/live-review`
+
+Behaviour-identical to the paper desk or to execution's contract as it stands; no decision field moves, so no new
+QD-DEC-0001 code. `make ci` exit 0 on the pinned venv and on the shared `../.venv` (401 tests). Red tests in
+`tests/test_live_review.py`; parser tests run on bodies captured from execution's gateway (`tests/fixtures/execution`).
+
+| Finding | Status | What changed | Red test |
+|---|---|---|---|
+| C1 blind exit on the first stale quote | fixed | `runner.bid()` falls through to the latest quote's bid with its real age (the paper desk's order: fresh bid, mark, stale bid); `blind_exit_s` decides blindness; a blind exit takes the blind collar | 6 s quote: no exit; 121 s quote: `blind`, collar 10% |
+| C2 rig invents a mark; submit always accepted | fixed | the rig's account carries no mark; the `Pages` double has core's `check()`; execution's real bodies are fixtures | marks `{}`, protect record `rejected STOP_NOT_RAISED`, refused and timed-out sells `cancelled`, filled sell `filled` |
+| C3 refused exit never re-tried, no flatten | fixed | a refused exit ends like a cancelled one; the next goes out a collar wider; a forced reason at once | refused premium exit at 14:43, `DNE_EXPIRY` flatten at 14:45 |
+| C4 `DNE_EXPIRY_R1` sends no DNE | fixed | `DNE_EXPIRY` on every attempt | attempts 0, 1, 2 |
+| C5 unbounded exit resends, `exit_resend_s` unused, `seq` only on entry | fixed | a non-forced replacement waits `exits.exit_resend_s` (30 s) from the last send; `seq` counts every post; same-terms exit is read, not re-sent | nothing at 10 s, `_R1` at 30 s; `seq` 2 then 3 |
+| C6 lost page ignored; `arm()` unwrapped | fixed | `pager.check()` every poll and a lost page raised by `fire()` set `off["pages-lost"]` for the day; `run()` catches an `arm()` that raises, sets `off["arm"]`, keeps the loop | lost page: entries off, exit still goes out |
+| C7 heartbeat attests the thread | fixed (clone side) | `Heartbeat.touch()` after each completed poll; withheld after `stale_after_s` = max(30 s, 3 × poll); three failed polls in a row page priority 5 and set `off["loop"]` | `beat()` withheld at 31 s, posts again after `touch()` |
+| C8 US$500 account vs caps and latches | owner | no code; numbers and a QD-DEC-0001 code if a clone-side premium filter is wanted | none |
+| C9 one failed bars read stalls every exit | fixed | `HttpMarketData._get` tries a failed or 5xx read once more after 1 s | fails once then succeeds; twice is `DataError`; `read_tape` stall still red |
+| C10 halt hold covers forced reasons | fixed | only `EXIT_REASONS_DEFERRED_BY_HALT` wait | `premium` held, `protect-failed` out |
+| C11 restart drops `fill-over-cap`, `quotes-unfit` | fixed | re-derived at `arm()` from today's plans and the journal (`Journal.has_event`); the per-name cooldown is still in memory only (minor, as before) | restart with a 15.50 fill and a `feed_unfit` record |
+| C12 unsigned api → fallback names in silence | fixed | fallback names page priority 4; `make_api(cfg, key)` signs with the key the session read | `names-fallback` page |
+| C13 protect path dead against execution | fixed (clone side) | a position the account reports unprotected for 60 s closes (`protect-failed`), whatever the protect answers; `docs/gateway-contract.md` says so | 60 s unprotected with `STOP_NOT_RAISED` answers: flatten; a stop that rests again clears the timer |
+| C14 mypy 2.x, asyncio plugin, venv drift | fixed | `failed: list[str]`; `-p no:asyncio`; README names `make VENV=<pinned> ci` | `make ci` green on both venvs |
+| C15 `_last_ts` race | fixed | a lock around the send timestamp | none (two-thread race; covered by inspection) |
+
+Guards broken by hand again on the fix branch (pinned venv, `pytest -x`, each reverted): all fourteen are RED. The seven that had no red test are caught by `test_live_review.py` (1 premium cap, 4 day-loss rule, 5 entry guard, 6 heartbeat posting, 9 bars-read stall, 10 protect re-rest cap, 11 blind exit rule); the other seven by the tests that already caught them.
+
+Still outside the clone (owner, execution, infra): execution's exact `DNE_EXPIRY` match and the missing `protect_given_up`
+field; `Restart=no` in infra's unit; the clone README's stale "CI billing-blocked" line; C8's numbers. One capture
+finding: execution follows an exit's sell inside its own poll and, when it does not fill in time, cancels it and re-rests
+the stop; the clone reads the record as "ended unfilled" and sends the next exit a collar wider after 30 s.
