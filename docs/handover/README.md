@@ -26,6 +26,7 @@ Execution's first two `integration` runs failed with GitHub "Internal server err
 - Starting live capital is **US$500**: under US$2,000 Alpaca gives 1x buying power and no shorting; day-one sizing is 1 contract; dollar latches are small (a 2% day latch is US$10).
 - Consequence: Alpaca **options Level 2 approval on the live account is a hard prerequisite** for P5; ask support early. If it is refused, the phase order is the owner's to revisit.
 - Deploy order on the host: platform (postgres, egress-proxy, api, console) → market-data → execution → options-clone. Gap Hunter's image is pinned only; no timer, no journal init, no engine key this phase.
+- Before the first contract the clone had an adversarial live-money review: `options-clone-review.md` (15 findings, 7 of 14 hand-broken guards with no red test, the live-account facts to confirm). Its fix PR lands in quantdesk-options-clone with the status table appended there.
 
 ## Owner actions, in order
 
