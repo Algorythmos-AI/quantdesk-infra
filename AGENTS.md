@@ -23,7 +23,7 @@ restart a unit; regenerate or touch the shared Alpaca login's keys.
 3. **Copy, never import, from `trading-lab-research`**, read only through git at the pinned commit
    (`git -C <clone> show 96b66c09:<path>`). Every ported file carries the header line
    `# Ported from trading-lab-research@96b66c09 <original path>; changes: <one line>`. Nothing RESTRICTED is copied.
-4. **Pages carry no symbol, price, account number or host name** (the ntfy topic is public). Logs are JSON, one
+4. **Pages carry no symbol, price, account number or host name** (they leave the host for Telegram). Logs are JSON, one
    event per line, no secrets.
 5. **Hardening is not negotiable.** Every compose service keeps read-only root, `cap_drop: ALL`,
    no-new-privileges, `quantdesk.slice`, a fixed non-root uid, limits, `logging: local`, a healthcheck; no host

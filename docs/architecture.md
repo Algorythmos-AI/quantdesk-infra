@@ -126,10 +126,10 @@ fails to start and pages).
 
   | Client | Allowed |
   |---|---|
-  | execution | `api.alpaca.markets` (REST and the trade_updates stream); `ntfy.sh`, `hc-ping.com` |
-  | market-data | `data.alpaca.markets`, `stream.data.alpaca.markets`; `<account>.r2.cloudflarestorage.com` (the tape); `ntfy.sh`, `hc-ping.com` |
+  | execution | `api.alpaca.markets` (REST and the trade_updates stream); `api.telegram.org`, `hc-ping.com` |
+  | market-data | `data.alpaca.markets`, `stream.data.alpaca.markets`; `<account>.r2.cloudflarestorage.com` (the tape); `api.telegram.org`, `hc-ping.com` |
   | research | nothing: it has no network |
-  | api (and its job) | `ntfy.sh`, `hc-ping.com` (its own pages and the engines' relayed ones); `<team>.cloudflareaccess.com` (the Access JWKS) |
+  | api (and its job) | `api.telegram.org`, `hc-ping.com` (its own pages and the engines' relayed ones); `<team>.cloudflareaccess.com` (the Access JWKS) |
   | cloudflared | `api.cloudflare.com` (update checks; it runs with `--no-autoupdate`) |
   | anyone else | nothing |
 
@@ -163,7 +163,7 @@ fails to start and pages).
 | Gap Hunter owner files | `/srv/quantdesk/owner/gap-hunter` (root:10030, 0750) mounted read-only at `/data/owner`: `overlay.yaml` (named by `QD_GAP_HUNTER_CONFIG`; may set only `decision_record` and `paths.{catalyst_rules,shares_file,entries_off_file}`), `shares_outstanding.json` (`{"SYMBOL": shares}`), `catalyst_rules.yaml` (the owner's phrase list, RESTRICTED, never committed). The engine's own state stays in `/data/gap_hunter` (read-write), so the overlay points the two owner files at `/data/owner/...`. An empty `decision_record` means no entries, exits only |
 | Journal init | each journal is created once before first use (core's `ledger.create`; an append refuses a missing file): execution `init`, gap-hunter `init-journal`, options-clone `init-journal`, run as one-off jobs (owner-p1-checklist.md) |
 | Relays to market-data | **execution** serves `GET /calendar?start&end`, `GET /clock`, `GET /option/contracts/<root>` and `GET /assets` on :8000 (read-only relays of the live trading API; no key leaves it). **market-data** reads them over qd-internal: `QD_MD_CALENDAR_URL=http://execution:8000/calendar`, `QD_MD_CONTRACTS_URL=http://execution:8000/option/contracts/{root}` (a template; `{root}` is literal), `QD_MD_ASSETS_URL=http://execution:8000/assets`, `QD_MD_CALENDAR_INTERNAL_HOSTS=execution`. It never reaches the trading host. No weekday fallback anywhere |
-| Alerts from the engines | the engines have no egress: they POST to `http://api:8000/internal/alerts` on `qd-engines` (`QD_ALERT_RELAY_URL`); api validates the body with core's sanitiser and forwards to ntfy. execution, market-data and api page ntfy and ping healthchecks directly through the proxy |
+| Alerts from the engines | the engines have no egress: they POST to `http://api:8000/internal/alerts` on `qd-engines` (`QD_ALERT_RELAY_URL`); api validates the body with core's sanitiser and forwards to Telegram. execution, market-data and api page Telegram and ping healthchecks directly through the proxy ([runbooks/telegram-paging.md](runbooks/telegram-paging.md)) |
 | api config | `/data/config` (= `/srv/quantdesk/api/config`): `api.json`, `scopes.json` (examples in quantdesk-api `config/`) and the Access JWKS file, which the api's hourly `jwks` job refreshes (its proxy allowlist includes `<team>.cloudflareaccess.com`) |
 | api database | role `qd_api` owns schema `readmodel` and may create tables in `public` (it migrates on `serve`). There is no research role: research reads no database |
 | Armed marker | execution writes `/data/armed` (= `/srv/quantdesk/execution/armed`) while a session is armed and removes it on disarm; every deploy and unit install refuses while it exists |
@@ -246,7 +246,7 @@ never reused. Which app gets which secret: [secrets.md](secrets.md). Rotation: [
 - **Off-host dead-man checks** on healthchecks.io ([../monitoring/healthchecks.md](../monitoring/healthchecks.md)):
   the gateway going silent pages within 2 minutes.
 - `qd-alert@` pages on any unit failure (once an hour per unit), with fixed words: never a host name, symbol,
-  price or account number (the ntfy topic is public).
+  price or account number (pages leave the host for Telegram).
 - SLOs, each paging ([../monitoring/slos.md](../monitoring/slos.md)): decision-to-order p99 under 1 s; data
   freshness under 2 s; reconcile mismatches 0; journal write failures 0.
 

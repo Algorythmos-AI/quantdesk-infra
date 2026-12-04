@@ -90,7 +90,7 @@ add_secret() {   # add_secret <name>   (prompts for the value; nothing is echoed
 for s in qd-execution-alpaca-live-key-id qd-execution-alpaca-live-secret-key \
          qd-market-data-alpaca-key-id qd-market-data-alpaca-secret-key \
          qd-db-admin-password qd-db-api-password qd-db-execution-password \
-         qd-ntfy-topic qd-hc-ping-key qd-api-ingest-keys qd-api-totp-secret qd-cloudflared-tunnel-token \
+         qd-telegram-bot-token qd-telegram-chat-id qd-hc-ping-key qd-api-ingest-keys qd-api-totp-secret qd-cloudflared-tunnel-token \
          qd-execution-engine-keys qd-execution-publish-key qd-gap-hunter-publish-key qd-options-clone-publish-key \
          qd-market-data-publish-key \
          qd-console-key \

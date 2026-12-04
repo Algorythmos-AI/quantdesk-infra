@@ -26,10 +26,11 @@ gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap -- \
 
 ## 2. The accounts that live outside GCP (all new; nothing of production's)
 
-1. **ntfy:** choose a new long random topic (`openssl rand -hex 16`), subscribe to it on the phone →
-   `qd-ntfy-topic`.
+1. **Telegram:** create the paging bot, press Start in its chat, get your chat id and send a test page:
+   [telegram-paging.md](telegram-paging.md) steps 1-3 → `qd-telegram-bot-token`, `qd-telegram-chat-id`. (ntfy is
+   no longer used; `qd-ntfy-topic` is not needed.)
 2. **healthchecks.io:** a new project "quantdesk"; Settings → API Access → a ping key → `qd-hc-ping-key`;
-   Integrations → ntfy (the QuantDesk topic) and email; create the checks of
+   Integrations → Telegram (healthchecks.io's own integration) and email; create the checks of
    [../../monitoring/healthchecks.md](../../monitoring/healthchecks.md), each paused until the app that pings it is deployed.
 3. **Cloudflare R2:** buckets, locks and tokens as in [backup-restore.md](backup-restore.md) "R2 setup" →
    `qd-host-r2-*`, `qd-host-restic-*`.
@@ -276,7 +277,7 @@ entries on is changing `decision_record` in `overlay.yaml`; it applies from the 
 P1 is done when all four are true. Record the date of each in the owner's notes and in
 [p1-record.md](p1-record.md) (dates, statuses, commits and digests only).
 
-What acceptance 3 proves is the page path (healthchecks.io → ntfy → phone) with a check the owner pings by hand.
+What acceptance 3 proves is the page path (healthchecks.io → Telegram → phone) with a check the owner pings by hand.
 No check is pinged by the api's liveness today (`monitoring/healthchecks.md`, "Wanted"), so "the page fires when
 the api is stopped" is not yet provable; the daily `qd-api-health-digest` is the nearest signal.
 

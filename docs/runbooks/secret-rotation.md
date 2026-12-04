@@ -10,7 +10,8 @@ the session, **disarmed**.
 | Cloudflare tunnel token | yearly, or when a device that saw it is lost |
 | R2 tokens | yearly, and when the issuing account changes |
 | GHCR read token (classic, `read:packages`) | **before GitHub expires it** (90-day tokens, see the dates below), and when the issuing account changes |
-| healthchecks ping key, ntfy topic | when exposed (the ntfy topic is public by nature; change it if it gets noisy) |
+| healthchecks ping key | when exposed |
+| Telegram bot token | when exposed: @BotFather `/revoke`, then a new version ([telegram-paging.md](telegram-paging.md), "Rotation") |
 | database passwords | yearly (also requires `ALTER ROLE`, below) |
 | signing keys (`qd-*-publish-key`, `qd-console-key`, `qd-execution-engine-keys`, the api's `qd-api-ingest-keys`) | yearly; a key changes in its holder's secret and in the verifier's map in the same window, then both restart |
 
@@ -23,7 +24,8 @@ its row here in the same pull request that records it.
 |---|---|---|---|
 | `qd-host-ghcr-read-token` (GitHub classic token, `read:packages` only, the owner's GitHub account) | 2026-11-29 | **2027-02-27** (GitHub stops it) | **2027-02-20** |
 | R2 account tokens `qd-host-backup`, `qd-host-anchor`, `qd-market-data-tape` (`qd-host-r2-*`, `qd-market-data-r2-*`) | 2026-11-29 | never (no TTL) | 2027-11-29 (yearly) |
-| `qd-hc-ping-key`, `qd-ntfy-topic` | 2026-11-29 | never | only when exposed |
+| `qd-hc-ping-key` | 2026-11-29 | never | only when exposed |
+| `qd-telegram-bot-token`, `qd-telegram-chat-id` | not yet (owner: [telegram-paging.md](telegram-paging.md)) | never | only when exposed |
 
 What a missed GHCR renewal breaks: `qd-deploy` can no longer pull once the `quantdesk-*` packages are private (while
 they are public the pull works anonymously). Renew early: a new classic token, a new Secret Manager version of

@@ -1,6 +1,6 @@
 # qd-market-data: the only holder of the data credentials (the data-only key pair) and of the login's one SIP and
 # one OPRA stream. Its egress is the proxy, which lets its source IP reach data.alpaca.markets and
-# stream.data.alpaca.markets, R2 (the tape), ntfy.sh and hc-ping.com, on 443 only; the trading host is denied
+# stream.data.alpaca.markets, R2 (the tape), api.telegram.org and hc-ping.com, on 443 only; the trading host is denied
 # (make proxy-test proves it). The calendar and clock come from execution over qd-internal.
 name: qd-market-data
 
@@ -47,7 +47,8 @@ services:
       - {source: qd_r2_account_id, target: qd_r2_account_id}
       - {source: qd_r2_key_id, target: qd_r2_key_id}
       - {source: qd_r2_secret_key, target: qd_r2_secret_key}
-      - {source: qd_ntfy_topic, target: qd_ntfy_topic}
+      - {source: qd_telegram_bot_token, target: qd_telegram_bot_token}
+      - {source: qd_telegram_chat_id, target: qd_telegram_chat_id}
       - {source: qd_hc_ping_key, target: qd_hc_ping_key}
       - {source: qd_publish_key, target: qd_publish_key}   # signs its health publishes to api
     volumes:
@@ -91,7 +92,8 @@ services:
       - {source: qd_r2_account_id, target: qd_r2_account_id}
       - {source: qd_r2_key_id, target: qd_r2_key_id}
       - {source: qd_r2_secret_key, target: qd_r2_secret_key}
-      - {source: qd_ntfy_topic, target: qd_ntfy_topic}
+      - {source: qd_telegram_bot_token, target: qd_telegram_bot_token}
+      - {source: qd_telegram_chat_id, target: qd_telegram_chat_id}
       - {source: qd_hc_ping_key, target: qd_hc_ping_key}
       - {source: qd_publish_key, target: qd_publish_key}   # signs its health publishes to api
     mem_limit: ${QD_JOB_MEMORY_MAX:-512m}
@@ -110,6 +112,7 @@ secrets:
   qd_r2_account_id: {file: /run/quantdesk/secrets/market-data/qd_r2_account_id}
   qd_r2_key_id: {file: /run/quantdesk/secrets/market-data/qd_r2_key_id}
   qd_r2_secret_key: {file: /run/quantdesk/secrets/market-data/qd_r2_secret_key}
-  qd_ntfy_topic: {file: /run/quantdesk/secrets/market-data/qd_ntfy_topic}
+  qd_telegram_bot_token: {file: /run/quantdesk/secrets/market-data/qd_telegram_bot_token}
+  qd_telegram_chat_id: {file: /run/quantdesk/secrets/market-data/qd_telegram_chat_id}
   qd_hc_ping_key: {file: /run/quantdesk/secrets/market-data/qd_hc_ping_key}
   qd_publish_key: {file: /run/quantdesk/secrets/market-data/qd_publish_key}

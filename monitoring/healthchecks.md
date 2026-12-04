@@ -1,8 +1,9 @@
 # Dead-man checks (healthchecks.io)
 
 Off the VM, so a dead host, a dead Docker daemon or a dead gateway still pages. A new healthchecks.io account and
-project ("quantdesk"), never the paper production's. Its ntfy integration uses the QuantDesk topic (`qd-ntfy-topic`),
-never production's.
+project ("quantdesk"), never the paper production's. Its alerts go to the owner's Telegram through healthchecks.io's
+own Telegram integration (set up in its web UI; not the QuantDesk paging bot of
+[../docs/runbooks/telegram-paging.md](../docs/runbooks/telegram-paging.md)), never to production's channels.
 
 The QuantDesk account was created on 2026-11-29 on a **second address of the owner's, not the address production's
 account uses**. The address is private and is not written in this repository: it is in the owner's password manager
