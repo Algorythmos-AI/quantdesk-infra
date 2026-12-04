@@ -67,8 +67,9 @@ Nothing was replayed, so no difference exists to explain or register. No experim
 1. Review and merge the three PRs: `quantdesk-research#2` (procedure, converter, QD-DEC-0003),
    `quantdesk-options-clone#2`, `quantdesk-gap-hunter#2`. Accept or amend QD-DEC-0001, QD-EXP-0001/0002 and
    QD-DEC-0003 (all PROPOSED); a replay run before acceptance is not an experiment.
-2. Decide: **run now** (counts and codes only, verdict `insufficient` for both) or **wait** until the clone has 20
-   comparable sessions (2026-12-18). Gap Hunter needs a decision on its rules first.
+2. Decided (2026-12-05): **wait**. The clone's first replay runs once it has 20 comparable sessions (2026-12-18 at
+   the earliest); no early `insufficient` read is taken. The extraction can be prepared before then. Gap Hunter
+   needs a decision on its rules first, in the next phase.
 3. Clone first: create read-only R2 tokens for `wt-backups` and `wt-lab-tape`, restore the named paths, list and
    download each session's edition copies from the dashboard's private store (its token stays in your shell), fetch
    SIP bars and quotes in your own shell, copy the tape parts (`replay-extraction.md` §3); revoke the tokens after.
