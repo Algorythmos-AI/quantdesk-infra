@@ -45,4 +45,4 @@ Execution's first two `integration` runs failed with GitHub "Internal server err
 - A deposit made after arming masks the day latch until the end-of-day cash-flow read.
 - Gap Hunter needs the owner's two files before any pool exists; its reversal-rule loop is not ported; the clone's heartbeat starts at arm (09:25); an `absent` entry that fills after the engine gave up shows as an unknown position (entries off, page).
 - Console: `kill_clear` UI not built; the Access JWT is verified at the edge and by the api, presence-checked in the console.
-- Nothing has run against a real host or Alpaca; golden replays (P3) not yet run; the 12 live-account facts in `reviews/execution-review.md` are unconfirmed.
+- Nothing has run against a real host or Alpaca; golden replays (P3) not yet run: the extraction procedure and converter exist, the backups lack bars, quotes and chains, see `p3-result.md`; the 12 live-account facts in `reviews/execution-review.md` are unconfirmed.
