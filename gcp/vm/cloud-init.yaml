@@ -5,8 +5,8 @@
 # (gcp/project-bootstrap.md). Later changes ship through the infra checkout and `sudo qd-install-units`.
 # No secrets here and none on disk: the apps' secrets are rendered from Secret Manager into tmpfs.
 #
-# Pinning: the third-party packages (Docker, cloudflared) come from their vendors' apt repositories, signed by the
-# keys embedded below, at exact versions, and are held. Ubuntu's own archive keeps only the newest version of a
+# Pinning: the third-party packages (Docker) come from Docker's own apt repository, signed by the
+# key embedded below, at exact versions, and are held. Ubuntu's own archive keeps only the newest version of a
 # package, so pinning a distro package would break the next first boot; those take security updates only
 # (unattended-upgrades, Saturdays, no automatic reboot).
 #
@@ -86,62 +86,6 @@ apt:
         YT90qFF93M3v01BbxP+EIY2/9tiIPbrd
         =0YYh
         -----END PGP PUBLIC KEY BLOCK-----
-    cloudflared.list:
-      source: "deb [arch=amd64 signed-by=$KEY_FILE] https://pkg.cloudflare.com/cloudflared $RELEASE main"
-      # CloudFlare Software Packaging 2025, fingerprint CC94 B39C 77AE 7342 A68B 8962 8A68 2D30 8D4E 5E73 (fetched 2026-11-29)
-      key: |
-        -----BEGIN PGP PUBLIC KEY BLOCK-----
-
-        mQINBGj6O3gBEADAVnpoS3rSuWSyl6f2qxi4Tf0rDt/JnYpz+knBogapCQ8ziver
-        iUbYtMUWRktuy5N9LVWUn+RXJIUm10NwDWhPIGQbaTkxuZe4809Cq+QXIfjKHSlz
-        OnS1KP2o1zGtzbiUFi8upPagrjebP3t/Y8vQ5dfM2qLFmSZccoMS+xT+cG1yOkk1
-        acWtJkxstuGPS6leEJkgeqWeZ1MmCiPWp5iyDVIoXzY1PzZIDqRJu0m3675luqEH
-        tafCTJuiC5aEBKfzSwXwlcygjVvsmMjzeKhqHxk3SFbPTn8HZOr6htg9GO3fqT64
-        3S5rmEljXBuUchwbrOktW02gKvgjJJTkkZ4r0Rv9Q/mnArUF5DXe7L7aUmyl8qon
-        ngnOlgUnsDrpMKhCDMIFh0x4Rq4/7EUw1rrBPyyO7FQUp6eTkBcgiMimyQF4PGQz
-        x462HrgWuK+FcmoTHFDRLhfo6HRXPIHfv+ewhihyeZKMoFG1tPsjQLfmyVdHiL6u
-        aXPke18HEVNhaRmTI7UqmilqSu+R5O+iPc6gpVYqYLrJ8WsbnZHqpB6NVZkEuU2u
-        7M6cwKFk9OhHfSgCOV/t9I1YhOdZD+bK0zwbg1fNeCqZPA/woBvNax7jo9wgbQrQ
-        NNv2s/q+pE25Y2TGpkpQKvsNiNYC0FN+xJ2cl76hAhBmZgHq1DWZlZjcOQARAQAB
-        tDhDbG91ZEZsYXJlIFNvZnR3YXJlIFBhY2thZ2luZyAyMDI1IDxoZWxwQGNsb3Vk
-        ZmxhcmUuY29tPokCUQQTAQgAOxYhBMyUs5x3rnNCpouJYopoLTCNTl5zBQJo+jt4
-        AhsDBQsJCAcCAiICBhUKCQgLAgQWAgMBAh4HAheAAAoJEIpoLTCNTl5zlDAP/3mr
-        YIwcvNNmN1W9sFFdUdS0QfhSNyYYbTZP9GGjZIS3ZznchBRO1suEUK+FWiwUeld8
-        0+z61CfPz5e5uKszZHI/5KyFedR1BGfSEKdwQDnYGOL0RBU5f+zdVb184r4Om3mh
-        9hOpk0Vk0+byy046xrRXYDxkvYxdIczYs4AU423wgCppAQIv1gnmuJph1JGywFXh
-        OMbwNz6RPRzgdkj5XgW3+TEg9k2Kqc87JGZdh4JIfl2PAkbcsXx/eRfHIm6bPeft
-        /uBnlCs1XWH1xbAxeqWpwRDmyLBOEdeibP8S+NNhvMDOXtz8AXjOA2KG9FkCgYbJ
-        F54XBJ6LbqM+zgEXOUukXVMKZSZtTVOBi2vEAUyyzXvsL2PSctKb7qchXbkcva96
-        zEHL2/AeXOwdKBPqMrikB5jCMCivtPQ55d//lpMAShgQxtkHM1S7AxA1cDR7IPRr
-        qtIIIAJPo6dA5/fyftu5PIObzw4F6+zx7l6LQOI+XPErCE6CeSq3jjEcTTjeA6Mk
-        Kb4YiL6uMrz81qyMykcqACYcajbXmrFEjvLbtISnmtEdPT4Z7uTy1a0yZz3Kdh3w
-        1T++DGk7b3LXmyYMcl+OVA8hEZgVwqcs3OhDYSwsijvVRvks02h7f36G/B029tRM
-        CKgQBIlP1VVy4XiarP6ylA0+ehxv03TnwYDcx/0yuQINBGj6O3gBEADYZ1xGjQ8o
-        0DhZS1Oq6CQXJfOzFH3b8SyPuguJEdEx57rrjWzS9cV9lrDhTESM5S1LabYFoYSy
-        Y599mO81pfl0D5+VBc+YKO9CgjraV4NjO0kWc72GXBLfZSJSgIPE68mrB9Skh/Z2
-        ivdUuoy/eIKy6mO4YvClRVCXqr/uhceQn81QoECeNvdG4D5xPp4pFx2AwttHzNzo
-        1d7468ZujZFpdyw9ochXrHhBcucPijEznEFL5P4KD6uSH5HqjBunDvQIpasEV4uf
-        cKwBO+uyD7/D/6snfd1uyUGPl/9gONd2mwpG8ZFDgCwht8/R0wdCMYB19R6unfPh
-        e6cCcO0RYoOILLq7jaWTe+PjDw3gSRzx1A/As9fRyExzUDQp+1AfM6bpyZ3MYIAI
-        CH7MLocDCyIZjpUosgf29BpYvyJYlDh2ibbVMOMOymBdJfHEMoVyzwTST9O8mtHJ
-        OjJD7A7IlXF18vMszNS0Gm6GQnLAntmQbl9Ac5a8BgyHcz1aLrV/OGiSlNKOwSZD
-        dTvhWjvpYAEJddJZqesBzB6sJmGvXg5+ddQb3N2xFxZKN3yJvFn2rotKZo4Jzqpy
-        gj8EhlA2oDjBn2hfIRIABgtAopnh9Cer4FwIVrG6gSKJ1FkL0cHPB4H5nppO/r7l
-        ABABt+PurYTuqb7AIUONNh2wSWEZdMp/zQARAQABiQI2BBgBCAAgFiEEzJSznHeu
-        c0Kmi4liimgtMI1OXnMFAmj6O3gCGwwACgkQimgtMI1OXnOAww/+LfbNJe64MPPo
-        6IvA1sQgmisHCszSQPEPFWUsfsIsoKEPFesP4Dz9KwVSn41aJQCkGw0CEl+eWPiD
-        aXUzcBFoPA8BuHdATN6tErBVbGUGPSx7PtOoH9vd6SRSU237N8u3n/CXC8m3JQkM
-        pAlJGIO9I8+Fd57Yq9XoTIy86NbbF+bUihqNQLZ4b/hlTJqfBCPYP1fZ4K0sUx1v
-        ohpaFNxryENW2YFQjPnzaTMvtE4VZ4Ow6D+kYovUwfBihe01+PEkq2cXzmImAcZ8
-        HZwwJChoOcnwftop6xXx9IjuaNsoA+Q6fbF2f3xaY8nFhh9D52itQdyNm286GhdL
-        j6Vz05Z/T737s6z7j8EKvIGiByRHNKMhUIA54qNEwESXcyrxWUpkF+buE1bEyAAr
-        3OaCVnagd/WPibyjAXW2QA9mlMjQUR5B2coCyWkRiaTD5v0yu2TF43CBEirUrZLu
-        adjD9k91uwrBybYtOTaObWY7q3/tidJ9aHeLel8l2Jqqao76WCRg/r0iqc5WmwKI
-        pqWOABYfGx46Fhm8xluk4TZR7qiJGyIEX2XmkMm8fdrX+/8wr+c2zWgL4enWQ2gu
-        /YLcwvAMYRMz4PNfwoyuTKibJqgEX9iSJhwtTQo0ys2ikIqaU3TmBsXyzNbyacyp
-        K7vjJOTAR+ty9S7V8cnajnIWAlcTDg4=
-        =Gm8h
-        -----END PGP PUBLIC KEY BLOCK-----
 
 groups:
   - docker
@@ -161,13 +105,12 @@ users:
     no_create_home: true
 
 packages:
-  # Vendor repositories, exact versions (read from their Packages indexes for noble on 2026-11-29), then held.
+  # Docker's repository, exact versions (read from their Packages indexes for noble on 2026-11-29), then held.
   - [docker-ce, "5:29.10.1-1~ubuntu.24.04~noble"]
   - [docker-ce-cli, "5:29.10.1-1~ubuntu.24.04~noble"]
   - [containerd.io, "2.4.2-4~ubuntu.24.04~noble"]
   - [docker-compose-plugin, "5.8.1-1~ubuntu.24.04~noble"]
   - [docker-buildx-plugin, "0.39.1-1~ubuntu.24.04~noble"]
-  - [cloudflared, "2026.11.2"]
   # Ubuntu archive (security updates only; see the header).
   - chrony
   - jq
@@ -235,7 +178,7 @@ write_files:
   - path: /etc/apt/apt.conf.d/52quantdesk-unattended
     content: |
       Unattended-Upgrade::Allowed-Origins { "${distro_id}:${distro_codename}-security"; };
-      Unattended-Upgrade::Package-Blacklist { "docker-ce"; "docker-ce-cli"; "containerd.io"; "docker-compose-plugin"; "docker-buildx-plugin"; "cloudflared"; };
+      Unattended-Upgrade::Package-Blacklist { "docker-ce"; "docker-ce-cli"; "containerd.io"; "docker-compose-plugin"; "docker-buildx-plugin"; };
       Unattended-Upgrade::Automatic-Reboot "false";
   - path: /etc/systemd/system/apt-daily.timer.d/saturday.conf
     content: |
@@ -264,11 +207,12 @@ runcmd:
   - [systemctl, enable, --now, sysstat]
   - [snap, set, system, "refresh.timer=sat,16:00"]
   # Hold the vendor packages at the pinned versions.
-  - [apt-mark, hold, docker-ce, docker-ce-cli, containerd.io, docker-compose-plugin, docker-buildx-plugin, cloudflared]
+  - [apt-mark, hold, docker-ce, docker-ce-cli, containerd.io, docker-compose-plugin, docker-buildx-plugin]
   # Docker stays off until qd-firewall is installed (sudo qd-install-units). Fail closed.
   - [systemctl, disable, --now, docker.service, docker.socket, containerd.service]
-  # cloudflared on the host is installed and held but never enabled: the console's tunnel runs as a container.
-  - [sh, -c, "systemctl disable --now cloudflared.service 2>/dev/null || true"]
+  # No cloudflared package on the host: the console's tunnel is the `cloudflared` container of qd-platform, pinned
+  # by digest. (Cloudflare's apt repository keeps only its newest release, so an exact apt pin broke the first boot
+  # on 2026-12-05: apt refused the whole package list and Docker was never installed.)
   # The second lock on the metadata server until qd-firewall replaces it (not persisted: qd-firewall is).
   - [sh, -c, "iptables -I OUTPUT 1 -d 169.254.169.254/32 -p tcp -m owner --uid-owner qd -j REJECT"]
   # State directories, each owned by the uid its container runs as (docs/architecture.md, "Users and uids").
