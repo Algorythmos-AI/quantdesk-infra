@@ -27,6 +27,33 @@ ticks it, arms, and sets limits.
 | Alpaca support | the four open questions of the plan (section 1): Australian eligibility and options approval, the "US residents" heading in the Terms, AUD funding costs, whether an OTO parent can be a stop-limit |
 | Tax and legal | the owner's own advisers |
 
+## Dollar limits: owner decisions so far
+
+The limits themselves are set by the owner in the arming record at P5. These are the decisions and facts they must
+respect, written down before any arming.
+
+| Decision or fact | Value | Date |
+|---|---|---|
+| Starting live capital | **US$500** | 2026-12-05 |
+
+What US$500 means for the arming step (to act on at P5, not before):
+
+- **Buying power 1x, no shorting.** Alpaca gives an account under US$2,000 of equity 1x buying power and no short
+  selling. Every engine is long-only today; nothing may assume margin.
+- **The sizing rule binds.** The gateway sizes each order at the least of the engine budget, equity × a fraction and
+  buying power, read fresh (`architecture.md`, "Money"). Gap Hunter's paper book assumed a US$600 maximum notional,
+  more than the whole account, so equity × fraction and buying power are what bind, not the paper budget.
+- **Day one is 1 share or 1 contract**, as the plan says, and no size change before the P6 evidence gate.
+- **Loss limits are small dollar figures.** Percentages of US$500 are a few dollars: a 2% day latch is US$10, a 1%
+  per-trade loss is US$5. A single contract's premium or one share of a high-priced stock can exceed a latch by
+  itself; the owner picks limits that still allow one trade, or keeps that engine disarmed.
+- **Options approval is unconfirmed.** Level 2 options for an Australian account is one of the open Alpaca support
+  questions above; options-clone stays disarmed until the answer is in.
+- **Day-trade rules.** The desk is intraday only (flat by the close minus 10 minutes). Ask Alpaca support whether
+  the pattern-day-trader limit applies to this account at this equity (it has applied to margin accounts under
+  US$25,000: at most 3 day trades in 5 business days), and whether a cash account changes that (settled funds
+  only). Until answered, count day trades in the arming plan.
+
 **Before day one:** the journals of execution and the engine are initialised (owner-p1-checklist.md, 5b), and the
 engine's owner files are in place.
 

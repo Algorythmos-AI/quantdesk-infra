@@ -16,7 +16,7 @@ before running, and fix this file by pull request if one has changed.
 | `<ORG_ID>` | the organisation's numeric id (`gcloud organizations list`), when the account has one; the project is created under it so it shows in the organisation's resource list |
 | `<BILLING_ACCOUNT_ID>` | from `gcloud billing accounts list` |
 | `<OWNER_EMAIL>` | the owner's Google account, the only principal in the project |
-| `<BUDGET_USD>` | the monthly budget the owner chooses (an e2-standard-2 with a 60 GB disk is in the tens of dollars) |
+| `<BUDGET>` | the monthly budget the owner chooses, **in the billing account's currency** (`gcloud billing accounts describe <BILLING_ACCOUNT_ID> --format='value(currencyCode)'`), e.g. `95AUD` or `60USD`; an e2-standard-2 with a 60 GB disk is in the tens of dollars |
 
 ## 1. Project, billing, budget
 
@@ -32,7 +32,7 @@ gcloud services enable compute.googleapis.com secretmanager.googleapis.com iap.g
 # unlink a project you no longer use, or ask for the increase at the link in the error, then retry.
 # Email alerts at 50 / 90 / 100 % of the budget (alerts only: a budget never stops the VM).
 gcloud billing budgets create --billing-account=<BILLING_ACCOUNT_ID> --display-name="quantdesk monthly" \
-  --budget-amount=<BUDGET_USD>USD --filter-projects=projects/<PROJECT_ID> \
+  --budget-amount=<BUDGET> --filter-projects=projects/<PROJECT_ID> \
   --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0
 ```
 
