@@ -93,6 +93,8 @@ is linked, under a fresh yes).
 | healthchecks.io: production's account is on the Hobbyist plan at 19 of 20 checks, so the seven QuantDesk checks did not fit. A new account on a second address of the owner's (the address is in the owner's notes, not here) rather than a plan upgrade; it matches `monitoring/healthchecks.md` ("never the paper production's") | taken | 2026-11-29 |
 | Cloudflare R2: the owner's existing account with new `qd-*` buckets and new tokens, not a second Cloudflare account (`backup-restore.md` allows "at least new buckets and tokens"); location hint Eastern North America for all three, since the host is in us-east1 | taken | 2026-11-29 |
 | Console hostname on the company domain; Access policy allows the owner's main address only (one-time PIN), session 6 h (shortest preset above the checklist's "short") | taken | 2026-11-29 |
+| Starting live capital US$500 (consequences for arming in `go-live-checklist.md`, "Dollar limits: owner decisions so far"); nothing is armed or funded in P1 | taken | 2026-12-05 |
+| Billing: a separate billing account for QuantDesk (in AUD, under the organisation) instead of waiting for the quota increase on the old one; the budget alert follows the account's currency, about AUD 95 for the planned USD 60 | owner reports it created; ticked when the link succeeds | 2026-12-05 |
 | Billing: the organisation's billing account is at its five-project quota; the owner chose a quota increase over unlinking a project. The request was submitted on Google's billing-quota form (5 more projects, paid services, the new project named); Google answers by email in about 2 business days | taken; answer pending | 2026-11-29 |
 
 ## Checklist defects found and fixed
