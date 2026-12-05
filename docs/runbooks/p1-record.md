@@ -156,8 +156,9 @@ Carried out in [p2-record.md](p2-record.md). The list as written at the end of P
    route answers `503 CALENDAR_UNAVAILABLE` until a validated calendar loads (execution's relay, P5). What P2 cannot
    prove without a calendar is carried to P5: `/calendar`, `/option/chain` and `/option/quote` answering, and
    `/option/contracts` (execution's relay).
-2. ~~**Checks that something pings.**~~ **Done in market-data `ec1c2d2`**: `qd-market-data-live` (the new
-   `liveness-ping` job, every 5 minutes), `qd-market-data-probe` and `qd-market-data-archive`
+2. ~~**Checks that something pings.**~~ **Done**: `qd-market-data-probe` and `qd-market-data-archive` are pinged by
+   market-data's jobs from `ec1c2d2`; `qd-market-data-live` by the host unit `qd-md-live` every 5 minutes (market-data's
+   own `liveness-ping` job is not rendered, [p2-record.md](p2-record.md) defect 2)
    ([../../monitoring/healthchecks.md](../../monitoring/healthchecks.md)); the checks are created in P2.
 3. **The entitlement probe** at 06:30 New York (`qd-market-data-entitlement-probe.timer`) must page and exit 1 on a
    non-200 from SIP or OPRA: watch the first weekday run.

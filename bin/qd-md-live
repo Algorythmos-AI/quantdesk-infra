@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Every 5 minutes, 04:00-19:55 New York, Mon-Fri (qd-md-live.timer): ask market-data for /health from the host and
+# ping the dead-man check qd-market-data-live (monitoring/healthchecks.md). HTTP 200 (status ok or degraded) pings
+# success; a 503 or no answer pings /fail and exits 1 (OnFailure=qd-alert@ pages, once an hour while it stays so).
+# Stands in for market-data's own `liveness-ping` job, which is not rendered: every market-data job shares one fixed
+# address on qd-internal, so a 5-minute job would collide with the 06:30 probe and the 17:00 archive
+# (docs/runbooks/p2-record.md, defect 2). The ping carries the host's key through qd_hc and a fixed body only.
+set -uo pipefail
+QD_PROG=qd-md-live
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+URL=http://172.30.0.21:8081/health          # market-data's fixed address (compose/qd-market-data.yaml)
+
+code=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' "$URL" 2>/dev/null </dev/null) || code=000
+if [[ "$code" == 200 ]]; then
+  qd_hc qd-market-data-live
+  exit 0
+fi
+qd_log "market-data /health answered '$code' (200 ok or degraded expected)"
+qd_hc qd-market-data-live fail
+exit 1       # OnFailure=qd-alert@ pages

@@ -13,7 +13,7 @@ Started 2026-12-05 (Sydney). Follows [p1-record.md](p1-record.md) ("What P2 need
 | Repository | Commit | Image digest (CI "image" job, pushed manifest) | CI run |
 |---|---|---|---|
 | quantdesk-market-data | `ec1c2d24c1257ed0ac844ff9026b02cea90619eb` (PR #3: calendar degraded, pings, `p2-report`) | `sha256:22a9718fc37fb90644860ceaae072ff2354f495d696d587e2885e81aadaac78b` | [47465207285](https://github.com/Algorythmos-AI/quantdesk-market-data/actions/runs/47465207285) |
-| quantdesk-infra | the merge commit of the P2 pull request (vendors market-data's `jobs.yaml` at `ec1c2d2`; renderer: no start-rate limit on job units) | n/a | |
+| quantdesk-infra | the merge commit of the P2 pull request (vendors market-data's `jobs.yaml` at `ec1c2d2` without `liveness-ping`; the host unit `qd-md-live`; renderer: no start-rate limit on job units) | n/a | |
 
 Nothing is released to `main` yet; like P1, P2 deploys the `integration` digest. The host moves from market-data
 `5e82bc6` (digest `sha256:f848ee67…`, row 5e of the P1 record) to `ec1c2d2`.
@@ -55,7 +55,7 @@ From the plan (revision 4, P2; `docs/runbooks/shared-login.md`) and the P1 recor
    parent session is told, and nothing is changed until the owner decides.
 5. **The tape archived**: the 17:00 archive job exits 0, pings `qd-market-data-archive`, and the session's parts are
    in `qd-md-tape`, verified (`sealed=yes` in the next day's report).
-6. **The pings arrive**: 192 `qd-market-data-live` pings a session (every 5 minutes, 04:00–19:55), one
+6. **The pings arrive**: 192 `qd-market-data-live` pings a session (`qd-md-live`, every 5 minutes, 04:00–19:55), one
    `qd-market-data-probe`, one `qd-market-data-archive`; no check paged.
 7. **The heartbeat reaches the api**: `heartbeat delivered` equals the ticks, `failed=0`; the console shows
    market-data `degraded`, never `NEVER_REPORTED`.
@@ -112,7 +112,7 @@ the session, and production's option-quote row count for the compared roots.
 |---|---|---|---|---|
 | 1 | infra pull request: `jobs/market-data.yaml` at `ec1c2d2`, the three checks in `monitoring/healthchecks.md`, P1 record amended, this record | **open** | | 2026-12-05 |
 | 2 | healthchecks.io: `qd-market-data-live` (`*/5 4-19 * * 1-5`, grace 10 min), `qd-market-data-probe` (`30 6 * * 1-5`, grace 15 min), `qd-market-data-archive` (`0 17 * * 1-5`, grace 35 min), Cron kind, America/New_York, Telegram and email integrations attached | pending | the QuantDesk account, not production's | |
-| 3 | host, outside 09:00–16:30 New York: infra checkout at the merged commit; `sudo qd-install-units` (new `qd-market-data-liveness-ping.timer`; job units without a start limit); `sudo qd-deploy market-data sha256:22a9718f…`; `/health` 200 `degraded` (calendar `down`, streams, entitlement, tape, heartbeat `ok`); the three pings arrive; console shows market-data `degraded` | pending | | |
+| 3 | host, outside 09:00–16:30 New York: infra checkout at the merged commit; `sudo qd-install-units` (new `qd-md-live.timer`; job units without a start limit); `sudo qd-deploy market-data sha256:22a9718f…`; `/health` 200 `degraded` (calendar `down`, streams, entitlement, tape, heartbeat `ok`); the three pings arrive; console shows market-data `degraded` | pending | | |
 | 4 | sessions 1–5 (rows above) | pending | | |
 | 5 | closing: this record final, "What P5 needs" filled, parent session told | pending | | |
 
@@ -129,9 +129,14 @@ the session, and production's option-quote row count for the compared roots.
    `qd-internal` (the egress allowlist is by source address), so two market-data jobs cannot run at once: the second
    `docker compose run` fails to attach. `liveness-ping` (every 5 minutes) coincides with `entitlement-probe` at 06:30
    (up to 300 s) and with `tape-archive` from 17:00 (up to 1800 s): one of each pair fails, pages, and sends no ping.
-   **Open at the time of writing; the parent session decides** between (a) a compose service and address of its own
-   for the liveness job (an egress-allowlist change, two reviews, and a one-word change to market-data's `jobs.yaml`)
-   and (b) a host unit that asks `/health` and pings with the host's key, leaving `liveness-ping` unrendered.
+   **Decided 2026-12-05 (parent session): (b) for P2.** A static host unit, `qd-md-live.timer` → `bin/qd-md-live`
+   (`Mon..Fri 04..19:00/5:00` New York, like `qd-clock-check`), asks `/health` on market-data's address from the host
+   and pings `qd-market-data-live` with the host's key: 200 pings, a 503 or no answer pings `/fail` and the unit fails
+   (one page an hour through `qd-alert@`). `liveness-ping` is left out of the vendored `jobs/market-data.yaml`, which
+   says so. Infra only, no egress-allowlist change. **Follow-up owned by quantdesk-market-data after P2:** (a) a compose
+   service and address of its own (.33) for the liveness job, the squid allowlist extended with two independent
+   reviews, `make proxy-test` and the architecture table updated, and `service:` changed in its `jobs.yaml`; then the
+   host unit is retired and the job rendered.
 
 ## Deviation from D-030, recorded
 

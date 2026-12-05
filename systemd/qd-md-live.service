@@ -1,0 +1,9 @@
+[Unit]
+Description=QuantDesk: ask market-data /health and ping qd-market-data-live
+After=docker.service
+OnFailure=qd-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/qd-md-live
+TimeoutStartSec=30
