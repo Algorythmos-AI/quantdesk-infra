@@ -20,6 +20,13 @@ Console → Live page → kill controls (behind Cloudflare Access plus a step-up
 the Live page: working orders go to zero (2, 3), positions to zero (3), each with its "protected at broker" badge
 until the end. Every action is in the audit log.
 
+A kill only goes **up** through those buttons: Kill 1 or Kill 2 over a kill 3 is refused (`KILL_WOULD_LOWER`). The
+way down is **Clear kill…** on the same bar: choose the scope (every engine, or one), give a reason code
+(`[A-Z0-9_]{2,32}`, why it is safe), and either clear it completely or **lower it to kill 1 or 2**. It calls
+`POST /control/kill_clear` (with `lower_to` when lowering) and the row is in the audit log. Host fallback when the
+console or the tunnel is down: `sudo qd-kill 1|2` overwrites ROOT, `sudo qd-kill clear` removes it (section 2 and
+"After any kill"); neither writes an api audit row.
+
 ## 2. From the host (console or tunnel down)
 
 ```bash
@@ -77,9 +84,11 @@ that comes back does not clear the kill by itself: the owner clears it from the 
 
 ## After any kill
 
-- Leave the kill in place until the cause is understood. Clear it from the console (it records the `kill_clear`
-  in the audit log) only before the next arming; `sudo qd-kill clear` is the fallback: it moves ROOT to
-  `/srv/quantdesk/control-audit/ROOT.cleared-<time>` (kept as evidence, shown by `qd-status`). Never leave any other
-  file in `/srv/quantdesk/control`: core reads every file there except an engine's own as a kill.
+- Leave the kill in place until the cause is understood. Clear it from the console (Live page, **Clear kill…**:
+  scope, reason code, clear or lower to 1 or 2; the api records the `kill_clear` in the audit log) only before the
+  next arming. `sudo qd-kill clear` is the host fallback for when the console is unreachable: it moves ROOT to
+  `/srv/quantdesk/control-audit/ROOT.cleared-<time>` (kept as evidence, shown by `qd-status`) and writes no api audit
+  row, so name it in the incident. Never leave any other file in `/srv/quantdesk/control`: core reads every file
+  there except an engine's own as a kill.
 - The end-of-day reconciliation must be clean before the next arming.
 - Write the incident: [incident.md](incident.md).
