@@ -1,0 +1,11 @@
+[Unit]
+Description=QuantDesk: market-data liveness every 5 minutes in the recording window
+
+[Timer]
+OnCalendar=Mon..Fri 04..19:00/5:00 America/New_York
+AccuracySec=1s
+Persistent=false
+Unit=qd-md-live.service
+
+[Install]
+WantedBy=timers.target

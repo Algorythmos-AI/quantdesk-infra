@@ -141,6 +141,15 @@ def test_a_bad_file_writes_nothing(tmp_path: Path) -> None:
     assert not out.exists()
 
 
+def test_job_units_have_no_start_rate_limit() -> None:
+    """Restart=no, so there is no loop to bound, and systemd counts timer starts against the limit: an hourly or a
+    five-minute job was refused from its fourth start in 6 h (production's renderer exempts interval jobs for this)."""
+    text = ru.service(ru.validate({"jobs": [base_job()]}, "t")[0])
+    assert "StartLimitIntervalSec=0" in text
+    assert "StartLimitBurst" not in text
+    assert "Restart=no" in text
+
+
 def test_the_same_job_twice_is_refused(tmp_path: Path) -> None:
     out = tmp_path / "out"
     assert ru.main(["--out", str(out), str(VALID), str(VALID)]) == 2

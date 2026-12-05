@@ -22,7 +22,7 @@ secrets/                 qd-render-secrets, qd-sm-read and the manifest
 systemd/                 quantdesk.slice, the qd-* services and timers, docker.service's drop-in
 bin/                     qd-deploy, qd-rollback, qd-status, qd-render-units, qd-job, qd-install-units,
                          qd-firewall, qd-networks, qd-backup, qd-restore-test, qd-anchor, qd-alert,
-                         qd-clock-check, qd-deploy-notify, qd-proxy-check, qd-kill, qd-lib.sh
+                         qd-clock-check, qd-md-live, qd-deploy-notify, qd-proxy-check, qd-kill, qd-lib.sh
 jobs.schema.json         the jobs.yaml schema; jobs/<app>.yaml are the vendored copies the host renders
 monitoring/              healthchecks.io checks and the ping contract; SLO definitions
 ci/                      repository checks (compose hardening, secrets manifest, no production secret names)

@@ -219,12 +219,13 @@ the api's ingest keys and scopes. Alpaca options approval (Level 2) on the live 
 prerequisite for P5: ask support early.
 
 **Market-data (P1, after acceptance 4 below):** it has no journal to initialise. Its calendar is execution's relay
-(`QD_MD_CALENDAR_URL`), so until P5 its `/health` reports the calendar unavailable and it serves nothing; the
-container still counts as alive. It is the first container that uses the shared Alpaca login, so deploy it outside
+(`QD_MD_CALENDAR_URL`), so until P5 its `/health` is HTTP 200 `degraded` with the `calendar` check `down`, and (from
+market-data `ec1c2d2`) every engine-facing data route answers `503 CALENDAR_UNAVAILABLE`; the streams, tape, probes,
+pings and heartbeat run ([p2-record.md](p2-record.md)). It is the first container that uses the shared Alpaca login, so deploy it outside
 both sessions (the gate refuses Mon–Fri 09:00–16:30 New York):
 ```bash
 sudo qd-deploy market-data sha256:<MARKET_DATA_DIGEST>
-curl -s http://172.30.0.21:8081/health; echo       # 503 with codes is the expected P1 state
+curl -s http://172.30.0.21:8081/health; echo       # 200 "degraded" (calendar down) is the expected state until P5
 ```
 
 **Journals first, once per app, before its first start or first job** (core's `ledger.create`: an append refuses a

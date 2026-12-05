@@ -56,7 +56,7 @@ systemctl restart docker.service
 /usr/local/sbin/qd-networks
 systemctl enable qd-secrets.service
 systemctl enable --now qd-secrets.timer qd-clock-check.timer qd-anchor.timer qd-backup.timer \
-  qd-restore-test.timer qd-deploy-notify.timer
+  qd-restore-test.timer qd-deploy-notify.timer qd-md-live.timer
 for t in "${new[@]}"; do
   if [[ "$t" == *.timer ]]; then systemctl enable --now "$t"; fi
 done
