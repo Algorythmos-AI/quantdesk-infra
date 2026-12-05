@@ -44,6 +44,8 @@ gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap -- \
      token it shows → `qd-cloudflared-tunnel-token`. Do not run the install command it suggests: the tunnel runs
      as the `cloudflared` container.
    - Public hostname: `<CONSOLE_HOSTNAME>` → service `http://console:3000`.
+   - Integrations → Identity providers → add **One-time PIN** (a new Zero Trust organisation has only the "Cloudflare"
+     login, which signs in with the Cloudflare account's address and is refused by an owner-only policy).
    - Access → Applications → Self-hosted, `<CONSOLE_HOSTNAME>`, policy: allow `<OWNER_EMAIL>` only, with a
      hardware-key or one-time-PIN method; session duration short (e.g. 8 h). Copy the application's AUD tag for the
      api's configuration (not a secret).

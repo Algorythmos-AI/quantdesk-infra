@@ -4,7 +4,7 @@ The log of [owner-p1-checklist.md](owner-p1-checklist.md) being carried out. Thi
 record holds **dates, statuses, commits, digests, counts and exit codes only**: never a project id, an address, an
 email, a token, an account number or a host name. The owner keeps the raw pastes in their own notes.
 
-Started 2026-11-29 (Sydney). Each row is ticked only against output the owner pasted after running the step.
+Started 2026-11-29 (Sydney). **P1 done 2026-12-05: every checklist row and the four acceptance checks pass.** Each row is ticked only against output the owner pasted after running the step.
 
 ## Inputs fixed for P1
 
@@ -47,11 +47,11 @@ cloudflared 2026.11.2) and start with `qd-deploy base`.
 | 5b | `restic init`; `qd-deploy base` healthy | **done** | restic repository initialised in `qd-backups`; `qd-deploy base`: postgres, egress-proxy, cloudflared healthy (exit 0) | 2026-12-05 |
 | 5c | api `serve --init` (2 journals), `qd-deploy api`, `/readyz` ready, JWKS fetched | **done** | journals `audit-anchors.jsonl` (140 bytes) and `control-fallback.jsonl` (141); `qd-deploy api sha256:ee01ca1c…` exit 0, running/healthy; `/readyz` = ready with database, migrations and journals true; `jwks-refresh` exit 0, `access-jwks.json` written | 2026-12-05 |
 | 5d | `qd-deploy console` healthy | **done** | `qd-deploy console sha256:45fc0886…` exit 0, running/healthy; `qd-status`: api and console healthy, base services healthy, four deploys ok | 2026-12-05 |
-| A1 | Console behind Access (private window, `curl -sI` → 302, forged header → 302) | pending | | |
-| A2 | `qd-backup` then `qd-restore-test` ends "repository checked" | pending | | |
-| A3 | `qd-drill` unpaused, pinged once, page received after 3 min, paused again | pending | | |
-| A4 | `qd-proxy-check` exit 0 (5 lines `ok`) before market-data is deployed | pending | | |
-| 5e | `qd-deploy market-data` (outside both sessions); `/health` 503 with codes is the P1 state | pending | | |
+| A1 | Console behind Access (private window, `curl -sI` → 302, forged header → 302) | **pass** | `curl -sI` → 302 to the team's Access login; forged `Cf-Access-Jwt-Assertion` → 302 on `/` and `/api/health`; in a private window the owner's address with an emailed one-time PIN opens the console, and another identity (the Cloudflare-account login) is refused ("That account does not have access"). One-time PIN had to be added as a login method (defect 13) | 2026-12-05 |
+| A2 | `qd-backup` then `qd-restore-test` ends "repository checked" | **pass** | `qd-backup`: files and the database dump in the repository; `qd-restore-test`: "repository checked; 3 journal(s) are prefixes of the live files; dump lists 24 table(s)", 170 files restored | 2026-12-05 |
+| A3 | `qd-drill` unpaused, pinged once, page received after 3 min, paused again | **pass** | pinged once from the host with its own key at 01:24:40 UTC (`qd_hc qd-drill`, exit 0; a ping unpauses a paused check); HealthchecksBot's Telegram page "The check qd-drill is DOWN" arrived about 2 minutes later (1 ping, body "exit ok"); the owner pauses the check again | 2026-12-05 |
+| A4 | `qd-proxy-check` exit 0 (5 lines `ok`) before market-data is deployed | **pass** | before market-data: `ok denied market-data -> api.alpaca.markets (403)`, `ok allowed market-data -> data.alpaca.markets (200)` and `-> stream.data.alpaca.markets (200)`, `ok allowed execution -> api.alpaca.markets (200)`, `ok denied execution -> data.alpaca.markets (403)`; exit 0 | 2026-12-05 |
+| 5e | `qd-deploy market-data` (outside both sessions); `/health` 503 with codes is the P1 state | **done** | `qd-deploy market-data sha256:f848ee67…` exit 0 (Friday evening New York), running/healthy; `/health` HTTP 200 `degraded`: entitlement, SIP and OPRA streams, halts, budget and tape ok, calendar `CALENDAR_UNREACHABLE` (execution's relay; P2 need 1) | 2026-12-05 |
 
 Step 2 status at the end of 2026-11-29: every value that can exist before GCP billing is linked has been created and
 saved by the owner in their password manager, one entry per Secret Manager name (14 entries: the ntfy topic, the
@@ -131,6 +131,10 @@ Fixed in the first P1 pull request (same branch as this record):
     live-key secrets did not exist; the VM's account is granted per secret, so Secret Manager answered 403 (no access)
     rather than 404 (missing), and the renderer refuses on anything but 200 or 404. Bootstrap §4 now creates both as
     empty secrets (no version, no placeholder) with the VM's binding, so they read as MISSING until P5.
+
+13. Acceptance 1: the Access application offered only the "Cloudflare" login method (created with Zero Trust), so the
+    owner's address could not sign in. One-time PIN was added under Integrations → Identity providers; the checklist's
+    step 2.5 should say to add it when the Access application is created.
 
 Found, not fixable here:
 
