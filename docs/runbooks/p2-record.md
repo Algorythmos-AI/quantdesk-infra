@@ -13,7 +13,8 @@ Started 2026-12-05 (Sydney). Follows [p1-record.md](p1-record.md) ("What P2 need
 | Repository | Commit | Image digest (CI "image" job, pushed manifest) | CI run |
 |---|---|---|---|
 | quantdesk-market-data | `ec1c2d24c1257ed0ac844ff9026b02cea90619eb` (PR #3: calendar degraded, pings, `p2-report`) | `sha256:22a9718fc37fb90644860ceaae072ff2354f495d696d587e2885e81aadaac78b` | [47465207285](https://github.com/Algorythmos-AI/quantdesk-market-data/actions/runs/47465207285) |
-| quantdesk-infra | the merge commit of the P2 pull request (vendors market-data's `jobs.yaml` at `ec1c2d2` without `liveness-ping`; the host unit `qd-md-live`; renderer: no start-rate limit on job units) | n/a | |
+| quantdesk-infra | `751f9ee3e39f9217531b258d35d7a5c2958c692f` (PR #29: `jobs/market-data.yaml` at `ec1c2d2` without `liveness-ping`; the host unit `qd-md-live`; renderer: no start-rate limit on job units) | n/a | [#29](https://github.com/Algorythmos-AI/quantdesk-infra/pull/29) |
+| quantdesk-console | `459d204` (PR #2: options-first nav, Readiness, Risk and Calendar pages, `kill_clear` and `close_delivery` controls; deployed in the same window so the owner sees it before session 1) | `sha256:e2478231545ecaf6cb7ff890333e88899ff28f4f5cf60018a912a77f26f71d61` | [47467619747](https://github.com/Algorythmos-AI/quantdesk-console/actions/runs/47467619747) |
 
 Nothing is released to `main` yet; like P1, P2 deploys the `integration` digest. The host moves from market-data
 `5e82bc6` (digest `sha256:f848ee67…`, row 5e of the P1 record) to `ec1c2d2`.
@@ -110,9 +111,9 @@ the session, and production's option-quote row count for the compared roots.
 
 | # | Step | Status | Evidence (SAFE facts) | Date |
 |---|---|---|---|---|
-| 1 | infra pull request: `jobs/market-data.yaml` at `ec1c2d2`, the three checks in `monitoring/healthchecks.md`, P1 record amended, this record | **open** | | 2026-12-05 |
+| 1 | infra pull request: `jobs/market-data.yaml` at `ec1c2d2`, the three checks in `monitoring/healthchecks.md`, P1 record amended, this record | **done** | PR #29 squash-merged into `integration` as `751f9ee` (CI green: Analyze ×2, CodeQL, containers, test) | 2026-12-05 |
 | 2 | healthchecks.io: `qd-market-data-live` (`*/5 4-19 * * 1-5`, grace 10 min), `qd-market-data-probe` (`30 6 * * 1-5`, grace 15 min), `qd-market-data-archive` (`0 17 * * 1-5`, grace 35 min), Cron kind, America/New_York, Telegram and email integrations attached | pending | the QuantDesk account, not production's | |
-| 3 | host, outside 09:00–16:30 New York: infra checkout at the merged commit; `sudo qd-install-units` (new `qd-md-live.timer`; job units without a start limit); `sudo qd-deploy market-data sha256:22a9718f…`; `/health` 200 `degraded` (calendar `down`, streams, entitlement, tape, heartbeat `ok`); the three pings arrive; console shows market-data `degraded` | pending | | |
+| 3 | host, outside 09:00–16:30 New York: infra checkout at the merged commit; `sudo qd-install-units` (new `qd-md-live.timer`; job units without a start limit); `sudo qd-deploy market-data sha256:22a9718f…`; `/health` 200 `degraded` (calendar `down`, streams, entitlement, tape, heartbeat `ok`); the three pings arrive; console shows market-data `degraded` | **done (day 0)** | run 2026-12-05 02:32–02:35 UTC (Friday 21:32 New York, outside the gate) from a script shipped by `scp` and run `</dev/null`. Infra checkout `751f9ee`. `qd-install-units` exit 0: 32 job units rendered, `qd-md-live.timer` and `qd-execution-deliveries-read.timer` newly enabled, Docker restarted (every container restarted and came back healthy). `qd-deploy market-data` exit 0: now `sha256:22a9718f…` (previous `sha256:f848ee67…`), container healthy. `/health` HTTP 200 `degraded`: entitlement, stream_sip, stream_opra, halts, budget, tape `ok`; calendar `down` `CALENDAR_UNREACHABLE`; recording_window `degraded` `FIXED_WINDOW_0400_2000`. `/entitlement` ok, SIP 200, OPRA 200, `page_lost` false. `/budget` rate 1000, halvings 0, requests_sent 22. `qd-md-live` run once: Result success, exit 0. `entitlement-probe` job run once: `ok: true`, exit 0. Console: `qd-deploy console` exit 0 to `sha256:e2478231…` (previous `sha256:45fc0886…`), `/api/livez` 200, `/readiness` 200 (59,684 bytes, rendered from the committed JSON: the api serves no `/readiness`). The pings went to slugs that do not exist yet (the checks are created at step 2), so none is counted; the healthchecks page is read from session 1 | 2026-12-05 |
 | 4 | sessions 1–5 (rows above) | pending | | |
 | 5 | closing: this record final, "What P5 needs" filled, parent session told | pending | | |
 
@@ -124,7 +125,10 @@ the session, and production's option-quote row count for the compared roots.
    `qd-alert@`. That is the api's hourly `jwks-refresh` (`*-*-* *:07`, live on the host since P1 step 4) and
    market-data's new 5-minute `liveness-ping`. The production renderer this one was ported from exempts interval jobs
    for exactly this reason. Fixed: `StartLimitIntervalSec=0` on every job unit (they are `Restart=no`, so there is no
-   loop to bound), with a test. The host picks it up at step 3 (`qd-install-units` re-renders).
+   loop to bound), with a test. Applied on the host at step 3 (`qd-install-units` re-rendered at 02:33 UTC on
+   2026-12-05, before the fourth hourly `jwks-refresh` start of the day at 03:07 UTC): every rendered job unit now
+   carries `StartLimitIntervalSec=0` and no `StartLimitBurst`. The `jwks-refresh` journal for 2026-12-05 before the
+   fix held one failed start (01:07 UTC) and one success (02:07 UTC); the hourly runs are read again at session 1.
 2. **One fixed address for every market-data job.** The compose `job` service is pinned to one address on
    `qd-internal` (the egress allowlist is by source address), so two market-data jobs cannot run at once: the second
    `docker compose run` fails to attach. `liveness-ping` (every 5 minutes) coincides with `entitlement-probe` at 06:30
