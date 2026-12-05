@@ -20,7 +20,7 @@ starting capital US$500; the same Alpaca login, with the …Y7I pair for data on
 - The gateway implements almost every plan §4 bullet. Four of them have code but no named test, and one has no code.
 - The clone's live-money review is closed in code (#3, #5 merged).
 - The things that stand between today and a first contract are mostly owner items, plus three code items:
-  - **Owner items:** Level 2, the C8 dollar numbers, `accounts.json`, the live key, P4 experiments, Alpaca support answers.
+  - **Owner items:** ~~Level 2~~ (granted, see the addendum), the C8 dollar numbers, `accounts.json`, the live key, P4 experiments, Alpaca support answers.
   - **Code items:**
     - a stale vendored execution jobs file that drops `deliveries-read`;
     - the console has no `kill_clear` or `close_delivery` button;
@@ -157,7 +157,7 @@ Paths are in `quantdesk-console` unless marked. "Today" means the live host as r
 | Checklist: dollar limits set | not started | api ceilings are 0 (row 5a); clone `config/risk.yaml` still 750/2250/3750 | decide the C8 numbers (section 4) | owner |
 | Checklist: Alpaca support answers | not started | 12 facts open (`execution-review.md`, clone review "Live-account facts") | send the questions | owner |
 | Checklist: tax and legal | not started | | owner's advisers | owner |
-| Rev 5: Level 2 granted | not started | | ask Alpaca support | owner |
+| Rev 5: Level 2 granted | **done** (addendum) | the owner's dashboard read, 2026-12-05 (`go-live-checklist.md`, decisions table) | none | owner |
 | Rev 5: first stop seen resting at the broker within a minute | not started | | at P5, day one | owner |
 | Rev 5: DNE confirmed on the real account | not started | Alpaca fact 16 verified in docs only | Alpaca support | owner |
 | Rev 5: clone evidence gate pre-registered, date set | not started | | QD-DEC-0002 instance | owner + quantdesk-research |
@@ -166,7 +166,7 @@ Paths are in `quantdesk-console` unless marked. "Today" means the live host as r
 
 | Need | Status | Evidence | Next action | Owner |
 |---|---|---|---|---|
-| Options Level 2 on the live account | not started | rev 5 | ask Alpaca support (eligibility for an Australian resident in the same request) | owner |
+| Options Level 2 on the live account | **done** (addendum) | the owner's dashboard read, 2026-12-05: Level 2 shown, Algo Trader Plus active | none; DNE on live stays with support | owner |
 | C8 dollar numbers for US$500 | not started | clone `config/risk.yaml` O: `max_premium 1500`, `max_limit_price 15.00`, latches 750/2250/3750; `config/options_clone.yaml:86` `max_ask 15.00`; execution `risk/limits.py:13` `equity_fraction 0.25` (ask ≤ 1.25) | Write the arming numbers (budget, per-trade, per-day, per-week) and the api ceilings; decide whether `equity_fraction` stays | owner |
 | Clone-side premium filter tied to the budget | not started | the clone reads no `left_usd` or equity (`git grep` finds none in `src`); every entry above 1.25 is a gateway `SIZE_ZERO` refusal that burns an order | A QD-DEC-0001 code, then a clone PR that reads the gateway's budget left and skips unaffordable contracts | owner (code) → quantdesk-options-clone |
 | `accounts.json` (allow live, deny …Y7I, …3VG, …JU0) | deferred to P5 | P1 record 2.9 | write at P5 with the real number | owner |
@@ -277,7 +277,7 @@ At US$500 one exercised call is many times the account. Alpaca's own expiry-day 
 ## The ten rows that matter most
 
 1. **C8 numbers for US$500 are undecided.** The gateway sizes only contracts with an ask ≤ 1.25. The clone filters at 15.00 and does not know this. The latches say 750/2250/3750 and the api ceilings are 0. *Owner, then a QD-DEC-0001 code and a clone PR.*
-2. **Options Level 2, DNE on live and the 12 Alpaca facts are unasked.** Level 2 is a hard prerequisite. *Owner: Alpaca support now.*
+2. **DNE on live and the 12 Alpaca facts are unasked.** Level 2, the hard prerequisite, was confirmed in the dashboard on 2026-12-05 (addendum). *Owner: Alpaca support now.*
 3. **No QuantDesk order path has touched a real broker** (section 7). *Owner: an attended canary as a P5 pre-step.*
 4. **Infra's execution jobs file drops `deliveries-read`.** Exercises and assignments go unread on the host. *quantdesk-infra re-vendor.*
 5. **P2 is not blocked by the calendar.** The P1 record and owner checklist say otherwise. The real gaps are demand-driven subscriptions (the OPRA tape stays empty without load) and no off-host pings. *quantdesk-market-data warm job and pings; infra doc fix.*
@@ -286,3 +286,23 @@ At US$500 one exercised call is many times the account. Alpaca's own expiry-day 
 8. **Repos are still public on day 6; `QD_CORE_READ_TOKEN` is unset; rulesets lack required checks and reviews; GHCR visibility is unverified.** *Owner.*
 9. **Console gaps:** no `kill_clear` or `close_delivery` button; the Calendar, Records and Risk pages are missing; research reports have no route to the api (TCA, drift and gates stay empty after go-live); the SLOs are always null from execution. *quantdesk-console, quantdesk-research or quantdesk-infra, quantdesk-execution.*
 10. **Gateway guards with code but no test:** `MAX_POSITIONS`, `CONCENTRATION`, `ORDER_RATE`, `ENGINE_HEARTBEAT_LOST`. The intraday-margin bullet has no code at all. *quantdesk-execution: four red/green tests, and either implement the bullet or record it as out of scope for long options.*
+
+## Addendum, 2026-12-05 evening: the live account
+
+After this audit was written the owner opened the Alpaca dashboard (read by an agent in the owner's browser, read-only)
+and then changed two settings. Recorded in `docs/runbooks/go-live-checklist.md` ("Dollar limits: owner decisions so
+far") and `docs/runbooks/p1-record.md`; ticked in the console's `src/data/readiness.json`.
+
+| Fact | Value | Effect on this audit |
+|---|---|---|
+| Options approval | **Level 2 granted** on the live account | Row "Rev 5: Level 2 granted" and section 4's first row are done. The hard prerequisite for P5 is met. |
+| Data plan | Algo Trader Plus active on the login (SIP and OPRA) | Confirms the entitlement the market-data P2 sessions check. |
+| Short selling | **off** (owner setting) | The gateway's long-only assumption is now also the account's. |
+| Maximum margin multiplier | **1x** (owner setting) | Buying power stays cash-only when the equity passes US$2,000. |
+| Funding | cash US$10.55; **US$500 not yet deposited** | P5 still waits on the deposit. |
+| Positions, orders | none | The reconcile dry run (checklist) can run against an empty account once execution holds the key. |
+| Live API key id | visible in the dashboard overview's page text (secret not shown) | Owner regenerates the pair when creating the execution key at P5. |
+
+Still open and the owner's: the deposit, the C8 dollar numbers, DNE on the live account, the remaining support
+questions, `accounts.json`, the live key, P4 experiments, repo visibility and rulesets.
+
