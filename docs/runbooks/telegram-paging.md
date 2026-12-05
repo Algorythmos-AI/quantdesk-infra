@@ -28,6 +28,11 @@ The first word after `QuantDesk` is the priority: **URGENT** (5: trading-critica
 **NOTICE** (3: a refusal), **INFO** (1-2: summaries, sent silently). Pages are plain text built from fixed words:
 never a symbol, price, quantity, account number or host name.
 
+**Never block or stop the bot, and never revoke its token without adding the new one.** Telegram then refuses
+every page, and the apps treat a refused URGENT page as lost: the caller fails closed (execution and the engines
+stop new entries and keep managing exits) until paging works again. Pages Telegram cannot reach for a while (an
+outage, rate limiting) are kept and re-sent instead.
+
 Telegram has no priority that breaks through Do Not Disturb. If URGENT pages must reach you during a Focus mode,
 allow Telegram in that Focus (iPhone: Settings → Focus → the mode → Apps → add Telegram), and keep notifications on
 for the bot's chat.
@@ -49,11 +54,12 @@ see or into the shell history:
 
 ```bash
 read -rs -p "bot token: " T; echo
-printf 'url = "https://api.telegram.org/bot%s/getUpdates"\n' "$T" | curl -fsS -K - | python3 -m json.tool | grep -A3 '"chat"'
+printf 'url = "https://api.telegram.org/bot%s/getUpdates"\n' "$T" | curl -fsS -K - \
+  | python3 -c 'import json,sys; [print(u["message"]["chat"]["type"], u["message"]["chat"]["id"]) for u in json.load(sys.stdin)["result"] if "message" in u]'
 unset T
 ```
 
-The block under `"chat"` with `"type": "private"` holds your chat id (`"id": 123456789`, a positive number). Save
+Each line is a chat type and its id. The line starting `private` holds your chat id (a positive number). Save
 it as **"QuantDesk Telegram chat id"**. If nothing is printed, send the bot any message and run it again
 (Telegram keeps a bot's unread messages for 24 hours).
 
@@ -79,20 +85,32 @@ add_secret qd-telegram-bot-token
 add_secret qd-telegram-chat-id
 ```
 
-Both are `required` in [../../secrets/manifest](../../secrets/manifest): until both have a version,
-`qd-render-secrets` renders nothing and changes nothing (it fails closed). So add them **before** the first deploy of
-this change. The old `qd-ntfy-topic` is no longer read: if it exists in Secret Manager, delete it
+Both are `required` in [../../secrets/manifest](../../secrets/manifest): once the host's infra checkout carries
+this change, `qd-render-secrets` renders nothing and changes nothing (it fails closed) until both have a version. So
+add them in the same Cloud Shell session as the other secrets of checklist section 4, **before** the host moves to
+an infra commit that has this runbook. If a section 4 script you already have lists `qd-ntfy-topic`, drop that name
+and add these two instead. The old `qd-ntfy-topic` is no longer read: if it exists in Secret Manager, delete it
 (`gcloud secrets delete qd-ntfy-topic`), delete its password-manager entry, and unsubscribe the ntfy app.
 
-## 5. On the host (once P1 is up)
+## 5. On the host
+
+The host's `qd_page` is `/usr/local/sbin/qd-lib.sh`, installed from the host's infra checkout by `qd-install-units`.
+So this runs after the host's checkout is at a release of `main` that carries this change and `qd-install-units` has
+run again ([owner-p1-checklist.md](owner-p1-checklist.md) steps 3 and 4):
 
 ```bash
 sudo qd-render-secrets
 sudo bash -c '. /usr/local/sbin/qd-lib.sh; qd_page "test page" "Paging test from the host." 3'
 ```
 
-The phone shows "QuantDesk NOTICE: test page". Then restart api, execution and market-data so they read the new
-files (a running container keeps the old ones: [secret-rotation.md](secret-rotation.md) step 4).
+The phone shows "QuantDesk NOTICE: test page".
+
+**Deploy the paging change in one window.** The compose files of this change mount the two Telegram files and no
+longer mount `qd_ntfy_topic`; the api, execution and market-data images built on a quantdesk-core that carries quantdesk-core#2 (Telegram)
+read the Telegram files and no longer read the topic. Either half alone leaves those services with no pager (they
+still run, and log `no_pager`). So the infra checkout and the three images move together: check out the infra
+release, run `qd-install-units`, then `qd-deploy` api, execution and market-data with their Telegram-era digests.
+Before any of them is first deployed this is automatic: the first deploy already has both halves.
 
 ## Rotation
 

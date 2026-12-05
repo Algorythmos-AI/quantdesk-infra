@@ -90,8 +90,9 @@ check "unhealthy digest: the good digest is running again" test "$(cat "$T/runni
 check "unhealthy digest: recorded rolled-back" test "$(last_result)" = rolled-back
 check "unhealthy digest: the owner is paged" grep -q "rolled back" "$STUB_PAGES"
 check "the page names no digest and no host" bash -c "! grep -E 'sha256|quantdesk-host' '$STUB_PAGES' | cut -d'|' -f1-2 | grep -q ."
+check "curl's command lines were recorded" test -s "$STUB_PAGES.argv"
 check "the bot token and chat id never reach a command line" \
-  bash -c "! cut -d'|' -f1-2 '$STUB_PAGES' | grep -qE 'fake-token|-1007' && ! grep -q 'fake-token' '$STUB_LOG'"
+  bash -c "! grep -qE 'fake-token|1007|api.telegram.org' '$STUB_PAGES.argv' && ! grep -q 'fake-token' '$STUB_LOG'"
 check "the bot token and chat id go to curl on stdin" grep -q 'bot4242:fake-token-for-tests-only_x/sendMessage.*chat_id=-1007' "$STUB_PAGES"
 unset STUB_BAD_REFS
 

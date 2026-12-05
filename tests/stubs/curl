@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Test double: records pages as "<first line of the text> | <rest of the text> | <config from stdin> silent=<flag>",
-# sends nothing, and answers as the Bot API does ($STUB_CURL_ANSWER overrides the answer).
+# and every command line, whole, to $STUB_PAGES.argv. Sends nothing and answers as the Bot API does
+# ($STUB_CURL_ANSWER overrides the answer).
+printf '%s\n' "$*" >> "$STUB_PAGES.argv"
 cfg=$(cat)
 text=""; silent=""
 while (( $# )); do
