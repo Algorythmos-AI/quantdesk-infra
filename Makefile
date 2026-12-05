@@ -17,7 +17,7 @@ shellcheck:
 	shellcheck -x $(SHELL_SCRIPTS)
 	@echo "shellcheck: $(words $(SHELL_SCRIPTS)) scripts clean"
 
-PY_FILES := bin/qd-render-units ci/check-compose-hardening.py ci/check-secrets-manifest.py ci/check-no-prod-secret-names.py tests/test_render_units.py tests/test_compose_hardening.py
+PY_FILES := bin/qd-render-units ci/check-compose-hardening.py ci/check-secrets-manifest.py ci/check-no-prod-secret-names.py tests/test_render_units.py tests/test_compose_hardening.py tests/test_host_commands.py
 
 python-lint:
 	$(PY) -m ruff check $(PY_FILES)
