@@ -79,6 +79,8 @@ services:
       QD_CONTROL_DIR: /control
       QD_API_CONFIG: /data/config/api.json
       QD_API_SCOPES: /data/config/scopes.json
+      QD_API_READINESS: /data/config/readiness.json      # owner-maintained; absent = GET /readiness 404 NO_READINESS
+      QD_API_CALENDAR_URL: http://market-data:8081/calendar   # relayed for GET /calendar over qd-internal, no proxy
       QD_PROXY_URL: http://egress-proxy:3128   # core: a host name (it refuses numeric hosts)
       HTTPS_PROXY: http://172.30.0.2:3128      # other libraries
       NO_PROXY: localhost,127.0.0.1,postgres,console,execution,market-data,gap-hunter,options-clone,172.30.0.0/16
@@ -90,7 +92,7 @@ services:
       - {source: api_ingest_keys, target: qd_ingest_keys}
       - {source: api_totp_secret, target: qd_totp_secret}
     volumes:
-      - /srv/quantdesk/api:/data                # /data/config holds api.json, scopes.json and the Access JWKS
+      - /srv/quantdesk/api:/data                # /data/config holds api.json, scopes.json, readiness.json and the Access JWKS
       - /srv/quantdesk/control:/control         # kill files (core's kill module: /control/ROOT, /control/<engine>)
     depends_on:
       postgres: {condition: service_healthy}
@@ -118,6 +120,8 @@ services:
       QD_CONTROL_DIR: /control
       QD_API_CONFIG: /data/config/api.json
       QD_API_SCOPES: /data/config/scopes.json
+      QD_API_READINESS: /data/config/readiness.json      # owner-maintained; absent = GET /readiness 404 NO_READINESS
+      QD_API_CALENDAR_URL: http://market-data:8081/calendar   # relayed for GET /calendar over qd-internal, no proxy
       QD_PROXY_URL: http://egress-proxy:3128   # core: a host name (it refuses numeric hosts)
       HTTPS_PROXY: http://172.30.0.2:3128      # other libraries
       NO_PROXY: localhost,127.0.0.1,postgres,console,execution,market-data,gap-hunter,options-clone,172.30.0.0/16
@@ -129,7 +133,7 @@ services:
       - {source: api_ingest_keys, target: qd_ingest_keys}
       - {source: api_totp_secret, target: qd_totp_secret}
     volumes:
-      - /srv/quantdesk/api:/data                # /data/config holds api.json, scopes.json and the Access JWKS
+      - /srv/quantdesk/api:/data                # /data/config holds api.json, scopes.json, readiness.json and the Access JWKS
       - /srv/quantdesk/control:/control         # kill files (core's kill module: /control/ROOT, /control/<engine>)
     mem_limit: ${QD_JOB_MEMORY_MAX:-256m}
     cpus: 0.5
