@@ -14,9 +14,9 @@ so P1 runs from the `integration` commits that passed CI on 2026-11-29. From the
 | Repository | `integration` commit | Image digest (CI "image" job, pushed manifest) | CI run |
 |---|---|---|---|
 | quantdesk-infra | `cae6042` (plus this record's PRs) | n/a | [#3](https://github.com/Algorythmos-AI/quantdesk-infra/pull/3) |
-| quantdesk-api | `0e6d0b89dbf4f7c2378a111db5e2f53d4fa6b6cd` | `sha256:d3da34dde87d9475eaf91127b84dc8de831dfde461bae0beb5ef203b86ecdb5b` | [46216631838](https://github.com/Algorythmos-AI/quantdesk-api/actions/runs/46216631838) |
+| quantdesk-api | `1c03795181f46b6ffd1e6d149ff4c86d6713ec0f` (after the Telegram change; was `0e6d0b8`) | `sha256:ee01ca1ca56ae94e2942b9cfcda8d18ef8cd8e2e024d3c86f78a223d6a69a7b2` | [47455393770](https://github.com/Algorythmos-AI/quantdesk-api/actions/runs/47455393770) |
 | quantdesk-console | `0343479419c3c6767a76ad65e5737ca801dc7991` | `sha256:45fc08860b7a132f36b4982d27cbe8c893b1b3deae9dbe1c9309e140786b943c` | [46219656094](https://github.com/Algorythmos-AI/quantdesk-console/actions/runs/46219656094) |
-| quantdesk-market-data | `85cbd0bef8def8742b04329bed228ee831364c7f` | `sha256:b8e138903931b918c795141d4420f3fe44af6be286a74743df909090760d2ffc` | [46216616785](https://github.com/Algorythmos-AI/quantdesk-market-data/actions/runs/46216616785) |
+| quantdesk-market-data | `5e82bc68f0d6ecd6d67f72355157a382fb08ef77` (after the Telegram change; was `85cbd0b`) | `sha256:f848ee67470623f950fa39138c877a7ef6df9ca4c1f01a3e657fcaa951ee2973` | [47455425865](https://github.com/Algorythmos-AI/quantdesk-market-data/actions/runs/47455425865) |
 
 The digests were read from each run's `image` job ("Digest in the job summary" step, the pushed manifest, not the
 local build digest). Cross-check them against the run's summary page before deploying.
@@ -43,10 +43,10 @@ cloudflared 2026.11.2) and start with `qd-deploy base`.
 | 4s | Bootstrap §4: every required secret name has a version (live-key pair excluded) | **done: 28 of 28 required** | 2026-12-05, run by the owner in Cloud Shell (the agent was refused secret writes by its permission system). Generated in the shell, never displayed: the three database passwords, five signing keys and the two key maps (`gap-hunter-1` in neither map, Options Clone first). Pasted by the owner from the password manager through an editor file that the store script destroyed (`shred -u`): the healthchecks ping key, the R2 account id and the three R2 key pairs, the endpoint, the restic repository and password, the tunnel token and the GHCR token. Byte counts all as expected (e.g. ping key 22, tunnel token 184, R2 secrets 64, restic repository 79). Then, the same day: the Telegram bot (created by the owner with @BotFather; its test page arrived) and its chat id, `ok (46)` and `ok (10)`; the TOTP seed generated in Cloud Shell, stored, shown once and added to the owner's authenticator, then the screen and scrollback wiped (32); the shared Alpaca data pair copied from the paper production's Mac `.env` through the clipboard (26 and 44, the same lengths as the source). A metadata check (no value read) shows an enabled version for every one of the 28 required names. An earlier `qd-ntfy-topic` secret is no longer required and can be deleted | 2026-12-05 |
 | 3 | Infra checkout at the `integration` commit on the host | **done** | `/srv/quantdesk/infra` cloned over HTTPS without a credential (the repository is public) and checked out at `20812a5` (detached), working tree clean | 2026-12-05 |
 | 4 | `qd-install-units`; firewall chains; `qd-secrets` rendered; networks; metadata block (both fail) | **done** | re-run 2026-12-05 from `ba8ef22` (after defect 11): `qd-install-units` exit 0, 21 timers listed (no Gap Hunter timer: its jobs file is parked); `qd-firewall --check` shows QD-CONTAINERS with the metadata DROP and the egress rules; Docker networks `qd-internal`, `qd-engines`, `qd-egress` present; metadata block: the `qd` user fails (curl 7) and a container on the default bridge times out (curl 28), both as required. `qd-secrets` first refused (defect 12); after the owner created the two live-key secrets empty with the VM's binding it rendered (exit 0): files for api 6, execution 6, market-data 9, host 11, postgres 3, console, cloudflared, gap-hunter and options-clone 1 each; `/etc/quantdesk/paging` root 0600 | 2026-12-05 |
-| 5a | `api.json` (with `jwks_url`), `scopes.json` in place, owned 10010, 0600 | pending | | |
-| 5b | `restic init`; `qd-deploy base` healthy | pending | | |
-| 5c | api `serve --init` (2 journals), `qd-deploy api`, `/readyz` ready, JWKS fetched | pending | | |
-| 5d | `qd-deploy console` healthy | pending | | |
+| 5a | `api.json` (with `jwks_url`), `scopes.json` in place, owned 10010, 0600 | **done** | fetched from quantdesk-api `1c03795` and edited with jq (no hand edit): Access team domain, the application's AUD (64 characters), the owner's address, `jwks_url`, `engines` = `options_clone` only, ceilings left at 0, `expected_services` execution and market-data (owner decision); `scopes.json` without `gap-hunter-1`; both 10010:10010 0600 | 2026-12-05 |
+| 5b | `restic init`; `qd-deploy base` healthy | **done** | restic repository initialised in `qd-backups`; `qd-deploy base`: postgres, egress-proxy, cloudflared healthy (exit 0) | 2026-12-05 |
+| 5c | api `serve --init` (2 journals), `qd-deploy api`, `/readyz` ready, JWKS fetched | **done** | journals `audit-anchors.jsonl` (140 bytes) and `control-fallback.jsonl` (141); `qd-deploy api sha256:ee01ca1c…` exit 0, running/healthy; `/readyz` = ready with database, migrations and journals true; `jwks-refresh` exit 0, `access-jwks.json` written | 2026-12-05 |
+| 5d | `qd-deploy console` healthy | **done** | `qd-deploy console sha256:45fc0886…` exit 0, running/healthy; `qd-status`: api and console healthy, base services healthy, four deploys ok | 2026-12-05 |
 | A1 | Console behind Access (private window, `curl -sI` → 302, forged header → 302) | pending | | |
 | A2 | `qd-backup` then `qd-restore-test` ends "repository checked" | pending | | |
 | A3 | `qd-drill` unpaused, pinged once, page received after 3 min, paused again | pending | | |
@@ -86,7 +86,7 @@ is linked, under a fresh yes).
 
 | Decision | Choice | Date |
 |---|---|---|
-| `expected_services` in `api.json` during P1 (keep `execution` listed and take the daily digest page, or `market-data` alone until P5) | pending | |
+| `expected_services` in `api.json` during P1 (keep `execution` listed and take the daily digest page, or `market-data` alone until P5) | **both listed**: the owner accepts a daily "execution down" digest page until P5 | 2026-12-05 |
 | Second Access application for the api's ingest path (cloud routines' second target) now or later | pending | |
 | Cloud NAT instead of the ephemeral external address (bootstrap §3) | pending | |
 | Project id: `quantdesk-prod` with a random 4-hex suffix (the bare id was taken); budget alert 60 USD | taken | 2026-11-29 |
