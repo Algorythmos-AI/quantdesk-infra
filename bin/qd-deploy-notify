@@ -25,6 +25,7 @@ for app in $(qd_app_names); do
     | tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p') || digest=""
   qd_valid_digest "$digest" || continue
   cur=$(qd_current_ref "$app")
+  [[ -n "$cur" ]] || continue   # no release yet (P5-gated apps): nothing to notify, never a deploy hint
   [[ "${cur##*@}" == "$digest" ]] && continue
   waiting+=("$app $digest")
 done
