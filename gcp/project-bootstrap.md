@@ -103,9 +103,20 @@ done
 ```
 - Database passwords: generate them, e.g. `openssl rand -hex 32`, typed into the prompt; keep none elsewhere.
 - **The live trading key** is added only at go-live (phase P5): leave the two `qd-execution-alpaca-live-*` names
-  out of the loop until then, and never store a placeholder value. They are `optional` in the manifest: while they
-  do not exist, everything else renders and execution's compose project cannot start (its secret files are
-  missing), which is the correct state before P5.
+  out of the loop above, and never store a placeholder value. They are `optional` in the manifest. **Create them now
+  as empty secrets, with no version, and grant the VM's account on them**:
+  ```bash
+  for s in qd-execution-alpaca-live-key-id qd-execution-alpaca-live-secret-key; do
+    gcloud secrets create "$s" --replication-policy=user-managed --locations=us-east1
+    gcloud secrets add-iam-policy-binding "$s" --member="serviceAccount:${SA}" \
+      --role=roles/secretmanager.secretAccessor --format=none
+  done
+  ```
+  The VM's account is granted secret by secret, so for a secret that does not exist Secret Manager answers 403, not
+  404, and `qd-render-secrets` rightly refuses on a 403 ("could not read …; nothing changed", seen in P1 on
+  2026-12-05). An empty secret the account is bound to answers 404, which `qd-sm-read` reports as MISSING: everything
+  else renders and execution's compose project cannot start (its secret files are missing), which is the correct
+  state before P5. At P5 the value is added as the secret's first version.
 - The restic password must also be kept in the owner's password manager: without it the backups are unreadable.
 
 ## 5. Shielded VM, IAP and OS Login
