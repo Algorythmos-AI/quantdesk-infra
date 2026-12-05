@@ -16,6 +16,9 @@ Design (from the production renderer, adapted to containers):
     service's mem_limit); timeout_s is RuntimeMaxSec, and ExecStopPost removes the named container, so a timeout
     or a stop never leaves it running.
   * OnFailure pages through qd-alert@, which does not depend on the secrets unit.
+  * No start-rate limit (StartLimitIntervalSec=0). Restart=no, so there is no loop to bound, and systemd counts
+    timer starts against the limit: with the former 3 starts in 6 h an hourly job (api jwks-refresh) or a 5-minute job
+    (market-data liveness-ping) was refused from its fourth start, failed, and paged.
   * Every field is checked here with strict patterns as well as by jobs.schema.json: this text becomes root's
     ExecStart. A bad file renders nothing.
 
@@ -114,8 +117,7 @@ def service(job: dict[str, Any]) -> str:
             "Wants=docker.service network-online.target time-sync.target qd-secrets.service",
             "After=docker.service network-online.target time-sync.target qd-secrets.service",
             "OnFailure=qd-alert@%n.service",
-            "StartLimitIntervalSec=6h",
-            "StartLimitBurst=3",
+            "StartLimitIntervalSec=0",
             "",
             "[Service]",
             "Type=exec",

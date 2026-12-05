@@ -117,7 +117,8 @@ Fixed in the first P1 pull request (same branch as this record):
 7. Acceptance 4 must run before `qd-deploy market-data` (the check refuses once the address is in use).
 8. Acceptance 1 adds a forged-header curl: the console only presence-checks `Cf-Access-Jwt-Assertion`, so the edge
    must be shown to be the gate.
-9. Market-data: no journal to initialise; its calendar is execution's relay, so it serves nothing until P5.
+9. Market-data: no journal to initialise; its calendar is execution's relay, so it serves nothing until P5. (The
+   "serves nothing" part was wrong for the build deployed in P1; see "Premise correction" under "What P2 needs".)
 
 10. First boot: `gcp/vm/cloud-init.yaml` pinned the host `cloudflared` package to an exact apt version, which Cloudflare's
     repository drops at each release; apt then refused the whole package list and Docker was never installed. The host
@@ -147,14 +148,17 @@ Found, not fixable here:
 
 ## What P2 needs (market data on the host, 5 sessions)
 
-1. **A calendar source without execution.** market-data reads `/calendar` from execution's relay; execution is not
-   deployed until P5 (its compose project needs the live key). Until then market-data's health is `CALENDAR_*` down
-   and every data route answers 503, so no session can be verified. Options: deploy execution unarmed with a relay-only
-   mode that needs no key (quantdesk-execution change), or give market-data a second calendar source for P2 only
-   (quantdesk-market-data change; the plan forbids reaching the trading host from market-data, so not Alpaca's
-   `/v2/calendar`).
-2. **Checks that something pings.** `monitoring/healthchecks.md` "Wanted": a market-data liveness check and checks
-   for its `probe` and `archive` jobs (quantdesk-market-data has the key and the allowlist, but pings nothing).
+Carried out in [p2-record.md](p2-record.md). The list as written at the end of P1, amended on 2026-12-05:
+
+1. ~~**A calendar source without execution.**~~ **Not needed for P2.** market-data `ec1c2d2` (quantdesk-market-data
+   PR #3) runs with the calendar degraded: the entitlement probes, both streams, the tape, the archive job, the
+   heartbeat and the pings all run on a fixed 04:00–20:00 New York recording window, and every engine-facing data
+   route answers `503 CALENDAR_UNAVAILABLE` until a validated calendar loads (execution's relay, P5). What P2 cannot
+   prove without a calendar is carried to P5: `/calendar`, `/option/chain` and `/option/quote` answering, and
+   `/option/contracts` (execution's relay).
+2. ~~**Checks that something pings.**~~ **Done in market-data `ec1c2d2`**: `qd-market-data-live` (the new
+   `liveness-ping` job, every 5 minutes), `qd-market-data-probe` and `qd-market-data-archive`
+   ([../../monitoring/healthchecks.md](../../monitoring/healthchecks.md)); the checks are created in P2.
 3. **The entitlement probe** at 06:30 New York (`qd-market-data-entitlement-probe.timer`) must page and exit 1 on a
    non-200 from SIP or OPRA: watch the first weekday run.
 4. **Production's logs** checked for 429s for the 5 sessions (the shared login; `docs/runbooks/shared-login.md`),
@@ -162,4 +166,21 @@ Found, not fixable here:
 5. **The tape** lands in `qd-md-tape` after the 17:00 archive job; completeness compared with production's recorder.
 6. **Token expiry.** The GHCR classic token expires 2027-02-27: renew it by 2027-02-20 ([secret-rotation.md](secret-rotation.md), "Due dates").
 7. **The health heartbeat** from market-data reaches the api (`market-data-1`, scope `health`), so the console shows
-   market-data `ok`, not `NEVER_REPORTED`.
+   market-data **`degraded`** (the calendar check `down`, every other check `ok`), not `NEVER_REPORTED`. `degraded`
+   is the correct reading until a calendar loads in P5; `ok` is not expected before then.
+
+### Premise correction (2026-12-05)
+
+Row 5e, defect 9 and item 1 above said that without a calendar market-data "serves nothing" and that `/health` 503 is
+the expected P1 state. Both were wrong for the build P1 deployed, and the second is wrong for every build:
+
+- At market-data `5e82bc6` (deployed in row 5e) the only gate on the data routes (`/quote`, `/option/quote`,
+  `/option/chain`, `/snapshots`, `/bars`, `/halt`, `/news`, `/corporate_actions`) was the entitlement; a missing
+  calendar did **not** make them answer 503. Only `/calendar` itself answered 503, and `/option/contracts` and `/assets`
+  did so because execution's relay is absent, not because of the calendar. The `/bars` gap check was skipped with a
+  note while `quality.ok` stayed true. (Found by the readiness audit of 2026-12-05, quantdesk-infra PR #27, section 5.)
+- From market-data `ec1c2d2` (PR #3, merged 2026-12-05) the missing calendar is a gate: every engine-facing data route
+  and `POST /arrival` answer `503 CALENDAR_UNAVAILABLE` after the entitlement check, fail-closed, and nothing else
+  changes in the degraded state. P2 deploys this build ([p2-record.md](p2-record.md)).
+- `/health` is HTTP 200 `degraded` (the `calendar` check `down`, a `recording_window` check `degraded`) in both builds;
+  503 means a check other than the calendar is `down`. Owner checklist 5b now says so.

@@ -1,0 +1,152 @@
+# P2 record: market data on the host, five sessions (owner evidence)
+
+Phase P2 of the plan (revision 4, table of phases; revision 5 adds "the OPRA stream and chain routes proven for 5
+sessions"): quantdesk-market-data runs on `quantdesk-host` for **five clean sessions** with the calendar **degraded**
+(execution, which relays the broker's calendar, is not deployed until the live key exists in P5). This repository is
+public, so the record holds **dates, statuses, commits, digests, counts, percentages and reason codes only**: never a
+symbol, a price, a headline, an address, an account number or a host name. The owner keeps the raw pastes.
+
+Started 2026-12-05 (Sydney). Follows [p1-record.md](p1-record.md) ("What P2 needs"). Status: **in progress**.
+
+## Inputs fixed for P2
+
+| Repository | Commit | Image digest (CI "image" job, pushed manifest) | CI run |
+|---|---|---|---|
+| quantdesk-market-data | `ec1c2d24c1257ed0ac844ff9026b02cea90619eb` (PR #3: calendar degraded, pings, `p2-report`) | `sha256:22a9718fc37fb90644860ceaae072ff2354f495d696d587e2885e81aadaac78b` | [47465207285](https://github.com/Algorythmos-AI/quantdesk-market-data/actions/runs/47465207285) |
+| quantdesk-infra | the merge commit of the P2 pull request (vendors market-data's `jobs.yaml` at `ec1c2d2`; renderer: no start-rate limit on job units) | n/a | |
+
+Nothing is released to `main` yet; like P1, P2 deploys the `integration` digest. The host moves from market-data
+`5e82bc6` (digest `sha256:f848ee67…`, row 5e of the P1 record) to `ec1c2d2`.
+
+## What "degraded" means here (the premise, corrected)
+
+With no validated calendar market-data **runs**: the 06:30 entitlement probe, both streams (SIP, OPRA), the tape, the
+17:00 archive, the 60 s heartbeat to the api and the three dead-man pings. The streams carry the configured P2
+symbols (ten stocks on SIP; near-the-money contracts of each root on OPRA, read from the OPRA chain on the data host,
+refreshed hourly). The recording window is fixed at 04:00–20:00 New York on every date, and each tape session written
+meanwhile carries `"calendar": "degraded"` in its manifest. `/health` is HTTP 200 `degraded` (`calendar` `down`,
+`recording_window` `degraded`, everything else `ok`); the console shows the same through the heartbeat.
+
+What it does **not** do: every engine-facing data route (`/quote`, `/option/quote`, `/option/chain`, `/snapshots`,
+`/bars`, `/halt`, `/news`, `/corporate_actions`, `/calendar`, `/option/contracts`, `/assets`) and `POST /arrival`
+answer `503 CALENDAR_UNAVAILABLE`, fail-closed, after the entitlement check. Before `ec1c2d2` a missing calendar did
+not gate these routes (P1 record, "Premise correction"). So P2 proves the **streams, entitlement, tape, budget and
+pings**, not the routes: proving `/option/chain` and `/option/quote` answers (revision 5's wording) needs a calendar
+and is carried to P5, item 1 of "What P5 needs" below.
+
+## Acceptance (what the five rows must show)
+
+From the plan (revision 4, P2; `docs/runbooks/shared-login.md`) and the P1 record's list:
+
+1. **Entitlement verified** every session: the 06:30 probe job answers SIP 200 and OPRA 200, exits 0, pings
+   `qd-market-data-probe`; the service's own re-checks (`entitlement service … not_200=0`).
+2. **Stream uptime** per feed, from the heartbeat ticks inside the 04:00–20:00 window (960 minutes): both at or above
+   99 % of the window, and every outage explained (reconnects are logged; a 406 "connection limit" is a shared-login
+   collision and stops the phase).
+3. **Completeness at least production's tape, compared read-only.** The paper production records option quotes with
+   a REST recorder on its own host (trading-lab-research). The comparison is **counts only**: for the session, the
+   number of OPRA quote rows QuantDesk's tape holds for the roots both systems cover, against the number of option
+   quote rows production's recorder wrote for the same roots and session. QuantDesk's count must be at or above
+   production's. The owner reads production's count on the production host (read-only) and pastes the number; the
+   agent never touches that host. The roots compared are named in the owner's notes, never here.
+4. **Zero 429s.** `rest_429 count=0` in QuantDesk's ledger, `/budget` `halvings=0` and `rate_per_min=1000` (the
+   budget stays at 1,000 calls a minute for the whole phase), and **zero 429s in production's logs** for the session
+   (the owner's read-only check on the production host). **Any 429 anywhere stops the phase**: the row is marked, the
+   parent session is told, and nothing is changed until the owner decides.
+5. **The tape archived**: the 17:00 archive job exits 0, pings `qd-market-data-archive`, and the session's parts are
+   in `qd-md-tape`, verified (`sealed=yes` in the next day's report).
+6. **The pings arrive**: 192 `qd-market-data-live` pings a session (every 5 minutes, 04:00–19:55), one
+   `qd-market-data-probe`, one `qd-market-data-archive`; no check paged.
+7. **The heartbeat reaches the api**: `heartbeat delivered` equals the ticks, `failed=0`; the console shows
+   market-data `degraded`, never `NEVER_REPORTED`.
+
+A session is **clean** when every item holds. The five sessions need not be consecutive, but each must be a full
+weekday session (no early close), and a row that fails is kept, explained, and not counted.
+
+Disk: after the first session the tape's bytes per session are projected over the five sessions and the 14-day
+retention against the 60 GB disk; a projected shortfall is a stop-and-report, like a 429.
+
+## The daily procedure
+
+After 20:00 New York (the window has closed), on the host over IAP SSH, numbers and codes only:
+
+```bash
+sudo qd-job market-data p2-report job p2-report --day <YYYY-MM-DD>
+#  = docker compose -p qd-market-data run --rm job p2-report --day <YYYY-MM-DD>, on the current release
+curl -s http://172.30.0.21:8081/budget; echo
+curl -s http://172.30.0.21:8081/entitlement; echo
+sudo qd-status
+```
+
+`p2-report` reads the day's ledger (`/data/p2/<day>.jsonl`: heartbeats with stream states, REST 429s, entitlement
+probes), the probe job's `entitlement/<day>.json`, and the tape folders `tape/<day>` (17:00 the evening before to
+17:00) and `tape/<day+1>` (17:00 to 20:00). The healthchecks.io check pages are read in the owner's browser for the
+ping counts. Then the owner's two read-only numbers from the production host: the 429 count in production's logs for
+the session, and production's option-quote row count for the compared roots.
+
+## Session rows
+
+### A. QuantDesk's numbers (from `p2-report`, `/budget`, healthchecks.io)
+
+| # | Session (NY) | Entitlement job SIP / OPRA | Service probes (n, not 200) | Stream uptime SIP / OPRA (% of 960 min; ticks in window) | Tape SIP parts / bytes / rows | Tape OPRA parts / bytes / rows | Calendar stamp, sealed | 429s / halvings / rate | Heartbeat delivered / failed | Pings live / probe / archive | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | | | | | | | | | | | pending |
+| 2 | | | | | | | | | | | pending |
+| 3 | | | | | | | | | | | pending |
+| 4 | | | | | | | | | | | pending |
+| 5 | | | | | | | | | | | pending |
+
+### B. The owner's read-only checks on the production host
+
+| # | Session (NY) | 429s in production's logs | Production option-quote rows (compared roots) | QuantDesk OPRA rows (same roots) | Completeness | Date checked |
+|---|---|---|---|---|---|---|
+| 1 | | | | | | |
+| 2 | | | | | | |
+| 3 | | | | | | |
+| 4 | | | | | | |
+| 5 | | | | | | |
+
+## Steps
+
+| # | Step | Status | Evidence (SAFE facts) | Date |
+|---|---|---|---|---|
+| 1 | infra pull request: `jobs/market-data.yaml` at `ec1c2d2`, the three checks in `monitoring/healthchecks.md`, P1 record amended, this record | **open** | | 2026-12-05 |
+| 2 | healthchecks.io: `qd-market-data-live` (`*/5 4-19 * * 1-5`, grace 10 min), `qd-market-data-probe` (`30 6 * * 1-5`, grace 15 min), `qd-market-data-archive` (`0 17 * * 1-5`, grace 35 min), Cron kind, America/New_York, Telegram and email integrations attached | pending | the QuantDesk account, not production's | |
+| 3 | host, outside 09:00–16:30 New York: infra checkout at the merged commit; `sudo qd-install-units` (new `qd-market-data-liveness-ping.timer`; job units without a start limit); `sudo qd-deploy market-data sha256:22a9718f…`; `/health` 200 `degraded` (calendar `down`, streams, entitlement, tape, heartbeat `ok`); the three pings arrive; console shows market-data `degraded` | pending | | |
+| 4 | sessions 1–5 (rows above) | pending | | |
+| 5 | closing: this record final, "What P5 needs" filled, parent session told | pending | | |
+
+## Defects found in P2 (fixed in the P2 pull request unless said otherwise)
+
+1. **Job units carried a start-rate limit that counts timer starts.** `qd-render-units` wrote `StartLimitIntervalSec=6h`
+   and `StartLimitBurst=3` on every job service. systemd counts every start against it, not only restarts, so a job
+   that fires more than three times in six hours is refused from its fourth start, marked failed, and pages through
+   `qd-alert@`. That is the api's hourly `jwks-refresh` (`*-*-* *:07`, live on the host since P1 step 4) and
+   market-data's new 5-minute `liveness-ping`. The production renderer this one was ported from exempts interval jobs
+   for exactly this reason. Fixed: `StartLimitIntervalSec=0` on every job unit (they are `Restart=no`, so there is no
+   loop to bound), with a test. The host picks it up at step 3 (`qd-install-units` re-renders).
+2. **One fixed address for every market-data job.** The compose `job` service is pinned to one address on
+   `qd-internal` (the egress allowlist is by source address), so two market-data jobs cannot run at once: the second
+   `docker compose run` fails to attach. `liveness-ping` (every 5 minutes) coincides with `entitlement-probe` at 06:30
+   (up to 300 s) and with `tape-archive` from 17:00 (up to 1800 s): one of each pair fails, pages, and sends no ping.
+   **Open at the time of writing; the parent session decides** between (a) a compose service and address of its own
+   for the liveness job (an egress-allowlist change, two reviews, and a one-word change to market-data's `jobs.yaml`)
+   and (b) a host unit that asks `/health` and pings with the host's key, leaving `liveness-ping` unrendered.
+
+## Deviation from D-030, recorded
+
+The owner's written authorisation to the P1 session (P1 record, "Deviation from D-030") extends to P2 by the parent
+session's brief: the agent may run GCP and host commands in the owner's own signed-in browser session (Cloud Shell,
+IAP SSH to `quantdesk-host`) and create non-secret objects in the owner's healthchecks.io account. It never types,
+pastes, reads back or screenshots a secret value, never opens another GCP project, never touches the paper
+production's host (the read-only 429 and tape checks there are the owner's), and never places an order.
+
+## What P5 needs from P2's evidence
+
+Filled at the close of P2. Known already:
+
+1. **The routes.** With a calendar loaded (execution's relay, P5), prove `/calendar`, `/option/chain/{root}`,
+   `/option/quote/{occ}` and `/option/contracts/{root}` answer 200 with `quality.ok` on the live key's entitlement,
+   before the clone's first session: P2 cannot (every one answers 503 while degraded).
+2. **The budget step.** P2's `used_last_min` peaks and production's measured peak set the first written budget step
+   (`shared-login.md`, rule 2); the budget stays at 1,000 a minute until then.

@@ -25,7 +25,8 @@ see the `quantdesk` project is in the wrong account.
 
 ## The checks
 
-Only slugs something actually pings are created. Read from the code at the final heads (2026-11-29).
+Only slugs something actually pings are created. Read from the code at the final heads (2026-11-29; market-data's
+three from `ec1c2d2`, 2026-12-05).
 
 | Slug | Who pings (where) | Schedule (Cron, NY) | Grace | A page means |
 |---|---|---|---|---|
@@ -33,6 +34,9 @@ Only slugs something actually pings are created. Read from the code at the final
 | `qd-api-audit-anchor` | api's `audit-anchor` job (`/fail` on a broken chain) | `50 16 * * 1-5` | 30 min | the control audit chain was not verified and anchored |
 | `qd-api-health-digest` | api's `health-digest` job (`/fail` when something is stale or down) | `0 7 * * 1-5` | 30 min | the morning digest did not run, or found a service down |
 | `qd-anchor` | `qd-anchor` (host) | `*/15 9-16 * * 1-5` | 20 min | journals not anchored off the host |
+| `qd-market-data-live` | market-data's `liveness-ping` job, every 5 min 04:00–19:55 (`python -m quantdesk_market_data live`: `/health` 200, `ok` or `degraded`, pings; a 503 or no answer pings `/fail`) | `*/5 4-19 * * 1-5` | 10 min | **market-data is not answering `/health`, or the job that asks cannot run: no data, so no entries.** The 60 s heartbeat to the api shows the same on the console; this one is off the host |
+| `qd-market-data-probe` | the `entitlement-probe` job at 06:30 (`/fail` with the exit code when SIP or OPRA did not answer 200) | `30 6 * * 1-5` | 15 min (the job's timeout is 300 s) | the pre-session entitlement check did not run or failed: market-data serves nothing until a probe passes |
+| `qd-market-data-archive` | the `tape-archive` job at 17:00 (`/fail` with the exit code when a session's upload or verify failed) | `0 17 * * 1-5` | 35 min (the job's timeout is 1800 s) | the day's tape did not reach R2 verified; the next run seals and uploads what is still due |
 | `qd-backup` | `qd-backup` (host) | `30 19 * * *` | 2 h | the nightly backup did not finish |
 | `qd-restore-test` | `qd-restore-test` (host) | `0 12 * * 6` | 3 h | the backups could not be read back: fix before the next session |
 | `qd-drill` | the owner, by hand | period 1 min (Simple) | 1 min | the P1 drill ("the dead-man page fires"); paused afterwards |
@@ -41,7 +45,6 @@ Only slugs something actually pings are created. Read from the code at the final
 
 | Wanted check | Why | Who must add the ping |
 |---|---|---|
-| a market-data liveness check, and the `probe` and `archive` jobs | stale data stops entries by itself, but a dead market-data container or a failed tape archive is silent off the host | **quantdesk-market-data** (it has the key and the allowlist; today it pings nothing) |
 | the engines' session jobs (gap-hunter `session`, options-clone `session`) | a session that never started is silent: the engine is jobs-only and has no egress | **quantdesk-api**, from the heartbeats it already receives (or the job's exit, through the api relay); the engines cannot reach healthchecks.io |
 | the expiry sweep (11:55, 14:55) and the end-of-day reconcile | a missed do-not-exercise or reconcile is only seen in the journal | **quantdesk-execution** (its jobs run with the ping key in place) |
 | a check of the gateway that the gateway cannot keep green itself | `qd-execution` is pinged by execution, so a gateway that is alive but wrong keeps it green | **quantdesk-api**, from execution's published snapshots |
