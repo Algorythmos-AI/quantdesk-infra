@@ -42,7 +42,7 @@ cloudflared 2026.11.2) and start with `qd-deploy base`.
 | 2b | GitHub: Actions billing; `QD_CORE_READ_TOKEN` (needed once core is private) | pending | | |
 | 4s | Bootstrap §4: every required secret name has a version (live-key pair excluded) | **done: 28 of 28 required** | 2026-12-05, run by the owner in Cloud Shell (the agent was refused secret writes by its permission system). Generated in the shell, never displayed: the three database passwords, five signing keys and the two key maps (`gap-hunter-1` in neither map, Options Clone first). Pasted by the owner from the password manager through an editor file that the store script destroyed (`shred -u`): the healthchecks ping key, the R2 account id and the three R2 key pairs, the endpoint, the restic repository and password, the tunnel token and the GHCR token. Byte counts all as expected (e.g. ping key 22, tunnel token 184, R2 secrets 64, restic repository 79). Then, the same day: the Telegram bot (created by the owner with @BotFather; its test page arrived) and its chat id, `ok (46)` and `ok (10)`; the TOTP seed generated in Cloud Shell, stored, shown once and added to the owner's authenticator, then the screen and scrollback wiped (32); the shared Alpaca data pair copied from the paper production's Mac `.env` through the clipboard (26 and 44, the same lengths as the source). A metadata check (no value read) shows an enabled version for every one of the 28 required names. An earlier `qd-ntfy-topic` secret is no longer required and can be deleted | 2026-12-05 |
 | 3 | Infra checkout at the `integration` commit on the host | **done** | `/srv/quantdesk/infra` cloned over HTTPS without a credential (the repository is public) and checked out at `20812a5` (detached), working tree clean | 2026-12-05 |
-| 4 | `qd-install-units`; firewall chains; `qd-secrets` rendered; networks; metadata block (both fail) | pending | | |
+| 4 | `qd-install-units`; firewall chains; `qd-secrets` rendered; networks; metadata block (both fail) | **blocked, fixed by pull request** | first run 2026-12-05 from `412f29d`: `qd-install-units` refused to execute (no executable bit in git, defect 11), so nothing was installed; `/etc/quantdesk/ghcr-user` was written. Re-run after the fix | 2026-12-05 |
 | 5a | `api.json` (with `jwks_url`), `scopes.json` in place, owned 10010, 0600 | pending | | |
 | 5b | `restic init`; `qd-deploy base` healthy | pending | | |
 | 5c | api `serve --init` (2 journals), `qd-deploy api`, `/readyz` ready, JWKS fetched | pending | | |
@@ -122,6 +122,10 @@ Fixed in the first P1 pull request (same branch as this record):
 10. First boot: `gcp/vm/cloud-init.yaml` pinned the host `cloudflared` package to an exact apt version, which Cloudflare's
     repository drops at each release; apt then refused the whole package list and Docker was never installed. The host
     package was unused (the tunnel runs as the pinned container), so it is removed (second P1 pull request on 2026-12-05).
+
+11. Step 4: `bin/qd-install-units` was committed without its executable bit (mode 644; every other host command is
+    755), so `sudo /srv/quantdesk/infra/bin/qd-install-units` failed with "Permission denied" and nothing was installed.
+    Fixed by setting the bit, with a test that every `bin/` and `secrets/` command is executable in git.
 
 Found, not fixable here:
 
