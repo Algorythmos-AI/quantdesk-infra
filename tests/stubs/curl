@@ -1,9 +1,52 @@
 #!/usr/bin/env bash
-# Test double: records pages as "<first line of the text> | <rest of the text> | <config from stdin> silent=<flag>",
-# and every command line, whole, to $STUB_PAGES.argv. Sends nothing and answers as the Bot API does
-# ($STUB_CURL_ANSWER overrides the answer).
+# Test double: records every command line, whole, to $STUB_PAGES.argv, then answers by the url in the config it
+# reads on stdin (-K -).
+#   * ghcr.io: a tiny registry under $STUB_GHCR (tags/<repo>/<tag> -> digest; manifests/<digest> and blobs/<digest>
+#     hold the JSON). The token endpoint answers a fixed bearer. A tag or digest with no file is a 404: with -f, exit 22
+#     and nothing printed; a HEAD (-I) prints the status and, with -w, the code. STUB_GHCR_FAIL=1 makes every
+#     v2 answer a 500 (the token still comes). The config each registry call read on stdin is kept in $STUB_PAGES.ghcr.
+#   * anything else is a page or a ping: recorded as "<first line of the text> | <rest of the text> | <config from
+#     stdin> silent=<flag>" in $STUB_PAGES, answered as the Bot API does ($STUB_CURL_ANSWER overrides the answer).
 printf '%s\n' "$*" >> "$STUB_PAGES.argv"
 cfg=$(cat)
+url=$(printf '%s\n' "$cfg" | sed -n 's/^url = "\(.*\)"$/\1/p' | head -1)
+
+if [[ "$url" == https://ghcr.io/* ]]; then
+  printf '%s\n' "${cfg//$'\n'/ }" >> "$STUB_PAGES.ghcr"    # the config each registry call read on stdin
+  head=false; code_wanted=false; fail_closed=false
+  for a in "$@"; do   # curl's single-letter flags, alone or bundled (-I head, -f fail on 4xx/5xx, -w write-out)
+    [[ "$a" =~ ^-[a-zA-Z]*I[a-zA-Z]*$ ]] && head=true
+    [[ "$a" =~ ^-[a-zA-Z]*f[a-zA-Z]*$ ]] && fail_closed=true
+    [[ "$a" == -w ]] && code_wanted=true
+  done
+  answer_404() {
+    if $head; then printf 'HTTP/2 404 \r\ncontent-type: text/plain\r\n\r\n'; $code_wanted && printf 404; exit 0; fi
+    $fail_closed && exit 22
+    exit 0
+  }
+  case "$url" in
+    https://ghcr.io/token?*) printf '{"token":"stub-bearer-token-for-tests"}'; exit 0 ;;
+  esac
+  if [[ "${STUB_GHCR_FAIL:-}" == 1 ]]; then   # the token still comes; every v2 answer is a 500
+    if $head; then printf 'HTTP/2 500 \r\n\r\n'; $code_wanted && printf 500; exit 0; fi
+    $fail_closed && exit 22
+    exit 0
+  fi
+  case "$url" in
+    https://ghcr.io/v2/*/manifests/*)
+      ref="${url##*/}"; repo="${url#https://ghcr.io/v2/}"; repo="${repo%/manifests/*}"
+      if [[ "$ref" == sha256:* ]]; then digest="$ref"; else digest=$(cat "${STUB_GHCR:-/nonexistent}/tags/$repo/$ref" 2>/dev/null); fi
+      [[ -n "$digest" && -f "${STUB_GHCR:-/nonexistent}/manifests/$digest" ]] || answer_404
+      if $head; then printf 'HTTP/2 200 \r\nDocker-Content-Digest: %s\r\ncontent-type: application/vnd.oci.image.index.v1+json\r\n\r\n' "$digest"; $code_wanted && printf 200; exit 0; fi
+      cat "$STUB_GHCR/manifests/$digest"; exit 0 ;;
+    https://ghcr.io/v2/*/blobs/*)
+      digest="${url##*/}"
+      [[ -f "${STUB_GHCR:-/nonexistent}/blobs/$digest" ]] || answer_404
+      cat "$STUB_GHCR/blobs/$digest"; exit 0 ;;
+  esac
+  answer_404
+fi
+
 text=""; silent=""
 while (( $# )); do
   case "$1" in

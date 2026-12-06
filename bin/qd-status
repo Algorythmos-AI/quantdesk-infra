@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# One screen of host state for the owner: armed or not, the session gate, each app's release and health, the
-# last deploys, the qd-* timers and the age of the rendered secrets. Reads only; prints no secret value.
+# One screen of host state for the owner: armed or not, the session gate, the kill files, the failed qd-* units,
+# each app's release and health, the last deploys, the qd-* timers and the age of the rendered secrets. Reads only;
+# prints no secret value.
 #
 #   sudo qd-status
 set -uo pipefail
@@ -25,6 +26,14 @@ fi
 if [[ -d "$QD_ROOT/control-audit" ]]; then
   last=$(find "$QD_ROOT/control-audit" -maxdepth 1 -name 'ROOT.cleared-*' -type f | sort | tail -3 | xargs -n1 basename 2>/dev/null | paste -sd, -)
   [[ -n "$last" ]] && echo "kill clears:  $last (in $QD_ROOT/control-audit)"
+fi
+
+echo
+echo "== failed units"
+if failed=$(systemctl list-units 'qd-*' --state=failed --no-legend --no-pager --plain 2>/dev/null); then
+  if [[ -n "$failed" ]]; then printf '%s\n' "$failed"; echo "(check: journalctl -u <unit>)"; else echo "none"; fi
+else
+  echo "systemctl not available"
 fi
 
 short() { local d="${1##*@}"; if [[ -n "$1" ]]; then printf '%s' "${d:7:12}"; else printf 'none'; fi; }
