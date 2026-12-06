@@ -42,9 +42,9 @@ records (RESTRICTED).
 ## 3. Calendar relay
 
 Nothing to set: compose passes `QD_API_CALENDAR_URL=http://market-data:8081/calendar`, and the api and market-data
-already share qd-internal (api 172.30.0.11, market-data 172.30.0.21). Until market-data has a validated calendar
+already share qd-internal (each at its fixed address there). Until market-data has a validated calendar
 (P2) the api answers 503 `CALENDAR_UNAVAILABLE` with market-data's own detail (`CALENDAR_NO_SOURCE`), and the console
 says so. Check from the host:
 ```bash
-curl -s 'http://172.30.0.21:8081/calendar'; echo
+curl -s 'http://<market-data address>:8081/calendar'; echo
 ```

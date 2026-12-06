@@ -30,7 +30,7 @@ console or the tunnel is down: `sudo qd-kill 1|2` overwrites ROOT, `sudo qd-kill
 ## 2. From the host (console or tunnel down)
 
 ```bash
-gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap
+gcloud compute ssh <VM_NAME> --zone=<ZONE> --tunnel-through-iap
 sudo qd-kill 1          # or 2, or 3: writes the ROOT record in core's format, for every engine at once
 sudo qd-status          # shows each kill file and its state; armed? which apps run?
 ```

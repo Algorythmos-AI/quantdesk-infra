@@ -1,4 +1,4 @@
-# Monday host run review: quantdesk-host, Mon 2026-12-07 (P2 session 1)
+# Monday host run review: the host, Mon 2026-12-07 (P2 session 1)
 
 Read-only review of the repos on `integration` (infra `d9d92cd`, market-data `5b0822b`, api `f65280e`, research `b618cad`).
 No host was touched. All times are New York (UTC-5) unless marked.
@@ -96,9 +96,9 @@ No host was touched. All times are New York (UTC-5) unless marked.
 
 ### 7. cosmetic: defect 2 is still true at HEAD, but nothing collides on Monday (Q3)
 - **Evidence:**
-  - The job service is still pinned to one address: `compose/qd-market-data.yaml:103` (`172.30.0.31`). The allowlist is by source address (`egress-proxy/squid.conf:17`).
+  - The job service is still pinned to one address: `compose/qd-market-data.yaml:103` (`<market-data job address>`). The allowlist is by source address (`egress-proxy/squid.conf:17`).
   - `liveness-ping` is not rendered (`jobs/market-data.yaml:2-5`).
-  - `qd-md-live` curls `172.30.0.21` from the host and starts no container (`bin/qd-md-live:12-14`).
+  - `qd-md-live` curls `<market-data address>` from the host and starts no container (`bin/qd-md-live:12-14`).
   - The probe (06:30, up to 06:35) and the archive (17:00, up to 17:30) do not overlap.
 - **What happens:** no Monday collision, no missed ping. The residual risk is a manual `qd-job market-data …` started inside 06:30–06:35 or 17:00–17:30. That would make the timer job fail to attach, page through `qd-alert`, and skip its ping, so the healthchecks check pages after the 15 or 35 minute grace. The procedure runs `p2-report` after 20:00 (`p2-record.md:76-79`), so this is fine.
 - **Fix:** none for Monday. Defect 2's follow-up (a) is owned by quantdesk-market-data (`p2-record.md:146-150` (defect 2, from line 138)).

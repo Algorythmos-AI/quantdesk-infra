@@ -27,7 +27,7 @@ Each pings its healthchecks.io check; a failure pages through `qd-alert@`.
 All restores go to a temp directory first; nothing is restored over a live journal.
 
 ```bash
-sudo bash -c '. /usr/local/sbin/qd-lib.sh; qd_restic_env; restic snapshots --host quantdesk-host'
+sudo bash -c '. /usr/local/sbin/qd-lib.sh; qd_restic_env; restic snapshots --host <VM_NAME>'
 sudo bash -c '. /usr/local/sbin/qd-lib.sh; qd_restic_env; restic restore <SNAPSHOT_ID> --target /var/tmp/qd-restore'
 ```
 

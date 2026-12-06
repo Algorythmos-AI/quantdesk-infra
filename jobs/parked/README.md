@@ -1,7 +1,9 @@
 # Parked jobs files
 
 `qd-install-units` renders and enables only `jobs/*.yaml`. A file here is kept valid by the tests
-(`tests/test_render_units.py`) but installs no unit and no timer.
+(`tests/test_render_units.py`) but installs no unit and no timer. Every unpark below ends with `qd-install-units`,
+which restarts Docker and every container (market-data streams drop); during P2 run it only before 04:00 or after
+20:00 New York.
 
 | File | Why parked | Unpark |
 |---|---|---|

@@ -1,4 +1,4 @@
-# Vendored from quantdesk-api jobs.yaml at 648bb96 (feat/foundation). Change it there, then copy here by pull request.
+# Vendored from quantdesk-api jobs.yaml at a9a0e7a (integration). Change it there, then copy here by pull request.
 # Scheduled work for the api (rendered into qd-api-<name>.timer/.service by quantdesk-infra's qd-render-units).
 # Calendars are read in America/New_York. Each job runs `docker compose -p qd-platform run --rm job <args>` (the api lives in the qd-platform compose project) and exits
 # non-zero on failure, so OnFailure pages.

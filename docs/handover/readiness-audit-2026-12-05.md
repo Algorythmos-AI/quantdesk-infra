@@ -299,7 +299,7 @@ far") and `docs/runbooks/p1-record.md`; ticked in the console's `src/data/readin
 | Data plan | Algo Trader Plus active on the login (SIP and OPRA) | Confirms the entitlement the market-data P2 sessions check. |
 | Short selling | **off** (owner setting) | The gateway's long-only assumption is now also the account's. |
 | Maximum margin multiplier | **1x** (owner setting) | Buying power stays cash-only when the equity passes US$2,000. |
-| Funding | cash US$10.55; **US$500 not yet deposited** | P5 still waits on the deposit. |
+| Funding | **funded: no** (US$500 deposit pending) | P5 still waits on the deposit. |
 | Positions, orders | none | The reconcile dry run (checklist) can run against an empty account once execution holds the key. |
 | Live API key id | visible in the dashboard overview's page text (secret not shown) | Owner regenerates the pair when creating the execution key at P5. |
 

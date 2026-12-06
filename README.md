@@ -6,7 +6,10 @@ runbooks, and the architecture blueprint ([docs/architecture.md](docs/architectu
 
 It runs on `quantdesk-host`, one GCP VM in a project only the owner can reach. **Everything here is run on the
 host by the owner.** This repository produces files, scripts and runbooks; nothing in it reaches a host or a cloud
-project by itself.
+project by itself. The one exception is the owner's written, scoped deviation from D-030 for P1 and P2, recorded in
+[docs/runbooks/p1-record.md](docs/runbooks/p1-record.md) and [docs/runbooks/p2-record.md](docs/runbooks/p2-record.md)
+("Deviation from D-030, recorded"): an agent ran the named non-secret GCP and host steps in the owner's own signed-in
+session, never with a secret value, an order or another project.
 
 ## Layout
 
@@ -42,17 +45,28 @@ Python tools come from the shared venv `../.venv` (`uv pip install pyyaml pytest
 
 1. The owner bootstraps the project and VM ([gcp/project-bootstrap.md](gcp/project-bootstrap.md)) and follows
    [docs/runbooks/owner-p1-checklist.md](docs/runbooks/owner-p1-checklist.md).
-2. The host holds a checkout of this repository at `/srv/quantdesk/infra`, at a commit of `main`.
-   `sudo qd-install-units` installs the helpers, units and the firewall from it, outside the session and disarmed.
-3. Apps are deployed by digest: `sudo qd-deploy <app> sha256:<digest>`; it refuses in session (execution,
-   market-data, engines, base) and whenever trading is armed, and rolls back by itself on a failed health check.
+2. The host holds a checkout of this repository at `/srv/quantdesk/infra`. No release has been cut: `main` holds
+   only the initial commit, so the host runs an `integration` commit (`235153f` since P2 step 3d) and the apps run
+   the image digests of their integration `ci` runs. `qd-deploy-notify` compares the host against the `:main` image
+   tag, so it is inert until the first release, and after that release it would page on every digest mismatch, even
+   when the host already runs a newer integration build. The first release waits on that decision.
+   `sudo qd-install-units` installs the helpers, units and the firewall from the checkout, outside the session and
+   disarmed. It restarts Docker and every container (market-data streams drop); during P2 run it only before 04:00
+   or after 20:00 New York.
+3. Apps are deployed by digest: `sudo qd-deploy <app> sha256:<digest>`. It refuses every app while trading is armed
+   and rolls back by itself on a failed health check. The session gate per app, as `QD_APPS` in `bin/qd-lib.sh`
+   implements it: execution, market-data and `qd-deploy base` are refused in session (Mon-Fri 09:00-16:30 New York;
+   holidays count as sessions; an unreadable clock counts as in session); gap-hunter and options-clone are refused
+   only while one of their job containers runs; api, console and research are not gated in code. For those three
+   the owner's rule is discipline, not code: no host deploy Mon-Fri 09:00-16:30 New York.
 
 ## What it never does
 
 - It never holds a secret value, an account number or a host address. Secrets are names; values live in GCP
   Secret Manager, written by the owner.
-- It never deploys by itself, never deploys in session or while armed, and never starts anything that places an
-  order: that is `quantdesk-execution`, armed by the owner.
+- It never deploys by itself, never deploys while armed, never deploys execution, market-data or base in session
+  (the other apps: the gate above), and never starts anything that places an order: that is `quantdesk-execution`,
+  armed by the owner.
 - It never gives a container a way out other than its allowlist, never lets a container reach the metadata server,
   and never lets the market-data container reach the trading host.
 - It never touches the paper production (`trading-lab-research`, its host, its secrets or its accounts).
