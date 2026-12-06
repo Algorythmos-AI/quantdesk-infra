@@ -13,7 +13,7 @@ Approved plan rev 4 (kept with the owner). Production (`trading-lab-research`, `
 | Repo | `integration` | Evidence |
 |---|---|---|
 | quantdesk-core | `b68cd54`, tag **v0.1.0** = `bf506f0` (merge commit) | 414 tests; adversarial review + independent re-review, every item closed |
-| quantdesk-execution | `fd827c2` | 201 tests; 146/146 guards red→green; review + re-review closed; `mutation` green |
+| quantdesk-execution | `fd827c2` | 201 tests; 146/146 guards red→green; review + re-review closed; `mutation` green (superseded: that run checked 0 mutants, see the audit of 2026-12-06) |
 | quantdesk-market-data | `85cbd0b` | 232 tests |
 | quantdesk-gap-hunter | `83931ba` | 153 tests, on execution's final contract |
 | quantdesk-options-clone | `ceb2139` | 383 tests, on execution's final contract |

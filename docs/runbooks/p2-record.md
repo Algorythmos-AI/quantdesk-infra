@@ -102,7 +102,7 @@ loop) and writes no count to its logs; the option-fetch path (`wt.options.select
 reads `X-RateLimit-Limit`. Until the paper lab supplies a read-only command, the owner's number for row 4 is the
 answer to one question read on the production host after the close: did the options fetch end with its
 `rate_limit` exit (code 12, `select_fetch.EXIT_RATE_LIMIT`) or did any job's log for the day carry a `429`
-(`grep -l ' 429' /home/wt/trading/logs/*<day>*`). A command that counts exactly is an open item for the
+(`grep -l ' 429' <production-checkout>/logs/*<day>*`). A command that counts exactly is an open item for the
 trading-lab-research session; written here when it exists.
 
 **Before session 1 (owner, outside the window): done** in the step 3d host run, 2026-12-05 23:24–23:26 UTC (18:24

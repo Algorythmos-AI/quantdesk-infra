@@ -72,7 +72,7 @@ All paths are in `quantdesk-execution`. The test list is `docs/tests.md`; the re
 | Calendar checked against the broker; broken macro row fails closed | done | `gateway.py` (`CALENDAR_NOT_COVERED`) | `test_m4_*`, `test_e17_arming_needs_the_calendar_to_cover_today` | |
 | Chained journal; entries stop on write failure; chain verified at arm | done | `outbox/journal.py:1` | `test_h4_*`, `test_chaos_a_full_disk_stops_entries_keeps_exits_and_recovers_the_chain`, `test_g_e12_a_torn_journal_starts_close_only` | |
 | One lease per account, fencing token, before every send (H2) | done | `oms/sender.py:5`, `lease/lease.py:134-163` | `test_h2_*`, `test_g11_arming_needs_the_lease`, `test_g1_a_gateway_fenced_out_cannot_cancel` | |
-| Mutation score ≥ 80 % | partial | `.github/workflows/mutation.yml:38` (`--min 80`) | `mutation` | Weekly or manual. The last runs found by `gh` are 2026-11-29 on `feat/foundation` (success); none on `integration` since |
+| Mutation score ≥ 80 % | open | execution `.github/workflows/mutation.yml` (`--min 80`); core `mutation.yml` | `mutation` | Audit 2026-12-06: until execution #9 and core #4 the mutants tree was not importable, so no run had ever scored a mutant (execution's 2026-12-05 run checked 0 of 4529 and showed green because `tee` hid the gate's exit code). Core's first real score is 65 % (1152/1771), below the gate; execution's first real run is in progress. P3's mutation criterion is not met |
 
 **Where the fake broker flatters the result** (from the reviews, still true at `e5db120`):
 
