@@ -101,8 +101,8 @@ and add these two instead. The old `qd-ntfy-topic` is no longer read: if it exis
 ## 5. On the host
 
 The host's `qd_page` is `/usr/local/sbin/qd-lib.sh`, installed from the host's infra checkout by `qd-install-units`.
-So this runs after the host's checkout is at a commit that carries this change (an `integration` commit until the
-first release: `main` holds only the initial commit) and `qd-install-units` has run again (it restarts Docker and
+So this runs after the host's checkout is at a commit that carries this change (the host's `235153f` since P2
+step 3d carries it, as does the first release, #41) and `qd-install-units` has run again (it restarts Docker and
 every container, so market-data streams drop; during P2 run it only before 04:00 or after 20:00 New York) ([owner-p1-checklist.md](owner-p1-checklist.md) steps 3 and 4):
 
 ```bash

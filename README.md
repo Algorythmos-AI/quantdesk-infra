@@ -45,12 +45,13 @@ Python tools come from the shared venv `../.venv` (`uv pip install pyyaml pytest
 
 1. The owner bootstraps the project and VM ([gcp/project-bootstrap.md](gcp/project-bootstrap.md)) and follows
    [docs/runbooks/owner-p1-checklist.md](docs/runbooks/owner-p1-checklist.md).
-2. The host holds a checkout of this repository at `/srv/quantdesk/infra`. No release has been cut: `main` holds
-   only the initial commit, so the host runs an `integration` commit (`235153f` since P2 step 3d) and the apps run
-   the image digests of their integration `ci` runs. `qd-deploy-notify` (weekdays 17:15 New York) compares each
+2. The host holds a checkout of this repository at `/srv/quantdesk/infra`. The first release (#41, 2026-12-06, merge
+   commit `4fe54dd`) is on `main`; until the owner moves the checkout to it (`git checkout`, then `sudo qd-install-units`
+   below), the host runs the `integration` commit `235153f` (since P2 step 3d) and the apps run the image digests of
+   their integration `ci` runs. `qd-deploy-notify` (weekdays 17:15 New York) compares each
    deployed app with its `:main` image by build time and pages, silently, only when main's image was built after the
-   one the host runs: it is quiet while no release exists, while the host runs the release, and while the host runs
-   a later integration build. Nothing blocks the first release on its account.
+   one the host runs: it is quiet while an app has no release, while the host runs the release, and while the host
+   runs a later integration build.
    `sudo qd-install-units` installs the helpers, units and the firewall from the checkout, outside the session and
    disarmed. It restarts Docker and every container (market-data streams drop); during P2 run it only before 04:00
    or after 20:00 New York.
