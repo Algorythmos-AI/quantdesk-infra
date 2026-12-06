@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Test double (macOS has no systemctl, and the tests must not read the CI runner's units): records every call to
+# $STUB_LOG; `list-units ... --state=failed` prints $STUB_FAILED_UNITS (one unit row per line, "\n" separated);
+# `list-timers` prints a fixed header line.
+echo "systemctl $*" >> "${STUB_LOG:-/dev/null}"
+case "${1:-}" in
+  list-units)
+    if [[ "$*" == *"--state=failed"* && -n "${STUB_FAILED_UNITS:-}" ]]; then printf '%b\n' "$STUB_FAILED_UNITS"; fi
+    exit 0 ;;
+  list-timers) echo "NEXT LEFT LAST PASSED UNIT ACTIVATES"; exit 0 ;;
+esac
+exit 0

@@ -158,7 +158,7 @@ fails to start and pages).
 
 | What | Contract |
 |---|---|
-| Image | `ghcr.io/algorythmos-ai/quantdesk-<app>`, deployed by digest; the tag `main` is what `qd-deploy-notify` compares against |
+| Image | `ghcr.io/algorythmos-ai/quantdesk-<app>`, deployed by digest; the tag `main` is the released build, and `qd-deploy-notify` orders it against the host's image by the `created` time in the image config |
 | User | the uid in the table above |
 | Health | the image's `HEALTHCHECK`; `qd-deploy` waits for it (`docker compose up --wait`) and rolls back if it fails |
 | State | `/data` (= `/srv/quantdesk/<app>`); journals are append-only `*.jsonl` files under it (anchored and backed up) |
@@ -223,11 +223,14 @@ final refusal; any 429 halves it and pages. Details and the rules for the lent k
   deploy while one runs. api, console and research are not gated on the session in code; for them "no host deploy
   Mon–Fri 09:00–16:30 New York" is the owner's discipline.
 - `sudo qd-rollback <app>` swaps the two release files through the same gates. `sudo qd-status` shows it all.
-- `qd-deploy-notify` (weekdays 17:15 New York) compares the digest of each app's `:main` image tag with the one the
-  host runs. No release has been cut (`main` holds the initial commit); the host runs an `integration` commit of this
-  repository and the apps' integration `ci` digests. So the notice is inert until the first release, and after it
-  would page on every mismatch, even when the host runs a newer integration build: the first release waits on that
-  decision. **Nothing deploys automatically.** Changes to core and execution need two independent reviews and the owner's merge.
+- `qd-deploy-notify` (weekdays 17:15 New York) tells the owner when a release is waiting. For each app the host has
+  deployed it reads the digest of the `:main` image (the released build) and, when that differs from the host's,
+  orders the two images by build time (the `created` field of each image config, read from GHCR). A silent INFO page
+  naming the `qd-deploy` command goes out only when main's image was built after the one the host runs. No `:main`
+  tag yet (no release of that app), the host on the release, or the host on a later build (an `integration` build
+  under the release flow, as every deploy before an app's first release is) are quiet, with a log line; what the
+  registry cannot answer is skipped, never paged. **Nothing deploys automatically.** Changes to core and execution
+  need two independent reviews and the owner's merge.
 - Units and helpers change only by `sudo qd-install-units` from the infra checkout, outside the session and
   disarmed. It restarts Docker and every container (market-data streams drop); during P2 run it only before 04:00
   or after 20:00 New York.

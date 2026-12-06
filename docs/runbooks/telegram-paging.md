@@ -9,10 +9,10 @@ Telegram replaces ntfy, no ntfy fallback). Two secrets carry it:
 | `qd-telegram-chat-id` | the id of your private chat with the bot, a number | api, execution, market-data, host |
 
 Who sends: api (its own pages and the engines' relayed ones), execution and market-data through the egress proxy
-(`api.telegram.org` is on their allowlist and nobody else's), and the host's `qd-alert@`, `qd-deploy`, `qd-kill`
-and `qd-rollback` directly. The engines have no egress and page through the api. healthchecks.io's dead-man alerts
-reach Telegram through healthchecks.io's own Telegram integration, set up in its web UI
-([../../monitoring/healthchecks.md](../../monitoring/healthchecks.md)); that is not this bot.
+(`api.telegram.org` is on their allowlist and nobody else's), and the host's `qd-alert@`, `qd-deploy`,
+`qd-deploy-notify`, `qd-kill` and `qd-rollback` directly. The engines have no egress and page through the api.
+healthchecks.io's dead-man alerts reach Telegram through healthchecks.io's own Telegram integration, set up in its web
+UI ([../../monitoring/healthchecks.md](../../monitoring/healthchecks.md)); that is not this bot.
 
 Never write the bot's name, its token or the chat id in this repository, an issue, a chat or a browser address bar.
 They go in your password manager and in Secret Manager only.
@@ -32,6 +32,12 @@ never a symbol, price, quantity, account number or host name.
 every page, and the apps treat a refused URGENT page as lost: the caller fails closed (execution and the engines
 stop new entries and keep managing exits) until paging works again. Pages Telegram cannot reach for a while (an
 outage, rate limiting) are kept and re-sent instead.
+
+**The release notice** (`QuantDesk INFO: release ready`, silent) comes from `qd-deploy-notify`, weekdays at 17:15 New
+York. Its body is one `sudo qd-deploy <app> sha256:<digest>` line per app whose `:main` image (the released build) was
+built after the image the host runs; the digest is main's. It stays quiet while an app has no `:main` image yet (no
+release), while the host runs the release, and while the host runs a later `integration` build, so a digest that
+merely differs is never a page. It never deploys; run the lines yourself, outside the session and disarmed.
 
 Telegram has no priority that breaks through Do Not Disturb. If URGENT pages must reach you during a Focus mode,
 allow Telegram in that Focus (iPhone: Settings → Focus → the mode → Apps → add Telegram), and keep notifications on

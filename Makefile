@@ -49,6 +49,8 @@ test:
 	tests/test_deploy.sh
 	tests/test_kill.sh
 	tests/test_md_live.sh
+	tests/test_deploy_notify.sh
+	tests/test_status.sh
 	@if [ "$$(uname -s)" = Linux ] && sudo -n true 2>/dev/null; then sudo env "PATH=$$PATH" tests/test_render_secrets.sh; \
 	else tests/test_render_secrets.sh; fi
 	PY=$(PY) ci/units-verify.sh
