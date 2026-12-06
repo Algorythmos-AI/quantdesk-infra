@@ -95,7 +95,7 @@ component; arming UI present but requires the step-up and shows a confirm with t
 - uids: api 10010, console 10011, execution 10020, market-data 10021, gap-hunter 10030, options-clone 10031, research 10040. Dockerfiles must run as that uid.
 - Paths: state at `/data`; execution's armed marker `/data/armed`; root kill `/control/KILL` (read-only mount).
 - Secrets: `/run/secrets/<name>`; names in quantdesk-infra `docs/secrets.md` (register any new name there via a PR note).
-- Egress: `HTTPS_PROXY=http://172.30.0.2:3128`; engines have no egress at all; api listens 8000, console 3000.
+- Egress: `HTTPS_PROXY=http://<egress-proxy address>:3128`; engines have no egress at all; api listens 8000, console 3000.
 - jobs.yaml shape (strict): top-level `jobs:` list; each entry `name`, `calendar` (New York systemd OnCalendar, NO zone suffix), `project`, `service`, `timeout_s` (int), `memory_max` (e.g. `1G`), optional `args`. Compose service for batch repos is named `job`. Output goes under `/data`, never `/out`.
 - Each image's own HEALTHCHECK is what deploys wait on; GHCR tag `:main` is compared by the release notice.
 

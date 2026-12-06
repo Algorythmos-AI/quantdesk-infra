@@ -13,6 +13,11 @@ every session; creates the GCP project and VM; runs every command on the host (`
 GCP project or `quantdesk-host`; arm trading; place, cancel or change an order; start a deploy; load, enable or
 restart a unit; regenerate or touch the shared Alpaca login's keys.
 
+One recorded exception: the owner's written, scoped deviation from D-030 for P1 and P2
+(`docs/runbooks/p1-record.md` and `docs/runbooks/p2-record.md`, "Deviation from D-030, recorded"). Within that scope
+an agent ran the named non-secret GCP and host steps in the owner's own signed-in session; never a secret value, an
+order, arming or another project. Outside it the rule above stands.
+
 ## Hard rules
 
 1. **Real money, no dummies.** Nothing that ships (scripts installed on the host, compose files, units) has a

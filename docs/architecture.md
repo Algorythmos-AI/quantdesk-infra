@@ -4,8 +4,12 @@ The blueprint of the live desk, condensed from the approved plan (revision 4, 20
 made concrete for the host this repository builds. Where this file and a running host disagree, the host is
 wrong: change it through this repository.
 
-This repository is private, so host details are written down. No account number, key, token or password appears
-here or anywhere in the repository: secrets are names only ([secrets.md](secrets.md)).
+This repository is proprietary (see LICENSE). Its visibility is the owner's decision: it is temporarily public while
+the desk is built, so nothing PRIVATE or RESTRICTED (host details, account facts, balances, key ids, course-derived
+text) may be committed. Host details in `docs/` are placeholders: `<VM_NAME>` for the VM, `<ZONE>` and `<REGION>`
+for its location, and `<app address>` for a container's fixed address on its Docker network (ports are kept). The
+values are in the owner's notes. No account number, key, token or password appears here or anywhere in the
+repository: secrets are names only ([secrets.md](secrets.md)).
 
 ## 1. What QuantDesk is, and what it is not
 
@@ -43,8 +47,8 @@ and bounded in cost (section 9). The gateway first meets a real broker with real
 
 | | |
 |---|---|
-| Name | `quantdesk-host`, in a GCP project of its own that only the owner can reach ([../gcp/project-bootstrap.md](../gcp/project-bootstrap.md)) |
-| Machine | e2-standard-2 (2 vCPU, 8 GB) to start, resized on measurement (`sar` history from sysstat); us-east1-b |
+| Name | `<VM_NAME>`, in a GCP project of its own that only the owner can reach ([../gcp/project-bootstrap.md](../gcp/project-bootstrap.md)) |
+| Machine | e2-standard-2 (2 vCPU, 8 GB) to start, resized on measurement (`sar` history from sysstat); `<ZONE>` |
 | Disk | 60 GB pd-balanced boot disk, daily snapshot schedule `qd-daily` (14 days) |
 | OS | Ubuntu 24.04 LTS, shielded VM (secure boot, vTPM, integrity monitoring), `TZ=UTC` |
 | Inbound | none: SSH only through IAP (35.235.240.0/20), OS Login; the console only through the Cloudflare Tunnel (outbound) |
@@ -54,7 +58,9 @@ and bounded in cost (section 9). The gateway first meets a real broker with real
 | Updates | security only, Saturdays, never an automatic reboot; Docker and cloudflared pinned and held |
 
 First boot is `gcp/vm/cloud-init.yaml`. It leaves **Docker stopped**: Docker starts only after the owner runs
-`sudo qd-install-units`, which installs the firewall first and makes `docker.service` require it.
+`sudo qd-install-units`, which installs the firewall first and makes `docker.service` require it. Every run
+restarts Docker and every container (market-data streams drop); during P2 run it only before 04:00 or after 20:00
+New York.
 
 ### Users and uids (a contract with every Dockerfile)
 
@@ -109,9 +115,9 @@ sit behind the `jobs` profile, so `up` never starts them; their memory limit is 
 
 | Network | Subnet | Internal | Members (address) |
 |---|---|---|---|
-| `qd-internal` | 172.30.0.0/24 | yes | egress-proxy .2, postgres .10, api .11, console .12, cloudflared .13, api job .14, execution .20, market-data .21, market-data job .31, execution job .32 |
-| `qd-engines` | 172.30.1.0/24 | yes | api .11, execution .20, market-data .21; engine jobs and execution's job take any free address |
-| `qd-egress` | 172.30.2.0/24 | no | egress-proxy .2, cloudflared .13 |
+| `qd-internal` | `<qd-internal subnet>` | yes | fixed addresses: egress-proxy, postgres, api, console, cloudflared, api job, execution, market-data, market-data job, execution job |
+| `qd-engines` | `<qd-engines subnet>` | yes | fixed addresses: api, execution, market-data; engine jobs and execution's job take any free address |
+| `qd-egress` | `<qd-egress subnet>` | no | fixed addresses: egress-proxy, cloudflared |
 
 The plan's two internal networks cannot let anything out, so the proxy needs a third, routed network; only the
 proxy and cloudflared join it. **The engines are on `qd-engines` only: they have no route to the internet and
@@ -169,7 +175,7 @@ fails to start and pages).
 | api database | role `qd_api` owns schema `readmodel` and may create tables in `public` (it migrates on `serve`). There is no research role: research reads no database |
 | Armed marker | execution writes `/data/armed` (= `/srv/quantdesk/execution/armed`) while a session is armed and removes it on disarm; every deploy and unit install refuses while it exists |
 | Secrets | files under `/run/secrets/`, names as in [secrets.md](secrets.md); read at start (a rotation needs a restart) |
-| Egress | `HTTPS_PROXY=http://172.30.0.2:3128` is set for the clients that have an allowlist; streams must use it too |
+| Egress | `HTTPS_PROXY=http://<egress-proxy address>:3128` is set for the clients that have an allowlist; streams must use it too |
 | Jobs | `jobs.yaml` per [../jobs.schema.json](../jobs.schema.json) (`jobs:` list of `name`, `calendar` (New York, no zone), `project`, `service`, `timeout_s`, `memory_max`, optional `args`, `description`), vendored here as `jobs/<app>.yaml` by pull request and rendered by `qd-render-units` |
 | Ports | api 8000, execution 8000, market-data 8081 (its `docs/api.md`), console 3000, inside the networks only (nothing is published on the host). Checked across projects: market-data reaches `execution:8000` on qd-internal; an engine reaches `api:8000` and `execution:8000` on qd-engines and cannot reach a qd-internal address |
 
@@ -214,12 +220,17 @@ final refusal; any 429 halves it and pages. Details and the rules for the lent k
 - **Refusals:** any app while the armed marker exists; the jobs-only engines while one of their jobs runs;
   execution, market-data and `base` in session
   (Mon–Fri 09:00–16:30 New York; holidays count as sessions; an unreadable clock counts as in session); a second
-  deploy while one runs.
+  deploy while one runs. api, console and research are not gated on the session in code; for them "no host deploy
+  Mon–Fri 09:00–16:30 New York" is the owner's discipline.
 - `sudo qd-rollback <app>` swaps the two release files through the same gates. `sudo qd-status` shows it all.
-- `qd-deploy-notify` (weekdays 17:15 New York) pages when `main` has a newer digest than the host runs. **Nothing
-  deploys automatically.** Changes to core and execution need two independent reviews and the owner's merge.
+- `qd-deploy-notify` (weekdays 17:15 New York) compares the digest of each app's `:main` image tag with the one the
+  host runs. No release has been cut (`main` holds the initial commit); the host runs an `integration` commit of this
+  repository and the apps' integration `ci` digests. So the notice is inert until the first release, and after it
+  would page on every mismatch, even when the host runs a newer integration build: the first release waits on that
+  decision. **Nothing deploys automatically.** Changes to core and execution need two independent reviews and the owner's merge.
 - Units and helpers change only by `sudo qd-install-units` from the infra checkout, outside the session and
-  disarmed.
+  disarmed. It restarts Docker and every container (market-data streams drop); during P2 run it only before 04:00
+  or after 20:00 New York.
 
 ## 9. State, backups and evidence
 

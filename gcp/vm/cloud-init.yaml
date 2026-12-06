@@ -125,7 +125,8 @@ packages:
   - iptables
 
 write_files:
-  # Docker: local log driver with rotation, containers survive a daemon restart, no userland proxy.
+  # Docker: local log driver with rotation, live-restore set, no userland proxy. Do not count on containers surviving
+  # a daemon restart: qd-install-units restarts docker.service and every container restarted (p2-record rows 3, 3d).
   - path: /etc/docker/daemon.json
     permissions: "0644"
     content: |

@@ -20,7 +20,7 @@ execution's signing keys included; only the two `qd-execution-alpaca-live-*` nam
 
 Check: `cloud-init status` is `done` and Docker is disabled:
 ```bash
-gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap -- \
+gcloud compute ssh <VM_NAME> --zone=<ZONE> --tunnel-through-iap -- \
   'cloud-init status; systemctl is-enabled docker; ls -ld /srv/quantdesk/*'
 ```
 
@@ -89,7 +89,7 @@ gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap -- \
    ```bash
    put_secret() {   # put_secret <name>: the value on stdin, never on a command line
      gcloud secrets describe "$1" >/dev/null 2>&1 || \
-       gcloud secrets create "$1" --replication-policy=user-managed --locations=us-east1
+       gcloud secrets create "$1" --replication-policy=user-managed --locations=<REGION>
      gcloud secrets versions add "$1" --data-file=-
      gcloud secrets add-iam-policy-binding "$1" --member="serviceAccount:${SA}" \
        --role=roles/secretmanager.secretAccessor >/dev/null
@@ -138,7 +138,7 @@ Put each value into Secret Manager with `add_secret <name>` from project-bootstr
 ## 3. Infra checkout on the host
 
 ```bash
-gcloud compute ssh quantdesk-host --zone=us-east1-b --tunnel-through-iap
+gcloud compute ssh <VM_NAME> --zone=<ZONE> --tunnel-through-iap
 sudo git clone https://github.com/Algorythmos-AI/quantdesk-infra.git /srv/quantdesk/infra
 #   (username: your GitHub account; password: a fine-grained token with Contents: read on quantdesk-infra only,
 #    typed at the prompt; do not store it: `sudo git -C /srv/quantdesk/infra config credential.helper ""`)
@@ -156,6 +156,8 @@ above.
 printf '%s\n' '<GHCR_ACCOUNT_NAME>' | sudo tee /etc/quantdesk/ghcr-user >/dev/null
 sudo /srv/quantdesk/infra/bin/qd-install-units     # firewall first, then Docker, networks, timers
                                                     # (refuses Mon-Fri 09:00-16:30 New York and while armed)
+# qd-install-units restarts Docker and every container (market-data streams drop);
+# during P2 run it only before 04:00 or after 20:00 New York.
 sudo qd-firewall --check | head -20                 # QD-CONTAINERS and QD-HOST present, jumps first
 sudo systemctl start qd-secrets.service && journalctl -u qd-secrets -n 5 --no-pager
 sudo qd-status
@@ -199,7 +201,7 @@ sudo env QD_IMAGE_API=ghcr.io/algorythmos-ai/quantdesk-api@sha256:<API_DIGEST> \
   run --rm --no-deps --name qd-api-init job serve --init
 sudo ls -l /srv/quantdesk/api/*.jsonl              # two files, each non-empty
 sudo qd-deploy api sha256:<API_DIGEST>
-curl -s http://172.30.0.11:8000/readyz; echo        # {"status":"ready", ...}: database, migrations, journals true
+curl -s http://<api address>:8000/readyz; echo        # {"status":"ready", ...}: database, migrations, journals true
 sudo qd-job api jwks-refresh job jwks               # the first JWKS fetch, through the proxy; exit 0
 sudo ls -l /srv/quantdesk/api/config/access-jwks.json
 sudo qd-deploy console sha256:<CONSOLE_DIGEST>
@@ -225,7 +227,7 @@ pings and heartbeat run ([p2-record.md](p2-record.md)). It is the first containe
 both sessions (the gate refuses Mon–Fri 09:00–16:30 New York):
 ```bash
 sudo qd-deploy market-data sha256:<MARKET_DATA_DIGEST>
-curl -s http://172.30.0.21:8081/health; echo       # 200 "degraded" (calendar down) is the expected state until P5
+curl -s http://<market-data address>:8081/health; echo       # 200 "degraded" (calendar down) is the expected state until P5
 ```
 
 **Journals first, once per app, before its first start or first job** (core's `ledger.create`: an append refuses a
