@@ -70,7 +70,7 @@ Nothing was replayed, so no difference exists to explain or register. No experim
 2. Decided (2026-12-05): **wait**. The clone's first replay runs once it has 20 comparable sessions (2026-12-18 at
    the earliest); no early `insufficient` read is taken. The extraction can be prepared before then. Gap Hunter
    needs a decision on its rules first, in the next phase.
-3. Clone first: create read-only R2 tokens for `wt-backups` and `wt-lab-tape`, restore the named paths, list and
+3. Clone first: create read-only R2 tokens for `<backup-bucket>` and `<tape-bucket>` (names in the private handbook), restore the named paths, list and
    download each session's edition copies from the dashboard's private store (its token stays in your shell), fetch
    SIP bars and quotes in your own shell, copy the tape parts (`replay-extraction.md` §3); revoke the tokens after.
 4. Clone only: a marks helper in `quantdesk-options-clone` (`scripts/replay_marks.py`, from daily and pre-market
