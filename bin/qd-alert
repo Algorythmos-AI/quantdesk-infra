@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Ported from trading-lab-research@96b66c09 deploy/oci/bin/wt-alert; changes: QuantDesk paging file and names, one page per unit per hour, no test override.
+# Page the owner that a unit failed (qd-alert@<unit>.service, OnFailure=). Reads only /etc/quantdesk/paging, so it
+# works when the secrets render is what failed. Never fails its caller.
+# The page leaves the host (Telegram): it carries the unit's name and fixed words only, never the host's name, a
+# symbol, a price or an account number. A unit name outside [A-Za-z0-9@._-] (at most 80 characters) becomes "a unit".
+set -uo pipefail
+QD_PROG=qd-alert
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+
+raw="${1:-}"
+if [[ "$raw" =~ ^[A-Za-z0-9@._-]{1,80}$ ]]; then unit="$raw"; else unit="a unit"; fi
+
+# One page per unit per hour: a timer that fails every 15 minutes pages once, then hourly while it stays broken.
+state="$QD_RUN/alert"
+install -d -m 0700 "$state" 2>/dev/null || true
+stamp="$state/${unit//[^A-Za-z0-9._-]/_}"
+if [[ -n "$(find "$stamp" -mmin -60 2>/dev/null)" ]]; then
+  qd_log "$unit failed again; paged within the hour"
+  exit 0
+fi
+touch "$stamp" 2>/dev/null || true
+
+prio=4
+case "$unit" in qd-execution*|qd-anchor*|qd-firewall*|qd-clock*) prio=5 ;; esac
+if [[ "$unit" == "a unit" ]]; then
+  body="systemd reports a unit failed. Check: sudo qd-status and journalctl for the failed unit."
+else
+  body="systemd reports ${unit} failed. Check: journalctl -u ${unit} and sudo qd-status."
+fi
+qd_page "${unit%.service} failed" "$body" "$prio"
+exit 0

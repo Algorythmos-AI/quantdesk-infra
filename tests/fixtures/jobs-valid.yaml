@@ -1,0 +1,16 @@
+# A jobs.yaml of the shape app repos ship (test input only).
+jobs:
+  - name: premarket
+    calendar: Mon..Fri 07:30
+    project: gap-hunter
+    service: job
+    args: [premarket, --session=today]
+    timeout_s: 5400
+    memory_max: 768M
+    description: Pre-market scan
+  - name: eod-reconcile
+    calendar: Mon..Fri 16:20
+    project: execution
+    service: reconcile
+    timeout_s: 900
+    memory_max: 256M

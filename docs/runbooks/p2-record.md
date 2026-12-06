@@ -1,0 +1,191 @@
+# P2 record: market data on the host, five sessions (owner evidence)
+
+Phase P2 of the plan (revision 4, table of phases; revision 5 adds "the OPRA stream and chain routes proven for 5
+sessions"): quantdesk-market-data runs on the host for **five clean sessions** with the calendar **degraded**
+(execution, which relays the broker's calendar, is not deployed until the live key exists in P5). This repository is
+public, so the record holds **dates, statuses, commits, digests, counts, percentages and reason codes only**: never a
+symbol, a price, a headline, an address, an account number or a host name. The owner keeps the raw pastes.
+
+Started 2026-12-05 (Sydney). Follows [p1-record.md](p1-record.md) ("What P2 needs"). Status: **in progress**.
+
+## Inputs fixed for P2
+
+| Repository | Commit | Image digest (CI "image" job, pushed manifest) | CI run |
+|---|---|---|---|
+| quantdesk-market-data | `ec1c2d24c1257ed0ac844ff9026b02cea90619eb` (PR #3: calendar degraded, pings, `p2-report`) | `sha256:22a9718fc37fb90644860ceaae072ff2354f495d696d587e2885e81aadaac78b` | [47465207285](https://github.com/Algorythmos-AI/quantdesk-market-data/actions/runs/47465207285) |
+| quantdesk-infra | `751f9ee3e39f9217531b258d35d7a5c2958c692f` (PR #29: `jobs/market-data.yaml` at `ec1c2d2` without `liveness-ping`; the host unit `qd-md-live`; renderer: no start-rate limit on job units) | n/a | [#29](https://github.com/Algorythmos-AI/quantdesk-infra/pull/29) |
+| quantdesk-console | `459d204` (PR #2: options-first nav, Readiness, Risk and Calendar pages, `kill_clear` and `close_delivery` controls; deployed in the same window so the owner sees it before session 1) | `sha256:e2478231545ecaf6cb7ff890333e88899ff28f4f5cf60018a912a77f26f71d61` | [47467619747](https://github.com/Algorythmos-AI/quantdesk-console/actions/runs/47467619747) |
+| quantdesk-infra | `3222fa11939c3494937831ed9253bed8685829b9` (PR #31: compose passes the api `QD_API_READINESS` and `QD_API_CALENDAR_URL`; `docs/runbooks/desk-feed.md`) | n/a | [#31](https://github.com/Algorythmos-AI/quantdesk-infra/pull/31) |
+| quantdesk-api | `f65280e` (PR #3: desk reads `/readiness`, `/calendar`, `/deliveries`, `/decisions`; core 0.2.0 snapshot fields) | `sha256:e4425a255479b7944d22f1243982d9ab4994d1218d68b337b92a25c7daea5c25` | [47470137340](https://github.com/Algorythmos-AI/quantdesk-api/actions/runs/47470137340) |
+| quantdesk-console | `7ff4c57` (PR #3: reads the desk feed: marks and R now, entries-off codes, gross, deliveries, calendar, decisions; replaces `459d204` on the host) | `sha256:1731cd7f1d528d8d6e8f048823dc9133770c8a31414c61ca86efaed027301e67` | [47470252216](https://github.com/Algorythmos-AI/quantdesk-console/actions/runs/47470252216) |
+| quantdesk-console | `8938a43` (PR #4: `readiness.json` ticks options Level 2 done; replaces `7ff4c57` on the host, step 3c) | `sha256:12b0d008350d4bcdac726bca7023f08ecac665a7eb09996f0b89219df09de78e` | [47481674818](https://github.com/Algorythmos-AI/quantdesk-console/actions/runs/47481674818) |
+| quantdesk-infra | `235153f` (PR #36: the jobs of the three apps with no release parked; deploy-notify skips an app with no release; the host's checkout since step 3d) | n/a | [#36](https://github.com/Algorythmos-AI/quantdesk-infra/pull/36) |
+| quantdesk-api | `a9a0e7a` (PR #4: the 07:00 health digest sends one notice; replaces `f65280e` on the host, step 3d) | `sha256:7b8093f7567651c975f04d3566b8655afcfd0367c479e57f322649ffaf18a0a9` | [47581856644](https://github.com/Algorythmos-AI/quantdesk-api/actions/runs/47581856644) |
+| quantdesk-execution | `5721028` (PRs #5, #6: desk-feed snapshot, review findings) | `sha256:fa98ebc0cc6379496ddfb23b2d2b1b7f5e76370438465934044c67f2bdc36092`: **pinned only, not deployed** until P5 (the live key) | [47471979915](https://github.com/Algorythmos-AI/quantdesk-execution/actions/runs/47471979915) |
+
+Nothing is released to `main` yet; like P1, P2 deploys the `integration` digest. The host moves from market-data
+`5e82bc6` (digest `sha256:f848ee67…`, row 5e of the P1 record) to `ec1c2d2`.
+
+## What "degraded" means here (the premise, corrected)
+
+With no validated calendar market-data **runs**: the 06:30 entitlement probe, both streams (SIP, OPRA), the tape, the
+17:00 archive, the 60 s heartbeat to the api and the three dead-man pings. The streams carry the configured P2
+symbols (ten stocks on SIP; near-the-money contracts of each root on OPRA, read from the OPRA chain on the data host,
+refreshed hourly). The recording window is fixed at 04:00–20:00 New York on every date, and each tape session written
+meanwhile carries `"calendar": "degraded"` in its manifest. `/health` is HTTP 200 `degraded` (`calendar` `down`,
+`recording_window` `degraded`, everything else `ok`); the console shows the same through the heartbeat.
+
+What it does **not** do: every engine-facing data route (`/quote`, `/option/quote`, `/option/chain`, `/snapshots`,
+`/bars`, `/halt`, `/news`, `/corporate_actions`, `/calendar`, `/option/contracts`, `/assets`) and `POST /arrival`
+answer `503 CALENDAR_UNAVAILABLE`, fail-closed, after the entitlement check. Before `ec1c2d2` a missing calendar did
+not gate these routes (P1 record, "Premise correction"). So P2 proves the **streams, entitlement, tape, budget and
+pings**, not the routes: proving `/option/chain` and `/option/quote` answers (revision 5's wording) needs a calendar
+and is carried to P5, item 1 of "What P5 needs" below.
+
+## Acceptance (what the five rows must show)
+
+From the plan (revision 4, P2; `docs/runbooks/shared-login.md`) and the P1 record's list:
+
+1. **Entitlement verified** every session: the 06:30 probe job answers SIP 200 and OPRA 200, exits 0, pings
+   `qd-market-data-probe`; the service's own re-checks (`entitlement service … not_200=0`).
+2. **Stream uptime** per feed, from the heartbeat ticks inside the 04:00–20:00 window (960 minutes): both at or above
+   99 % of the window, and every outage explained (reconnects are logged; a 406 "connection limit" is a shared-login
+   collision and stops the phase).
+3. **Completeness at least production's tape, compared read-only.** The paper production records option quotes with
+   a REST recorder on its own host (trading-lab-research). The comparison is **counts only**: for the session, the
+   number of OPRA quote rows QuantDesk's tape holds for the roots both systems cover, against the number of option
+   quote rows production's recorder wrote for the same roots and session. QuantDesk's count must be at or above
+   production's. The owner reads production's count on the production host (read-only) and pastes the number; the
+   agent never touches that host. The roots compared are named in the owner's notes, never here.
+4. **Zero 429s.** `rest_429 count=0` in QuantDesk's ledger, `/budget` `halvings=0` and `rate_per_min=1000` (the
+   budget stays at 1,000 calls a minute for the whole phase), and **zero 429s in production's logs** for the session
+   (the owner's read-only check on the production host). **Any 429 anywhere stops the phase**: the row is marked, the
+   parent session is told, and nothing is changed until the owner decides.
+5. **The tape archived**: the 17:00 archive job exits 0, pings `qd-market-data-archive`, and the session's parts are
+   in `qd-md-tape`, verified (`sealed=yes` in the next day's report).
+6. **The pings arrive**: 192 `qd-market-data-live` pings a session (`qd-md-live`, every 5 minutes, 04:00–19:55), one
+   `qd-market-data-probe`, one `qd-market-data-archive`; no check paged.
+7. **The heartbeat reaches the api**: `heartbeat delivered` equals the ticks, `failed=0`; the console shows
+   market-data `degraded`, never `NEVER_REPORTED`.
+
+A session is **clean** when every item holds. The five sessions need not be consecutive, but each must be a full
+weekday session (no early close), and a row that fails is kept, explained, and not counted.
+
+Disk: after the first session the tape's bytes per session are projected over the five sessions and the 14-day
+retention against the 60 GB disk; a projected shortfall is a stop-and-report, like a 429.
+
+## The daily procedure
+
+After 20:00 New York (the window has closed), on the host over IAP SSH, numbers and codes only:
+
+```bash
+sudo qd-job market-data p2-report job p2-report --day <YYYY-MM-DD>
+#  = docker compose -p qd-market-data run --rm job p2-report --day <YYYY-MM-DD>, on the current release
+curl -s http://<market-data address>:8081/budget; echo
+curl -s http://<market-data address>:8081/entitlement; echo
+sudo qd-status
+```
+
+`p2-report` reads the day's ledger (`/data/p2/<day>.jsonl`: heartbeats with stream states, REST 429s, entitlement
+probes), the probe job's `entitlement/<day>.json`, and the tape folders `tape/<day>` (17:00 the evening before to
+17:00) and `tape/<day+1>` (17:00 to 20:00). The healthchecks.io check pages are read in the owner's browser for the
+ping counts. Then the owner's two read-only numbers from the production host: the 429 count in production's logs for
+the session, and production's option-quote row count for the compared roots.
+
+**Session 1 only, timed reads of the healthchecks page** (a check that has never been pinged does not alert, so a
+broken ping key or path pages nobody on its first day): about 04:10 New York `qd-market-data-live` shows a ping;
+about 06:40 `qd-market-data-probe`; about 17:35 `qd-market-data-archive`. A check still "new" at those times is a
+finding for the evening row, not a wait.
+
+**The production 429 count.** Production's data client retries a 429 silently (`src/wt/data/alpaca.py`, the `get`
+loop) and writes no count to its logs; the option-fetch path (`wt.options.select_fetch`) honours `Retry-After` and
+reads `X-RateLimit-Limit`. Until the paper lab supplies a read-only command, the owner's number for row 4 is the
+answer to one question read on the production host after the close: did the options fetch end with its
+`rate_limit` exit (code 12, `select_fetch.EXIT_RATE_LIMIT`) or did any job's log for the day carry a `429`
+(`grep -l ' 429' <production-checkout>/logs/*<day>*`). A command that counts exactly is an open item for the
+trading-lab-research session; written here when it exists.
+
+**Before session 1 (owner, outside the window): done** in the step 3d host run, 2026-12-05 23:24–23:26 UTC (18:24
+New York). `sudo systemctl start qd-anchor.service && journalctl -u qd-anchor -n 5 --no-pager`. The anchor's first
+ever run would otherwise be 09:00 Monday, URGENT hourly if the R2 anchor key, endpoint or the write-once PUT is
+wrong. One harmless write-once object.
+
+## Session rows
+
+### A. QuantDesk's numbers (from `p2-report`, `/budget`, healthchecks.io)
+
+| # | Session (NY) | Entitlement job SIP / OPRA | Service probes (n, not 200) | Stream uptime SIP / OPRA (% of 960 min; ticks in window) | Tape SIP parts / bytes / rows | Tape OPRA parts / bytes / rows | Calendar stamp, sealed | 429s / halvings / rate | Heartbeat delivered / failed | Pings live / probe / archive | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | | | | | | | | | | | pending |
+| 2 | | | | | | | | | | | pending |
+| 3 | | | | | | | | | | | pending |
+| 4 | | | | | | | | | | | pending |
+| 5 | | | | | | | | | | | pending |
+
+### B. The owner's read-only checks on the production host
+
+| # | Session (NY) | 429s in production's logs | Production option-quote rows (compared roots) | QuantDesk OPRA rows (same roots) | Completeness | Date checked |
+|---|---|---|---|---|---|---|
+| 1 | | | | | | |
+| 2 | | | | | | |
+| 3 | | | | | | |
+| 4 | | | | | | |
+| 5 | | | | | | |
+
+## Steps
+
+Times in the Evidence column are UTC with New York in brackets; the Date column is the UTC date.
+
+| # | Step | Status | Evidence (SAFE facts) | Date |
+|---|---|---|---|---|
+| 1 | infra pull request: `jobs/market-data.yaml` at `ec1c2d2`, the three checks in `monitoring/healthchecks.md`, P1 record amended, this record | **done** | PR #29 squash-merged into `integration` as `751f9ee` (CI green: Analyze ×2, CodeQL, containers, test) | 2026-12-05 |
+| 2 | healthchecks.io: `qd-market-data-live` (`*/5 4-19 * * 1-5`, grace 10 min), `qd-market-data-probe` (`30 6 * * 1-5`, grace 15 min), `qd-market-data-archive` (`0 17 * * 1-5`, grace 35 min), Cron kind, America/New_York, Telegram and email integrations attached | **done** | created 2026-12-05 (Saturday, Sydney) in the QuantDesk healthchecks.io account by the owner (through the parent session), before session 1: three checks, Cron kind, America/New_York, grace 10, 15 and 35 minutes, each attached to the project's email and Telegram integrations; none pinged yet. The host's `qd-md-live`, `entitlement-probe` and `tape-archive` pings count from Monday 2026-12-07; the pings of day 0 went to slugs that did not exist then | 2026-12-05 |
+| 3 | host, outside 09:00–16:30 New York: infra checkout at the merged commit; `sudo qd-install-units` (new `qd-md-live.timer`; job units without a start limit); `sudo qd-deploy market-data sha256:22a9718f…`; `/health` 200 `degraded` (calendar `down`, streams, entitlement, tape, heartbeat `ok`); the three pings sent (not yet counted: the slugs did not exist then); console shows market-data `degraded` | **done (day 0)** | run 2026-12-05 02:32–02:35 UTC (Friday 21:32 New York, outside the gate) from a script shipped by `scp` and run `</dev/null`. Infra checkout `751f9ee`. `qd-install-units` exit 0: 32 job units rendered, `qd-md-live.timer` and `qd-execution-deliveries-read.timer` newly enabled, Docker restarted (every container restarted and came back healthy). `qd-deploy market-data` exit 0: now `sha256:22a9718f…` (previous `sha256:f848ee67…`), container healthy. `/health` HTTP 200 `degraded`: entitlement, stream_sip, stream_opra, halts, budget, tape `ok`; calendar `down` `CALENDAR_UNREACHABLE`; recording_window `degraded` `FIXED_WINDOW_0400_2000`. `/entitlement` ok, SIP 200, OPRA 200, `page_lost` false. `/budget` rate 1000, halvings 0, requests_sent 22. `qd-md-live` run once: Result success, exit 0. `entitlement-probe` job run once: `ok: true`, exit 0. Console: `qd-deploy console` exit 0 to `sha256:e2478231…` (previous `sha256:45fc0886…`), `/api/livez` 200, `/readiness` 200 (59,684 bytes, rendered from the committed JSON: the api serves no `/readiness`). The pings went to slugs that do not exist yet (the checks are created at step 2), so none is counted; the healthchecks page is read from session 1 | 2026-12-05 |
+| 3b | desk feed ([desk-feed.md](desk-feed.md)), outside the gate: infra checkout `3222fa1`; `sudo qd-deploy api sha256:e4425a25…`; the console key's four read scopes added to the host's `scopes.json` (owner file, edited in place, non-secret); `sudo qd-deploy console sha256:1731cd7f…`; `/readyz`, `/readiness`, `/calendar` and the console's Options, Risk, Calendar pages checked | **done** | run 2026-12-05 04:11–04:13 UTC (Friday 23:11 New York) from a script shipped by `scp`. Infra checkout `3222fa1` (compose now passes the api its readiness path and calendar relay). `qd-deploy api` exit 0: now `sha256:e4425a25…` (previous `sha256:ee01ca1c…`, P1), healthy; `/readyz` 200 `ready` (database, migrations, journals true); keyless `GET /readiness` 401 (the route exists). `scopes.json` **before**: `keys.console.read` = snapshot orders positions audit tca drift attribution replay gates trades health sse control focus edition (15); **after**: the same plus readiness calendar deliveries decisions (19); the edit was gated on the new api answering (an api that does not know a read name refuses the whole file and every machine call answers 503), written by atomic replace with owner and mode kept, parses, and a copy of the file before the edit is kept at `/root/scopes.json.before-desk-feed` on the host: **a rollback of the api below `f65280e` must restore that copy first.** api log after the edit: `scopes_unavailable` 0, `KEY_SCOPE` 0. Keyless probes: `/readiness` 401, `/calendar` 401, `/deliveries` 401, `/decisions` 422 (query checked before the key); market-data's own `/calendar` 503 `CALENDAR_UNAVAILABLE`. `qd-deploy console` exit 0: now `sha256:1731cd7f…` (previous `sha256:e2478231…`), healthy, `/api/livez` 200. Pages, each 200: `/options` (45,578 bytes; "no snapshot", "not reported": no execution yet), `/risk`, `/calendar` ("calendar unavailable", as expected without a validated calendar), `/readiness` (59,684 bytes, "committed copy": the api answers 404 `NO_READINESS`, no owner file yet). Keyed reads in the api log in the window: `/decisions` 200, `/calendar` 503, `/readiness` 404; no keyed `/deliveries` read was made by those pages | 2026-12-05 |
+| 3c | console only, outside the gate: `sudo qd-deploy console sha256:12b0d008…` (quantdesk-console `8938a43`, PR #4: `readiness.json` ticks options Level 2 done, dollar limits partial), after infra checkout `5762f3d` (#34, docs only); api, market-data and execution untouched | **done** | run 2026-12-05 05:14–05:15 UTC (Saturday 00:14 New York) from a script shipped by `scp` and run `</dev/null`. `qd-deploy console` exit 0: now `sha256:12b0d008…` (previous `sha256:1731cd7f…`), container healthy, `/api/livez` 200. `/readiness` 200 (60,863 bytes, "committed copy": the api still answers 404 `NO_READINESS`); the page HTML read on the host holds `item-options_level_2` with the `good` badge (Done) and the Level 2 evidence text, three Done badges in all (phases P0, P1 and this item). `/options`, `/live`, `/risk` 200. `qd-status`: 23 timers, next `qd-backup` Sun 00:30 UTC, session timers Monday. Access note: Cloud Shell access restored | 2026-12-05 |
+| 3d | pre-session fixes from the 2026-12-06 host-run review (`docs/handover/monday-host-run-review-2026-12-06.md`): the jobs files of the three apps with no release (execution, options-clone, research) parked, so their eleven timers stop failing at `qd-job` and paging (about 12 pages a weekday, 5 URGENT); `qd-deploy-notify` skips an app with no release; the api's 07:00 digest sends one notice (quantdesk-api); session-1 timed healthchecks reads and the Sunday `qd-anchor` run added above | **done** | infra #36 (`235153f`), api #4 (`a9a0e7a`) and execution #8 (`767ff0a`, not deployed: P5) merged 2026-12-05 23:20 UTC (18:20 New York). Host run 2026-12-05 23:24–23:26 UTC (18:24 New York, outside the window) from a script shipped by `scp` and run `</dev/null`: parked-app timers before 11; infra checkout `235153f`; `qd-install-units` rendered 10 units and removed the 11 execution, options-clone and research timers and services ("no jobs file names it"); Docker restarted, every container back healthy; `qd-deploy api` exit 0, now `sha256:7b8093f7…` (previous `sha256:e4425a25…`), `/readyz` 200 `ready`; market-data `/health` 200 `degraded` with entitlement, both streams, halts, budget `ok` after the restart; console `/api/livez` 200; `qd-anchor` run once: `Result=success`, 4 journals anchored at `anchors/2026-12-05/232605Z.json` (so Monday 09:00 is its second run). `qd-status`: 12 timers (clock-check, secrets, jwks-refresh, backup, md-live, entitlement-probe, health-digest, anchor, audit-anchor, tape-archive, deploy-notify, restore-test), none of the parked apps | 2026-12-05 |
+| 4 | sessions 1–5 (rows above) | pending | | |
+| 5 | closing: this record final, "What P5 needs" filled, parent session told | pending | | |
+
+## Defects found in P2 (fixed in the P2 pull request unless said otherwise)
+
+1. **Job units carried a start-rate limit that counts timer starts.** `qd-render-units` wrote `StartLimitIntervalSec=6h`
+   and `StartLimitBurst=3` on every job service. systemd counts every start against it, not only restarts, so a job
+   that fires more than three times in six hours is refused from its fourth start, marked failed, and pages through
+   `qd-alert@`. That is the api's hourly `jwks-refresh` (`*-*-* *:07`, live on the host since P1 step 4) and
+   market-data's new 5-minute `liveness-ping`. The production renderer this one was ported from exempts interval jobs
+   for exactly this reason. Fixed: `StartLimitIntervalSec=0` on every job unit (they are `Restart=no`, so there is no
+   loop to bound), with a test. Applied on the host at step 3 (`qd-install-units` re-rendered at 02:33 UTC on
+   2026-12-05, before the fourth hourly `jwks-refresh` start of the day at 03:07 UTC): every rendered job unit now
+   carries `StartLimitIntervalSec=0` and no `StartLimitBurst`. The `jwks-refresh` journal for 2026-12-05 before the
+   fix held one failed start (01:07 UTC) and one success (02:07 UTC); the hourly runs are read again at session 1.
+2. **One fixed address for every market-data job.** The compose `job` service is pinned to one address on
+   `qd-internal` (the egress allowlist is by source address), so two market-data jobs cannot run at once: the second
+   `docker compose run` fails to attach. `liveness-ping` (every 5 minutes) coincides with `entitlement-probe` at 06:30
+   (up to 300 s) and with `tape-archive` from 17:00 (up to 1800 s): one of each pair fails, pages, and sends no ping.
+   **Decided 2026-12-05 (parent session): (b) for P2.** A static host unit, `qd-md-live.timer` → `bin/qd-md-live`
+   (`Mon..Fri 04..19:00/5:00` New York, like `qd-clock-check`), asks `/health` on market-data's address from the host
+   and pings `qd-market-data-live` with the host's key: 200 pings, a 503 or no answer pings `/fail` and the unit fails
+   (one page an hour through `qd-alert@`). `liveness-ping` is left out of the vendored `jobs/market-data.yaml`, which
+   says so. Infra only, no egress-allowlist change. **Follow-up owned by quantdesk-market-data after P2:** (a) a compose
+   service and address of its own (.33) for the liveness job, the squid allowlist extended with two independent
+   reviews, `make proxy-test` and the architecture table updated, and `service:` changed in its `jobs.yaml`; then the
+   host unit is retired and the job rendered.
+
+## Deviation from D-030, recorded
+
+The owner's written authorisation to the P1 session (P1 record, "Deviation from D-030") extends to P2 by the parent
+session's brief: the agent may run GCP and host commands in the owner's own signed-in browser session (Cloud Shell,
+IAP SSH to the host) and create non-secret objects in the owner's healthchecks.io account. It never types,
+pastes, reads back or screenshots a secret value, never opens another GCP project, never touches the paper
+production's host (the read-only 429 and tape checks there are the owner's), and never places an order.
+
+## What P5 needs from P2's evidence
+
+Filled at the close of P2. Known already:
+
+1. **The routes.** With a calendar loaded (execution's relay, P5), prove `/calendar`, `/option/chain/{root}`,
+   `/option/quote/{occ}` and `/option/contracts/{root}` answer 200 with `quality.ok` on the live key's entitlement,
+   before the clone's first session: P2 cannot (every one answers 503 while degraded).
+2. **The budget step.** P2's `used_last_min` peaks and production's measured peak set the first written budget step
+   (`shared-login.md`, rule 2); the budget stays at 1,000 a minute until then.

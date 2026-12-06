@@ -1,0 +1,11 @@
+[Unit]
+Description=QuantDesk: release notice, weekdays 17:15 New York (after the close, before the backup)
+
+[Timer]
+OnCalendar=Mon..Fri 17:15 America/New_York
+AccuracySec=1s
+Persistent=false
+Unit=qd-deploy-notify.service
+
+[Install]
+WantedBy=timers.target

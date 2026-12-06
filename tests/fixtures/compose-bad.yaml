@@ -1,0 +1,16 @@
+# Test input for ci/check-compose-hardening.py: every service breaks one rule.
+name: qd-bad
+services:
+  gap-hunter:
+    image: ghcr.io/algorythmos-ai/quantdesk-gap-hunter:latest
+    network_mode: host
+  leaky:
+    image: postgres:16
+    privileged: true
+    ports: ["5432:5432"]
+    environment:
+      DB_PASSWORD: hunter2
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+networks:
+  internal-made-here: {}

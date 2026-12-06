@@ -1,0 +1,24 @@
+# Vendored from quantdesk-market-data jobs.yaml at ec1c2d2 (integration, PR #3). Change it there, then copy here by pull request.
+# Not rendered here: ec1c2d2's `liveness-ping` (`live`, Mon..Fri 04..19:00/5:00). Every market-data job runs as the one `job`
+# compose service with one fixed address, so a 5-minute job would collide with the 06:30 probe and the 17:00 archive. The host
+# unit qd-md-live.timer (bin/qd-md-live) pings qd-market-data-live instead; docs/runbooks/p2-record.md, defect 2, names the
+# follow-up that gives the job an address of its own and renders it.
+# Scheduled work. bin/qd-render-units in quantdesk-infra turns each job into a systemd timer that runs
+# `docker compose -p qd-market-data run --rm job <args>`. Calendars are read in America/New_York (no zone here).
+jobs:
+  - name: entitlement-probe
+    description: SIP and OPRA must each answer 200 over REST before the session; pages and exits 1 if not
+    calendar: "Mon..Fri 06:30"
+    project: market-data
+    service: job
+    args: ["probe"]
+    timeout_s: 300
+    memory_max: 256M
+  - name: tape-archive
+    description: Seal the closed tape sessions and upload them write-once to R2, verified
+    calendar: "Mon..Fri 17:00"
+    project: market-data
+    service: job
+    args: ["archive"]
+    timeout_s: 1800
+    memory_max: 512M

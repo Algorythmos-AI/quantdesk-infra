@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Every 15 minutes in session (qd-anchor.timer): write a digest of every journal to a NEW, write-once object in the
+# QuantDesk anchors bucket on R2 (If-None-Match: *, and the bucket's retention lock). A later rewrite of a journal
+# then contradicts an anchor that is off the host. The idea is the daily anchor of trading-lab-research@96b66c09
+# src/wt/ops/backup.py, made intraday; nothing is copied.
+#
+# Per journal: path, line count, bytes, sha256 of the file and sha256 of its last line. Journals are the *.jsonl
+# files under /srv/quantdesk/<app>/ for execution, market-data, the engines and api (its control audit chain) (docs/architecture.md).
+# Credentials go to curl in a config on stdin, never on a command line. Pings qd-anchor (success or /fail).
+set -euo pipefail
+QD_PROG=qd-anchor
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+[[ "$(id -u)" -eq 0 ]] || qd_die "run as root"
+trap 'qd_hc qd-anchor fail' ERR
+
+S="$QD_RUN/secrets/host"
+endpoint=$(cat "$S/r2_endpoint")
+[[ "$endpoint" =~ ^https://[a-z0-9]+\.r2\.cloudflarestorage\.com$ ]] || { qd_log "r2_endpoint is not an R2 endpoint"; false; }
+bucket="${QD_ANCHOR_BUCKET:-qd-anchors}"
+
+entries=()
+for app in execution market-data gap-hunter options-clone api; do
+  [[ -d "$QD_ROOT/$app" ]] || continue
+  while IFS= read -r -d '' f; do
+    lines=$(wc -l < "$f" | tr -d ' ')
+    bytes=$(stat -c %s "$f")
+    fsha=$(sha256sum "$f" | cut -d' ' -f1)
+    lsha=$(tail -n 1 "$f" | sha256sum | cut -d' ' -f1)
+    entries+=("$(jq -cn --arg p "${f#"$QD_ROOT"/}" --argjson l "$lines" --argjson b "$bytes" --arg f "$fsha" --arg t "$lsha" \
+      '{path:$p, lines:$l, bytes:$b, sha256:$f, last_line_sha256:$t}')")
+  done < <(find "$QD_ROOT/$app" -maxdepth 3 -type f -name '*.jsonl' -print0 | sort -z)
+done
+
+ts=$(qd_now_utc)
+body=$(printf '%s\n' "${entries[@]:-}" | jq -cs --arg ts "$ts" '{ts:$ts, journals:[.[] | select(. != null)]}')
+key="anchors/${ts:0:10}/${ts:11:2}${ts:14:2}${ts:17:2}Z.json"
+sha=$(printf '%s' "$body" | sha256sum | cut -d' ' -f1)
+
+code=$( {
+  printf 'user = "%s:%s"\n' "$(cat "$S/r2_anchor_key_id")" "$(cat "$S/r2_anchor_secret")"
+  printf 'url = "%s/%s/%s"\n' "$endpoint" "$bucket" "$key"
+} | curl -sS --max-time 20 -K - --aws-sigv4 "aws:amz:auto:s3" -X PUT \
+      -H "If-None-Match: *" -H "x-amz-content-sha256: $sha" -H "Content-Type: application/json" \
+      --data-binary "$body" -o /dev/null -w '%{http_code}' ) || code=000
+
+case "$code" in
+  200) qd_hc qd-anchor; echo "qd-anchor: ${#entries[@]} journal(s) anchored at $key" ;;
+  412) qd_log "an anchor already exists at $key: refusing to overwrite"; false ;;
+  *)   qd_log "the anchor store answered $code"; false ;;
+esac

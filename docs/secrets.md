@@ -1,0 +1,85 @@
+# Secrets: which app gets which
+
+Names only. Every value lives in GCP Secret Manager in the QuantDesk project and is written by the owner alone
+(`gcloud secrets versions add`, [runbooks/owner-p1-checklist.md](runbooks/owner-p1-checklist.md)). No agent,
+script or test reads, writes or prints a value. Every credential is new: no value and no secret name of the
+paper production is reused (`ci/check-no-prod-secret-names.py`).
+
+The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI checks it against the compose files
+(`ci/check-secrets-manifest.py`).
+
+## How they reach a container
+
+1. `qd-secrets.service` runs `qd-render-secrets` as root at boot and every 15 minutes (`qd-secrets.timer`).
+2. The Secret Manager reads run as `qd-secrets` (`qd-sm-read`), the only non-root uid `qd-firewall` lets reach the
+   metadata server, with the access token of the VM's service account `qd-host-secrets`. That account holds
+   `roles/secretmanager.secretAccessor` on each secret below, one binding per secret, and nothing else.
+3. Everything is read into a stage first. If Secret Manager is unreachable, a required secret is missing, a read
+   is refused or a value is empty, **nothing changes**: a live file is never truncated or removed by a failed read.
+4. Each file lands at `/run/quantdesk/secrets/<app>/<file>` (tmpfs: gone at shutdown, never swapped to disk since
+   swap is zram), mode 0400, owned by the uid the app's container runs as; the directory is 0500, same owner.
+   An unchanged value keeps its file (same inode).
+5. Compose mounts them as file secrets at `/run/secrets/<name>` inside the container. Apps read secrets only from
+   there (core's config), never from the environment.
+6. A changed value replaces the file. **A running container keeps the old value until it restarts**: a compose
+   file secret is a bind mount of the file. Rotation therefore ends with a restart
+   ([runbooks/secret-rotation.md](runbooks/secret-rotation.md)).
+
+## The list
+
+| App (uid) | File in the container (`/run/secrets/…`) | Secret Manager name | Required |
+|---|---|---|---|
+| **execution** (10020) | `qd_alpaca_live_key_id` | `qd-execution-alpaca-live-key-id` | from go-live (P5); until then execution cannot start |
+| execution | `qd_alpaca_live_secret_key` | `qd-execution-alpaca-live-secret-key` | from go-live (P5) |
+| execution | `qd_execution_db_password` | `qd-db-execution-password` | yes |
+| execution | `qd_engine_keys`: JSON `{"<key_id>": {"engine": "<engine>", "key": "<hex>"}}`, one entry per engine, the same keys as the engines' own `qd_publish_key` | `qd-execution-engine-keys` | yes |
+| execution | `qd_publish_key` (signs execution's calls to the api) | `qd-execution-publish-key` | yes |
+| gap-hunter (10030) | `qd_publish_key` (its own key: intents to execution, publishes to api) | `qd-gap-hunter-publish-key` | yes |
+| options-clone (10031) | `qd_publish_key` (its own key) | `qd-options-clone-publish-key` | yes |
+| research (10040) | none: it reads no secret, database or network (its README); add rows only when its code does | | |
+| console (10011) | `qd_console_key` (key id `console`, set as `QD_CONSOLE_KEY_ID`) | `qd-console-key` | yes |
+| execution | `qd_telegram_bot_token`, `qd_telegram_chat_id`, `qd_hc_ping_key` | `qd-telegram-bot-token`, `qd-telegram-chat-id`, `qd-hc-ping-key` | yes |
+| **market-data** (10021) | `qd_data_key_id` | `qd-market-data-alpaca-key-id` | yes |
+| market-data | `qd_data_secret_key` | `qd-market-data-alpaca-secret-key` | yes |
+| market-data | `qd_r2_account_id`, `qd_r2_key_id`, `qd_r2_secret_key` (the tape bucket `QD_MD_TAPE_BUCKET`) | `qd-r2-account-id`, `qd-market-data-r2-key-id`, `qd-market-data-r2-secret-key` | yes |
+| market-data | `qd_telegram_bot_token`, `qd_telegram_chat_id`, `qd_hc_ping_key` | `qd-telegram-bot-token`, `qd-telegram-chat-id`, `qd-hc-ping-key` | yes |
+| market-data | `qd_publish_key` (signs its `health@1` publishes to the api) | `qd-market-data-publish-key` | yes |
+| api (10010) | `qd_api_db_password` | `qd-db-api-password` | yes |
+| api | `qd_telegram_bot_token`, `qd_telegram_chat_id` | `qd-telegram-bot-token`, `qd-telegram-chat-id` | yes |
+| api | `qd_hc_ping_key` | `qd-hc-ping-key` | yes |
+| api | `qd_ingest_keys` | `qd-api-ingest-keys` | yes |
+| api | `qd_totp_secret` (the owner's step-up; base32, created by the owner) | `qd-api-totp-secret` | yes |
+| postgres (70) | `postgres_password` | `qd-db-admin-password` | yes |
+| postgres | `api_db_password`, `qd_execution_db_password` | `qd-db-api-password`, `qd-db-execution-password` | yes (first start only: role creation) |
+| cloudflared (65532) | `tunnel_token` | `qd-cloudflared-tunnel-token` | yes |
+| host (root) | `restic_password`, `restic_repository`, `r2_endpoint`, `r2_backup_key_id`, `r2_backup_secret`, `r2_anchor_key_id`, `r2_anchor_secret`, `telegram_bot_token`, `telegram_chat_id`, `hc_ping_key`, `ghcr_read_token` | `qd-host-*`, `qd-telegram-bot-token`, `qd-telegram-chat-id`, `qd-hc-ping-key` | yes |
+
+**The two rules CI enforces:**
+- The live trading key (`qd_alpaca_live_*`) is rendered **only for execution**. Every file name follows core's
+  `qd_` prefix (the final list in WAVE2's integration decisions).
+- `qd_hc_ping_key` is optional for execution in its own code; infra renders it always (the host needs the same
+  secret), because a compose file secret whose file is missing stops the container from starting.
+- The api's `qd_ingest_keys` must hold the key ids and keys of every signer that publishes to it: execution, each
+  engine (`qd_publish_key`), the console (`console`) and the cloud routines. Execution's `qd_engine_keys` holds the
+  engines' keys. The owner generates each key once (`openssl rand -hex 32`) and types it into both secrets.
+- The market-data key pair (the copied, data-only paper pair) is rendered **only for market-data**. It is a
+  trading-capable key in principle (Alpaca has no read-only keys); the egress proxy is what keeps market-data off
+  the trading host, and `make proxy-test` proves it.
+
+**Not secrets** (plain files, set by the owner): `/etc/quantdesk/ghcr-user` (the GitHub account that owns the
+read-only GHCR token).
+
+## Host files derived from the secrets
+
+- `/etc/quantdesk/paging` (root 0600, on disk): `QD_TELEGRAM_BOT_TOKEN`, `QD_TELEGRAM_CHAT_ID`, `QD_HC_PING_KEY`.
+  On disk on purpose, so `qd-alert` can page after a reboot when Secret Manager is what is broken.
+- `/root/.docker/config.json`: the pull credential for GHCR, written by `docker login --password-stdin` when the
+  token changes.
+
+## What never happens
+
+- No secret in the environment of a container, a compose file, a unit file, a command line or a log line. The
+  helpers pass values to `curl` in a config on stdin (`-K -`); restic reads its repository and password from
+  `*_FILE` variables, and the R2 key is only in the environment of root's restic process (readable by root alone).
+- No `.env` file with a secret anywhere (`*.env` is git-ignored; release files hold digests only).
+- No secret in instance metadata or in cloud-init.

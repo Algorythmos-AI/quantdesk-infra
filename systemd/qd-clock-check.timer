@@ -1,0 +1,11 @@
+[Unit]
+Description=QuantDesk: check the clock every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=1s
+Unit=qd-clock-check.service
+
+[Install]
+WantedBy=timers.target

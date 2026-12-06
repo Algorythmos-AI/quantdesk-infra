@@ -1,0 +1,55 @@
+# make proxy-test: the shipped egress-proxy/squid.conf, the same image and hardening as compose/qd-platform.yaml,
+# and curl clients standing at the real source IPs of execution, market-data and an unknown container.
+# Test-only networks with the host's subnets: never run this on quantdesk-host itself.
+name: qd-proxy-test
+
+x-client: &client
+  image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+  entrypoint: ["sleep", "600"]
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  egress-proxy:
+    image: ubuntu/squid:7.2-26.04_stable@sha256:51e524f1b8c72b5ce15c288ba0b1618771cee09dc1a317b0dd7d81dc4f441312
+    user: "13:13"
+    entrypoint: ["/usr/sbin/squid-gnutls", "-N", "-f", "/etc/squid/squid.conf"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ../../egress-proxy/squid.conf:/etc/squid/squid.conf:ro
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+      - /run/squid:size=4m,uid=13,gid=13,mode=0755
+      - /var/spool/squid:size=16m,uid=13,gid=13,mode=0755
+      - /var/log/squid:size=16m,uid=13,gid=13,mode=0755
+    healthcheck:
+      test: ["CMD", "/usr/sbin/squid-gnutls", "-k", "check", "-f", "/etc/squid/squid.conf"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+    networks:
+      internal: {ipv4_address: 172.30.0.2}
+      egress: {ipv4_address: 172.30.2.2}
+
+  as-execution:
+    <<: *client
+    networks:
+      internal: {ipv4_address: 172.30.0.20}
+  as-market-data:
+    <<: *client
+    networks:
+      internal: {ipv4_address: 172.30.0.21}
+  as-unknown:
+    <<: *client
+    networks:
+      internal: {ipv4_address: 172.30.0.40}
+
+networks:
+  internal:
+    internal: true
+    ipam: {config: [{subnet: 172.30.0.0/24}]}
+  egress:
+    ipam: {config: [{subnet: 172.30.2.0/24}]}

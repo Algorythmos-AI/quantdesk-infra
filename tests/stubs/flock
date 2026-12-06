@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Test double (macOS has no flock): STUB_LOCKED=1 means another deploy holds the lock.
+[[ "${STUB_LOCKED:-}" == 1 ]] && exit 1
+exit 0

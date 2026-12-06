@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# One screen of host state for the owner: armed or not, the session gate, the kill files, the failed qd-* units,
+# each app's release and health, the last deploys, the qd-* timers and the age of the rendered secrets. Reads only;
+# prints no secret value.
+#
+#   sudo qd-status
+set -uo pipefail
+QD_PROG=qd-status
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+
+echo "== QuantDesk host status ($(qd_now_utc))"
+if [[ -e "$QD_ARMED" ]]; then echo "armed:        YES (deploys refused)"; else echo "armed:        no"; fi
+if qd_in_session; then echo "session gate: closed for execution, market-data, base"; else echo "session gate: open"; fi
+kd="$QD_ROOT/control"
+if [[ ! -d "$kd" ]]; then
+  echo "kill:         control folder missing: every engine counts as kill state 1"
+else
+  for f in "$kd"/*; do
+    n=$(basename "$f")
+    [[ -f "$f" && ( "$n" == ROOT || "$n" =~ ^[a-z][a-z0-9_]{1,23}$ ) ]] || continue
+    st=$(jq -r 'select(.type == "kill") | .state' "$f" 2>/dev/null)
+    if [[ "$st" =~ ^[123]$ ]]; then echo "kill:         $n state $st"; else echo "kill:         $n UNREADABLE (counts as state 1)"; fi
+  done
+fi
+if [[ -d "$QD_ROOT/control-audit" ]]; then
+  last=$(find "$QD_ROOT/control-audit" -maxdepth 1 -name 'ROOT.cleared-*' -type f | sort | tail -3 | xargs -n1 basename 2>/dev/null | paste -sd, -)
+  [[ -n "$last" ]] && echo "kill clears:  $last (in $QD_ROOT/control-audit)"
+fi
+
+echo
+echo "== failed units"
+if failed=$(systemctl list-units 'qd-*' --state=failed --no-legend --no-pager --plain 2>/dev/null); then
+  if [[ -n "$failed" ]]; then printf '%s\n' "$failed"; echo "(check: journalctl -u <unit>)"; else echo "none"; fi
+else
+  echo "systemctl not available"
+fi
+
+short() { local d="${1##*@}"; if [[ -n "$1" ]]; then printf '%s' "${d:7:12}"; else printf 'none'; fi; }
+
+echo
+printf '%-14s %-14s %-14s %s\n' APP RUNNING PREVIOUS HEALTH
+for app in $(qd_app_names); do
+  cur=$(qd_current_ref "$app"); prev=$(qd_previous_ref "$app")
+  project=$(qd_app_field "$app" 2); service=$(qd_app_field "$app" 3)
+  health="-"
+  if [[ "$service" == "-" ]]; then
+    jobs_running=$(docker ps --format '{{.Names}}' --filter "name=^qd-$app-" 2>/dev/null | paste -sd, -)
+    health="jobs only${jobs_running:+; running: $jobs_running}"
+  elif [[ -n "$cur" ]]; then
+    cid=$(qd_compose "$project" ps -q "$service" 2>/dev/null | head -1)
+    if [[ -n "$cid" ]]; then
+      health=$(docker inspect --format '{{.State.Status}}/{{if .State.Health}}{{.State.Health.Status}}{{else}}no-check{{end}}' "$cid" 2>/dev/null || echo unknown)
+    else
+      health="not running"
+    fi
+  fi
+  printf '%-14s %-14s %-14s %s\n' "$app" "$(short "$cur")" "$(short "$prev")" "$health"
+done
+
+echo
+echo "== base services (qd-platform)"
+for s in postgres egress-proxy cloudflared; do
+  cid=$(qd_compose qd-platform ps -q "$s" 2>/dev/null | head -1)
+  if [[ -n "$cid" ]]; then
+    printf '%-14s %s\n' "$s" "$(docker inspect --format '{{.State.Status}}/{{if .State.Health}}{{.State.Health.Status}}{{else}}no-check{{end}}' "$cid" 2>/dev/null)"
+  else
+    printf '%-14s %s\n' "$s" "not running"
+  fi
+done
+
+echo
+echo "== last deploys"
+if [[ -r "$QD_DEPLOY_LOG/deploys.jsonl" ]]; then
+  tail -n 5 "$QD_DEPLOY_LOG/deploys.jsonl" | jq -r '"\(.ts)  \(.app)  \(.action)  \(.result)  by \(.by)"' 2>/dev/null
+else
+  echo "none recorded"
+fi
+
+echo
+echo "== secrets (names and age only)"
+if [[ -d "$QD_RUN/secrets" ]]; then
+  for d in "$QD_RUN"/secrets/*/; do
+    [[ -d "$d" ]] || continue
+    n=$(find "$d" -maxdepth 1 -type f | wc -l | tr -d ' ')
+    printf '%-14s %s file(s), rendered %s\n' "$(basename "$d")" "$n" "$(stat -c %y "$d" 2>/dev/null | cut -d. -f1)"
+  done
+else
+  echo "not rendered (sudo systemctl start qd-secrets.service)"
+fi
+
+echo
+echo "== timers"
+systemctl list-timers 'qd-*' --no-pager 2>/dev/null || echo "systemctl not available"
+exit 0

@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Test double: the tests run without root, so ownership changes are recorded, not made.
+echo "chown $*" >> "${STUB_LOG:-/dev/null}"

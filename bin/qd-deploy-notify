@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Weekdays after the close (qd-deploy-notify.timer): for each app the host has deployed, tell the owner when a newer
+# release is waiting on `main`. It never deploys: the owner runs the qd-deploy command the page names. (The notice
+# of trading-lab-research ADR 0007; there is no automatic deploy here.)
+#
+# What "waiting" means. `main` takes releases only, so the image CI pushed for it
+# (ghcr.io/algorythmos-ai/quantdesk-<app>:main) is the released build. The host, though, may run an `integration`
+# build: every deploy before an app's first release does (docs/runbooks/p2-record.md), and CI builds `main` afresh,
+# so even a release of the very tree the host runs has another digest. A digest mismatch alone therefore says
+# nothing. The two images are ordered by build time (the `created` field of each image's config, the one order the
+# registry can give), and a notice goes out only when main's image was built AFTER the one the host runs:
+#   * the host has not deployed the app, or there is no `:main` tag yet (no release of it): silent, logged;
+#   * the host runs main's digest: silent;
+#   * main's image is older than the host's: silent, logged (a later build can only be an integration build under
+#     the release flow);
+#   * main's image is newer than the host's: one silent INFO page naming the qd-deploy command per app;
+#   * anything the registry cannot answer (no token, no digest, no build time, equal build times): that app is
+#     skipped with a log line; a registry that answers too slowly ends the round after DEADLINE_S. The run still
+#     exits 0, so a registry hiccup raises no qd-alert page.
+# Exit: 0 checked; 1 the GHCR read token or the GHCR user file is missing (nothing checked).
+set -uo pipefail
+QD_PROG=qd-deploy-notify
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+[[ "$(id -u)" -eq 0 ]] || qd_die "run as root"
+
+token_file="$QD_RUN/secrets/host/ghcr_read_token"
+user_file="$(dirname "$QD_PAGING")/ghcr-user"     # the GitHub account that owns the read token (not a secret)
+user=$(cat "$user_file" 2>/dev/null || true)
+[[ -r "$token_file" && -n "$user" ]] || { qd_log "no GHCR read token or user: nothing checked"; exit 1; }
+
+ACCEPT='Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
+
+# The registry calls. The bearer token goes to curl on stdin (-K -), never on a command line. 10 s each, up to eight
+# per app; the run stops asking after DEADLINE_S so a slow registry never outlives the unit's TimeoutStartSec (300 s).
+DEADLINE_S=240
+
+# ghcr_head <bearer> <repo> <tag>: prints the digest the tag names. 0 found; 1 no such tag (404); 2 registry trouble.
+ghcr_head() {
+  local out code digest
+  out=$(printf 'header = "Authorization: Bearer %s"\nurl = "https://ghcr.io/v2/%s/manifests/%s"\n' "$1" "$2" "$3" \
+    | curl -sSI --max-time 10 -K - -H "$ACCEPT" -w '%{http_code}') || return 2
+  code=$(printf '%s\n' "$out" | tail -1 | tr -d '\r')
+  digest=$(printf '%s\n' "$out" | tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p' | head -1)
+  case "$code" in
+    200) qd_valid_digest "$digest" || return 2; printf '%s\n' "$digest" ;;
+    404) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+
+# ghcr_get <bearer> <repo> <manifests|blobs> <digest>: prints the JSON document. A blob redirects to the blob store;
+# curl follows and, the host being another one, drops the Authorization header on the way.
+ghcr_get() {
+  printf 'header = "Authorization: Bearer %s"\nurl = "https://ghcr.io/v2/%s/%s/%s"\n' "$1" "$2" "$3" "$4" \
+    | curl -fsSL --max-time 10 -K - -H "$ACCEPT"
+}
+
+# ghcr_created <bearer> <repo> <digest>: prints the build time of the image as epoch seconds, or nothing. The digest
+# CI reports is an OCI index (one platform manifest plus an attestation manifest); a bare manifest is taken as is.
+ghcr_created() {
+  local bearer="$1" repo="$2" digest="$3" doc config
+  doc=$(ghcr_get "$bearer" "$repo" manifests "$digest") || return 1
+  if [[ "$(printf '%s' "$doc" | jq -r 'has("manifests")' 2>/dev/null)" == true ]]; then
+    digest=$(printf '%s' "$doc" | jq -r '
+      [.manifests[] | select(.platform.os != "unknown" and (.annotations["vnd.docker.reference.type"] // "") != "attestation-manifest")]
+      | (map(select(.platform.architecture == "amd64")) + .) | first | .digest // empty' 2>/dev/null)
+    qd_valid_digest "$digest" || return 1
+    doc=$(ghcr_get "$bearer" "$repo" manifests "$digest") || return 1
+  fi
+  config=$(printf '%s' "$doc" | jq -r '.config.digest // empty' 2>/dev/null)
+  qd_valid_digest "$config" || return 1
+  ghcr_get "$bearer" "$repo" blobs "$config" \
+    | jq -r '.created // empty | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601' 2>/dev/null | grep -E '^[0-9]+$'
+}
+
+waiting=()
+for app in $(qd_app_names); do
+  if (( SECONDS > DEADLINE_S )); then qd_log "out of time after ${SECONDS}s; $app and the apps after it are not checked today"; break; fi
+  cur=$(qd_current_ref "$app")
+  [[ -n "$cur" ]] || continue   # never deployed here (P5-gated apps): nothing to compare, never a deploy hint
+  host_digest="${cur##*@}"
+  repo="algorythmos-ai/$(qd_app_field "$app" 4)"
+  bearer=$(printf 'user = "%s:%s"\nurl = "https://ghcr.io/token?scope=repository:%s:pull"\n' "$user" "$(cat "$token_file")" "$repo" \
+    | curl -fsS --max-time 10 -K - | jq -r '.token // empty') || bearer=""
+  [[ -n "$bearer" ]] || { qd_log "$app: no registry token; skipped"; continue; }
+  main_digest=$(ghcr_head "$bearer" "$repo" main); rc=$?
+  if (( rc == 1 )); then qd_log "$app: no release yet (no :main image); nothing to compare"; continue; fi
+  if (( rc != 0 )); then qd_log "$app: the registry did not answer for :main; skipped"; continue; fi
+  [[ "$main_digest" == "$host_digest" ]] && continue
+  main_created=$(ghcr_created "$bearer" "$repo" "$main_digest") || main_created=""
+  host_created=$(ghcr_created "$bearer" "$repo" "$host_digest") || host_created=""
+  if [[ -z "$main_created" || -z "$host_created" ]]; then
+    qd_log "$app: the build time of the release or of the running image is unreadable; skipped"; continue
+  fi
+  if (( main_created == host_created )); then
+    qd_log "$app: the release and the running image carry the same build time; cannot order them; skipped"; continue
+  fi
+  if (( main_created < host_created )); then
+    qd_log "$app: the host runs an image built after the release on main (an integration build); no notice"; continue
+  fi
+  waiting+=("$app $main_digest")
+done
+
+if (( ${#waiting[@]} )); then
+  body="Releases waiting (run each outside the session, disarmed):"
+  for w in "${waiting[@]}"; do body+=$'\n'"sudo qd-deploy ${w% *} ${w#* }"; done
+  qd_page "release ready" "$body" 2
+fi
+exit 0
