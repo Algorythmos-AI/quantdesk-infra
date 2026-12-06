@@ -45,13 +45,13 @@ Python tools come from the shared venv `../.venv` (`uv pip install pyyaml pytest
 
 1. The owner bootstraps the project and VM ([gcp/project-bootstrap.md](gcp/project-bootstrap.md)) and follows
    [docs/runbooks/owner-p1-checklist.md](docs/runbooks/owner-p1-checklist.md).
-2. The host holds a checkout of this repository at `/srv/quantdesk/infra`. The first release (#41, 2026-12-06, merge
-   commit `4fe54dd`) is on `main`; until the owner moves the checkout to it (`git checkout`, then `sudo qd-install-units`
-   below), the host runs the `integration` commit `235153f` (since P2 step 3d) and the apps run the image digests of
-   their integration `ci` runs. `qd-deploy-notify` (weekdays 17:15 New York) compares each
-   deployed app with its `:main` image by build time and pages, silently, only when main's image was built after the
-   one the host runs: it is quiet while an app has no release, while the host runs the release, and while the host
-   runs a later integration build.
+2. The host holds a checkout of this repository at `/srv/quantdesk/infra`. Since 2026-12-06 (P2 step 3e in
+   [docs/runbooks/p2-record.md](docs/runbooks/p2-record.md)) it is at the first release, `4fe54dd` (#41, the merge
+   commit on `main`), and api, console and market-data run the `:main` image digests of that release. A later release
+   is taken the same way: `git checkout` of the merge commit, `sudo qd-install-units` below, then `qd-deploy` per app.
+   `qd-deploy-notify` (weekdays 17:15 New York) compares each deployed app with its `:main` image by build time and
+   pages, silently, only when main's image was built after the one the host runs: it is quiet while an app has no
+   release, while the host runs the release, and while the host runs a later integration build.
    `sudo qd-install-units` installs the helpers, units and the firewall from the checkout, outside the session and
    disarmed. It restarts Docker and every container (market-data streams drop); during P2 run it only before 04:00
    or after 20:00 New York.
