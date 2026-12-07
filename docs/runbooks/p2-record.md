@@ -103,28 +103,30 @@ broken ping key or path pages nobody on its first day): about 04:10 New York `qd
 about 06:40 `qd-market-data-probe`; about 17:35 `qd-market-data-archive`. A check still "new" at those times is a
 finding for the evening row, not a wait.
 
-**The production 429 count** (row B, "429s in production's logs"). Production's data client retries a 429 silently
-(`src/wt/data/alpaca.py`, the `get` loop) and writes no count to its logs, so no command can count those exactly
-from the logs as they are; the paper lab would have to log a line per 429 first (an open item there). What the logs
-do hold is read by [`p2_429.sh`](p2_429.sh), written 2026-12-07 by the trading-lab-research session and dry-run on
-the production host for the 2026-12-04 session (26 job logs; 0 tokens, 0 fetch errors, 0 exit-12 ends;
-`options-select` exit 0). It is read-only and prints counts, job names, times and exit codes. Copy it to the
-production host (`scp`, or paste it into a file under `/tmp`) and run it there after the close, as the owner, with the
-New York session day:
+**The production 429 count** (row B, "429s in production's logs"). Since release `5ec38f08` (lab PR #827, on the
+host from 09:32 UTC on 2026-12-07, before session 1's jobs started) production's data client (`src/wt/data/alpaca.py`,
+the `get` loop) writes one stderr line per 429 it waits on, `alpaca: 429 on <route>; waiting <N>s (attempt k/n)`,
+into the log of the job or runner that made the call. [`p2_429.sh`](p2_429.sh) (written 2026-12-07 by the
+trading-lab-research session; dry-run on the production host for the 2026-12-04 session, 26 job logs, 0 of
+everything; amended 2026-12-08 to read the two runner journals as well, since Gap Hunter's runner uses the same client)
+counts those lines. It is read-only and prints counts, file names, job names, times and exit codes, never a log line.
+Copy it to the production host (`scp`, or paste it into a file under `/tmp`) and run it there after the close, as the
+owner, with the New York session day:
 
 ```bash
 sudo -u wt bash /tmp/p2_429.sh 2026-12-07
 ```
 
-It reads the day's two Sydney-dated job logs (`logs/<job>_<YYYYMMDD>.log`; a New York day spans two of them) and
-prints: the count of HTTP-style `429` tokens in the job logs (bare integers only, so a price such as `429.50` is not
-one; the two runner journals `paper_o_*` and `paper_s_*` are left out, since the client that serves them logs no 429
-and their numbers are not statuses); for any match, the file names and a number-masked context line, which are for
-the owner's judgement at the terminal and are never pasted into this record; the count of the options fetch's
-"rate-limit answer" errors; the count of job ends with exit 12 (`select_fetch.EXIT_RATE_LIMIT`, a 429 it could not
-honour); and each `options-select` end line with its exit code. Row B takes the first count; the fetch lines go in the
-notes. A 0 means "none observed in the logs", not "none happened": an honoured 429 in the options fetch is waited
-out and leaves no line, and the data client's retries leave none either.
+It reads the day's two Sydney-dated log files (`logs/<name>_<YYYYMMDD>.log`; a New York day spans two of them) and
+prints: the count of `alpaca: 429 on` lines across every log of the day, the runner journals `paper_o_*` and
+`paper_s_*` included, and for a non-zero count the count per file (row B takes this number); the count of any other
+bare `429` token a job printed itself (bare integers only, so a price such as `429.50` is not one; the runner
+journals are left out of this second count, since their numbers are record ids, not statuses), with number-masked
+context lines for the owner's judgement at the terminal, never pasted into this record; the count of the options
+fetch's "rate-limit answer" errors; the count of job ends with exit 12 (`select_fetch.EXIT_RATE_LIMIT`, a 429 it could
+not honour); and each `options-select` end line with its exit code. The first count is exact for the data client from
+session 1 on. An honoured 429 in the options fetch, which has its own request path, is waited out and leaves no line,
+so its 0 means "none observed", not "none".
 
 **Before session 1 (owner, outside the window): done** in the step 3d host run, 2026-12-05 23:24–23:26 UTC (18:24
 New York). `sudo systemctl start qd-anchor.service && journalctl -u qd-anchor -n 5 --no-pager`. The anchor's first
