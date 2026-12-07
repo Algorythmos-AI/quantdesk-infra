@@ -193,6 +193,27 @@ Times in the Evidence column are UTC with New York in brackets; the Date column 
    service and address of its own (.33) for the liveness job, the squid allowlist extended with two independent
    reviews, `make proxy-test` and the architecture table updated, and `service:` changed in its `jobs.yaml`; then the
    host unit is retired and the job rendered.
+3. **The console marked market-data `down (CONTRACT_MISMATCH)` while it ran.** Seen on the console's Operations page
+   during session 1 (2026-12-07): the api reported market-data `down` with that code, although its heartbeat arrived
+   every minute and its own `/health` was `degraded` as the premise above describes (`calendar` `down`,
+   `recording_window` `degraded`, the rest `ok`). Cause: two core pins, two contracts bundles. quantdesk-api `f65280e`
+   (step 3b, deployed 2026-12-05 04:11 UTC) moved its core pin to `91eab81` (0.2.0, the desk feed) and vendors bundle
+   `8d836a10…`; quantdesk-market-data pins core `1b8db6ba` (since its PR #2) and vendors bundle `24e9e5c9…` (unchanged
+   since its PR #1, so `ec1c2d2`, `22ada03` and the `:main` image on the host all carry it). `quantdesk_api/health.py`
+   marks a heartbeat whose `contracts_sha256` differs from the api's bundle as `down` (`CONTRACT_MISMATCH`), so the
+   state has held since step 3b and was first seen in session 1. What the code shows: the api's check changes only the
+   status it reports for market-data; market-data's own startup check (its vendored bundle against its pinned core's)
+   passed, and core's diff between the two pins adds `calendar` and `readiness` and optional snapshot fields, none of
+   which market-data produces. Session 1's own numbers are row 1's, read as usual. **Fix, not in a P2 pull request:** quantdesk-market-data
+   [#10](https://github.com/Algorythmos-AI/quantdesk-market-data/pull/10) pins core `91eab81` and re-vendors the bundle
+   (`8d836a10…`, byte-identical to core's lock). It changes nothing on the host until the owner deploys the new image
+   (`sudo qd-deploy market-data <digest>`, outside 04:00–20:00 New York, never during a session); the Inputs table and a
+   step row are added then. **Acceptance item 7** says the console shows market-data `degraded`, never `NEVER_REPORTED`:
+   in session 1 it showed `down (CONTRACT_MISMATCH)` because of this defect, while the heartbeat half of the item
+   (`delivered` equals the ticks, `failed=0`) is read from `p2-report` as usual. Whether row 1 counts under item 7, and
+   whether the item's wording stays as it is, is the owner's decision; neither is changed here. A deploy of the fix
+   between sessions also amends the sentence under the Inputs table that the code under test is unchanged in sessions
+   1–5.
 
 ## Deviation from D-030, recorded
 
