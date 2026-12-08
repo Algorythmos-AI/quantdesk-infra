@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Test double: STUB_NOW="<1-7> <HHMM>" for the New York weekday/time query; STUB_DATE_FAIL=1 makes it fail.
+# Test double: STUB_NOW="<1-7> <HHMM>" for the New York weekday/time query (zone STUB_TZ, EDT unless set);
+# STUB_DATE_FAIL=1 makes it fail.
 if [[ "${STUB_DATE_FAIL:-}" == 1 ]]; then exit 1; fi
-if [[ "$*" == "+%u %H%M" ]]; then echo "$STUB_NOW"; exit 0; fi
+if [[ "$*" == "+%u %H%M %Z" ]]; then echo "$STUB_NOW ${STUB_TZ:-EDT}"; exit 0; fi
 exec /bin/date "$@"

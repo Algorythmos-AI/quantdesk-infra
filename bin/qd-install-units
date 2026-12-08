@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Ported from trading-lab-research@96b66c09 deploy/oci/bin/wt-install-units; changes: QuantDesk paths, job units rendered from jobs/*.yaml, no Webull or per-desk branches.
 # OWNER ONLY (sudo), from the infra checkout at /srv/quantdesk/infra: install everything the host runs from this
-# repository, then enable the timers. Refuses while armed or in session.
+# repository, then enable the timers. It restarts Docker and with it every container, so it refuses while armed and
+# inside the deploy window (Mon-Fri 04:00-20:00 New York, QD_WINDOW_* in qd-lib.sh).
 #   * the helpers (bin/, secrets/qd-render-secrets, secrets/qd-sm-read) -> /usr/local/sbin, so a changed helper
 #     (qd-deploy itself included) is never left stale;
 #   * the static units (systemd/) -> /etc/systemd/system, and docker.service's drop-in;
 #   * the job units rendered from jobs/*.yaml (qd-render-units); job units no file names any more are stopped,
 #     disabled and removed (the list of what was installed is /etc/quantdesk/installed-job-units);
 #   * /etc/quantdesk/installed.sha256: a fingerprint of all of it, kept as a record.
-#   sudo qd-install-units
+#   sudo qd-install-units [--override-window <REASON_CODE>]
+# --override-window is for emergencies only: it opens the window, is recorded with its reason in the deploy record and
+# paged, and never overrides the armed marker.
 set -euo pipefail
 QD_PROG=qd-install-units
 # shellcheck source=bin/qd-lib.sh
@@ -16,8 +19,14 @@ QD_PROG=qd-install-units
 [[ "$(id -u)" -eq 0 ]] || qd_die "run with sudo"
 cd "$QD_INFRA"
 
+if [[ $# -eq 2 && "$1" == --override-window ]]; then
+  [[ "$2" =~ ^[A-Z][A-Z0-9_]{2,31}$ ]] || qd_die "--override-window needs a reason code (capitals, digits and _, 3 to 32 characters)"
+  QD_OVERRIDE="$2"
+elif [[ $# -ne 0 ]]; then
+  qd_die "usage: sudo qd-install-units [--override-window <REASON_CODE>]"
+fi
 if [[ -e "$QD_ARMED" ]]; then qd_die "refused: trading is armed"; fi
-if qd_in_session; then qd_die "refused: units are not installed in session"; fi
+qd_window_check units || exit 2
 
 # Render first: a bad jobs file changes nothing.
 out=$(mktemp -d)
@@ -27,6 +36,8 @@ jobs_files=(jobs/*.yaml)
 if (( ${#jobs_files[@]} )); then
   /usr/bin/python3 bin/qd-render-units --out "$out" "${jobs_files[@]}"
 fi
+# The first change is next: an override of the window is recorded and paged here, not for a run a bad jobs file ended.
+qd_window_gate units || exit 2
 mapfile -t new < <(cd "$out" && ls)
 
 install -d -m 0755 /etc/quantdesk /usr/local/sbin /etc/systemd/system/docker.service.d

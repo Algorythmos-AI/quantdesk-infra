@@ -8,7 +8,9 @@ For any page about money, protection, reconciliation, the journal or the gateway
    Alpaca app. If anything is unprotected or behaving oddly: [kill-and-flatten.md](kill-and-flatten.md) state 1
    at least.
 2. **Is it still happening?** A burst of orders, a stale feed, a clock jump: kill state 2 or 3.
-3. Do not deploy, roll back or restart execution while armed; `qd-deploy` refuses anyway. Disarm first.
+3. Do not deploy, roll back or restart execution while armed; `qd-deploy` refuses anyway. Disarm first. A fix that
+   cannot wait for 20:00 New York goes out disarmed with `--override-window <REASON_CODE>` (recorded and paged);
+   name the reason code in the write-up.
 
 ## 2. Look (read-only)
 

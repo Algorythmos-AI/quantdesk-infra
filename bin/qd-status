@@ -12,7 +12,7 @@ QD_PROG=qd-status
 
 echo "== QuantDesk host status ($(qd_now_utc))"
 if [[ -e "$QD_ARMED" ]]; then echo "armed:        YES (deploys refused)"; else echo "armed:        no"; fi
-if qd_in_session; then echo "session gate: closed for execution, market-data, base"; else echo "session gate: open"; fi
+if qd_in_window; then echo "deploy window: inside $QD_WINDOW_TEXT: $(printf '%s\n' "$QD_APPS" | awk -F'|' '$5 == "yes" {printf "%s, ", $1}')base and qd-install-units are refused"; else echo "deploy window: outside ($QD_WINDOW_TEXT): deploys allowed"; fi
 kd="$QD_ROOT/control"
 if [[ ! -d "$kd" ]]; then
   echo "kill:         control folder missing: every engine counts as kill state 1"

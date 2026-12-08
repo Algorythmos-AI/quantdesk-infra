@@ -155,7 +155,7 @@ above.
 ```bash
 printf '%s\n' '<GHCR_ACCOUNT_NAME>' | sudo tee /etc/quantdesk/ghcr-user >/dev/null
 sudo /srv/quantdesk/infra/bin/qd-install-units     # firewall first, then Docker, networks, timers
-                                                    # (refuses Mon-Fri 09:00-16:30 New York and while armed)
+                                                    # (refuses Mon-Fri 04:00-20:00 New York and while armed)
 # qd-install-units restarts Docker and every container (market-data streams drop);
 # during P2 run it only before 04:00 or after 20:00 New York.
 sudo qd-firewall --check | head -20                 # QD-CONTAINERS and QD-HOST present, jumps first
@@ -224,7 +224,8 @@ prerequisite for P5: ask support early.
 (`QD_MD_CALENDAR_URL`), so until P5 its `/health` is HTTP 200 `degraded` with the `calendar` check `down`, and (from
 market-data `ec1c2d2`) every engine-facing data route answers `503 CALENDAR_UNAVAILABLE`; the streams, tape, probes,
 pings and heartbeat run ([p2-record.md](p2-record.md)). It is the first container that uses the shared Alpaca login, so deploy it outside
-both sessions (the gate refuses Mon–Fri 09:00–16:30 New York):
+both sessions (the gate refuses Mon–Fri 04:00–20:00 New York; the digest must be the one the `:main` tag names,
+or pass `--allow-non-main` for another build):
 ```bash
 sudo qd-deploy market-data sha256:<MARKET_DATA_DIGEST>
 curl -s http://<market-data address>:8081/health; echo       # 200 "degraded" (calendar down) is the expected state until P5
@@ -233,7 +234,8 @@ curl -s http://<market-data address>:8081/health; echo       # 200 "degraded" (c
 **Journals first, once per app, before its first start or first job** (core's `ledger.create`: an append refuses a
 missing journal). Each init refuses to overwrite an existing journal. (The api's are in step 5.)
 
-Engines: `qd-deploy` only pulls and pins them, so the job runner can use the pinned image straight away:
+Engines: `qd-deploy` pulls and pins them and runs one start check (`job --help`, with the app's secrets and mounts
+in place), so the job runner can use the pinned image straight away:
 ```bash
 sudo qd-deploy options-clone sha256:<DIGEST> && sudo qd-job options-clone init-journal job init-journal
 # next phase only (not now): sudo qd-deploy gap-hunter sha256:<DIGEST> && sudo qd-job gap-hunter init-journal job init-journal

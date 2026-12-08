@@ -8,7 +8,7 @@ GB=1048576   # KiB
 check() { local n="$1"; shift; if "$@"; then echo "ok   $n"; else echo "FAIL $n"; sed 's/^/     | /' "$T/out"; fails=$((fails+1)); fi; }
 setup() {
   T=$(mktemp -d)
-  export QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_PAGES="$T/pages" PATH="$HERE/stubs:$PATH"
+  export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_PAGES="$T/pages" PATH="$HERE/stubs:$PATH"
   unset STUB_DF STUB_DF_FAIL STUB_DF_GARBAGE
   mkdir -p "$QD_ROOT"
   printf 'QD_HC_PING_KEY=fake-ping-key-for-tests\n' > "$QD_PAGING"

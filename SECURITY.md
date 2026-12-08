@@ -13,7 +13,7 @@ address in the report; describe where it is instead.
 - Anything that could let a container reach a host it should not (the egress allowlist, `qd-firewall`, the
   metadata block), read another app's secrets, or escape its hardening.
 - Anything in `qd-deploy`, `qd-rollback`, `qd-install-units`, `qd-render-units` or `qd-render-secrets` that could
-  run unintended commands as root, deploy in session or while armed, or leak a value.
+  run unintended commands as root, deploy inside the deploy window or while armed, or leak a value.
 - A secret value, an account number or a production secret name committed anywhere. Gitleaks runs as the local
   pre-commit hook (`.pre-commit-config.yaml`), not in CI. CI runs `make ci` (shellcheck, Python lint, yamllint,
   actionlint, compose config, the hardening check, the secrets manifest check, `ci/check-no-prod-secret-names.py`,

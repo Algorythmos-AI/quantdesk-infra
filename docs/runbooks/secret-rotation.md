@@ -42,7 +42,7 @@ they are public the pull works anonymously). Renew early: a new classic token, a
 3. **Onto the host:** `sudo systemctl start qd-secrets.service` (or wait for the 15-minute timer). It prints
    `changed: <app>/<file>`, never a value.
 4. **Into the app:** a running container keeps the old value (compose file secrets are bind mounts), so restart
-   it, outside the session:
+   it, outside the deploy window (Mon-Fri 04:00-20:00 New York):
    ```bash
    sudo docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml \
      --env-file /srv/quantdesk/releases/execution.env restart execution

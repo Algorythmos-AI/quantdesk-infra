@@ -54,22 +54,32 @@ Python tools come from the shared venv `../.venv` (`uv pip install pyyaml pytest
    `qd-deploy-notify` (weekdays 17:15 New York) compares each deployed app with its `:main` image by build time and
    pages, silently, only when main's image was built after the one the host runs: it is quiet while an app has no
    release, while the host runs the release, and while the host runs a later integration build.
-   `sudo qd-install-units` installs the helpers, units and the firewall from the checkout, outside the session and
-   disarmed. It restarts Docker and every container (market-data streams drop); during P2 run it only before 04:00
-   or after 20:00 New York.
-3. Apps are deployed by digest: `sudo qd-deploy <app> sha256:<digest>`. It refuses every app while trading is armed
-   and rolls back by itself on a failed health check. The session gate per app, as `QD_APPS` in `bin/qd-lib.sh`
-   implements it: execution, market-data and `qd-deploy base` are refused in session (Mon-Fri 09:00-16:30 New York;
-   holidays count as sessions; an unreadable clock counts as in session); gap-hunter and options-clone are refused
-   only while one of their job containers runs; api, console and research are not gated in code. For those three
-   the owner's rule is discipline, not code: no host deploy Mon-Fri 09:00-16:30 New York.
+   `sudo qd-install-units` installs the helpers, units and the firewall from the checkout, disarmed and outside
+   the deploy window below. It restarts Docker and every container (market-data's streams drop), so it refuses
+   inside the window.
+3. Apps are deployed by digest: `sudo qd-deploy <app> sha256:<digest>`. The rules, as `bin/qd-lib.sh` implements them:
+   - **Armed:** every app, `base` and `qd-install-units` are refused while trading is armed. Nothing overrides this.
+   - **The deploy window:** Mon-Fri 04:00-20:00 New York, one constant (`QD_WINDOW_*`). Inside it execution,
+     market-data, api, `qd-deploy base`, their rollbacks and `qd-install-units` are refused (holidays count as
+     window days; an unreadable clock counts as inside), and from 15 minutes before it opens (03:45), because a
+     pull and the health wait started then would end inside it. console and research are not gated; gap-hunter and
+     options-clone are refused only while one of their job containers runs.
+   - **The digest is the release:** `qd-deploy` refuses a digest that is not the one the app's `:main` tag names,
+     and refuses when the registry cannot say. `--allow-non-main` deploys another build and is written to the
+     deploy record; for execution, market-data and api it pages as well.
+   - **Health:** a service app must pass its health check; a jobs-only app must pass a start check (its `job`
+     service run once on the new image with `--help`). On a failure `qd-deploy` rolls back by itself and pages.
+   - **Emergencies:** `--override-window <REASON_CODE>` on `qd-deploy`, `qd-rollback` and `qd-install-units` opens
+     the window for that one command. It is printed, recorded with its reason in `/srv/quantdesk/deploy/` and paged,
+     right before the first change; an override that cannot be recorded is refused.
 
 ## What it never does
 
 - It never holds a secret value, an account number or a host address. Secrets are names; values live in GCP
   Secret Manager, written by the owner.
-- It never deploys by itself, never deploys while armed, never deploys execution, market-data or base in session
-  (the other apps: the gate above), and never starts anything that places an order: that is `quantdesk-execution`,
+- It never deploys by itself, never deploys while armed, never deploys execution, market-data, api or base inside
+  the deploy window without the recorded and paged override (the other apps: the gate above), and never starts
+  anything that places an order: that is `quantdesk-execution`,
   armed by the owner.
 - It never gives a container a way out other than its allowlist, never lets a container reach the metadata server,
   and never lets the market-data container reach the trading host.
