@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Test double for restic (tests/ only): records each call, the contents of any --exclude-file, and drains stdin.
+# STUB_RESTIC_FAIL=1 fails the file snapshot.
+set -uo pipefail
+echo "restic $*" >> "$STUB_LOG"
+prev=""
+for a in "$@"; do
+  if [[ "$prev" == --exclude-file ]]; then
+    echo "$a" > "$STUB_LOG.exclude-path"
+    { echo "--- exclude-file"; cat "$a"; echo "--- end"; } >> "$STUB_LOG"
+  fi
+  prev="$a"
+done
+[[ "$*" == *"--stdin"* ]] && cat >/dev/null
+[[ "${STUB_RESTIC_FAIL:-}" == 1 && "$*" == *"--tag files"* ]] && exit 1
+exit 0
