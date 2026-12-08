@@ -2,7 +2,11 @@
 # Return an app to the digest it ran before its last deploy (releases/<app>.env.previous), through the same gates
 # as qd-deploy. Running it twice goes forward again: the two release files swap.
 #
-#   sudo qd-rollback <app>
+#   sudo qd-rollback <app> [--override-window <REASON_CODE>]
+#
+# --override-window is for emergencies only: it lets a gated app be rolled back inside the deploy window (Mon-Fri
+# 04:00-20:00 New York), is recorded with its reason and paged, and never overrides the armed marker. The previous
+# digest is whatever ran before: it is not compared with the `:main` image.
 #
 # Exit: 0 rolled back and healthy; 1 failed (the app is put back on what it ran, or stopped); 2 refused or misused.
 set -euo pipefail
@@ -11,7 +15,13 @@ QD_PROG=qd-rollback
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
 
 [[ "$(id -u)" -eq 0 ]] || qd_die "run with sudo"
-[[ $# -eq 1 ]] || qd_die "usage: sudo qd-rollback <app>"
+usage() { qd_die "usage: sudo qd-rollback <app> [--override-window <REASON_CODE>]"; }
+if [[ $# -eq 3 && "$2" == --override-window ]]; then
+  [[ "$3" =~ ^[A-Z][A-Z0-9_]{2,31}$ ]] || qd_die "--override-window needs a reason code (capitals, digits and _, 3 to 32 characters)"
+  QD_OVERRIDE="$3"
+elif [[ $# -ne 1 ]]; then
+  usage
+fi
 app="$1"
 qd_valid_app "$app" || qd_die "unknown app: '$app'"
 
@@ -23,6 +33,14 @@ prev=$(qd_previous_ref "$app")
 [[ -n "$prev" ]] || qd_die "$app has no previous release to return to"
 [[ "$prev" != "$cur" ]] || qd_die "$app already runs its previous release"
 [[ "${prev##*@}" =~ ^sha256:[0-9a-f]{64}$ ]] || qd_die "releases/$app.env.previous does not name a digest"
+
+check="health check"; down="and $app is stopped"
+if [[ "$(qd_app_field "$app" 3)" == "-" ]]; then
+  check="start check"
+  down="and its release file names the image from before the rollback: the next job starts on it, so disable its timers or deploy a good image first"
+fi
+# The first change is next: an override of the window is recorded and paged here, not for a command refused above.
+if qd_window_app "$app"; then qd_window_gate "$app" || exit 2; fi
 
 docker pull --quiet "$prev" >/dev/null || { qd_record "$app" rollback pull-failed "$cur" "$prev"; qd_die "could not pull $prev"; }
 
@@ -37,10 +55,10 @@ fi
 qd_restore_release "$app"            # back to what ran before this command
 if [[ -n "$cur" ]] && qd_apply "$app" "$cur"; then
   qd_record "$app" rollback failed-restored "$cur" "$prev"
-  qd_page "rollback of $app failed" "The previous $app image failed its health check; the image it ran before the rollback is running again." 4
+  qd_page "rollback of $app failed" "The previous $app image failed its $check; the image it ran before the rollback is running again." 4
   exit 1
 fi
 qd_stop_service "$app"
 qd_record "$app" rollback failed-stopped "$cur" "$prev"
-qd_page "$app is down: rollback failed" "Neither image of $app passed its health check, and $app is stopped. If anything is open at the broker, follow kill-and-flatten.md." 5
+qd_page "$app is down: rollback failed" "Neither image of $app passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
 exit 1

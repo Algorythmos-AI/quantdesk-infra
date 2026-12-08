@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2034  # variables here are read by the helpers that source this file
-# Shared by the qd-* host helpers (sourced, never run). Paths, the app table, the session gate and paging.
+# Shared by the qd-* host helpers (sourced, never run). Paths, the app table, the deploy window and paging.
 # The ideas (one gate, one lock, a page with fixed words) come from trading-lab-research@96b66c09 deploy/oci/bin;
 # no code is copied.
 #
@@ -18,9 +18,11 @@ QD_HEALTH_WAIT_S="${QD_HEALTH_WAIT_S:-180}"
 QD_DISK_MIN_GB=15                            # qd-disk-check pages under this much free space on the disk of QD_ROOT
 
 # app | compose project | service started by `up` ("-" = jobs only) | image repository | gate:
-#   yes = refused in session (Mon-Fri 09:00-16:30 NY); job = refused while one of its job containers runs; no
+#   yes = refused in the deploy window (QD_WINDOW_*); job = refused while one of its job containers runs; no
+# The api is gated because market-data posts its heartbeat to it every minute of the window; the console and research
+# serve no other service.
 QD_APPS="
-api|qd-platform|api|quantdesk-api|no
+api|qd-platform|api|quantdesk-api|yes
 console|qd-platform|console|quantdesk-console|no
 execution|qd-execution|execution|quantdesk-execution|yes
 market-data|qd-market-data|market-data|quantdesk-market-data|yes
@@ -28,6 +30,17 @@ gap-hunter|qd-gap-hunter|-|quantdesk-gap-hunter|job
 options-clone|qd-options-clone|-|quantdesk-options-clone|job
 research|qd-research|-|quantdesk-research|no
 "
+
+QD_START_CHECK_S="${QD_START_CHECK_S:-60}"   # the start check of a jobs-only app (qd_apply)
+
+# The deploy window, the one place it is written: Mon..Fri from QD_WINDOW_OPEN_HM up to, not including,
+# QD_WINDOW_CLOSE_HM, America/New_York (market-data records 04:00-20:00). While it is open: no deploy or rollback of a
+# gated app, no `qd-deploy base`, no `qd-install-units`. QD_WINDOW_TEXT is what the helpers print.
+QD_WINDOW_OPEN_HM=0400
+QD_WINDOW_CLOSE_HM=2000
+QD_WINDOW_TEXT="Mon-Fri 04:00-20:00 America/New_York"
+# Set by the helpers from `--override-window <REASON_CODE>`; empty means no override was asked for.
+QD_OVERRIDE=""
 
 qd_die() { echo "${QD_PROG:-qd}: $*" >&2; exit 2; }
 qd_log() { echo "${QD_PROG:-qd}: $*" >&2; }
@@ -61,23 +74,31 @@ qd_env_args() {
   return 0
 }
 
-qd_compose() {   # qd_compose <project> <compose args...>
-  local project="$1"; shift
-  local -a envs=()
-  local a
-  while IFS= read -r a; do envs+=("$a"); done < <(qd_env_args "$project")
-  docker compose -p "$project" -f "$(qd_compose_file "$project")" ${envs[@]+"${envs[@]}"} "$@"
+# The arguments after `docker` that address a project: compose -p <project> -f <file> [--env-file <release env>]...,
+# one per line.
+qd_compose_args() {
+  printf '%s\n' compose -p "$1" -f "$(qd_compose_file "$1")"
+  qd_env_args "$1"
 }
 
-# The session gate: Mon..Fri 09:00-16:30 America/New_York. Holidays are treated as sessions (the host does not
-# hold the calendar; the cautious side). Fails CLOSED: if the time cannot be read, we say "in session".
-qd_in_session() {
+qd_compose() {   # qd_compose <project> <compose args...>
+  local project="$1"; shift
+  local -a args=()
+  local a
+  while IFS= read -r a; do args+=("$a"); done < <(qd_compose_args "$project")
+  docker "${args[@]}" "$@"
+}
+
+# Inside the deploy window? Holidays count as window days (the host does not hold the calendar; the cautious side).
+# Fails CLOSED: if the time cannot be read, or is not New York's (a host without the zone data answers in UTC), the
+# answer is "inside".
+qd_in_window() {
   local now dow hm
-  now=$(TZ=America/New_York date '+%u %H%M' 2>/dev/null) || return 0
-  [[ "$now" =~ ^([1-7])\ ([0-2][0-9][0-5][0-9])$ ]] || return 0
+  now=$(TZ=America/New_York date '+%u %H%M %Z' 2>/dev/null) || return 0
+  [[ "$now" =~ ^([1-7])\ ([0-2][0-9][0-5][0-9])\ E[SD]T$ ]] || return 0
   dow="${BASH_REMATCH[1]}"; hm="${BASH_REMATCH[2]}"
   (( dow >= 6 )) && return 1
-  (( 10#$hm >= 900 && 10#$hm < 1630 )) && return 0
+  (( 10#$hm >= 10#$QD_WINDOW_OPEN_HM && 10#$hm < 10#$QD_WINDOW_CLOSE_HM )) && return 0
   return 1
 }
 
@@ -129,6 +150,46 @@ qd_hc() {
   return 0
 }
 
+# ---- the registry (qd-deploy, qd-deploy-notify) -------------------------------------------------------------------
+# Read-only calls to ghcr.io. The read token and the bearer go to curl on stdin (-K -), never on a command line.
+QD_GHCR_ACCEPT='Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
+
+# qd_ghcr_bearer <repo>: prints a pull token for the repository, or nothing and fails (no read token, no user file,
+# or the registry did not answer). The GitHub account that owns the read token is in ghcr-user, next to the paging
+# file (not a secret).
+qd_ghcr_bearer() {
+  local token_file="$QD_RUN/secrets/host/ghcr_read_token" user bearer
+  user=$(cat "$(dirname "$QD_PAGING")/ghcr-user" 2>/dev/null || true)
+  [[ -r "$token_file" && -n "$user" ]] || return 1
+  bearer=$(printf 'user = "%s:%s"\nurl = "https://ghcr.io/token?scope=repository:%s:pull"\n' "$user" "$(cat "$token_file")" "$1" \
+    | curl -fsS --max-time 10 -K - | jq -r '.token // empty') || bearer=""
+  [[ -n "$bearer" ]] || return 1
+  printf '%s\n' "$bearer"
+}
+
+# qd_ghcr_head <bearer> <repo> <tag>: prints the digest the tag names. 0 found; 1 no such tag (404); 2 registry trouble.
+qd_ghcr_head() {
+  local out code digest
+  out=$(printf 'header = "Authorization: Bearer %s"\nurl = "https://ghcr.io/v2/%s/manifests/%s"\n' "$1" "$2" "$3" \
+    | curl -sSI --max-time 10 -K - -H "$QD_GHCR_ACCEPT" -w '%{http_code}') || return 2
+  code=$(printf '%s\n' "$out" | tail -1 | tr -d '\r')
+  digest=$(printf '%s\n' "$out" | tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p' | head -1)
+  case "$code" in
+    200) qd_valid_digest "$digest" || return 2; printf '%s\n' "$digest" ;;
+    404) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+
+# qd_main_digest <app>: prints the digest the app's `:main` tag names now (the released build: main takes releases
+# only). 0 found; 1 the app has no `:main` image (no release yet); 2 the registry could not be asked.
+qd_main_digest() {
+  local repo bearer
+  repo="algorythmos-ai/$(qd_app_field "$1" 4)"
+  bearer=$(qd_ghcr_bearer "$repo") || return 2
+  qd_ghcr_head "$bearer" "$repo" main
+}
+
 # ---- deploy helpers (qd-deploy, qd-rollback) ---------------------------------------------------------------------
 
 # The image reference an app's release file names now, or nothing.
@@ -173,13 +234,28 @@ qd_restore_release() {
 qd_release_commit() { rm -f "$QD_RELEASES/.$1.env.stash" "$QD_RELEASES/.$1.env.previous.stash"; }
 
 # Start the app's service on whatever its release file names and wait for its healthcheck. 0 = healthy and
-# running the expected image.
+# running the expected image. A jobs-only app has no service to wait for: its `job` service is started once on the
+# new image with `--help` (every engine's entry point answers it and exits 0), under the same hardening, mounts and
+# secrets as a real job, and must exit 0 within QD_START_CHECK_S. That proves the image is pulled and that a container
+# of it starts with its mounts and secrets and reaches the entry point, before the next timer depends on it. It does
+# not prove every job's own imports (an entry point may import a job's modules only when that job runs). It reads no
+# market data and sends nothing. The container's name is outside the qd-<app>- prefix of real jobs.
 qd_apply() {
   local app="$1" ref="$2" project service cid running
   project=$(qd_app_field "$app" 2); service=$(qd_app_field "$app" 3)
   if [[ "$service" == "-" ]]; then
-    qd_compose "$project" config -q
-    return
+    qd_compose "$project" config -q || return 1
+    docker rm -f "qd-startcheck-$app" >/dev/null 2>&1 || true
+    local -a args=()
+    local a
+    while IFS= read -r a; do args+=("$a"); done < <(qd_compose_args "$project")
+    if ! timeout -k 10 "$QD_START_CHECK_S" docker "${args[@]}" run --rm --no-deps --name "qd-startcheck-$app" job --help \
+        </dev/null >/dev/null; then
+      docker rm -f "qd-startcheck-$app" >/dev/null 2>&1 || true
+      qd_log "$app failed its start check (job --help did not exit 0 within ${QD_START_CHECK_S}s)"
+      return 1
+    fi
+    return 0
   fi
   qd_compose "$project" up -d --no-deps --wait --wait-timeout "$QD_HEALTH_WAIT_S" "$service" || return 1
   cid=$(qd_compose "$project" ps -q "$service" | head -1)
@@ -199,13 +275,49 @@ qd_stop_service() {
 qd_record() {
   local app="$1" action="$2" result="$3" from="$4" to="$5" ts line
   ts=$(qd_now_utc)
-  install -d -m 0755 "$QD_DEPLOY_LOG"
+  install -d -m 0755 "$QD_DEPLOY_LOG" || return 1
   line=$(jq -cn --arg ts "$ts" --arg app "$app" --arg action "$action" --arg result "$result" \
     --arg from "$from" --arg to "$to" --arg by "${SUDO_USER:-root}" \
-    '{ts:$ts, app:$app, action:$action, result:$result, from:$from, to:$to, by:$by}')
-  printf '%s\n' "$line" > "$QD_DEPLOY_LOG/${ts//:/}-$app-$action.json"
-  printf '%s\n' "$line" >> "$QD_DEPLOY_LOG/deploys.jsonl"
+    '{ts:$ts, app:$app, action:$action, result:$result, from:$from, to:$to, by:$by}') || return 1
+  printf '%s\n' "$line" > "$QD_DEPLOY_LOG/${ts//:/}-$app-$action.json" || return 1
+  printf '%s\n' "$line" >> "$QD_DEPLOY_LOG/deploys.jsonl" || return 1
 }
+
+# The deploy window, in two steps, so nothing is recorded or paged for a command that is then refused for another
+# reason (already running, not the :main digest, no previous release, a bad jobs file).
+#   qd_window_check <subject>   early: 0 when <subject> (an app, base, units) may be changed now: outside the window,
+#                               or inside it with --override-window <REASON_CODE>. Changes and sends nothing.
+#   qd_window_gate <subject>    right before the first change: the same check again, and for an override it writes
+#                               the reason to the deploy record, then pages (fixed words: the reason stays on the host).
+#                               An override that cannot be recorded is refused. The page is best effort, as every page
+#                               is: an emergency is not blocked by a pager that is down.
+# The override opens the window only: the armed marker, the running-job rule and the deploy lock are never overridden.
+qd_window_check() {
+  local subject="$1"
+  qd_in_window || return 0
+  [[ -n "$QD_OVERRIDE" ]] && return 0
+  qd_log "refused: $subject is not changed inside the deploy window ($QD_WINDOW_TEXT). For an emergency only: --override-window <REASON_CODE> (recorded and paged)."
+  return 1
+}
+
+qd_window_gate() {
+  local subject="$1"
+  qd_in_window || return 0          # the clock is read once here: the answer cannot change between two reads
+  if [[ -z "$QD_OVERRIDE" ]]; then
+    qd_log "refused: $subject is not changed inside the deploy window ($QD_WINDOW_TEXT). For an emergency only: --override-window <REASON_CODE> (recorded and paged)."
+    return 1
+  fi
+  if ! qd_record "$subject" window-override "$QD_OVERRIDE" "" ""; then
+    qd_log "refused: the override for $subject could not be written to the deploy record; nothing changed"
+    return 1
+  fi
+  qd_log "OVERRIDE: $subject is changed inside the deploy window ($QD_WINDOW_TEXT); reason $QD_OVERRIDE; recorded, paging now"
+  qd_page "deploy window overridden" "The owner ran ${QD_PROG:-a helper} for $subject inside the deploy window with the override flag. The reason is in the deploy record on the host." 4
+  return 0
+}
+
+# Is <app> one the deploy window applies to?
+qd_window_app() { [[ "$(qd_app_field "$1" 5)" == yes ]]; }
 
 # The gates every deploy and rollback passes. Prints why and fails when closed.
 qd_gate() {
@@ -215,10 +327,6 @@ qd_gate() {
     return 1
   fi
   gated=$(qd_app_field "$app" 5)
-  if [[ "$gated" == yes ]] && qd_in_session; then
-    qd_log "refused: $app is not deployed in session (Mon-Fri 09:00-16:30 America/New_York)."
-    return 1
-  fi
   if [[ "$gated" == job ]]; then
     # Jobs-only engines: the new image takes effect at the next job. Refused while one runs (its container is named
     # qd-<app>-<job> by qd-job), and fail closed if Docker cannot be asked.
@@ -228,6 +336,9 @@ qd_gate() {
       qd_log "refused: a $app job is running (sudo qd-status); deploy after it ends."
       return 1
     fi
+  fi
+  if [[ "$gated" == yes ]]; then
+    qd_window_check "$app" || return 1
   fi
 }
 

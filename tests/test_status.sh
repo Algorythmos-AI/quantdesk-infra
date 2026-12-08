@@ -24,7 +24,13 @@ check "qd-status: exit 0 with nothing deployed" test "$rc" = 0
 check "qd-status: a failed units section" grep -q '^== failed units$' "$T/out"
 check "qd-status: no failed unit reads none" grep -qx none "$T/failed"
 check "qd-status: asks systemctl for the failed qd-* units only" grep -q "systemctl list-units qd-\* --state=failed" "$STUB_LOG"
+check "qd-status: Saturday is outside the deploy window" grep -q '^deploy window: outside (Mon-Fri 04:00-20:00 America/New_York): deploys allowed$' "$T/out"
 check "qd-status: the timers section is still there" grep -q '^== timers$' "$T/out"
+rm -rf "$T"
+
+setup; export STUB_NOW="2 1930"; status
+check "Tuesday 19:30: inside the deploy window, and who is refused" \
+  grep -q '^deploy window: inside Mon-Fri 04:00-20:00 America/New_York: api, execution, market-data, base and qd-install-units are refused$' "$T/out"
 rm -rf "$T"
 
 setup; export STUB_FAILED_UNITS='qd-anchor.service loaded failed failed QuantDesk: anchor\nqd-md-live.service loaded failed failed QuantDesk: md-live'

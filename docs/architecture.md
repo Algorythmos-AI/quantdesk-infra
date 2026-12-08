@@ -59,8 +59,8 @@ and bounded in cost (section 9). The gateway first meets a real broker with real
 
 First boot is `gcp/vm/cloud-init.yaml`. It leaves **Docker stopped**: Docker starts only after the owner runs
 `sudo qd-install-units`, which installs the firewall first and makes `docker.service` require it. Every run
-restarts Docker and every container (market-data streams drop); during P2 run it only before 04:00 or after 20:00
-New York.
+restarts Docker and every container (market-data streams drop), so it is refused inside the deploy window
+(Mon-Fri 04:00-20:00 New York).
 
 ### Users and uids (a contract with every Dockerfile)
 
@@ -93,13 +93,13 @@ in `/srv/quantdesk/<app>` (mounted at `/data`), owned by its uid, created at fir
  cloud routines ─(2nd target, through the tunnel)─► api       research (batch jobs, no network) ─ /data only
 ```
 
-| Project | Services | Deployed by | Gated in session |
+| Project | Services | Deployed by | Refused in the deploy window |
 |---|---|---|---|
-| `qd-platform` | postgres, api (+ `job`), console, cloudflared, egress-proxy | `qd-deploy api|console <digest>`; `qd-deploy base` for the three infra-owned images, pinned by digest in the compose file | base: yes; api, console: no |
+| `qd-platform` | postgres, api (+ `job`), console, cloudflared, egress-proxy | `qd-deploy api|console <digest>`; `qd-deploy base` for the three infra-owned images, pinned by digest in the compose file | base and api: yes; console: no |
 | `qd-execution` | execution | `qd-deploy execution <digest>` | yes |
 | `qd-market-data` | market-data (+ `job`) | `qd-deploy market-data <digest>` | yes |
-| `qd-gap-hunter` | `job` only (premarket, session) | `qd-deploy gap-hunter <digest>`: pull and pin; the next job uses it | refused while one of its jobs runs |
-| `qd-options-clone` | `job` only (radar-select, pipeline checks, session, review) | `qd-deploy options-clone <digest>`: pull and pin | refused while one of its jobs runs |
+| `qd-gap-hunter` | `job` only (premarket, session) | `qd-deploy gap-hunter <digest>`: pull, pin and one start check; the next job uses it | refused while one of its jobs runs |
+| `qd-options-clone` | `job` only (radar-select, pipeline checks, session, review) | `qd-deploy options-clone <digest>`: pull, pin and one start check | refused while one of its jobs runs |
 | `qd-research` | `job` only, `network_mode: none` | `qd-deploy research <digest>` | no |
 
 Every service, without exception (checked by `ci/check-compose-hardening.py`):
@@ -215,13 +215,22 @@ final refusal; any 429 halves it and pages. Details and the rules for the lent k
 - **Pull-based.** `sudo qd-deploy <app> sha256:<digest>` pulls `ghcr.io/algorythmos-ai/quantdesk-<app>@<digest>`,
   writes `releases/<app>.env` (the previous file kept as `.previous`), runs `docker compose up -d --wait`, checks
   the running image, and **rolls back by itself** to the previous digest if the health check fails, then pages.
-  With nothing to roll back to, it stops the service and pages. Every outcome is a JSON record in
-  `/srv/quantdesk/deploy/` and a line in `deploys.jsonl`.
+  A jobs-only app has no service to wait for: its `job` service is started once on the new image with `--help` and
+  must exit 0 within 60 seconds (the start check: the image is pulled and a container of it starts with its mounts
+  and secrets; it does not run a job), with the same rollback. With nothing to roll back to, it stops the service
+  (a jobs-only app is left without a release, so its jobs refuse to start) and pages. Every outcome is a JSON record in `/srv/quantdesk/deploy/` and a line in `deploys.jsonl`.
+- **The digest is the release.** `qd-deploy` asks the registry which digest the app's `:main` tag names and refuses
+  any other, and refuses when it cannot ask or the app has no `:main` image yet. `--allow-non-main` is the owner's
+  explicit word for another build (an `integration` build, an older release); it is written to the deploy record.
 - **Refusals:** any app while the armed marker exists; the jobs-only engines while one of their jobs runs;
-  execution, market-data and `base` in session
-  (Mon–Fri 09:00–16:30 New York; holidays count as sessions; an unreadable clock counts as in session); a second
-  deploy while one runs. api, console and research are not gated on the session in code; for them "no host deploy
-  Mon–Fri 09:00–16:30 New York" is the owner's discipline.
+  execution, market-data, api and `base` inside the deploy window (Mon–Fri 04:00–20:00 New York, one constant in
+  `bin/qd-lib.sh`; holidays count as window days; an unreadable clock counts as inside); a second deploy while one
+  runs. The api is in the list because market-data posts its heartbeat to it every minute of the window. console
+  and research are not gated.
+- **The emergency override.** `--override-window <REASON_CODE>` on `qd-deploy`, `qd-rollback` and
+  `qd-install-units` opens the window for that one command. It prints that it did, writes a `window-override` line
+  with the reason to the deploy record, and pages the owner. It never overrides the armed marker, a running job or
+  the deploy lock.
 - `sudo qd-rollback <app>` swaps the two release files through the same gates. `sudo qd-status` shows it all.
 - `qd-deploy-notify` (weekdays 17:15 New York) tells the owner when a release is waiting. For each app the host has
   deployed it reads the digest of the `:main` image (the released build) and, when that differs from the host's,
@@ -231,9 +240,9 @@ final refusal; any 429 halves it and pages. Details and the rules for the lent k
   under the release flow, as every deploy before an app's first release is) are quiet, with a log line; what the
   registry cannot answer is skipped, never paged. **Nothing deploys automatically.** Changes to core and execution
   need two independent reviews and the owner's merge.
-- Units and helpers change only by `sudo qd-install-units` from the infra checkout, outside the session and
-  disarmed. It restarts Docker and every container (market-data streams drop); during P2 run it only before 04:00
-  or after 20:00 New York.
+- Units and helpers change only by `sudo qd-install-units` from the infra checkout, disarmed and outside the deploy
+  window: it restarts Docker and every container (market-data's streams drop), so it refuses Mon–Fri 04:00–20:00
+  New York like a deploy of base.
 
 ## 9. State, backups and evidence
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Test double for the docker CLI (tests/ only). Records every call; decides health by the image the release file
-# names: STUB_BAD_REFS (space-separated) never become healthy; STUB_PULL_FAIL refs cannot be pulled.
+# names: STUB_BAD_REFS (space-separated) never become healthy and fail a jobs-only app's start check; STUB_PULL_FAIL
+# refs cannot be pulled.
 set -uo pipefail
 echo "docker $*" >> "$STUB_LOG"
 case "$1" in
@@ -26,6 +27,11 @@ case "$1" in
       up)
         ref=$(cat "${envs[@]}" 2>/dev/null | sed -n 's/^QD_IMAGE_[A-Z_]*=//p' | tail -1)
         printf '%s' "$ref" > "$STUB_STATE/running"
+        for b in ${STUB_BAD_REFS:-}; do [[ "$ref" == *"$b"* ]] && exit 1; done
+        exit 0 ;;
+      run)
+        # The start check of a jobs-only app (qd_apply): `run ... job --help` exits 0 unless the release names a bad ref.
+        ref=$(cat "${envs[@]}" 2>/dev/null | sed -n 's/^QD_IMAGE_[A-Z_]*=//p' | tail -1)
         for b in ${STUB_BAD_REFS:-}; do [[ "$ref" == *"$b"* ]] && exit 1; done
         exit 0 ;;
       ps) echo cid0123; exit 0 ;;

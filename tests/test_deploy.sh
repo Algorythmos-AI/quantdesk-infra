@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# qd-deploy and qd-rollback against test doubles of docker, date, id, flock and curl (tests/stubs). Each case runs
+# qd-deploy, qd-rollback and the gate of qd-install-units against test doubles of docker, date, id, flock, timeout and
+# curl (tests/stubs; curl also plays the registry that says which digest an app's `:main` tag names). Each case runs
 # in a fresh temp QD_ROOT. Prints one line per case; exits non-zero if any case fails.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -13,12 +14,26 @@ REG=ghcr.io/algorythmos-ai
 setup() {
   T=$(mktemp -d)
   export QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_LOG="$T/docker.log" STUB_STATE="$T" \
-         STUB_PAGES="$T/pages" PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000" QD_HEALTH_WAIT_S=1
-  unset STUB_BAD_REFS STUB_PULL_FAIL STUB_DATE_FAIL STUB_LOCKED STUB_RUNNING_JOB STUB_PS_FAIL
-  mkdir -p "$QD_ROOT/execution" "$QD_ROOT/infra/compose"
+         STUB_PAGES="$T/pages" STUB_GHCR="$T/ghcr" PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000" QD_HEALTH_WAIT_S=1
+  unset STUB_BAD_REFS STUB_PULL_FAIL STUB_DATE_FAIL STUB_LOCKED STUB_RUNNING_JOB STUB_PS_FAIL STUB_GHCR_FAIL STUB_TZ \
+        STUB_TIMEOUT_EXPIRE
+  mkdir -p "$QD_ROOT/execution" "$QD_ROOT/infra/compose" "$QD_RUN/secrets/host" "$STUB_GHCR"
   printf 'QD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\nQD_TELEGRAM_CHAT_ID=-1007\n' > "$QD_PAGING"
-  : > "$STUB_PAGES"
+  printf 'ghcr-reader\n' > "$T/ghcr-user"                                   # next to the paging file
+  printf 'fake-ghcr-read-token-for-tests\n' > "$QD_RUN/secrets/host/ghcr_read_token"
+  : > "$STUB_PAGES"; : > "$STUB_PAGES.argv"
 }
+# main_is <app> <digest>: the registry double's `:main` tag of the app names this digest (a release of it).
+main_is() {
+  local repo="algorythmos-ai/quantdesk-$1"
+  mkdir -p "$STUB_GHCR/tags/$repo" "$STUB_GHCR/manifests"
+  printf '%s\n' "$2" > "$STUB_GHCR/tags/$repo/main"
+  printf '{"manifests":[]}\n' > "$STUB_GHCR/manifests/$2"
+}
+# dep <app> <digest> [options]: release the digest on main, then deploy it (what the owner does after a release).
+# shellcheck disable=SC2317,SC2329  # called through run
+dep() { main_is "$1" "$2"; "$BIN/qd-deploy" "$@"; }
+recorded() { local n; n=$(grep -c "\"action\":\"$1\"" "$QD_ROOT/deploy/deploys.jsonl" 2>/dev/null); echo "${n:-0}"; }
 run() { "$@" >"$T/out" 2>&1; echo $?; }
 check() {   # name condition...
   local name="$1"; shift
@@ -37,53 +52,65 @@ check "an unknown app is refused" test "$rc" = 2
 rc=$(run "$BIN/qd-deploy" "execution;id" "$A")
 check "an app name with shell characters is refused" test "$rc" = 2
 
-setup; touch "$QD_ROOT/execution/armed"; rc=$(run "$BIN/qd-deploy" api "$A")
+setup; touch "$QD_ROOT/execution/armed"; rc=$(run dep api "$A")
 check "armed marker: even api is refused" test "$rc" = 2
 check "armed marker: nothing pulled" test ! -s "$STUB_LOG"
 
-for app in execution market-data; do
-  setup; STUB_NOW="3 1000" rc=$(STUB_NOW="3 1000" run "$BIN/qd-deploy" "$app" "$A")
-  check "in session (Wed 10:00 NY): $app is refused" test "$rc" = 2
+for app in execution market-data api; do
+  setup; export STUB_NOW="3 1000"; rc=$(run dep "$app" "$A")
+  check "inside the window (Wed 10:00 NY): $app is refused" test "$rc" = 2
+  check "inside the window: $app pulled nothing and has no release" test ! -s "$STUB_LOG" -a ! -e "$QD_ROOT/releases/$app.env"
+  check "inside the window: the refusal names the window and the override flag" grep -q "Mon-Fri 04:00-20:00 America/New_York.*--override-window" "$T/out"
 done
+setup; export STUB_NOW="3 1000"; rc=$(run dep console "$A")
+check "inside the window: console is not gated (exit 0)" test "$rc" = 0
+setup; export STUB_NOW="3 1000"; rc=$(run dep research "$A")
+check "inside the window: research is not gated (exit 0)" test "$rc" = 0
 for app in gap-hunter options-clone; do
-  setup; export STUB_NOW="3 1000"; rc=$(run "$BIN/qd-deploy" "$app" "$A")
-  check "jobs-only $app, no job running, in session: pulled and pinned (exit 0)" test "$rc" = 0 -a "$(rel "$app")" = "$REG/quantdesk-$app@$A"
+  setup; export STUB_NOW="3 1000"; rc=$(run dep "$app" "$A")
+  check "jobs-only $app, no job running, inside the window: pulled and pinned (exit 0)" test "$rc" = 0 -a "$(rel "$app")" = "$REG/quantdesk-$app@$A"
   check "jobs-only $app: nothing started by up" bash -c "! grep -q ' up ' '$STUB_LOG'"
-  setup; export STUB_RUNNING_JOB="$app-session"; rc=$(run "$BIN/qd-deploy" "$app" "$A")
+  setup; export STUB_RUNNING_JOB="$app-session"; rc=$(run dep "$app" "$A")
   check "jobs-only $app: refused while its job runs" test "$rc" = 2 -a ! -e "$QD_ROOT/releases/$app.env"
   unset STUB_RUNNING_JOB
-  setup; export STUB_PS_FAIL=1; rc=$(run "$BIN/qd-deploy" "$app" "$A")
+  setup; export STUB_PS_FAIL=1; rc=$(run dep "$app" "$A")
   check "jobs-only $app: refused when running jobs cannot be listed (fail closed)" test "$rc" = 2
   unset STUB_PS_FAIL
 done
-setup; export STUB_RUNNING_JOB="options-clone-session"; rc=$(run "$BIN/qd-deploy" gap-hunter "$A")
+setup; export STUB_RUNNING_JOB="options-clone-session"; rc=$(run dep gap-hunter "$A")
 check "another engine's running job does not block gap-hunter" test "$rc" = 0
 unset STUB_RUNNING_JOB
-setup; export STUB_NOW="1 0900"; rc=$(run "$BIN/qd-deploy" execution "$A")
-check "the gate opens at 09:00 sharp (Mon 09:00 refused)" test "$rc" = 2
-setup; export STUB_NOW="5 1630"; rc=$(run "$BIN/qd-deploy" execution "$A")
-check "the gate closes at 16:30 (Fri 16:30 allowed)" test "$rc" = 0
-setup; export STUB_NOW="3 1000"; rc=$(run "$BIN/qd-deploy" api "$A")
-check "in session: api is allowed" test "$rc" = 0
-setup; export STUB_DATE_FAIL=1; rc=$(run "$BIN/qd-deploy" execution "$A")
+setup; export STUB_NOW="1 0359"; rc=$(run dep execution "$A")
+check "the window is not open yet at 03:59 (Mon 03:59 allowed)" test "$rc" = 0
+setup; export STUB_NOW="1 0400"; rc=$(run dep execution "$A")
+check "the window opens at 04:00 sharp (Mon 04:00 refused)" test "$rc" = 2
+for hm in 0859 0900 1630 1959; do
+  setup; export STUB_NOW="5 $hm"; rc=$(run dep market-data "$A")
+  check "the whole recording day is inside the window (Fri $hm refused)" test "$rc" = 2
+done
+setup; export STUB_NOW="5 2000"; rc=$(run dep execution "$A")
+check "the window closes at 20:00 (Fri 20:00 allowed)" test "$rc" = 0
+setup; export STUB_NOW="7 1000"; rc=$(run dep api "$A")
+check "Sunday 10:00: api is allowed" test "$rc" = 0
+setup; export STUB_DATE_FAIL=1; rc=$(run dep execution "$A")
 check "the New York time cannot be read: execution refused (fail closed)" test "$rc" = 2
-setup; export STUB_NOW="garbage"; rc=$(run "$BIN/qd-deploy" execution "$A")
+setup; export STUB_NOW="garbage"; rc=$(run dep execution "$A")
 check "an unreadable time answer: execution refused" test "$rc" = 2
-setup; export STUB_LOCKED=1; rc=$(run "$BIN/qd-deploy" execution "$A")
+setup; export STUB_LOCKED=1; rc=$(run dep execution "$A")
 check "another deploy holds the lock: refused" test "$rc" = 2
 
-setup; rc=$(run "$BIN/qd-deploy" execution "$A")
+setup; rc=$(run dep execution "$A")
 check "first deploy (Saturday): exit 0" test "$rc" = 0
 check "first deploy: release file names the digest" test "$(rel execution)" = "$REG/quantdesk-execution@$A"
 check "first deploy: recorded ok" test "$(last_result)" = ok
 check "first deploy: no page" test ! -s "$STUB_PAGES"
-rc=$(run "$BIN/qd-deploy" execution "$A")
+rc=$(run dep execution "$A")
 check "same digest again: nothing to do (exit 0)" test "$rc" = 0
-rc=$(run "$BIN/qd-deploy" execution "$B")
+rc=$(run dep execution "$B")
 check "second deploy: exit 0" test "$rc" = 0
 check "second deploy: previous digest kept" test "$(prev execution)" = "$REG/quantdesk-execution@$A"
 
-export STUB_BAD_REFS="$C"; rc=$(run "$BIN/qd-deploy" execution "$C")
+export STUB_BAD_REFS="$C"; rc=$(run dep execution "$C")
 check "unhealthy digest: exit 1" test "$rc" = 1
 check "unhealthy digest: release back on the good digest" test "$(rel execution)" = "$REG/quantdesk-execution@$B"
 check "unhealthy digest: the good digest is running again" test "$(cat "$T/running")" = "$REG/quantdesk-execution@$B"
@@ -102,25 +129,216 @@ check "rollback: runs the previous digest" test "$(rel execution)" = "$REG/quant
 rc=$(run "$BIN/qd-rollback" execution)
 check "rollback twice goes forward again" test "$(rel execution)" = "$REG/quantdesk-execution@$B"
 export STUB_NOW="2 1100"; rc=$(run "$BIN/qd-rollback" execution)
-check "rollback in session is refused" test "$rc" = 2
+check "rollback inside the window is refused" test "$rc" = 2
 export STUB_NOW="6 1000"
 
-setup; export STUB_BAD_REFS="$A"; rc=$(run "$BIN/qd-deploy" execution "$A")
+setup; export STUB_BAD_REFS="$A"; rc=$(run dep execution "$A")
 check "first deploy unhealthy: exit 1" test "$rc" = 1
 check "first deploy unhealthy: no release file left" test ! -e "$QD_ROOT/releases/execution.env"
 check "first deploy unhealthy: the service is stopped" grep -q "compose.* stop execution" "$STUB_LOG"
 check "first deploy unhealthy: recorded" test "$(last_result)" = failed-no-previous
 
-setup; export STUB_BAD_REFS="$A $B"; STUB_BAD_REFS="" run "$BIN/qd-deploy" execution "$A" >/dev/null
-rc=$(run "$BIN/qd-deploy" execution "$B")
+setup; export STUB_BAD_REFS="$A $B"; STUB_BAD_REFS="" run dep execution "$A" >/dev/null
+rc=$(run dep execution "$B")
 check "deploy and rollback both unhealthy: exit 1" test "$rc" = 1
 check "deploy and rollback both unhealthy: stopped and paged at priority 5" grep -q "^QuantDesk URGENT: .*both failed" "$STUB_PAGES"
 
-setup; export STUB_PULL_FAIL="$A"; rc=$(run "$BIN/qd-deploy" execution "$A")
+setup; export STUB_PULL_FAIL="$A"; rc=$(run dep execution "$A")
 check "pull fails: exit 1 and no release file" test "$rc" = 1 -a ! -e "$QD_ROOT/releases/execution.env"
 
 setup; rc=$(run "$BIN/qd-rollback" execution)
 check "rollback with no previous release: refused" test "$rc" = 2
+
+# ---- base ------------------------------------------------------------------------------------------------------------
+setup; rc=$(run "$BIN/qd-deploy" base)
+check "base, Saturday: exit 0 and recorded" test "$rc" = 0 -a "$(last_result)" = ok
+setup; export STUB_NOW="2 0500"; rc=$(run "$BIN/qd-deploy" base)
+check "base inside the window (Tue 05:00): refused, nothing started" test "$rc" = 2 -a ! -s "$STUB_LOG"
+setup; export STUB_NOW="3 1000"; touch "$QD_ROOT/execution/armed"; rc=$(run "$BIN/qd-deploy" base --override-window HOST_REPAIR)
+check "base while armed, inside the window: refused even with the override, nothing recorded or paged" \
+  test "$rc" = 2 -a ! -s "$STUB_LOG" -a "$(recorded window-override)" = 0 -a ! -s "$STUB_PAGES"
+setup; rc=$(run "$BIN/qd-deploy" base --allow-non-main)
+check "base takes no --allow-non-main" test "$rc" = 2
+
+# ---- the override: logged, recorded, paged; the window only ------------------------------------------------------------
+setup; export STUB_NOW="3 1000"; rc=$(run dep execution "$A" --override-window BROKER_API_CHANGE)
+check "override inside the window: execution is deployed (exit 0)" test "$rc" = 0 -a "$(rel execution)" = "$REG/quantdesk-execution@$A"
+check "override: the log line says so" grep -q "OVERRIDE: execution is changed inside the deploy window.*reason BROKER_API_CHANGE" "$T/out"
+check "override: one window-override record with the reason, before the deploy record" \
+  bash -c "head -1 '$QD_ROOT/deploy/deploys.jsonl' | jq -e '.action == \"window-override\" and .result == \"BROKER_API_CHANGE\" and .app == \"execution\"' >/dev/null"
+check "override: the deploy itself is recorded ok" test "$(last_result)" = ok
+check "override: the owner is paged once" bash -c "grep -c '^QuantDesk ALERT: deploy window overridden' '$STUB_PAGES' | grep -qx 1"
+check "override: the page names the helper and the app, not the reason" \
+  bash -c "grep 'deploy window overridden' '$STUB_PAGES' | cut -d'|' -f1-2 | grep -q 'qd-deploy for execution' && ! cut -d'|' -f1-2 '$STUB_PAGES' | grep -q BROKER_API_CHANGE"
+setup; rc=$(run dep execution "$A" --override-window BROKER_API_CHANGE)
+check "override outside the window: nothing to override, no record, no page" test "$rc" = 0 -a "$(recorded window-override)" = 0 -a ! -s "$STUB_PAGES"
+setup; export STUB_NOW="3 1000"; touch "$QD_ROOT/execution/armed"; rc=$(run dep execution "$A" --override-window BROKER_API_CHANGE)
+check "override while armed: still refused, nothing pulled, no page" test "$rc" = 2 -a ! -s "$STUB_LOG" -a ! -s "$STUB_PAGES"
+setup; export STUB_NOW="3 1000" STUB_LOCKED=1; rc=$(run dep execution "$A" --override-window BROKER_API_CHANGE)
+check "override while another deploy holds the lock: still refused" test "$rc" = 2 -a ! -s "$STUB_PAGES"
+unset STUB_LOCKED
+setup; export STUB_NOW="3 1000" STUB_RUNNING_JOB="options-clone-session"; rc=$(run dep options-clone "$A" --override-window BROKER_API_CHANGE)
+check "the override flag does not lift the running-job rule of an engine" test "$rc" = 2 -a ! -e "$QD_ROOT/releases/options-clone.env" -a "$(recorded window-override)" = 0
+unset STUB_RUNNING_JOB
+# Nothing is recorded or paged for an override when the command is refused for another reason, or cannot be recorded.
+setup; export STUB_NOW="3 1000"; main_is execution "$A"; rc=$(run "$BIN/qd-deploy" execution "$B" --override-window BROKER_API_CHANGE)
+check "override with a digest that is not main's: refused, no override record, no page" test "$rc" = 2 -a "$(recorded window-override)" = 0 -a ! -s "$STUB_PAGES"
+setup; export STUB_NOW="3 1000"; run dep execution "$A" --override-window BROKER_API_CHANGE >/dev/null; : > "$STUB_PAGES"
+rc=$(run "$BIN/qd-deploy" execution "$A" --override-window BROKER_API_CHANGE)
+check "override for the digest already running: nothing to do, no second record, no page" test "$rc" = 0 -a "$(recorded window-override)" = 1 -a ! -s "$STUB_PAGES"
+setup; export STUB_NOW="3 1000"; : > "$QD_ROOT/deploy"; rc=$(run dep execution "$A" --override-window BROKER_API_CHANGE)
+check "override that cannot be written to the deploy record: refused (exit 2)" test "$rc" = 2
+check "override not recorded: nothing pulled, no release, no page" test ! -s "$STUB_LOG" -a ! -e "$QD_ROOT/releases/execution.env" -a ! -s "$STUB_PAGES"
+check "override not recorded: the refusal says so" grep -q "could not be written to the deploy record" "$T/out"
+setup; : > "$QD_ROOT/deploy"; rc=$(run dep execution "$A" --allow-non-main)
+check "--allow-non-main that cannot be recorded: refused (exit 2), nothing pulled" test "$rc" = 2 -a ! -s "$STUB_LOG"
+setup; export STUB_NOW="3 1000"; rc=$(run "$BIN/qd-rollback" execution --override-window BAD_RELEASE)
+check "rollback with the override but no previous release: refused, nothing recorded or paged" test "$rc" = 2 -a "$(recorded window-override)" = 0 -a ! -s "$STUB_PAGES"
+setup; run dep execution "$A" >/dev/null; run dep execution "$B" >/dev/null
+export STUB_NOW="3 1000"; touch "$QD_ROOT/execution/armed"; : > "$STUB_PAGES"; rc=$(run "$BIN/qd-rollback" execution --override-window BAD_RELEASE)
+check "rollback with the override while armed: refused, nothing recorded or paged" test "$rc" = 2 -a "$(recorded window-override)" = 0 -a ! -s "$STUB_PAGES"
+setup; export STUB_NOW="6 1000" STUB_TZ=UTC; rc=$(run dep execution "$A")
+check "a clock that does not answer in New York time: refused (fail closed)" test "$rc" = 2 -a ! -s "$STUB_LOG"
+unset STUB_TZ
+for bad in "" "because" "x" "BROKER API" 'A;id' "AB"; do
+  setup; export STUB_NOW="3 1000"; rc=$(run dep execution "$A" --override-window "$bad")
+  check "override with the reason '$bad': refused as misuse" test "$rc" = 2 -a ! -s "$STUB_LOG" -a ! -s "$STUB_PAGES"
+done
+setup; export STUB_NOW="3 1000"; rc=$(run dep execution "$A" --override-window)
+check "override with no reason at all: refused" test "$rc" = 2
+setup; rc=$(run dep execution "$A" --force)
+check "an unknown option is refused" test "$rc" = 2 -a ! -s "$STUB_LOG"
+setup; export STUB_NOW="3 1000"; rc=$(run "$BIN/qd-deploy" base --override-window HOST_REPAIR)
+check "base with the override inside the window: exit 0, recorded and paged" \
+  test "$rc" = 0 -a "$(recorded window-override)" = 1 -a "$(grep -c 'deploy window overridden' "$STUB_PAGES")" = 1
+
+setup; run dep execution "$A" >/dev/null; run dep execution "$B" >/dev/null; export STUB_NOW="2 1100"
+rc=$(run "$BIN/qd-rollback" execution --override-window BAD_RELEASE)
+check "rollback with the override inside the window: exit 0 on the previous digest" test "$rc" = 0 -a "$(rel execution)" = "$REG/quantdesk-execution@$A"
+check "rollback with the override: recorded and paged" test "$(recorded window-override)" = 1 -a "$(grep -c 'qd-rollback for execution' "$STUB_PAGES")" = 1
+rc=$(run "$BIN/qd-rollback" execution --override-window bad)
+check "rollback with a malformed reason: refused" test "$rc" = 2
+rc=$(run "$BIN/qd-rollback" execution extra)
+check "rollback with a stray argument: refused" test "$rc" = 2
+
+# ---- the digest must be the one the app's :main tag names --------------------------------------------------------------
+setup; main_is execution "$A"; rc=$(run "$BIN/qd-deploy" execution "$B")
+check "a digest that is not main's: refused (exit 2)" test "$rc" = 2
+check "not main's: nothing pulled, no release, no record" test ! -s "$STUB_LOG" -a ! -e "$QD_ROOT/releases/execution.env" -a ! -e "$QD_ROOT/deploy/deploys.jsonl"
+check "not main's: the refusal names main's digest and the flag" grep -q "$A.*--allow-non-main" "$T/out"
+rc=$(run "$BIN/qd-deploy" execution "$A")
+check "main's own digest: deployed" test "$rc" = 0 -a "$(rel execution)" = "$REG/quantdesk-execution@$A"
+rc=$(run "$BIN/qd-deploy" execution "$B" --allow-non-main)
+check "--allow-non-main: another digest is deployed" test "$rc" = 0 -a "$(rel execution)" = "$REG/quantdesk-execution@$B"
+check "--allow-non-main: recorded before the deploy record" \
+  bash -c "tail -2 '$QD_ROOT/deploy/deploys.jsonl' | head -1 | jq -e '.action == \"allow-non-main\" and (.to | endswith(\"$B\"))' >/dev/null"
+check "--allow-non-main: said in the log" grep -q -- "--allow-non-main: $B is not compared" "$T/out"
+
+setup; rc=$(run "$BIN/qd-deploy" execution "$A")
+check "the app has no :main image (no release yet): refused" test "$rc" = 2 -a ! -s "$STUB_LOG"
+check "no :main image: the refusal says so" grep -q "no :main image" "$T/out"
+setup; main_is execution "$A"; export STUB_GHCR_FAIL=1; rc=$(run "$BIN/qd-deploy" execution "$A")
+check "the registry does not answer: refused (fail closed), nothing pulled" test "$rc" = 2 -a ! -s "$STUB_LOG"
+unset STUB_GHCR_FAIL
+setup; main_is execution "$A"; rm -f "$QD_RUN/secrets/host/ghcr_read_token"; rc=$(run "$BIN/qd-deploy" execution "$A")
+check "no registry read token: refused (fail closed)" test "$rc" = 2 -a ! -s "$STUB_LOG"
+rc=$(run "$BIN/qd-deploy" execution "$A" --allow-non-main)
+check "no registry read token, --allow-non-main: deployed without asking the registry" test "$rc" = 0 -a ! -s "$STUB_PAGES.argv"
+setup; main_is execution "$A"; rm -f "$T/ghcr-user"; rc=$(run "$BIN/qd-deploy" execution "$A")
+check "no registry user file: refused" test "$rc" = 2
+setup; main_is api "$A"; main_is execution "$B"; rc=$(run "$BIN/qd-deploy" execution "$A")
+check "another app's :main digest does not pass for execution" bash -c "test $rc = 2 && grep -q 'not the digest the :main tag of execution names ($B)' '$T/out'"
+setup; run dep execution "$A" >/dev/null
+check "the read token never reaches a command line" bash -c "! grep -q 'fake-ghcr-read-token' '$STUB_PAGES.argv' '$STUB_LOG'"
+setup; run dep execution "$A" >/dev/null; : > "$STUB_PAGES.argv"; rc=$(run "$BIN/qd-deploy" execution "$A")
+check "the digest already running: nothing to do, the registry is not asked" test "$rc" = 0 -a ! -s "$STUB_PAGES.argv"
+setup; run dep execution "$A" >/dev/null; run dep execution "$B" >/dev/null; rc=$(run "$BIN/qd-rollback" execution)
+check "rollback returns to a digest that is no longer main's without asking the registry" test "$rc" = 0 -a "$(rel execution)" = "$REG/quantdesk-execution@$A"
+
+# ---- jobs-only apps: a start check on deploy ---------------------------------------------------------------------------
+for app in options-clone gap-hunter research; do
+  setup; rc=$(run dep "$app" "$A")
+  check "jobs-only $app: deployed (exit 0)" test "$rc" = 0 -a "$(last_result)" = ok
+  check "jobs-only $app: its job service was started once on the new image with --help" \
+    bash -c "grep -c 'compose -p qd-$app .*--env-file .*/releases/$app.env run --rm --no-deps --name qd-startcheck-$app job --help\$' '$STUB_LOG' | grep -qx 1"
+  check "jobs-only $app: the start check runs under timeout (60 s, then KILL after 10)" grep -qx "timeout -k 10 60" "$STUB_LOG"
+  check "jobs-only $app: its container is not named as a job (the running-job rule never sees it)" bash -c "! grep -q 'name qd-$app-' '$STUB_LOG'"
+  check "jobs-only $app: nothing started by up" bash -c "! grep -q ' up ' '$STUB_LOG'"
+done
+setup; export STUB_BAD_REFS="$A"; rc=$(run dep options-clone "$A")
+check "first deploy fails its start check: exit 1, no release file left" test "$rc" = 1 -a ! -e "$QD_ROOT/releases/options-clone.env"
+check "first deploy fails its start check: recorded and paged as a start check" \
+  bash -c "test '$(last_result)' = failed-no-previous && grep -q 'first deploy of options-clone failed | The options-clone image failed its start check' '$STUB_PAGES'"
+unset STUB_BAD_REFS
+setup; run dep options-clone "$A" >/dev/null; export STUB_BAD_REFS="$B"; rc=$(run dep options-clone "$B")
+check "a later deploy fails its start check: exit 1, back on the previous digest" test "$rc" = 1 -a "$(rel options-clone)" = "$REG/quantdesk-options-clone@$A"
+check "a later deploy fails its start check: recorded rolled-back and paged" \
+  bash -c "test '$(last_result)' = rolled-back && grep -q 'deploy of options-clone rolled back | The new options-clone image failed its start check' '$STUB_PAGES'"
+check "a later deploy fails its start check: the previous image passed it again" \
+  bash -c "grep -c 'name qd-startcheck-options-clone job --help' '$STUB_LOG' | grep -qx 3"
+unset STUB_BAD_REFS
+setup; export STUB_TIMEOUT_EXPIRE=1; rc=$(run dep options-clone "$A")
+check "the start check runs out of time: exit 1, no release, the container removed" \
+  bash -c "test $rc = 1 -a ! -e '$QD_ROOT/releases/options-clone.env' && test \"\$(grep -c 'docker rm -f qd-startcheck-options-clone' '$STUB_LOG')\" = 2"
+check "the start check runs out of time: the page says what a jobs-only app is left with" \
+  bash -c "grep -q 'options-clone has no release, so its jobs refuse to start' '$STUB_PAGES' && ! grep -q 'is stopped' '$STUB_PAGES'"
+unset STUB_TIMEOUT_EXPIRE
+setup; run dep options-clone "$A" >/dev/null; export STUB_BAD_REFS="$A $B"; rc=$(run dep options-clone "$B")
+check "neither image passes the start check: recorded, paged URGENT without 'is stopped'" \
+  bash -c "test $rc = 1 -a '$(last_result)' = rollback-failed && grep -q 'passed its start check, and its release file names the previous image again' '$STUB_PAGES' && ! grep -q 'is stopped' '$STUB_PAGES'"
+unset STUB_BAD_REFS
+setup; run dep options-clone "$A" >/dev/null; run dep options-clone "$B" >/dev/null; export STUB_BAD_REFS="$A"; rc=$(run "$BIN/qd-rollback" options-clone)
+check "rollback of a jobs-only app runs the start check and names it when it fails" \
+  bash -c "test $rc = 1 -a '$(last_result)' = failed-restored && grep -q 'The previous options-clone image failed its start check' '$STUB_PAGES'"
+check "rollback of a jobs-only app that failed: back on the image from before" test "$(rel options-clone)" = "$REG/quantdesk-options-clone@$B"
+unset STUB_BAD_REFS
+setup; run dep execution "$A" >/dev/null
+check "a service app gets no start check" bash -c "! grep -q startcheck '$STUB_LOG'"
+
+# ---- qd-install-units: the same window, the same override ---------------------------------------------------------------
+# Only the refusals are run here: past them the helper writes to /etc and /usr/local/sbin. `install` is doubled as
+# well, so a gate that wrongly let a case through could still change nothing on this machine.
+units() {
+  mkdir -p "$T/noinstall"; printf '#!/bin/sh\nexit 1\n' > "$T/noinstall/install"; chmod +x "$T/noinstall/install"
+  PATH="$T/noinstall:$PATH" "$BIN/qd-install-units" "$@" >"$T/out" 2>&1; echo $?
+}
+setup; export QD_INFRA="$HERE/.."
+for now in "3 1000" "1 0400" "5 1959" "2 1700"; do
+  export STUB_NOW="$now"; rc=$(units)
+  check "qd-install-units inside the window ($now): refused" test "$rc" = 2
+  check "qd-install-units inside the window ($now): the refusal names the window" grep -q "units is not changed inside the deploy window (Mon-Fri 04:00-20:00" "$T/out"
+done
+export STUB_NOW="3 1000"; touch "$QD_ROOT/execution/armed"; rc=$(units --override-window HOST_REPAIR)
+check "qd-install-units while armed, inside the window: refused even with the override" \
+  bash -c "test $rc = 2 -a '$(recorded window-override)' = 0 && grep -q 'trading is armed' '$T/out'"
+rm -f "$QD_ROOT/execution/armed"
+# With the override the helper renders, then must record before its first change; here the record cannot be written
+# (`install` is doubled to fail), so it stops there.
+if /usr/bin/python3 -c 'import yaml' 2>/dev/null; then   # the helper renders with the system python
+  rc=$(units --override-window HOST_REPAIR)
+  check "qd-install-units with an override that cannot be recorded: refused, no page" \
+    bash -c "test $rc = 2 && grep -q 'could not be written to the deploy record' '$T/out' && ! grep -q 'deploy window overridden' '$STUB_PAGES'"
+else
+  echo "SKIP qd-install-units with an override that cannot be recorded: /usr/bin/python3 has no yaml here"
+fi
+export STUB_NOW="6 1000"
+rc=$(units --override-window nope)
+check "qd-install-units with a malformed reason: refused" test "$rc" = 2
+rc=$(units --anything)
+check "qd-install-units with an unknown argument: refused" test "$rc" = 2
+export STUB_DATE_FAIL=1; rc=$(units)
+check "qd-install-units when the time cannot be read: refused (fail closed)" test "$rc" = 2
+unset STUB_DATE_FAIL QD_INFRA
+
+# The gate the helper calls, with the override (run from the library: the helper would go on to install).
+gate() { bash -c '. "$1/qd-lib.sh"; QD_PROG=qd-install-units; QD_OVERRIDE="$2"; qd_window_gate units' _ "$BIN" "$1" >"$T/out" 2>&1; echo $?; }
+setup; export STUB_NOW="3 1000"; rc=$(gate "")
+check "the units gate inside the window, no override: closed" test "$rc" = 1
+rc=$(gate HOST_REPAIR)
+check "the units gate inside the window, with the override: open, recorded, paged" \
+  bash -c "test $rc = 0 && jq -e '.app == \"units\" and .action == \"window-override\" and .result == \"HOST_REPAIR\"' '$QD_ROOT/deploy/deploys.jsonl' >/dev/null && grep -q 'qd-install-units for units inside the deploy window' '$STUB_PAGES'"
+setup; rc=$(gate "")
+check "the units gate outside the window: open, nothing recorded" test "$rc" = 0 -a ! -e "$QD_ROOT/deploy/deploys.jsonl"
 
 # ---- qd_page: Telegram (docs/runbooks/telegram-paging.md) -----------------------------------------------------------
 page() { bash -c '. "$1/qd-lib.sh"; qd_page "$2" "$3" "$4"' _ "$BIN" "$@"; }

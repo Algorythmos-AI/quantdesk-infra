@@ -34,8 +34,8 @@ order, arming or another project. Outside it the rule above stands.
    no-new-privileges, `quantdesk.slice`, a fixed non-root uid, limits, `logging: local`, a healthcheck; no host
    network, no privileged mode, no Docker socket (`ci/check-compose-hardening.py`). Engines stay on `qd-engines`
    only. The proxy allowlist changes only by a reviewed pull request, with `make proxy-test` extended to match.
-6. **Timezones.** Schedules are written in America/New_York; the host runs `TZ=UTC`; nothing in the session gate
-   may fail open.
+6. **Timezones.** Schedules are written in America/New_York; the host runs `TZ=UTC`; nothing in the deploy window's
+   gate may fail open.
 7. **D-016.** No `Co-Authored-By` trailer and no AI-tool mention anywhere: commits, pull requests, code, docs.
    Author and committer `skalaliya <skalaliya@gmail.com>`.
 

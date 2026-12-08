@@ -26,34 +26,18 @@ QD_PROG=qd-deploy-notify
 
 token_file="$QD_RUN/secrets/host/ghcr_read_token"
 user_file="$(dirname "$QD_PAGING")/ghcr-user"     # the GitHub account that owns the read token (not a secret)
-user=$(cat "$user_file" 2>/dev/null || true)
-[[ -r "$token_file" && -n "$user" ]] || { qd_log "no GHCR read token or user: nothing checked"; exit 1; }
+[[ -r "$token_file" && -n "$(tr -d '[:space:]' < "$user_file" 2>/dev/null)" ]] || { qd_log "no GHCR read token or user: nothing checked"; exit 1; }
 
-ACCEPT='Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
-
-# The registry calls. The bearer token goes to curl on stdin (-K -), never on a command line. 10 s each, up to eight
-# per app; the run stops asking after DEADLINE_S so a slow registry never outlives the unit's TimeoutStartSec (300 s).
+# The registry calls (qd_ghcr_bearer and qd_ghcr_head are in qd-lib.sh, shared with qd-deploy). The bearer token goes
+# to curl on stdin (-K -), never on a command line. 10 s each, up to eight per app; the run stops asking after
+# DEADLINE_S so a slow registry never outlives the unit's TimeoutStartSec (300 s).
 DEADLINE_S=240
-
-# ghcr_head <bearer> <repo> <tag>: prints the digest the tag names. 0 found; 1 no such tag (404); 2 registry trouble.
-ghcr_head() {
-  local out code digest
-  out=$(printf 'header = "Authorization: Bearer %s"\nurl = "https://ghcr.io/v2/%s/manifests/%s"\n' "$1" "$2" "$3" \
-    | curl -sSI --max-time 10 -K - -H "$ACCEPT" -w '%{http_code}') || return 2
-  code=$(printf '%s\n' "$out" | tail -1 | tr -d '\r')
-  digest=$(printf '%s\n' "$out" | tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p' | head -1)
-  case "$code" in
-    200) qd_valid_digest "$digest" || return 2; printf '%s\n' "$digest" ;;
-    404) return 1 ;;
-    *) return 2 ;;
-  esac
-}
 
 # ghcr_get <bearer> <repo> <manifests|blobs> <digest>: prints the JSON document. A blob redirects to the blob store;
 # curl follows and, the host being another one, drops the Authorization header on the way.
 ghcr_get() {
   printf 'header = "Authorization: Bearer %s"\nurl = "https://ghcr.io/v2/%s/%s/%s"\n' "$1" "$2" "$3" "$4" \
-    | curl -fsSL --max-time 10 -K - -H "$ACCEPT"
+    | curl -fsSL --max-time 10 -K - -H "$QD_GHCR_ACCEPT"
 }
 
 # ghcr_created <bearer> <repo> <digest>: prints the build time of the image as epoch seconds, or nothing. The digest
@@ -81,10 +65,9 @@ for app in $(qd_app_names); do
   [[ -n "$cur" ]] || continue   # never deployed here (P5-gated apps): nothing to compare, never a deploy hint
   host_digest="${cur##*@}"
   repo="algorythmos-ai/$(qd_app_field "$app" 4)"
-  bearer=$(printf 'user = "%s:%s"\nurl = "https://ghcr.io/token?scope=repository:%s:pull"\n' "$user" "$(cat "$token_file")" "$repo" \
-    | curl -fsS --max-time 10 -K - | jq -r '.token // empty') || bearer=""
+  bearer=$(qd_ghcr_bearer "$repo") || bearer=""
   [[ -n "$bearer" ]] || { qd_log "$app: no registry token; skipped"; continue; }
-  main_digest=$(ghcr_head "$bearer" "$repo" main); rc=$?
+  main_digest=$(qd_ghcr_head "$bearer" "$repo" main); rc=$?
   if (( rc == 1 )); then qd_log "$app: no release yet (no :main image); nothing to compare"; continue; fi
   if (( rc != 0 )); then qd_log "$app: the registry did not answer for :main; skipped"; continue; fi
   [[ "$main_digest" == "$host_digest" ]] && continue
@@ -103,7 +86,7 @@ for app in $(qd_app_names); do
 done
 
 if (( ${#waiting[@]} )); then
-  body="Releases waiting (run each outside the session, disarmed):"
+  body="Releases waiting (run each disarmed, outside Mon-Fri 04:00-20:00 New York):"
   for w in "${waiting[@]}"; do body+=$'\n'"sudo qd-deploy ${w% *} ${w#* }"; done
   qd_page "release ready" "$body" 2
 fi

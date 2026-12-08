@@ -56,6 +56,8 @@ check "no GHCR read token: exit 1, nothing asked, no page" test "$rc" = 1 -a ! -
 
 setup; rm -f "$T/etc/ghcr-user"; rc=$(run "$BIN/qd-deploy-notify")
 check "no GHCR user file (next to the paging file): exit 1" test "$rc" = 1
+setup; printf '\n' > "$T/etc/ghcr-user"; rc=$(run "$BIN/qd-deploy-notify")
+check "a GHCR user file with no name in it: exit 1, nothing checked" bash -c "test $rc = 1 && grep -q 'nothing checked' '$T/out'"
 
 setup; image api main "$M" 2026-12-08T22:00:00Z; rc=$(run "$BIN/qd-deploy-notify")
 check "nothing deployed on the host: exit 0, the registry is never asked, no page" test "$rc" = 0 -a ! -s "$STUB_PAGES.argv" -a ! -s "$STUB_PAGES"

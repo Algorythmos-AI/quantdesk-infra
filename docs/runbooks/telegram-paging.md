@@ -37,7 +37,8 @@ outage, rate limiting) are kept and re-sent instead.
 York. Its body is one `sudo qd-deploy <app> sha256:<digest>` line per app whose `:main` image (the released build) was
 built after the image the host runs; the digest is main's. It stays quiet while an app has no `:main` image yet (no
 release), while the host runs the release, and while the host runs a later `integration` build, so a digest that
-merely differs is never a page. It never deploys; run the lines yourself, outside the session and disarmed.
+merely differs is never a page. It never deploys; run the lines yourself, disarmed and outside the deploy window
+(Mon-Fri 04:00-20:00 New York).
 
 Telegram has no priority that breaks through Do Not Disturb. If URGENT pages must reach you during a Focus mode,
 allow Telegram in that Focus (iPhone: Settings → Focus → the mode → Apps → add Telegram), and keep notifications on
@@ -103,7 +104,7 @@ and add these two instead. The old `qd-ntfy-topic` is no longer read: if it exis
 The host's `qd_page` is `/usr/local/sbin/qd-lib.sh`, installed from the host's infra checkout by `qd-install-units`.
 So this runs after the host's checkout is at a commit that carries this change (the host's checkout, the first
 release `4fe54dd` since P2 step 3e, carries it) and `qd-install-units` has run again (it restarts Docker and
-every container, so market-data streams drop; during P2 run it only before 04:00 or after 20:00 New York) ([owner-p1-checklist.md](owner-p1-checklist.md) steps 3 and 4):
+every container, so market-data streams drop; it is refused Mon-Fri 04:00-20:00 New York) ([owner-p1-checklist.md](owner-p1-checklist.md) steps 3 and 4):
 
 ```bash
 sudo qd-render-secrets
