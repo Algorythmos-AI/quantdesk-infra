@@ -15,8 +15,33 @@ qd_restic_env
 host_tag=quantdesk-host
 
 # 1. Files: journals, outboxes, releases, deploy records. Postgres is covered by the dump below.
-restic backup --quiet --host "$host_tag" --tag files \
-  --exclude "$QD_ROOT/postgres/data" --exclude "$QD_ROOT/infra/.git" "$QD_ROOT"
+#    A market-data tape session is left out once the archive job holds a verified receipt for it in the tape bucket
+#    (tape/receipts/<session>.json: verified, this bucket, and the sha256 of the session's manifest.json as it is on
+#    disk now). That session is already in R2 write-once. A session with no receipt, a failed or stale one, or one for
+#    another bucket is backed up as before, so nothing exists only on this disk.
+tape="$QD_ROOT/market-data/tape"
+tape_bucket="${QD_MD_TAPE_BUCKET:-qd-md-tape}"
+excludes=$(mktemp)
+trap 'rm -f "$excludes"; qd_hc qd-backup fail' ERR
+trap 'rm -f "$excludes"' EXIT
+printf '%s\n' "$QD_ROOT/postgres/data" "$QD_ROOT/infra/.git" > "$excludes"
+archived=0
+if [[ -d "$tape/receipts" ]]; then
+  for receipt in "$tape"/receipts/*.json; do
+    [[ -f "$receipt" ]] || continue
+    session=$(basename "$receipt" .json)
+    [[ "$session" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue   # session folders are dates; never a pattern
+    manifest="$tape/$session/manifest.json"
+    [[ -f "$manifest" ]] || continue
+    want=$(sha256sum "$manifest" | awk '{print $1}')
+    jq -e --arg b "$tape_bucket" --arg m "$want" \
+      '.verified == true and .bucket == $b and .manifest_sha256 == $m' "$receipt" >/dev/null 2>&1 || continue
+    printf '%s\n' "$tape/$session" >> "$excludes"
+    archived=$((archived + 1))
+  done
+fi
+qd_log "tape: $archived archived session(s) left out of the file snapshot"
+restic backup --quiet --host "$host_tag" --tag files --exclude-file "$excludes" "$QD_ROOT"
 
 # 2. The read model, as a custom-format dump (pg_restore can check it without a server).
 cid=$(qd_compose qd-platform ps -q postgres | head -1)
