@@ -571,7 +571,7 @@ setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,
 check "api step-down: a leftover qd-stepdown-api container is removed before the run" \
   in_order "$STUB_LOG" "rm -f qd-stepdown-api" "run --rm --no-deps --name qd-stepdown-api job downgrade 0002"
 check "api step-down: the dump is readable by its owner only" \
-  bash -c "f=\$(ls '$QD_ROOT'/backups/pre-step-down/api-*.dump | head -1); test \"\$(stat -f %Lp \"\$f\" 2>/dev/null || stat -c %a \"\$f\")\" = 600"
+  bash -c "f=\$(ls '$QD_ROOT'/backups/pre-step-down/api-*.dump | head -1); test \"\$(stat -c %a \"\$f\" 2>/dev/null || stat -f %Lp \"\$f\")\" = 600"
 unset STUB_HEADS
 
 setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_STOP_FAIL=1; rc=$(run "$BIN/qd-rollback" api)
