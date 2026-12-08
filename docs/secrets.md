@@ -74,7 +74,8 @@ read-only GHCR token).
 - `/etc/quantdesk/paging` (root 0600, on disk): `QD_TELEGRAM_BOT_TOKEN`, `QD_TELEGRAM_CHAT_ID`, `QD_HC_PING_KEY`.
   On disk on purpose, so `qd-alert` can page after a reboot when Secret Manager is what is broken.
 - `/root/.docker/config.json`: the pull credential for GHCR, written by `docker login --password-stdin` when the
-  token changes.
+  token changes. The login goes through the Docker daemon, which starts after the render at boot, so a login that is
+  due while Docker is not up is done by the next run (15 minutes).
 
 ## What never happens
 

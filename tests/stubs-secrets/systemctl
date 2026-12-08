@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Test double: `systemctl is-active --quiet docker.service` answers by STUB_DOCKER_DOWN (1 = Docker is not running).
+[[ "${1:-}" == is-active && "${STUB_DOCKER_DOWN:-}" == 1 ]] && exit 3
+exit 0

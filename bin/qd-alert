@@ -9,13 +9,28 @@ QD_PROG=qd-alert
 # shellcheck source=bin/qd-lib.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
 
+# qd-alert --stopped <unit> [exit codes...]: the ExecStopPost of a job unit that systemd starts again after a failure
+# (qd-render-units, RESTART). OnFailure fires only after the last restart, so this pages each failed run at once,
+# from systemd's $SERVICE_RESULT. A clean stop, and the exit codes given (never restarted: OnFailure pages those),
+# send nothing.
+stopped=no
+if [[ "${1:-}" == --stopped ]]; then
+  stopped=yes; shift
+  [[ "${SERVICE_RESULT:-success}" == success ]] && exit 0
+  for code in "${@:2}"; do
+    if [[ "${EXIT_CODE:-}" == exited && "${EXIT_STATUS:-}" == "$code" ]]; then exit 0; fi
+  done
+fi
+
 raw="${1:-}"
 if [[ "$raw" =~ ^[A-Za-z0-9@._-]{1,80}$ ]]; then unit="$raw"; else unit="a unit"; fi
 
 # One page per unit per hour: a timer that fails every 15 minutes pages once, then hourly while it stays broken.
+# (A failed run that is restarted has its own hour, so the page for the final failure still goes out.)
 state="$QD_RUN/alert"
 install -d -m 0700 "$state" 2>/dev/null || true
 stamp="$state/${unit//[^A-Za-z0-9._-]/_}"
+[[ "$stopped" == yes ]] && stamp="$stamp.stopped"
 if [[ -n "$(find "$stamp" -mmin -60 2>/dev/null)" ]]; then
   qd_log "$unit failed again; paged within the hour"
   exit 0
@@ -24,6 +39,11 @@ touch "$stamp" 2>/dev/null || true
 
 prio=4
 case "$unit" in qd-execution*|qd-anchor*|qd-firewall*|qd-clock*) prio=5 ;; esac
+if [[ "$stopped" == yes ]]; then
+  qd_page "${unit%.service} stopped early" \
+    "systemd reports a run of ${unit} failed and starts it again (at most 3 starts in 10 minutes; a second page follows if it gives up). Check: journalctl -u ${unit} and sudo qd-status." "$prio"
+  exit 0
+fi
 if [[ "$unit" == "a unit" ]]; then
   body="systemd reports a unit failed. Check: sudo qd-status and journalctl for the failed unit."
 else

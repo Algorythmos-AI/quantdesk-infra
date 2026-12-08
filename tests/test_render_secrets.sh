@@ -66,6 +66,15 @@ check "one read refused: exit 1 and nothing changed" test "$rc" = 1 -a "$(cat "$
 answers OK test-data-3; sed -i 's/^qd-market-data-alpaca-key-id OK .*/qd-market-data-alpaca-key-id MISSING/' "$STUB_ANSWERS"; rc=$(run)
 check "a required secret missing: exit 1 and nothing changed" test "$rc" = 1 -a "$(cat "$S/market-data/qd_data_key_id")" = test-data-2
 
+# The registry login goes through the daemon, and Docker starts after this unit: while Docker is not up, the login
+# waits for the next run.
+echo test-ghcr-user > "$T/etc/ghcr-user"
+answers OK test-data-2; sed -i "s|^qd-host-ghcr-read-token OK .*|qd-host-ghcr-read-token OK $(b64 test-ghcr-2)|" "$STUB_ANSWERS"
+: > "$STUB_LOG"; export STUB_DOCKER_DOWN=1; rc=$(run)
+check "Docker not up: rendered (exit 0), no login, the login is left due" test "$rc" = 0 -a -e "$S/.ghcr-login-due" -a -z "$(grep 'docker login' "$STUB_LOG")"
+unset STUB_DOCKER_DOWN; rc=$(run)
+check "Docker up on the next run: one login, nothing left due" test "$rc" = 0 -a ! -e "$S/.ghcr-login-due" -a "$(grep -c 'docker login' "$STUB_LOG")" = 1
+
 check "no stage directory left behind" bash -c "! ls -d '$S'/.stage.* 2>/dev/null | grep -q ."
 rm -rf "$T"
 exit "$fails"
