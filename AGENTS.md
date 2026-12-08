@@ -43,7 +43,9 @@ order, arming or another project. Outside it the rule above stands.
 
 `integration` is the default branch. Branch from `origin/integration`, open the pull request into `integration`,
 and only when `make ci` passes locally (state every `SKIP` line in the description). `main` takes releases only;
-the owner merges. A change to `qd-deploy`, `qd-firewall`, `qd-render-secrets`, the squid allowlist or the compose
+the owner merges, with a merge commit, never squashed. Two checks hold that (`.github/workflows/release.yml`):
+`release-source` passes a pull request into `main` only from `integration` or `hotfix/*`, and `release-merge` fails on
+`main` when the commit a merge left there has one parent. A change to `qd-deploy`, `qd-firewall`, `qd-render-secrets`, the squid allowlist or the compose
 hardening needs two independent reviews.
 
 ## Everyday commands
