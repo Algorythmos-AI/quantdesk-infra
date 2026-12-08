@@ -556,11 +556,14 @@ check "deploy of an api with the same migration that fails: no step-down" \
   bash -c "test $rc = 1 && ! grep -q ' downgrade ' '$STUB_LOG' && test '$(last_result)' = rolled-back"
 unset STUB_HEADS STUB_BAD_REFS
 
-setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_ARM_ON_READ="$QD_ROOT/execution/armed"; rc=$(run "$BIN/qd-rollback" api)
+setup; two_releases api; mkdir -p "$QD_ROOT/backups/pre-step-down"
+for i in 1 2 3 4 5; do echo old > "$QD_ROOT/backups/pre-step-down/api-2026010${i}T000000Z.dump"; done
+export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_ARM_ON_READ="$QD_ROOT/execution/armed"; rc=$(run "$BIN/qd-rollback" api)
 check "api rollback, armed while the images were read: refused (2) after the dump, before the stop" \
   bash -c "test $rc = 2 && grep -q pg_dump '$STUB_LOG' && ! grep -q -e ' stop ' -e ' downgrade ' '$STUB_LOG'"
 check "api rollback, armed during the reads: release files unchanged" unchanged api
-check "api rollback, refused after the dump: that dump is removed" bash -c "! ls '$QD_ROOT'/backups/pre-step-down/api-*.dump 2>/dev/null | grep -q ."
+check "api rollback, refused after the dump: that dump is removed and the five earlier ones stay" \
+  bash -c "test \"\$(ls '$QD_ROOT'/backups/pre-step-down/api-*.dump | wc -l | tr -d ' ')\" = 5 && ! ls '$QD_ROOT'/backups/pre-step-down | grep -qv '^api-2026010'"
 unset STUB_HEADS STUB_ARM_ON_READ
 
 # The session drops during the step-down: a HUP arrives and the terminal is gone (stderr closed from the start).

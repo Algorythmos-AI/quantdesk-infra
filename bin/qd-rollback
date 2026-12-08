@@ -118,6 +118,7 @@ if [[ "$app" == api ]]; then
       exit 1
     fi
     qd_record "$app" rollback stepped-down "$cur" "$prev" "$dump" || qd_log "the step-down could not be recorded; going on"
+    qd_api_dump_prune
     trap - INT TERM HUP   # from here the existing swap and restore paths hold
   fi
 fi

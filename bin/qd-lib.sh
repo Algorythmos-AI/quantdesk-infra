@@ -438,9 +438,15 @@ qd_api_dump() {
     rm -f "$f.part"; return 1
   fi
   mv -f "$f.part" "$f"
-  # shellcheck disable=SC2012  # names are fixed: api-<UTC stamp>.dump
-  ls -1t "$dir"/api-*.dump 2>/dev/null | tail -n +"$((QD_DUMPS_KEEP + 1))" | while IFS= read -r old; do rm -f -- "$old"; done
   echo "$f"
+}
+
+# qd_api_dump_prune: keeps the newest QD_DUMPS_KEEP dumps. Called only after a step-down ran, so refused runs (whose
+# dump is removed) never push out the dump of an earlier real step-down.
+qd_api_dump_prune() {
+  # shellcheck disable=SC2012  # names are fixed: api-<UTC stamp>.dump
+  ls -1t "$QD_ROOT/backups/pre-step-down"/api-*.dump 2>/dev/null | tail -n +"$((QD_DUMPS_KEEP + 1))" \
+    | while IFS= read -r old; do rm -f -- "$old"; done || true
 }
 
 # qd_api_step_down <head>: with the api stopped, the image releases/api.env names now runs `downgrade <head>`, as a

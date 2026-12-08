@@ -56,7 +56,7 @@ next depends on which image knows the other's newest migration:
 
 - **The same newest migration:** nothing more.
 - **Going back to an image that does not know the current schema** (drill step 1 after a release that migrated):
-  1. A `pg_dump` goes to `/srv/quantdesk/backups/pre-step-down/` (mode 0600, the newest 5 kept); the rollback is
+  1. A `pg_dump` goes to `/srv/quantdesk/backups/pre-step-down/` (mode 0600; after a step-down the newest 5 are kept); the rollback is
      refused if it cannot be written.
   2. Arming, the window and running api jobs are checked again (a refusal here removes the dump).
   3. The api is stopped.
@@ -83,7 +83,8 @@ Other outcomes:
 - `qd-deploy api` with `stepped-down` then `rollback-failed` (URGENT): the same as the line above.
 
 A step-down keeps the api down for up to a few minutes. From Cloud Shell or SSH, run it so a dropped session does not
-cut it short: `sudo nohup qd-rollback api >/tmp/qd-rollback-api.log 2>&1 </dev/null &`, then read the log.
+cut it short: run `sudo -v` first (a background `sudo` that asks for a password never runs), then
+`sudo nohup qd-rollback api >/tmp/qd-rollback-api.log 2>&1 </dev/null &`, and read the log.
 
 While an api job (anchor, digest, jwks-refresh) runs, `qd-deploy api` and `qd-rollback api` are refused; try again a
 minute later.
