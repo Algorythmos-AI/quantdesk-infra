@@ -17,7 +17,7 @@ x-hardening: &hardening
     - /tmp:size=64m,mode=1777
 
 x-health-timing: &health-timing          # the test itself is the image's own HEALTHCHECK
-  interval: 10s
+  interval: 30s                          # each run starts a fresh interpreter (~0.1 s CPU); 30 s is the image default
   timeout: 5s
   retries: 3
   start_period: 30s
@@ -56,7 +56,9 @@ services:
       - /srv/quantdesk/control:/control:ro
     stop_grace_period: 30s
     mem_limit: 1g
-    cpus: 1.0
+    # The streams' peaks at the open and close need more than one CPU (the writer thread and gzip run beside the
+    # event loop). Execution outranks it under contention (cpu_shares in qd-execution.yaml).
+    cpus: 1.5
     pids_limit: 200
     healthcheck: *health-timing
     networks:

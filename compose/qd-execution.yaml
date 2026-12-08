@@ -57,6 +57,7 @@ services:
     stop_grace_period: 60s
     mem_limit: 512m
     cpus: 1.0
+    cpu_shares: 2048   # twice the default weight: on a busy host the gateway's protective work runs before the feed's
     pids_limit: 200
     oom_score_adj: -500
     healthcheck: *health-timing
