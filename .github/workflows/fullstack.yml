@@ -48,15 +48,12 @@ jobs:
           else
             printf '%s' "$JOB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           fi
-      - name: TEMPORARY driver validation, reverted next commit (api built from source at 474f132)
+      - name: Pull the api image and pin it by digest
         run: |
-          git clone -q --filter=blob:none https://github.com/Algorythmos-AI/quantdesk-api "$RUNNER_TEMP/api"
-          git -C "$RUNNER_TEMP/api" checkout -q 474f13273a05e2a6b67c5648e24b7c6d821b6905
-          git clone -q --filter=blob:none https://github.com/Algorythmos-AI/quantdesk-core "$RUNNER_TEMP/core"
-          mkdir "$RUNNER_TEMP/api/.core"
-          git -C "$RUNNER_TEMP/core" archive "$(cat "$RUNNER_TEMP/api/CORE_SHA")" | tar -x -C "$RUNNER_TEMP/api/.core"
-          docker build -q --build-context core="$RUNNER_TEMP/api/.core" -t quantdesk-api:fullstack-src "$RUNNER_TEMP/api"
-          echo "QD_IMAGE_API=quantdesk-api:fullstack-src" >> "$GITHUB_ENV"
+          docker pull -q "$API_REPO:$API_TAG"
+          ref=$(docker inspect -f '{{index .RepoDigests 0}}' "$API_REPO:$API_TAG")
+          echo "QD_IMAGE_API=$ref" >> "$GITHUB_ENV"
+          echo "api image: \`$ref\` (tag $API_TAG)" >> "$GITHUB_STEP_SUMMARY"
       - name: make fullstack-test
         run: make fullstack-test
       - name: Log out
