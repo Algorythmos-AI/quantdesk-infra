@@ -27,6 +27,46 @@ ticks it, arms, and sets limits.
 | Alpaca support | the open questions of the plan (section 1), less options approval, which the dashboard answered on 2026-12-05: the "US residents" heading in the Terms, AUD funding costs, whether an OTO parent can be a stop-limit, DNE on the live account and its cut-off, the per-account rate limit, OTO legs after a partial fill |
 | Tax and legal | the owner's own advisers |
 
+## Before the first arming: start order, drills and the one-contract canary
+
+These are how the items above are reached, in the order they are done. They add no condition to the list.
+
+**1. Start order: execution before market-data.** market-data reads the session calendar from execution's read-only
+relay (`GET /calendar` on `qd-internal`) and serves no data until it has one. So when execution is deployed for the
+first time (P5), and after any restart of both:
+
+1. Deploy or start execution first and wait until it is healthy (`sudo qd-status`).
+2. Check that the relay answers, from the host (execution's fixed address in `compose/qd-execution.yaml`):
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' --max-time 5 http://172.30.0.20:8000/calendar    # 200
+   ```
+3. Start market-data after that. If market-data was already running before the relay answered, restart it, outside
+   04:00-20:00 New York (its streams drop), so it reads the calendar at once instead of on its next refresh:
+   ```bash
+   sudo docker compose -p qd-market-data -f /srv/quantdesk/infra/compose/qd-market-data.yaml \
+     --env-file /srv/quantdesk/releases/market-data.env restart market-data
+   ```
+4. Confirm: market-data's `/health` reads `ok`, not `degraded` for the calendar
+   (`curl -s --max-time 5 http://172.30.0.21:8081/health`, or the console), and the 06:30 `entitlement-probe` of
+   the next session passes.
+
+**2. Drills, each recorded with its date in the phase record.**
+
+- [reboot.md](reboot.md): the host restarted once, everything back by itself.
+- [rollback-drill.md](rollback-drill.md): `qd-rollback` there and back for every deployed app.
+- [kill-and-flatten.md](kill-and-flatten.md): kill 1, 2 and 3 from the console and from the phone, and the host
+  fallback `qd-kill`, with nothing open.
+- [backup-restore.md](backup-restore.md): the restore test on real journals (the "Restore test" item).
+- [alert-tiers.md](alert-tiers.md): one page of each tier received on the phone.
+
+**3. The one-contract canary (P5 pre-step, owner-attended).** The first arming is not a normal session. It is the
+canary of `quantdesk-execution` `docs/runbooks/first-contract-canary.md`: one contract through the whole live path,
+with the owner at the console and the phone for the whole run (arm, the clone's own first entry, the stop seen
+resting at the broker, kill 3, flat, the end-of-day reconcile, disarm). Read that runbook the day before; its step 0
+requires this checklist to be complete apart from the first stop seen at the broker, which the canary provides. Its
+abort rule is kill 3 at any step that does not read as written. The first normal session is the next session after
+a clean canary and a clean reconcile, never the same day.
+
 ## Dollar limits: owner decisions so far
 
 The limits themselves are set by the owner in the arming record at P5. These are the decisions and facts they must
