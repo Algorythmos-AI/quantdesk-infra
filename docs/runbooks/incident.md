@@ -35,6 +35,7 @@ Logs are JSON, one event per line, with no secrets. Pages carry no symbol or pri
 | clock skew | `chronyc sources`; execution disarms at 2 s |
 | deploy rolled back | nothing urgent: the previous image runs; read the deploy record |
 | anchor, backup, restore test | fix before the next session ([backup-restore.md](backup-restore.md)) |
+| disk low (`qd-disk-check`: under 15 GB free) | `sudo qd-status`, section "disk": the free space and the size of the tape; `sudo du -xh --max-depth=2 /srv/quantdesk \| sort -h \| tail` shows what grew. Never remove a journal or an outbox. A tape session is removed only after the `tape-archive` job has verified its upload (`journalctl -u qd-market-data-tape-archive`) |
 
 ## 4. Write it down (same day)
 

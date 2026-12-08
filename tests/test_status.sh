@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# bin/qd-status against the test doubles (tests/stubs): it runs to the end with nothing deployed, and its "failed
-# units" section lists what `systemctl list-units 'qd-*' --state=failed` reports, or "none".
+# bin/qd-status against the test doubles (tests/stubs): it runs to the end with nothing deployed, its "failed
+# units" section lists what `systemctl list-units 'qd-*' --state=failed` reports, or "none", and its "disk" section
+# shows the free space of the data disk and the size of the market-data tape.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 fails=0
@@ -9,7 +10,7 @@ setup() {
   T=$(mktemp -d)
   export QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_LOG="$T/log" STUB_STATE="$T" STUB_PAGES="$T/pages" \
          PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000"
-  unset STUB_FAILED_UNITS
+  unset STUB_FAILED_UNITS STUB_DF STUB_DF_FAIL STUB_DF_GARBAGE
   mkdir -p "$QD_ROOT/control" "$QD_ROOT/infra/compose"
 }
 # status: runs qd-status into $T/out and keeps the lines of its "== failed units" section in $T/failed.
@@ -32,6 +33,30 @@ check "two failed units: exit 0" test "$rc" = 0
 check "two failed units: both are listed" bash -c "grep -q '^qd-anchor.service .*failed' '$T/failed' && grep -q '^qd-md-live.service .*failed' '$T/failed'"
 check "two failed units: the journalctl hint follows" grep -q 'journalctl -u' "$T/failed"
 check "two failed units: not none" bash -c "! grep -qx none '$T/failed'"
+rm -rf "$T"
+
+# ---- the disk section --------------------------------------------------------------------------------------------
+GB=1048576   # KiB
+# shellcheck disable=SC2329  # called through check
+disk_line() { grep -c "^$1" "$T/out" | grep -qx 1 && grep "^$1" "$T/out" | grep -q -- "$2"; }
+
+setup; export STUB_DF="$((47 * GB)) $((58 * GB))"; status
+check "disk: a disk section" grep -q '^== disk$' "$T/out"
+check "disk: free and total space of the data disk" disk_line 'data disk: ' "47.0 GB free of 58.0 GB ($QD_ROOT)\$"
+check "disk: no tape folder yet says so" disk_line 'tape: ' 'none yet'
+rm -rf "$T"
+
+setup; export STUB_DF="$((12 * GB + GB / 2)) $((58 * GB))"; mkdir -p "$QD_ROOT/market-data/tape/2026-12-07"
+dd if=/dev/zero of="$QD_ROOT/market-data/tape/2026-12-07/part" bs=1024 count=2048 2>/dev/null
+status
+check "disk low: exit 0 (the screen never fails)" test "$rc" = 0
+check "disk low: the line says LOW and names the limit" disk_line 'data disk: ' '12.5 GB free of 58.0 GB .*LOW: under the 15 GB limit'
+check "tape: its size and its folder" disk_line 'tape: ' "0.0 GB in $QD_ROOT/market-data/tape\$"
+rm -rf "$T"
+
+setup; export STUB_DF_FAIL=1; status
+check "df fails: exit 0 and the line says UNREADABLE" bash -c "test $rc = 0 && grep -q '^data disk:    UNREADABLE' '$T/out'"
+check "df fails: the rest of the screen is still there" grep -q '^== timers$' "$T/out"
 rm -rf "$T"
 
 # No systemctl at all (a workstation): the section says so instead of failing the screen. Only where PATH has none.

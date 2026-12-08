@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Test double: `df -Pk <path>` answers STUB_DF="<available KiB> <total KiB>" in POSIX layout; STUB_DF_FAIL=1 fails;
+# STUB_DF_GARBAGE=1 prints a row with no numbers. With none of them set, the real df answers.
+if [[ "${STUB_DF_FAIL:-}" == 1 ]]; then exit 1; fi
+if [[ "${STUB_DF_GARBAGE:-}" == 1 ]]; then printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x - - - - /\n'; exit 0; fi
+if [[ -n "${STUB_DF:-}" ]]; then
+  avail="${STUB_DF% *}"; total="${STUB_DF#* }"
+  printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x %s %s %s 50%% /\n' "$total" "$((total - avail))" "$avail"
+  exit 0
+fi
+exec /bin/df "$@"

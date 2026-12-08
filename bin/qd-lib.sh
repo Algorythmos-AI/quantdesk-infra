@@ -15,6 +15,7 @@ QD_DEPLOY_LOG="$QD_ROOT/deploy"
 QD_ARMED="$QD_ROOT/execution/armed"          # written by execution while a session is armed (docs/architecture.md)
 QD_REGISTRY="ghcr.io/algorythmos-ai"
 QD_HEALTH_WAIT_S="${QD_HEALTH_WAIT_S:-180}"
+QD_DISK_MIN_GB=15                            # qd-disk-check pages under this much free space on the disk of QD_ROOT
 
 # app | compose project | service started by `up` ("-" = jobs only) | image repository | gate:
 #   yes = refused in session (Mon-Fri 09:00-16:30 NY); job = refused while one of its job containers runs; no
@@ -81,6 +82,18 @@ qd_in_session() {
 }
 
 qd_now_utc() { date -u '+%Y-%m-%dT%H:%M:%SZ'; }
+
+# Free and total space, in KiB, of the filesystem that holds QD_ROOT (journals, the tape, postgres): "<free> <total>".
+# Prints nothing and fails when df cannot be read or answers anything but two numbers.
+qd_disk_kb() {
+  local out
+  out=$(df -Pk "$QD_ROOT" 2>/dev/null | awk 'NR == 2 && $2 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ {print $4, $2}') || return 1
+  [[ "$out" =~ ^[0-9]+\ [0-9]+$ ]] || return 1
+  printf '%s\n' "$out"
+}
+
+# KiB as GB with one decimal (1 GB = 1024 * 1024 KiB), for a screen.
+qd_kb_as_gb() { awk -v k="$1" 'BEGIN {printf "%.1f", k / 1048576}'; }
 
 # qd_page <title> <body> [priority]. Pages the owner's Telegram chat through the bot (docs/runbooks/telegram-paging.md).
 # Fixed words only: a page leaves the host (Telegram keeps it and shows it on a locked phone), so it never carries a

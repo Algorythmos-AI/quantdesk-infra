@@ -55,8 +55,9 @@ systemctl enable containerd.service docker.socket docker.service
 systemctl restart docker.service
 /usr/local/sbin/qd-networks
 systemctl enable qd-secrets.service
-systemctl enable --now qd-secrets.timer qd-clock-check.timer qd-anchor.timer qd-backup.timer \
-  qd-restore-test.timer qd-deploy-notify.timer qd-md-live.timer
+# Every static timer of systemd/ (a new timer file needs no line here).
+static_timers=(systemd/*.timer)
+systemctl enable --now "${static_timers[@]##*/}"
 for t in "${new[@]}"; do
   if [[ "$t" == *.timer ]]; then systemctl enable --now "$t"; fi
 done
