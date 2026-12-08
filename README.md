@@ -60,11 +60,12 @@ Python tools come from the shared venv `../.venv` (`uv pip install pyyaml pytest
    - **Armed:** every app, `base` and `qd-install-units` are refused while trading is armed. Nothing overrides this.
    - **The deploy window:** Mon-Fri 04:00-20:00 New York, one constant (`QD_WINDOW_*`). Inside it execution,
      market-data, api, `qd-deploy base`, their rollbacks and `qd-install-units` are refused (holidays count as
-     window days; an unreadable clock counts as inside). console and research are not gated; gap-hunter and
+     window days; an unreadable clock counts as inside), and from 15 minutes before it opens (03:45), because a
+     pull and the health wait started then would end inside it. console and research are not gated; gap-hunter and
      options-clone are refused only while one of their job containers runs.
    - **The digest is the release:** `qd-deploy` refuses a digest that is not the one the app's `:main` tag names,
      and refuses when the registry cannot say. `--allow-non-main` deploys another build and is written to the
-     deploy record.
+     deploy record; for execution, market-data and api it pages as well.
    - **Health:** a service app must pass its health check; a jobs-only app must pass a start check (its `job`
      service run once on the new image with `--help`). On a failure `qd-deploy` rolls back by itself and pages.
    - **Emergencies:** `--override-window <REASON_CODE>` on `qd-deploy`, `qd-rollback` and `qd-install-units` opens

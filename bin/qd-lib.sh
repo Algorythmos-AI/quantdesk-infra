@@ -3,9 +3,16 @@
 # The ideas (one gate, one lock, a page with fixed words) come from trading-lab-research@96b66c09 deploy/oci/bin;
 # no code is copied.
 #
-# Paths are fixed on the host. QD_ROOT, QD_INFRA, QD_RUN and QD_PAGING may be set to other directories (the tests
-# point them at a temp dir); they change where files are, never what the helpers do.
-
+# Paths are fixed on the host: whatever QD_ROOT, QD_INFRA, QD_RUN, QD_PAGING and the two wait times say in the
+# caller's environment is ignored. (The armed marker, the deploy record and the paging file hang off these paths, so
+# a value from the environment could hide the marker or silence a page.) The tests alone point them at a temp dir, by
+# setting QD_TEST_PATHS=1 as well; no helper and no unit sets it, sudo does not pass it on, and a library that sits
+# where the host runs it from (/usr/local/sbin, /srv/quantdesk/infra/bin) ignores it too.
+qd_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
+if [[ "${QD_TEST_PATHS:-}" != 1 || "$qd_lib_dir" == /usr/local/sbin || "$qd_lib_dir" == /srv/quantdesk/infra/bin ]]; then
+  unset QD_ROOT QD_INFRA QD_RUN QD_PAGING QD_HEALTH_WAIT_S QD_START_CHECK_S
+fi
+unset qd_lib_dir
 QD_ROOT="${QD_ROOT:-/srv/quantdesk}"
 QD_INFRA="${QD_INFRA:-$QD_ROOT/infra}"
 QD_RUN="${QD_RUN:-/run/quantdesk}"
@@ -38,6 +45,9 @@ QD_START_CHECK_S="${QD_START_CHECK_S:-60}"   # the start check of a jobs-only ap
 # gated app, no `qd-deploy base`, no `qd-install-units`. QD_WINDOW_TEXT is what the helpers print.
 QD_WINDOW_OPEN_HM=0400
 QD_WINDOW_CLOSE_HM=2000
+# Refused from this many minutes before the window opens as well: a pull and the health wait (QD_HEALTH_WAIT_S) that
+# start at 03:59 would end inside it.
+QD_WINDOW_LEAD_MIN=15
 QD_WINDOW_TEXT="Mon-Fri 04:00-20:00 America/New_York"
 # Set by the helpers from `--override-window <REASON_CODE>`; empty means no override was asked for.
 QD_OVERRIDE=""
@@ -89,7 +99,7 @@ qd_compose() {   # qd_compose <project> <compose args...>
   docker "${args[@]}" "$@"
 }
 
-# Inside the deploy window? Holidays count as window days (the host does not hold the calendar; the cautious side).
+# Inside the deploy window, or in the QD_WINDOW_LEAD_MIN minutes before it opens? Holidays count as window days (the host does not hold the calendar; the cautious side).
 # Fails CLOSED: if the time cannot be read, or is not New York's (a host without the zone data answers in UTC), the
 # answer is "inside".
 qd_in_window() {
@@ -98,7 +108,10 @@ qd_in_window() {
   [[ "$now" =~ ^([1-7])\ ([0-2][0-9][0-5][0-9])\ E[SD]T$ ]] || return 0
   dow="${BASH_REMATCH[1]}"; hm="${BASH_REMATCH[2]}"
   (( dow >= 6 )) && return 1
-  (( 10#$hm >= 10#$QD_WINDOW_OPEN_HM && 10#$hm < 10#$QD_WINDOW_CLOSE_HM )) && return 0
+  local now_min=$(( 10#${hm:0:2} * 60 + 10#${hm:2:2} ))
+  local open_min=$(( 10#${QD_WINDOW_OPEN_HM:0:2} * 60 + 10#${QD_WINDOW_OPEN_HM:2:2} - QD_WINDOW_LEAD_MIN ))
+  local close_min=$(( 10#${QD_WINDOW_CLOSE_HM:0:2} * 60 + 10#${QD_WINDOW_CLOSE_HM:2:2} ))
+  (( now_min >= open_min && now_min < close_min )) && return 0
   return 1
 }
 
@@ -296,7 +309,7 @@ qd_window_check() {
   local subject="$1"
   qd_in_window || return 0
   [[ -n "$QD_OVERRIDE" ]] && return 0
-  qd_log "refused: $subject is not changed inside the deploy window ($QD_WINDOW_TEXT). For an emergency only: --override-window <REASON_CODE> (recorded and paged)."
+  qd_log "refused: $subject is not changed inside the deploy window ($QD_WINDOW_TEXT) or in the $QD_WINDOW_LEAD_MIN minutes before it opens. For an emergency only: --override-window <REASON_CODE> (recorded and paged)."
   return 1
 }
 
@@ -304,7 +317,7 @@ qd_window_gate() {
   local subject="$1"
   qd_in_window || return 0          # the clock is read once here: the answer cannot change between two reads
   if [[ -z "$QD_OVERRIDE" ]]; then
-    qd_log "refused: $subject is not changed inside the deploy window ($QD_WINDOW_TEXT). For an emergency only: --override-window <REASON_CODE> (recorded and paged)."
+    qd_log "refused: $subject is not changed inside the deploy window ($QD_WINDOW_TEXT) or in the $QD_WINDOW_LEAD_MIN minutes before it opens. For an emergency only: --override-window <REASON_CODE> (recorded and paged)."
     return 1
   fi
   if ! qd_record "$subject" window-override "$QD_OVERRIDE" "" ""; then

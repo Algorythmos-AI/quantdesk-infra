@@ -223,7 +223,7 @@ final refusal; any 429 halves it and pages. Details and the rules for the lent k
   any other, and refuses when it cannot ask or the app has no `:main` image yet. `--allow-non-main` is the owner's
   explicit word for another build (an `integration` build, an older release); it is written to the deploy record.
 - **Refusals:** any app while the armed marker exists; the jobs-only engines while one of their jobs runs;
-  execution, market-data, api and `base` inside the deploy window (Mon–Fri 04:00–20:00 New York, one constant in
+  execution, market-data, api and `base` inside the deploy window and in the 15 minutes before it opens (Mon–Fri 04:00–20:00 New York, one constant in
   `bin/qd-lib.sh`; holidays count as window days; an unreadable clock counts as inside); a second deploy while one
   runs. The api is in the list because market-data posts its heartbeat to it every minute of the window. console
   and research are not gated.

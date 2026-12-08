@@ -7,7 +7,7 @@ fails=0
 check() { local n="$1"; shift; if "$@"; then echo "ok   $n"; else echo "FAIL $n"; fails=$((fails+1)); fi; }
 setup() {
   T=$(mktemp -d)
-  export QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_PAGES="$T/pages" PATH="$HERE/stubs:$PATH"
+  export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_PAGES="$T/pages" PATH="$HERE/stubs:$PATH"
   printf 'QD_HC_PING_KEY=fake-ping-key-for-tests\n' > "$QD_PAGING"
   : > "$STUB_PAGES"; : > "$STUB_PAGES.argv"
 }

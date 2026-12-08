@@ -8,7 +8,7 @@ fails=0
 check() { local n="$1"; shift; if "$@"; then echo "ok   $n"; else echo "FAIL $n"; sed 's/^/     | /' "$T/out"; fails=$((fails+1)); fi; }
 setup() {
   T=$(mktemp -d)
-  export QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_LOG="$T/log" STUB_STATE="$T" STUB_PAGES="$T/pages" \
+  export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_LOG="$T/log" STUB_STATE="$T" STUB_PAGES="$T/pages" \
          PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000"
   unset STUB_FAILED_UNITS STUB_DF STUB_DF_FAIL STUB_DF_GARBAGE
   mkdir -p "$QD_ROOT/control" "$QD_ROOT/infra/compose"

@@ -13,7 +13,7 @@ REG=ghcr.io/algorythmos-ai
 
 setup() {
   T=$(mktemp -d)
-  export QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_LOG="$T/docker.log" STUB_STATE="$T" \
+  export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_LOG="$T/docker.log" STUB_STATE="$T" \
          STUB_PAGES="$T/pages" STUB_GHCR="$T/ghcr" PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000" QD_HEALTH_WAIT_S=1
   unset STUB_BAD_REFS STUB_PULL_FAIL STUB_DATE_FAIL STUB_LOCKED STUB_RUNNING_JOB STUB_PS_FAIL STUB_GHCR_FAIL STUB_TZ \
         STUB_TIMEOUT_EXPIRE
@@ -80,8 +80,21 @@ done
 setup; export STUB_RUNNING_JOB="options-clone-session"; rc=$(run dep gap-hunter "$A")
 check "another engine's running job does not block gap-hunter" test "$rc" = 0
 unset STUB_RUNNING_JOB
-setup; export STUB_NOW="1 0359"; rc=$(run dep execution "$A")
-check "the window is not open yet at 03:59 (Mon 03:59 allowed)" test "$rc" = 0
+setup; export STUB_NOW="1 0344"; rc=$(run dep execution "$A")
+check "more than 15 minutes before the window opens (Mon 03:44): allowed" test "$rc" = 0
+for hm in 0345 0359; do
+  setup; export STUB_NOW="1 $hm"; rc=$(run dep execution "$A")
+  check "the 15 minutes before the window opens (Mon $hm): refused, nothing pulled" test "$rc" = 2 -a ! -s "$STUB_LOG"
+  check "the 15 minutes before the window opens (Mon $hm): the refusal says so" grep -q "or in the 15 minutes before it opens" "$T/out"
+done
+setup; export STUB_NOW="1 0350"; rc=$(run dep console "$A")
+check "the 15 minutes before the window: console is not gated" test "$rc" = 0
+setup; export STUB_NOW="6 0350"; rc=$(run dep execution "$A")
+check "Saturday 03:50: no window follows, allowed" test "$rc" = 0
+setup; export STUB_NOW="1 0350"; rc=$(run "$BIN/qd-deploy" base)
+check "the 15 minutes before the window: base is refused" test "$rc" = 2 -a ! -s "$STUB_LOG"
+setup; run dep execution "$A" >/dev/null; run dep execution "$B" >/dev/null; export STUB_NOW="1 0350"; rc=$(run "$BIN/qd-rollback" execution)
+check "the 15 minutes before the window: a rollback is refused" test "$rc" = 2 -a "$(rel execution)" = "$REG/quantdesk-execution@$B"
 setup; export STUB_NOW="1 0400"; rc=$(run dep execution "$A")
 check "the window opens at 04:00 sharp (Mon 04:00 refused)" test "$rc" = 2
 for hm in 0859 0900 1630 1959; do
@@ -233,6 +246,13 @@ check "--allow-non-main: another digest is deployed" test "$rc" = 0 -a "$(rel ex
 check "--allow-non-main: recorded before the deploy record" \
   bash -c "tail -2 '$QD_ROOT/deploy/deploys.jsonl' | head -1 | jq -e '.action == \"allow-non-main\" and (.to | endswith(\"$B\"))' >/dev/null"
 check "--allow-non-main: said in the log" grep -q -- "--allow-non-main: $B is not compared" "$T/out"
+check "--allow-non-main on a gated app: paged once, without the digest" \
+  bash -c "test \"\$(grep -c 'deploy of a build that is not the release' '$STUB_PAGES')\" = 1 && grep 'not the release' '$STUB_PAGES' | cut -d'|' -f1-2 | grep -q 'qd-deploy for execution with --allow-non-main' && ! cut -d'|' -f1-2 '$STUB_PAGES' | grep -q '${B#sha256:}'"
+setup; rc=$(run "$BIN/qd-deploy" console "$B" --allow-non-main)
+check "--allow-non-main on an app outside the window's rule: recorded, not paged" test "$rc" = 0 -a "$(recorded allow-non-main)" = 1 -a ! -s "$STUB_PAGES"
+setup; main_is execution "$A"; export STUB_BAD_REFS="nothing" STUB_PULL_FAIL="$B"; rc=$(run "$BIN/qd-deploy" execution "$B" --allow-non-main)
+check "--allow-non-main whose pull fails: still recorded and paged (the attempt is what is reported)" test "$rc" = 1 -a "$(recorded allow-non-main)" = 1 -a "$(grep -c 'not the release' "$STUB_PAGES")" = 1
+unset STUB_PULL_FAIL STUB_BAD_REFS
 
 setup; rc=$(run "$BIN/qd-deploy" execution "$A")
 check "the app has no :main image (no release yet): refused" test "$rc" = 2 -a ! -s "$STUB_LOG"
@@ -243,7 +263,7 @@ unset STUB_GHCR_FAIL
 setup; main_is execution "$A"; rm -f "$QD_RUN/secrets/host/ghcr_read_token"; rc=$(run "$BIN/qd-deploy" execution "$A")
 check "no registry read token: refused (fail closed)" test "$rc" = 2 -a ! -s "$STUB_LOG"
 rc=$(run "$BIN/qd-deploy" execution "$A" --allow-non-main)
-check "no registry read token, --allow-non-main: deployed without asking the registry" test "$rc" = 0 -a ! -s "$STUB_PAGES.argv"
+check "no registry read token, --allow-non-main: deployed without asking the registry" test "$rc" = 0 -a ! -s "$STUB_PAGES.ghcr"
 setup; main_is execution "$A"; rm -f "$T/ghcr-user"; rc=$(run "$BIN/qd-deploy" execution "$A")
 check "no registry user file: refused" test "$rc" = 2
 setup; main_is api "$A"; main_is execution "$B"; rc=$(run "$BIN/qd-deploy" execution "$A")
@@ -303,7 +323,7 @@ units() {
   PATH="$T/noinstall:$PATH" "$BIN/qd-install-units" "$@" >"$T/out" 2>&1; echo $?
 }
 setup; export QD_INFRA="$HERE/.."
-for now in "3 1000" "1 0400" "5 1959" "2 1700"; do
+for now in "3 1000" "1 0345" "1 0400" "5 1959" "2 1700"; do
   export STUB_NOW="$now"; rc=$(units)
   check "qd-install-units inside the window ($now): refused" test "$rc" = 2
   check "qd-install-units inside the window ($now): the refusal names the window" grep -q "units is not changed inside the deploy window (Mon-Fri 04:00-20:00" "$T/out"
@@ -339,6 +359,23 @@ check "the units gate inside the window, with the override: open, recorded, page
   bash -c "test $rc = 0 && jq -e '.app == \"units\" and .action == \"window-override\" and .result == \"HOST_REPAIR\"' '$QD_ROOT/deploy/deploys.jsonl' >/dev/null && grep -q 'qd-install-units for units inside the deploy window' '$STUB_PAGES'"
 setup; rc=$(gate "")
 check "the units gate outside the window: open, nothing recorded" test "$rc" = 0 -a ! -e "$QD_ROOT/deploy/deploys.jsonl"
+
+# ---- the paths are fixed: the caller's environment moves nothing without the tests' own flag ---------------------------
+paths() { bash -c '. "$1/qd-lib.sh"; printf "%s\n" "$QD_ROOT" "$QD_INFRA" "$QD_RUN" "$QD_PAGING" "$QD_ARMED" "$QD_DEPLOY_LOG" "$QD_HEALTH_WAIT_S" "$QD_START_CHECK_S"' _ "$BIN" | paste -sd' ' -; }
+setup
+want="/srv/quantdesk /srv/quantdesk/infra /run/quantdesk /etc/quantdesk/paging /srv/quantdesk/execution/armed /srv/quantdesk/deploy 180 60"
+got=$(unset QD_TEST_PATHS; QD_INFRA="$T/infra" QD_HEALTH_WAIT_S=1 QD_START_CHECK_S=1 paths)
+check "without the tests' flag, QD_ROOT, QD_INFRA, QD_RUN, QD_PAGING and the waits from the environment are ignored" test "$got" = "$want"
+got=$(QD_TEST_PATHS=yes paths)
+check "any other value of the flag is not the flag" test "$got" = "$want"
+got=$(paths)
+check "with the flag (the tests), the paths follow the environment" test "$(printf '%s' "$got" | cut -d' ' -f1,3,4)" = "$QD_ROOT $QD_RUN $QD_PAGING"
+check "no helper, unit or compose file sets the flag" bash -c "! grep -rIl QD_TEST_PATHS '$HERE/../bin' '$HERE/../secrets' '$HERE/../systemd' '$HERE/../compose' '$HERE/../gcp' 2>/dev/null | grep -v '/qd-lib.sh\$' | grep -q ."
+check "the library reads the flag and never sets it" bash -c "! grep -qE '^[^#]*QD_TEST_PATHS=' '$BIN/qd-lib.sh'"
+touch "$QD_ROOT/execution/armed"; : > "$STUB_PAGES"
+rc=$( (unset QD_TEST_PATHS; "$BIN/qd-deploy" execution "$A" --allow-non-main >"$T/out" 2>&1; echo $?) )
+check "a helper run without the flag does not act on the test tree (no pull, no page, no record there)" \
+  test ! -s "$STUB_LOG" -a ! -s "$STUB_PAGES" -a ! -e "$QD_ROOT/releases/execution.env"
 
 # ---- qd_page: Telegram (docs/runbooks/telegram-paging.md) -----------------------------------------------------------
 page() { bash -c '. "$1/qd-lib.sh"; qd_page "$2" "$3" "$4"' _ "$BIN" "$@"; }

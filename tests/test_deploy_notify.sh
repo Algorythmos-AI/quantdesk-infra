@@ -13,7 +13,7 @@ REG=ghcr.io/algorythmos-ai
 
 setup() {
   T=$(mktemp -d)
-  export QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/etc/paging" STUB_PAGES="$T/pages" STUB_GHCR="$T/ghcr" \
+  export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/etc/paging" STUB_PAGES="$T/pages" STUB_GHCR="$T/ghcr" \
          STUB_LOG="$T/docker.log" STUB_STATE="$T" PATH="$HERE/stubs:$PATH"
   unset STUB_GHCR_FAIL
   mkdir -p "$QD_ROOT/releases" "$QD_RUN/secrets/host" "$T/etc" "$STUB_GHCR"

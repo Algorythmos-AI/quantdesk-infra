@@ -87,9 +87,7 @@ fi
 # The digest must be the released build: the one the app's `:main` tag names now. Anything that cannot be compared
 # is refused (fail closed); --allow-non-main is the owner's explicit word for another build.
 if $allow_non_main; then
-  qd_record "$app" allow-non-main ok "$from" "$ref" \
-    || { qd_log "refused: --allow-non-main could not be written to the deploy record; nothing changed"; exit 2; }
-  qd_log "--allow-non-main: $digest is not compared with the :main image of $app; recorded"
+  qd_log "--allow-non-main: $digest is not compared with the :main image of $app"
 else
   main_digest=$(qd_main_digest "$app") && rc=0 || rc=$?
   if (( rc == 1 )); then
@@ -106,6 +104,16 @@ fi
 
 # The first change is next: an override of the window is recorded and paged here, not for a command refused above.
 if qd_window_app "$app"; then qd_window_gate "$app" || exit 2; fi
+# --allow-non-main is written to the deploy record for every app, and paged as well for a window-gated one (fixed
+# words: the digest stays in the record).
+if $allow_non_main; then
+  qd_record "$app" allow-non-main ok "$from" "$ref" \
+    || { qd_log "refused: --allow-non-main could not be written to the deploy record; nothing changed"; exit 2; }
+  qd_log "--allow-non-main: recorded"
+  if qd_window_app "$app"; then
+    qd_page "deploy of a build that is not the release" "The owner ran qd-deploy for $app with --allow-non-main: the image is not compared with the app's :main image. The digest is in the deploy record on the host." 4
+  fi
+fi
 
 if ! docker pull --quiet "$ref" >/dev/null; then
   qd_record "$app" deploy pull-failed "$from" "$ref"
