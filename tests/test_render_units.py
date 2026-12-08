@@ -164,7 +164,7 @@ def test_only_the_listed_session_job_is_started_again_after_a_failure() -> None:
         "Restart=on-failure",
         "RestartSec=10",
         "RestartPreventExitStatus=2 3",
-        "StartLimitIntervalSec=600",
+        "StartLimitIntervalSec=28800",  # longer than a session: 3 starts a session, not 3 per 10 minutes
         "StartLimitBurst=3",
         "OnFailure=qd-alert@%n.service",
         "ExecStopPost=-/usr/local/sbin/qd-alert --stopped %n 2 3",

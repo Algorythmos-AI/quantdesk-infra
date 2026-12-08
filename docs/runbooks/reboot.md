@@ -33,7 +33,7 @@ The SSH session ends. Wait two minutes, then connect again (IAP SSH).
 | | Unit | What it does |
 |---|---|---|
 | 1 | `qd-firewall.service` | the netfilter rules, before the network and before Docker; Docker requires it |
-| 2 | `qd-secrets.service` | renders each app's secrets from Secret Manager into `/run/quantdesk/secrets` (tmpfs, so empty after a reboot). It needs no owner input; it runs at boot and again from `qd-secrets.timer` 30 seconds after boot and every 15 minutes. A container whose secrets are not there yet when Docker starts it does not come up: section 5, first row |
+| 2 | `qd-secrets.service` | renders each app's secrets from Secret Manager into `/run/quantdesk/secrets` (tmpfs, so empty after a reboot). It needs no owner input; it runs at boot (three tries, 20 seconds apart in all) and again from `qd-secrets.timer` 30 seconds after boot and every 15 minutes. Docker waits for the boot run. If that run fails, Docker starts all the same, a container whose secret files are missing does not come up, and a later render does not start it: the page "secrets rendered after a failed try" says when to act, section 5, first row |
 | 3 | `docker.service` | starts every container that was running: postgres, egress-proxy, cloudflared, api, console, market-data, and execution once it is deployed (`restart: unless-stopped`) |
 | 4 | the `qd-*` timers | clock check, anchor, backup, restore test, market-data liveness, deploy notice, and each rendered job timer at its next calendar time |
 
@@ -69,14 +69,15 @@ Then from outside the host:
 
 | What you read | Do |
 |---|---|
-| an app `not running`, or restarting, and its secrets folder is missing or older than the boot | `sudo systemctl start qd-secrets.service`, wait for it to end, then restart that app with the command below |
+| an app or a base service `not running`, and its secrets folder is missing or older than the boot | `sudo systemctl start qd-secrets.service`, wait for it to end, then `sudo qd-up`: it starts what is not running on the release it already has, and leaves the rest alone (disarmed only) |
 | base services not healthy | `sudo qd-deploy base` (outside the window, disarmed) |
 | market-data `degraded` for the calendar after execution is deployed | the start order of [go-live-checklist.md](go-live-checklist.md): restart market-data once execution's `/calendar` answers |
 | `qd-firewall.service` failed | Docker did not start, by design. `journalctl -u qd-firewall`, fix, `sudo systemctl start qd-firewall docker` |
 | the clock is not synchronised | wait for chrony (`chronyc sources`); `qd-clock-check` pages over 100 ms and execution disarms by itself at 2 s |
 | anything about an open position | [kill-and-flatten.md](kill-and-flatten.md) first, then [incident.md](incident.md) |
 
-Restart one app on the release it already has (outside the window):
+Restart one app that is running, on the release it already has (outside the window; `qd-up` only starts what is
+not running):
 
 ```bash
 sudo docker compose -p qd-<project> -f /srv/quantdesk/infra/compose/qd-<project>.yaml \

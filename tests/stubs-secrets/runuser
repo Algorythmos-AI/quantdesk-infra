@@ -3,4 +3,9 @@
 # STUB_READER_FAIL=1 makes the whole read fail (Secret Manager unreachable).
 cat >/dev/null
 [[ "${STUB_READER_FAIL:-}" == 1 ]] && exit 1
+# STUB_READER_FAIL_TIMES=<n>: the first n reads fail (counted in $STUB_LOG.reads), the next one answers.
+if [[ -n "${STUB_READER_FAIL_TIMES:-}" ]]; then
+  echo read >> "$STUB_LOG.reads"
+  (( $(wc -l < "$STUB_LOG.reads") <= STUB_READER_FAIL_TIMES )) && exit 1
+fi
 cat "$STUB_ANSWERS"

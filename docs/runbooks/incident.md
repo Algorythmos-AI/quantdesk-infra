@@ -35,6 +35,9 @@ Logs are JSON, one event per line, with no secrets. Pages carry no symbol or pri
 | clock skew | `chronyc sources`; execution disarms at 2 s |
 | deploy rolled back | nothing urgent: the previous image runs; read the deploy record |
 | anchor, backup, restore test | fix before the next session ([backup-restore.md](backup-restore.md)) |
+| session started again (`qd-options-clone-session stopped early`) | the engine reloads its plans and the off-switches it keeps on disk or in its journal. Two it keeps in memory only (pages lost; the poll keeps failing) start cleared, so entries can be on again after a restart: if entries were off for one of those before the stop, turn them off again (the engine's entries-off file, or kill state 1), then read `journalctl -u qd-options-clone-session`. A stop by `systemctl stop` sends the same page and is not started again |
+| secrets rendered after a failed try (`qd-secrets-after`) | a service Docker started without its secrets is still down: `sudo qd-status`, then `sudo qd-up` ([reboot.md](reboot.md), section 5) |
+| api, console, Postgres or tunnel not healthy (`qd-stack-live`, two reads in a row) | `sudo qd-status`; `docker compose -p qd-platform logs --since 30m <service>`; `sudo qd-up` starts one that is not running |
 | disk low (`qd-disk-check`: under 15 GB free) | `sudo qd-status`, section "disk": the free space and the size of the tape; `sudo du -xh --max-depth=2 /srv/quantdesk \| sort -h \| tail` shows what grew. Never remove a journal or an outbox. A tape session is removed only after the `tape-archive` job has verified its upload (`journalctl -u qd-market-data-tape-archive`) |
 
 ## 4. Write it down (same day)

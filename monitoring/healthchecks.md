@@ -38,7 +38,7 @@ three from `ec1c2d2`, 2026-12-05).
 | `qd-market-data-live` | `qd-md-live` (host), every 5 min 04:00–19:55: `GET /health` on market-data's address; 200 (`ok` or `degraded`) pings, a 503 or no answer pings `/fail` and the unit fails (market-data's own `liveness-ping` job of `ec1c2d2` would do the same from inside, but is not rendered: one fixed job address, `docs/runbooks/p2-record.md` defect 2) | `*/5 4-19 * * 1-5` | 10 min | **market-data is not answering `/health`, or the job that asks cannot run: no data, so no entries.** The 60 s heartbeat to the api shows the same on the console; this one is off the host |
 | `qd-market-data-probe` | the `entitlement-probe` job at 06:30 (`/fail` with the exit code when SIP or OPRA did not answer 200) | `30 6 * * 1-5` | 15 min (the job's timeout is 300 s) | the pre-session entitlement check did not run or failed: market-data serves nothing until a probe passes |
 | `qd-market-data-archive` | the `tape-archive` job at 17:00 (`/fail` with the exit code when a session's upload or verify failed) | `0 17 * * 1-5` | 35 min (the job's timeout is 1800 s) | the day's tape did not reach R2 verified; the next run seals and uploads what is still due |
-| `qd-api-live` | `qd-stack-live` (host), every 5 min, all week: Docker's health for the api container; `running/healthy` pings, `starting` sends nothing that round, anything else (or no container) pings `/fail` and the unit fails, which pages through `qd-alert@` | period 5 min (Simple) | 10 min | **the api is not healthy, or the host or Docker is gone.** No sign-in, no kill from the console: `sudo qd-kill` on the host still works |
+| `qd-api-live` | `qd-stack-live` (host), every 5 min, all week: Docker's health for the api container; `running/healthy` pings; `starting`, a first bad read, and a round during a deploy or rollback send nothing; a second bad read in a row (or no container twice) pings `/fail` and the unit fails, which pages through `qd-alert@` as well | period 5 min (Simple) | 10 min | **the api is not healthy, or the host or Docker is gone.** No sign-in, no kill from the console: `sudo qd-kill` on the host still works |
 | `qd-console-live` | `qd-stack-live`, the same for the console container | period 5 min (Simple) | 10 min | the console is not healthy |
 | `qd-postgres-live` | `qd-stack-live`, the same for Postgres (`pg_isready`) | period 5 min (Simple) | 10 min | **Postgres is not accepting connections**: the api and execution cannot write |
 | `qd-tunnel-live` | `qd-stack-live`, the same for cloudflared (its own readiness: a connection to the edge is up) | period 5 min (Simple) | 10 min | the tunnel is down: the console is not reachable from outside. This is not a request from outside through the tunnel (see "Wanted" below) |
@@ -62,7 +62,7 @@ three from `ec1c2d2`, 2026-12-05).
 Unit failures of every rendered job still page through `qd-alert@` (systemd `OnFailure`), so a job that crashes or
 times out is never silent; the table above is about jobs that never start or a host that is gone. One job is started
 again after a failure, options-clone's `session` (`RESTART` in `bin/qd-render-units`: 10 s apart, at most 3 starts in
-10 minutes, never after exit 2 or 3); each of its failed runs pages at once ("stopped early"), and the unit's failure
+8 hours, so 3 a session, never after exit 2 or 3); each of its failed runs pages at once ("stopped early"), and the unit's failure
 pages when systemd gives up.
 
 ## What the owner does when one pages

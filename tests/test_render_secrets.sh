@@ -55,10 +55,15 @@ check "unchanged value keeps its file (same inode)" test "$(stat -c %i "$S/marke
 answers OK test-data-2; rc=$(run)
 check "changed value: replaced and reported by name" test "$(cat "$S/market-data/qd_data_key_id")" = test-data-2 -a -n "$(grep 'changed: market-data/qd_data_key_id' "$T/out")"
 
-export STUB_READER_FAIL=1; rc=$(run)
+: > "$STUB_LOG"; export STUB_READER_FAIL=1; rc=$(run)
 check "Secret Manager unreachable: exit 1" test "$rc" = 1
+check "Secret Manager unreachable: three tries, 5 s and 15 s apart" test "$(grep '^sleep' "$STUB_LOG" | paste -sd, -)" = "sleep 5,sleep 15"
 check "Secret Manager unreachable: live files untouched" test "$(cat "$S/market-data/qd_data_key_id")" = test-data-2 -a -s "$S/execution/qd_alpaca_live_key_id"
 unset STUB_READER_FAIL
+: > "$STUB_LOG"; rm -f "$STUB_LOG.reads"; export STUB_READER_FAIL_TIMES=2; answers OK test-data-2b; rc=$(run)
+check "the read answers on the third try: rendered (exit 0)" test "$rc" = 0 -a "$(cat "$S/market-data/qd_data_key_id")" = test-data-2b -a "$(grep -c '^sleep' "$STUB_LOG")" = 2
+unset STUB_READER_FAIL_TIMES
+answers OK test-data-2; rc=$(run)
 
 answers OK test-data-3; sed -i 's/^qd-telegram-bot-token OK .*/qd-telegram-bot-token ERROR/' "$STUB_ANSWERS"; rc=$(run)
 check "one read refused: exit 1 and nothing changed" test "$rc" = 1 -a "$(cat "$S/market-data/qd_data_key_id")" = test-data-2
@@ -69,11 +74,21 @@ check "a required secret missing: exit 1 and nothing changed" test "$rc" = 1 -a 
 # The registry login goes through the daemon, and Docker starts after this unit: while Docker is not up, the login
 # waits for the next run.
 echo test-ghcr-user > "$T/etc/ghcr-user"
+export DOCKER_CONFIG="$T/docker"; mkdir -p "$DOCKER_CONFIG"; echo '{"auths":{}}' > "$DOCKER_CONFIG/config.json"   # a login exists
 answers OK test-data-2; sed -i "s|^qd-host-ghcr-read-token OK .*|qd-host-ghcr-read-token OK $(b64 test-ghcr-2)|" "$STUB_ANSWERS"
 : > "$STUB_LOG"; export STUB_DOCKER_DOWN=1; rc=$(run)
 check "Docker not up: rendered (exit 0), no login, the login is left due" test "$rc" = 0 -a -e "$S/.ghcr-login-due" -a -z "$(grep 'docker login' "$STUB_LOG")"
 unset STUB_DOCKER_DOWN; rc=$(run)
 check "Docker up on the next run: one login, nothing left due" test "$rc" = 0 -a ! -e "$S/.ghcr-login-due" -a "$(grep -c 'docker login' "$STUB_LOG")" = 1
+# A login that is refused is tried again by the next run, though the token no longer changes.
+sed -i "s|^qd-host-ghcr-read-token OK .*|qd-host-ghcr-read-token OK $(b64 test-ghcr-3)|" "$STUB_ANSWERS"
+: > "$STUB_LOG"; export STUB_LOGIN_FAIL=1; rc=$(run)
+check "the login is refused: rendered (exit 0) and the login is left due" test "$rc" = 0 -a -e "$S/.ghcr-login-due" -a "$(grep -c 'docker login' "$STUB_LOG")" = 1
+unset STUB_LOGIN_FAIL; : > "$STUB_LOG"; rc=$(run)
+check "the next run, token unchanged: logs in again, nothing left due" test "$rc" = 0 -a ! -e "$S/.ghcr-login-due" -a "$(grep -c 'docker login' "$STUB_LOG")" = 1
+: > "$STUB_LOG"; rc=$(run)
+check "a run with nothing due and nothing changed: no login" test "$rc" = 0 -a -z "$(grep 'docker login' "$STUB_LOG")"
+unset DOCKER_CONFIG
 
 check "no stage directory left behind" bash -c "! ls -d '$S'/.stage.* 2>/dev/null | grep -q ."
 rm -rf "$T"

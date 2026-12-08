@@ -11,7 +11,8 @@ QD_PROG=qd-alert
 
 # qd-alert --stopped <unit> [exit codes...]: the ExecStopPost of a job unit that systemd starts again after a failure
 # (qd-render-units, RESTART). OnFailure fires only after the last restart, so this pages each failed run at once,
-# from systemd's $SERVICE_RESULT. A clean stop, and the exit codes given (never restarted: OnFailure pages those),
+# from systemd's $SERVICE_RESULT. A `systemctl stop` can end the run with a failure too and is not started again:
+# the page says both. A clean stop, and the exit codes given (never restarted: OnFailure pages those),
 # send nothing.
 stopped=no
 if [[ "${1:-}" == --stopped ]]; then
@@ -41,7 +42,7 @@ prio=4
 case "$unit" in qd-execution*|qd-anchor*|qd-firewall*|qd-clock*) prio=5 ;; esac
 if [[ "$stopped" == yes ]]; then
   qd_page "${unit%.service} stopped early" \
-    "systemd reports a run of ${unit} failed and starts it again (at most 3 starts in 10 minutes; a second page follows if it gives up). Check: journalctl -u ${unit} and sudo qd-status." "$prio"
+    "systemd reports a run of ${unit} ended with a failure. If the owner stopped it (systemctl stop), nothing more happens. Otherwise systemd starts it again, at most 3 starts a session, and a second page follows if it gives up. Check: journalctl -u ${unit} and sudo qd-status." "$prio"
   exit 0
 fi
 if [[ "$unit" == "a unit" ]]; then

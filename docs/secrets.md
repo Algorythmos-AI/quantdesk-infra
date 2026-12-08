@@ -75,7 +75,7 @@ read-only GHCR token).
   On disk on purpose, so `qd-alert` can page after a reboot when Secret Manager is what is broken.
 - `/root/.docker/config.json`: the pull credential for GHCR, written by `docker login --password-stdin` when the
   token changes. The login goes through the Docker daemon, which starts after the render at boot, so a login that is
-  due while Docker is not up is done by the next run (15 minutes).
+  due while Docker is not up, or that was refused, is done by the next run (15 minutes).
 
 ## What never happens
 

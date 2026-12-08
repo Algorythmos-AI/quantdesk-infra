@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# OWNER ONLY (sudo): start what is not running, on the release it already has. For the morning after a boot on which
+# the secrets render failed first (qd-secrets-after pages it; docs/runbooks/reboot.md, section 5).
+#   sudo qd-up
+# The base services (postgres, egress-proxy, cloudflared) first, then each app that has a service and a release, in
+# the order of QD_APPS. A service whose container is running is left alone: nothing is restarted, pulled or changed,
+# and no release file is written. Jobs-only apps have nothing to start. Refuses while armed and while a deploy runs.
+# Each start is a line in the deploy record. Exit: 0 everything runs; 1 a service did not become healthy; 2 refused.
+set -uo pipefail
+QD_PROG=qd-up
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+[[ "$(id -u)" -eq 0 ]] || qd_die "run with sudo"
+[[ $# -eq 0 ]] || qd_die "usage: sudo qd-up"
+if [[ -e "$QD_ARMED" ]]; then qd_die "refused: trading is armed"; fi
+qd_lock || exit 2
+
+rc=0
+# start <label> <compose project> <service>
+start() {
+  local label="$1" project="$2" service="$3" cid
+  cid=$(qd_compose "$project" ps -q "$service" 2>/dev/null </dev/null | head -1)
+  if [[ -n "$cid" ]]; then echo "qd-up: $service is running; left alone"; return 0; fi
+  echo "qd-up: starting $service"
+  if qd_compose "$project" up -d --no-deps --wait --wait-timeout "$QD_HEALTH_WAIT_S" "$service" </dev/null; then
+    qd_record "$label" start ok "" "" || true
+  else
+    qd_log "$service did not become healthy (docker compose -p $project logs $service)"
+    qd_record "$label" start failed "" "" || true
+    rc=1
+  fi
+}
+
+for s in postgres egress-proxy cloudflared; do start base qd-platform "$s"; done
+for app in $(qd_app_names); do
+  service=$(qd_app_field "$app" 3)
+  [[ "$service" == "-" ]] && continue
+  if [[ -z "$(qd_current_ref "$app")" ]]; then echo "qd-up: $app has no release; skipped"; continue; fi
+  start "$app" "$(qd_app_field "$app" 2)" "$service"
+done
+if (( rc == 0 )); then echo "qd-up: done; check with sudo qd-status"; fi
+exit "$rc"
