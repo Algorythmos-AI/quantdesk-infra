@@ -162,6 +162,49 @@ check "pull fails: exit 1 and no release file" test "$rc" = 1 -a ! -e "$QD_ROOT/
 setup; rc=$(run "$BIN/qd-rollback" execution)
 check "rollback with no previous release: refused" test "$rc" = 2
 
+# ---- qd-rollback: the refusals of qd-deploy hold for it too (docs/runbooks/rollback-drill.md) ---------------------------
+# two_releases <app>: A, then B, deployed; B runs and A is the previous release. The logs are emptied after.
+two_releases() { run dep "$1" "$A" >/dev/null; run dep "$1" "$B" >/dev/null; : > "$STUB_LOG"; : > "$STUB_PAGES"; }
+# shellcheck disable=SC2317,SC2329  # called through check
+unchanged() { test "$(rel "$1")" = "$REG/quantdesk-$1@$B" -a "$(prev "$1")" = "$REG/quantdesk-$1@$A"; }
+setup; two_releases execution; touch "$QD_ROOT/execution/armed"; rc=$(run "$BIN/qd-rollback" execution)
+check "rollback while armed, outside the window: refused, nothing pulled, no page" \
+  bash -c "test $rc = 2 && test ! -s '$STUB_LOG' -a ! -s '$STUB_PAGES'"
+check "rollback while armed: the refusal names the armed marker" grep -q "trading is armed" "$T/out"
+check "rollback while armed: both release files unchanged" unchanged execution
+setup; two_releases execution; export STUB_LOCKED=1; rc=$(run "$BIN/qd-rollback" execution)
+check "rollback while another deploy holds the lock: refused, nothing pulled" test "$rc" = 2 -a ! -s "$STUB_LOG"
+check "rollback while locked: both release files unchanged" unchanged execution
+unset STUB_LOCKED
+setup; two_releases options-clone; export STUB_RUNNING_JOB="options-clone-session"; rc=$(run "$BIN/qd-rollback" options-clone)
+check "rollback of a jobs-only app while its job runs: refused, nothing pulled" \
+  bash -c "test $rc = 2 && ! grep -q pull '$STUB_LOG'"
+check "rollback while a job runs: both release files unchanged" unchanged options-clone
+unset STUB_RUNNING_JOB
+setup; two_releases execution; export STUB_PULL_FAIL="$A"; rc=$(run "$BIN/qd-rollback" execution)
+check "rollback whose pull fails: exit 2, recorded pull-failed, nothing started" \
+  bash -c "test $rc = 2 -a '$(last_result)' = pull-failed && ! grep -q ' up ' '$STUB_LOG'"
+check "rollback whose pull fails: both release files unchanged" unchanged execution
+unset STUB_PULL_FAIL
+setup; two_releases execution; cp "$QD_ROOT/releases/execution.env" "$QD_ROOT/releases/execution.env.previous"
+rc=$(run "$BIN/qd-rollback" execution)
+check "rollback when the previous release is the running one: refused, nothing pulled" \
+  bash -c "test $rc = 2 && test ! -s '$STUB_LOG' && grep -q 'already runs its previous release' '$T/out'"
+setup; two_releases execution
+printf 'QD_IMAGE_EXECUTION=%s/quantdesk-execution:main\n' "$REG" > "$QD_ROOT/releases/execution.env.previous"
+rc=$(run "$BIN/qd-rollback" execution)
+check "rollback to a previous release that names a tag, not a digest: refused, nothing pulled" \
+  bash -c "test $rc = 2 && test ! -s '$STUB_LOG' && grep -q 'does not name a digest' '$T/out'"
+check "rollback to a tag: the running release file is unchanged" test "$(rel execution)" = "$REG/quantdesk-execution@$B"
+setup; two_releases console; export STUB_NOW="3 1000"; rc=$(run "$BIN/qd-rollback" console)
+check "rollback of console inside the window: not gated (exit 0), no override recorded" \
+  test "$rc" = 0 -a "$(rel console)" = "$REG/quantdesk-console@$A" -a "$(recorded window-override)" = 0
+for app in market-data api; do
+  setup; two_releases "$app"; export STUB_NOW="3 1000"; rc=$(run "$BIN/qd-rollback" "$app")
+  check "rollback of $app inside the window: refused, nothing pulled" bash -c "test $rc = 2 && test ! -s '$STUB_LOG'"
+  check "rollback of $app inside the window: both release files unchanged" unchanged "$app"
+done
+
 # ---- base ------------------------------------------------------------------------------------------------------------
 setup; rc=$(run "$BIN/qd-deploy" base)
 check "base, Saturday: exit 0 and recorded" test "$rc" = 0 -a "$(last_result)" = ok

@@ -78,9 +78,11 @@ Check the sweep: `journalctl -u qd-execution-expiry-sweep --since today`. A fail
 ## Engine heartbeats
 
 Each engine posts `POST /v1/heartbeat` to execution at least every 10 seconds while it runs. **30 seconds of
-silence puts that engine into kill 1** (no entries; its working entries are cancelled), and execution pages through Telegram.
-(No off-host check covers an engine yet: monitoring/healthchecks.md, "Wanted"). Exits stay managed by execution and the broker-side stops. A heartbeat
-that comes back does not clear the kill by itself: the owner clears it from the console after reading why.
+silence puts that engine into kill 1** (no entries; its working entries are cancelled; its intents are refused with
+`ENGINE_HEARTBEAT_LOST`). Execution does not page it today, and the hold lifts by itself when the heartbeat returns
+(read from quantdesk-execution `120e666`; [alert-tiers.md](alert-tiers.md), open decision 3). Execution's health snapshot carries each engine's `heartbeat_age_s`.
+(No off-host check covers an engine yet: monitoring/healthchecks.md, "Wanted"). Exits stay managed by execution and
+the broker-side stops.
 
 ## After any kill
 
