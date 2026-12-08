@@ -39,3 +39,28 @@ def test_bad_file_fails_on_every_rule() -> None:
         "must be external",
     ):
         assert needle in errs, needle
+
+
+# The one-shot `job` services run `docker compose run --rm job <args>`. Three of them use an image whose HEALTHCHECK
+# tests what only the long-running service provides (market-data's port, execution's health document, the api's
+# /livez), so they disable it; the other three images check only themselves (config, contracts lock, an import).
+JOB_HEALTHCHECK_DISABLED = {"qd-market-data.yaml", "qd-execution.yaml", "qd-platform.yaml"}
+JOB_HEALTHCHECK_INHERITED = {"qd-gap-hunter.yaml", "qd-options-clone.yaml", "qd-research.yaml"}
+
+
+def test_job_services_do_not_run_the_image_healthcheck() -> None:
+    files = sorted((ROOT / "compose").glob("qd-*.yaml"))
+    assert {f.name for f in files} == JOB_HEALTHCHECK_DISABLED | JOB_HEALTHCHECK_INHERITED
+    for f in files:
+        services = h.raw(f)["services"]
+        job = services["job"]
+        assert "jobs" in job["profiles"], f.name
+        if f.name in JOB_HEALTHCHECK_DISABLED:
+            assert job.get("healthcheck") == {"disable": True}, f.name
+        else:
+            assert "healthcheck" not in job, f.name
+        for name, svc in services.items():
+            if name == "job":
+                continue
+            assert "jobs" not in svc.get("profiles", []), f"{f.name}:{name}"
+            assert "disable" not in svc["healthcheck"], f"{f.name}:{name} keeps its healthcheck"
