@@ -10,6 +10,7 @@ case "$1" in
     # then every revision it knows. STUB_HEADS holds space-separated <ref part>=<heads>:<known> entries (+ joins two
     # heads, commas separate known revisions); a ref matching none prints nothing (cannot be read).
     [[ -n "${STUB_ARM_ON_READ:-}" ]] && touch "$STUB_ARM_ON_READ"   # trading armed while the images are read
+    [[ "${STUB_JOB_ON_READ:-}" == 1 ]] && touch "$STUB_STATE/api-job"   # an api job starts while the images are read
     for pair in ${STUB_HEADS:-}; do
       [[ "$*" == *"${pair%%=*}"* ]] || continue
       v="${pair#*=}"; echo "${v%%:*}" | tr + " "; echo "${v#*:}" | tr , " "; exit 0
@@ -26,6 +27,7 @@ case "$1" in
     # docker ps --filter name=^qd-<app>-: STUB_RUNNING_JOB names a running job container; STUB_PS_FAIL=1 fails.
     [[ "${STUB_PS_FAIL:-}" == 1 ]] && exit 1
     [[ -n "${STUB_RUNNING_JOB:-}" && "$*" == *"name=^qd-${STUB_RUNNING_JOB%-*}-"* ]] && echo cid-job
+    [[ -e "$STUB_STATE/api-job" && "$*" == *"name=^qd-api-"* ]] && echo cid-api-job
     exit 0 ;;
   inspect)
     cat "$STUB_STATE/running" 2>/dev/null; exit 0 ;;

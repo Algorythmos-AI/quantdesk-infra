@@ -36,7 +36,7 @@ sudo qd-rollback <app>        # 1. back: exit 0, "using the local copy ...", the
 sudo qd-status                # 2. RUNNING and PREVIOUS have swapped; the app is running/healthy
 sudo qd-rollback <app>        # 3. forward again: exit 0
 sudo qd-status                # 4. RUNNING and PREVIOUS are as written down before the drill
-tail -n 2 /srv/quantdesk/deploy/deploys.jsonl    # 5. two lines: action rollback, result ok
+tail -n 3 /srv/quantdesk/deploy/deploys.jsonl    # 5. the last two rollback lines say ok (an api step-down adds a stepped-down line before the first)
 ```
 
 Between steps 1 and 3, check the app does its work on the previous release:
@@ -74,15 +74,20 @@ Other outcomes:
   and fix it in a release.
 - `dump-failed` (exit 2) changed nothing.
 - `step-down-failed-restored` (exit 1, ALERT) means the current image is running again.
-- `interrupted` (exit 1, ALERT) means the run was stopped during the step-down; the current image was started again.
+- `interrupted-restored` (exit 1, ALERT) means the run was stopped during the step-down; the current image was started
+  again. `interrupted-stopped` (URGENT) means it did not come back: as for `step-down-failed-stopped`.
 - `step-down-failed-stopped` (exit 1, URGENT) means the api is down: `sudo qd-up` starts it on the release it has (the
-  current image, which migrates up).
+  current image, which migrates up). If that fails too, the schema is between the two images: deploy the newer digest
+  again (`sudo qd-deploy api <digest>`), and only if that fails restore the dump named in the deploy record
+  (`pg_restore --clean` into `quantdesk`, with the api stopped) and start the image that matches it.
+- `qd-deploy api` with `stepped-down` then `rollback-failed` (URGENT): the same as the line above.
 
 While an api job (anchor, digest, jwks-refresh) runs, `qd-deploy api` and `qd-rollback api` are refused; try again a
 minute later.
 
 When a deploy of a new api image fails its health check after it migrated, `qd-deploy` steps the schema down with the
-new image before it starts the previous one (record `stepped-down`, then `rolled-back`).
+new image before it starts the previous one (record `stepped-down`, then `rolled-back`). It tries a dump first but
+steps down even without one: the step-down drops no rows, and refusing would leave the api down.
 
 Images released before api's `downgrade` command cannot step down. The newer image always does it, so this works for
 any move whose newer image has the command.

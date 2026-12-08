@@ -135,7 +135,11 @@ if [[ -n "$from" && "$app" == api ]]; then
   # with the new image (its release file is still in place) when the previous image does not know its head.
   if plan=$(qd_api_schema_plan "$ref" "$from") && [[ "$plan" == down\ * ]]; then
     if dump=$(qd_api_dump); then qd_log "database dump before the schema step-down: $dump"; else dump=""; qd_log "no dump could be written; stepping down anyway (downgrade drops no rows)"; fi
-    qd_api_step_down "${plan#down }" && qd_record "$app" deploy stepped-down "$from" "$ref" "$dump" || true
+    if qd_api_step_down "${plan#down }"; then
+      qd_record "$app" deploy stepped-down "$from" "$ref" "$dump" || true
+    else
+      qd_log "the schema step-down failed; the previous image may refuse to start (rollback-drill.md, api section)"
+    fi
   fi
 fi
 if [[ -n "$from" ]]; then

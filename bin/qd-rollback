@@ -69,19 +69,36 @@ if [[ "$app" == api ]]; then
   fi
   if [[ "$plan" == down\ * ]]; then
     head="${plan#down }"
-    # The reads above can take minutes: arming and the window are checked again right before anything changes.
-    if [[ -e "$QD_ARMED" ]]; then qd_die "refused: trading was armed during the rollback; nothing changed"; fi
-    if [[ -z "${QD_OVERRIDE:-}" ]] && qd_window_app "$app" && ! qd_window_check "$app"; then
-      qd_die "refused: the deploy window opened during the rollback; nothing changed"
-    fi
     if ! dump=$(qd_api_dump); then
       qd_record "$app" rollback dump-failed "$cur" "$prev" || true
       qd_die "refused: no database dump could be written before the schema step-down to $head; nothing changed"
     fi
     qd_log "database dump before the schema step-down: $dump"
+    # The reads and the dump can take minutes: arming, the window and api jobs are checked again right before the stop.
+    if [[ -e "$QD_ARMED" ]]; then qd_die "refused: trading was armed during the rollback; nothing changed"; fi
+    if [[ -z "${QD_OVERRIDE:-}" ]] && qd_window_app "$app" && ! qd_window_check "$app"; then
+      qd_die "refused: the deploy window opened during the rollback; nothing changed"
+    fi
+    # The step-down is a one-off of service job, which every api job uses too (one fixed address): none may run now.
+    jobs_now=$(docker ps -q --filter "name=^qd-api-" 2>/dev/null) || qd_die "refused: cannot list running jobs; nothing changed"
+    [[ -z "$jobs_now" ]] || qd_die "refused: an api job started during the rollback; nothing changed (try again when it ends)"
     # From the stop to the swap the api is down: an interrupted run (a dropped SSH or Cloud Shell session) starts the
     # current image again and pages, instead of leaving it stopped.
-    trap 'trap - INT TERM HUP; qd_log "interrupted during the step-down: starting the current image again"; qd_apply "$app" "$cur" || true; qd_record "$app" rollback interrupted "$cur" "$prev" "$dump" || true; qd_page "rollback of $app interrupted" "qd-rollback was stopped during the schema step-down; the current image was started again (check sudo qd-status)." 4; exit 1' INT TERM HUP
+    # shellcheck disable=SC2317,SC2329  # called through the trap below (older shellcheck says SC2317)
+    on_interrupt() {
+      trap - INT TERM HUP
+      qd_log "interrupted during the step-down: starting the current image again"
+      docker rm -f qd-stepdown-api >/dev/null 2>&1 || true
+      if qd_apply "$app" "$cur"; then
+        qd_page "rollback of $app interrupted" "qd-rollback was stopped during the schema step-down; the current image was started again (check sudo qd-status)." 4
+        qd_record "$app" rollback interrupted-restored "$cur" "$prev" "$dump" || true
+      else
+        qd_page "$app is down: rollback interrupted" "qd-rollback was stopped during the schema step-down and the current image did not come back healthy. A dump from just before is on the host (rollback-drill.md, api section). If anything is open at the broker, follow kill-and-flatten.md." 5
+        qd_record "$app" rollback interrupted-stopped "$cur" "$prev" "$dump" || true
+      fi
+      exit 1
+    }
+    trap on_interrupt INT TERM HUP
     if ! qd_api_step_down "$head"; then
       if qd_apply "$app" "$cur"; then
         qd_page "rollback of $app refused" "The schema step-down to the previous image's migration failed; nothing was swapped and the current image is running again." 4
