@@ -82,8 +82,8 @@ code. A condition page (one that holds while something is wrong) is followed by 
 ### execution (every page at priority 5: URGENT)
 
 `runtime.py` sends every execution page at priority 5, as `execution: <code in lower case>`. A page about one trade
-carries `_T<n>`, the trade's number for the day (`protect_missing_t1`); the console's Live page shows which trade that
-is. The tier below is the tier the phone receives today; where the standard would put a code lower, the last column
+carries `_T<n>`, a number the trade is given the first time it is paged that day (`protect_missing_t1`); execution's
+log (`docker compose -p qd-execution logs --since 1h execution`) names the trade. The tier below is the tier the phone receives today; where the standard would put a code lower, the last column
 says so, and it stays URGENT until the owner decides (the last section).
 
 | Code | Means | The one first action | Standard tier, if lower |
@@ -95,32 +95,32 @@ says so, and it stays URGENT until the owner decides (the last section).
 | `DISARMED_LATCH` | a loss latch tripped; the session is over for the day | Alpaca app: positions and their stops; no new arming today | |
 | `UNKNOWN_POSITION`, `POSITION_SHORTFALL`, `SHORT_POSITION` | a position finding on two polls in a row; entries off, execution disarmed | [incident.md](incident.md) section 1; compare the Alpaca app with the console's Live page | |
 | `UNKNOWN_ORDER`, `UNKNOWN_LEG_EVIDENCE` | a working order that is not the desk's, or one whose terms differ from what the desk sent; execution disarmed | Alpaca app: the open orders; cancel by hand only what is not the desk's | |
-| `STRAY_ORDER_CANCELLED`, `EXCESS_SELLS_CANCELLED` | the desk cancelled one of its own orders it could not account for | read the trade's notes on the console; nothing to do if the position is protected | WARN |
+| `STRAY_ORDER_CANCELLED`, `EXCESS_SELLS_CANCELLED` | the desk cancelled one of its own orders it could not account for | execution's log for the trade; nothing to do if the position is protected | WARN |
 | `PROTECT_MISSING`, `UNPROTECTED_NO_ROOM`, `H1_PROTECTION_TIMEOUT`, `PROTECT_FAILED_CLOSING` | a position of the desk has no resting stop at the broker | Alpaca app: is the position protected? If not, [kill-and-flatten.md](kill-and-flatten.md) state 1 at least | |
 | `PROTECTED_SHORTFALL` | the stop covers less than the position | Alpaca app: the position and its stop; flatten the uncovered part by hand if it stays | |
 | `STOP_LIMIT_UNFILLED` | a stop-limit triggered and did not fill; the desk cancels it and exits by its ladder | watch the next page; [kill-and-flatten.md](kill-and-flatten.md) if it stays open | |
 | `LATE_FILL_AFTER_ABSENT` | an entry the desk had given up on filled after all; it is managed as a trade | Alpaca app: the position and its stop | |
 | `EXIT_NO_BID`, `FLATTEN_NO_BID`, `FLATTEN_DEFERRED`, `FLATTEN_LADDER_EXHAUSTED` | an exit or flatten waits: no bid, a halt, or the price ladder ran out | Alpaca app: the position; close by hand only if the desk has stopped trying | |
 | `EXIT_POSITION_SHORTFALL`, `SELL_NO_FRESH_POSITION` | the desk could not confirm the position before selling, so it did not sell | Alpaca app: the position; the stop stays in place | |
-| `SELL_REFUSED_REPEATEDLY` | the broker refused the exit three times; the desk stopped trying | Alpaca app: why the order is refused; close by hand | |
+| `SELL_REFUSED_REPEATEDLY` | the broker refused the exit three times (`MAX_SELL_REFUSALS`); the desk stopped trying | Alpaca app: why the order is refused; close by hand | |
 | `FLATTEN_FAILED` (or the cause's own code, below) | a flatten of one trade failed; the desk tries again next poll | [kill-and-flatten.md](kill-and-flatten.md), section 3 if it repeats | |
-| `TRADE_SYNC_FAILED` (or the cause's own code, below) | one trade could not be brought up to date this poll | watch for a repeat; the console's Live page for the trade | WARN |
-| `LEASE_LOST` | execution no longer holds the one-writer lease on the account | `sudo qd-status`: is a second execution running? Stop it; never two writers | |
+| `TRADE_SYNC_FAILED` (or the cause's own code, below) | one trade could not be brought up to date this poll | watch for a repeat; execution's log for the trade and the cause | WARN |
+| `LEASE_LOST` | armed, and execution does not hold the one-writer lease (kept in Postgres) | `sudo qd-status`: Postgres healthy? A second execution running? Never two writers | |
 | `BROKER_UNREACHABLE`, `BROKER_VIEW_STALE` | no fresh broker view for over a minute; stops already at the broker stand | Alpaca app: positions and their stops; then the egress proxy's log | |
 | `BROKER_RATE_LIMITED` | the broker answered 429 | [shared-login.md](shared-login.md), "429s" | |
 | `BROKER_ACK_TERMS_DIFFER`, `DUPLICATE_TERMS_DIFFER` | the broker answered an order with terms other than those sent; the leg is unknown | Alpaca app: the open orders; [incident.md](incident.md) section 1 | |
 | `BROKER_REJECTED_ENTRY_<class>` | the broker refused an entry (buying power, a 422, ...) | nothing now; entries go on; read the class in the log before the next session | WARN |
-| `ARM_REFUSED`, `ARM_SOURCE_UNREACHABLE` | an arming was refused or could not be read | the console's arming page: it names each failed check | WARN |
-| `ARM_WINDOW_NOT_READY` | 09:20: an arming now would be refused | the console's readiness list; fix before 09:25 or do not arm | WARN |
+| `ARM_REFUSED`, `ARM_SOURCE_UNREACHABLE` | an arming was refused or could not be read | execution's log: the refused checks | WARN |
+| `ARM_WINDOW_NOT_READY` | 09:20: an arming now would be refused | the job's log names each reason; fix before arming, or do not arm today | WARN |
 | `ARMED_MARKER_UNWRITABLE` | the armed marker that the host's deploy gate reads could not be written or removed, so the gate may not match the arming | `df -h /srv`; deploy nothing until `sudo qd-status` and the console agree on armed | |
 | `DISARM_FILE_UNWRITABLE`, `DISARM_REPORT_FAILED` | a disarm happened but could not be written to disk, or the api was not told | the console may still say armed: trust the page, then `sudo qd-status` | |
 | `ENTITLEMENT_LOST` | market-data cannot prove its data entitlement; entries off until it can | market-data's page of the same name, below | |
-| `KILL_FILE_UNREADABLE` | a kill file could not be read; that engine is held at kill 1 | `sudo qd-status`, section "kill"; then the file's permissions | |
+| `KILL_FILE_UNREADABLE` | a kill file, or a stray file in the kill folder, could not be read; that engine is held at kill 1 (core's `kill.py`) | the `kill:` lines of `sudo qd-status`; then the kill folder | |
 | `CASH_FLOWS_UNREADABLE`, `EOD_CASH_FLOWS_UNREADABLE` | the day's deposits and withdrawals could not be read; the day latch is not adjusted | do not move cash while armed; read the activities in the Alpaca app | WARN |
 | `ARRIVAL_MARK_FAILED` | a cost-analysis mark was not written; orders are not affected | nothing now; read the log before the next session | INFO |
 | `RECONCILE_MISMATCH`, `EOD_RECONCILE_BROKER_UNREADABLE`, `EOD_OPTION_EVENTS_UNREADABLE` | the end-of-day reconcile found a difference or could not read the broker | before the next arming: [incident.md](incident.md), "reconcile mismatch" | |
 | `DNE_SWEEP_FAILED`, `DNE_SWEEP_NO_CALENDAR`, `DNE_SWEEP_BROKER_UNREADABLE`, `DNE_REFUSED` | the expiry-day do-not-exercise sweep failed or was refused | before 15:00 New York: do-not-exercise by hand ([kill-and-flatten.md](kill-and-flatten.md), "Expiry day") | |
-| `DNE_SENT` | a do-not-exercise was sent | nothing; read the trade's notes | INFO |
+| `DNE_SENT` | a do-not-exercise was sent | nothing; execution's log has the contract | INFO |
 | `OPTION_DELIVERY`, `SHORT_DELIVERY` | an exercise or assignment left shares in the account | Alpaca app: the delivered position; it is closed only by the owner (`close_delivery`) | |
 | `DELIVERY_PROTECTED` | a delivered position now has a plain stop | close it with the console's `close_delivery` when you choose | WARN |
 | `DELIVERIES_NO_CALENDAR`, `DELIVERIES_UNREADABLE` | the deliveries job could not read the calendar or the broker | `journalctl -u qd-execution-*`; before the next session | WARN |
@@ -186,6 +186,3 @@ Each of these can reach the phone and has no row above. Until it has one, treat 
    the host's `qd_page`, not here.
 2. **Execution's tiers.** Execution sends every code at priority 5. The codes with a lower "standard tier" above would
    then be heard as WARN or INFO. That is a change in quantdesk-execution's `runtime.py`.
-3. **Engine heartbeats are not paged.** A silent engine is held at kill 1 and its intents are refused
-   (`ENGINE_HEARTBEAT_LOST`), but no page is sent and the hold lifts when the heartbeat returns. Whether execution
-   should page it, and whether the hold should stay until the owner clears it, is for quantdesk-execution.

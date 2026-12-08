@@ -30,7 +30,9 @@ step scans what the host runs now.
       docker run --rm "$TRIVY_IMAGE" image --severity HIGH,CRITICAL --ignore-unfixed \
         ghcr.io/algorythmos-ai/quantdesk-<app>@sha256:<digest>
       ```
-      While the packages are private this needs a `docker login ghcr.io` with a read-only token first.
+      These commands are a starting point, not yet run against the host's digests: Trivy in a container does not
+      use the Mac's `docker login`, so while the packages are private it needs registry credentials of its own
+      (read-only, never on a command line). Record in the owner's notes what worked the first time.
 - [ ] The same for the three third-party images, by the digests pinned in `compose/qd-platform.yaml` (postgres,
       cloudflared, squid).
 - [ ] Each app's locked dependencies, from a clean clone of its `integration`:
@@ -54,7 +56,8 @@ Names only; the values are in Secret Manager and the owner's password manager. T
 - [ ] Read the "Due dates" table. Anything due within 30 days goes on the calendar now, with the steps of
       [secret-rotation.md](secret-rotation.md), "How a rotation works".
 - [ ] Every name below has a row in "Due dates" (an issue date, or "not yet issued"). A name without one is a pull
-      request that adds it, with the date only.
+      request that adds it, with the date only. A name whose rule says "no rule recorded" needs the owner's rule in
+      [secret-rotation.md](secret-rotation.md) first.
 
 | Secret Manager name | Rule ([secret-rotation.md](secret-rotation.md)) |
 |---|---|
@@ -62,12 +65,13 @@ Names only; the values are in Secret Manager and the owner's password manager. T
 | `qd-execution-alpaca-live-key-id`, `qd-execution-alpaca-live-secret-key` | every 90 days, from go-live |
 | `qd-market-data-alpaca-key-id`, `qd-market-data-alpaca-secret-key` | never while lent ([shared-login.md](shared-login.md)) |
 | `qd-cloudflared-tunnel-token` | yearly |
-| `qd-r2-account-id`, `qd-market-data-r2-key-id`, `qd-market-data-r2-secret-key`, the `qd-host-r2-*` names | yearly |
+| `qd-market-data-r2-key-id`, `qd-market-data-r2-secret-key`, the `qd-host-r2-*` names | yearly |
+| `qd-r2-account-id` | no rule recorded (an id, not a credential) |
 | `qd-db-admin-password`, `qd-db-api-password`, `qd-db-execution-password` | yearly |
 | `qd-execution-publish-key`, `qd-market-data-publish-key`, `qd-gap-hunter-publish-key`, `qd-options-clone-publish-key`, `qd-console-key`, `qd-execution-engine-keys`, `qd-api-ingest-keys` | yearly |
-| `qd-api-totp-secret` | when a device that holds it is lost |
+| `qd-api-totp-secret` | no rule recorded |
 | `qd-hc-ping-key`, `qd-telegram-bot-token`, `qd-telegram-chat-id` | when exposed |
-| the remaining `qd-host-*` names (restic) | when exposed |
+| the remaining `qd-host-*` names (the restic repository and password, the R2 endpoint) | no rule recorded |
 
 - [ ] The Alpaca live key's 90-day date is on the calendar from the day it was issued.
 - [ ] Nothing in the week's logs, pages, issues or pull requests carried a value (a page or log line with a token

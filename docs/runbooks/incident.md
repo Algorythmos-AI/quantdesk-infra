@@ -31,7 +31,7 @@ Logs are JSON, one event per line, with no secrets. Pages carry no symbol or pri
 | reconcile mismatch | arming is blocked by itself; compare execution's journal with Alpaca's activities for the day; explain every line |
 | journal write failure | entries stopped by themselves; check the disk (`df -h /srv`), the journal's last lines, the chain |
 | gateway silent (`qd-execution`) | Alpaca app: positions and their stops; then the host |
-| engine heartbeat lost (no page today: the engine is held at kill 1 and its intents are refused `ENGINE_HEARTBEAT_LOST`; execution's health snapshot carries `heartbeat_age_s`) | `journalctl -u 'qd-<engine>-*' --since today`; the hold lifts when the heartbeat returns ([alert-tiers.md](alert-tiers.md), open decision 3) |
+| engine heartbeat lost (no page today: the engine is held at kill 1 and its intents are refused `ENGINE_HEARTBEAT_LOST`; execution's health snapshot carries `heartbeat_age_s`) | `journalctl -u 'qd-<engine>-*' --since today`; the hold lifts when the heartbeat returns |
 | expiry sweep failed (`qd-execution-expiry-sweep`) | before 15:00 ET: do-not-exercise by hand in the Alpaca app ([kill-and-flatten.md](kill-and-flatten.md), "Expiry day") |
 | data stale | entries stop by themselves; `qd-market-data` logs, the stream status, any 429 ([shared-login.md](shared-login.md)) |
 | clock skew | `chronyc sources`; execution disarms at 2 s |
@@ -78,6 +78,16 @@ edit a journal, an outbox or a release file by hand.
 | `DNE_SWEEP_FAILED`, `DNE_SWEEP_NO_CALENDAR`, `DNE_SWEEP_BROKER_UNREADABLE`, `DNE_REFUSED` | the do-not-exercise sweep did not complete | Alpaca app: today's expiring contracts | do-not-exercise by hand before 15:00 New York | owner |
 | `OPTION_DELIVERY`, `SHORT_DELIVERY` | an exercise or assignment left shares | Alpaca app: the delivered position | the desk protects a long delivery; close it with `close_delivery`; a short is the owner's alone | desk protects; owner |
 | `Audit chain broken` (api) | the control audit chain failed its check | `journalctl -u qd-api-audit-anchor` | do not arm until the break is explained | owner |
+| `EOD_RECONCILE_BROKER_UNREADABLE`, `EOD_OPTION_EVENTS_UNREADABLE` | the evening reconcile could not read the broker | the job's log; the Alpaca app's activities for the day | stay disarmed until a reconcile runs clean | owner |
+| `STRAY_ORDER_CANCELLED`, `EXCESS_SELLS_CANCELLED` | the desk cancelled one of its own orders it could not account for | Alpaca app: the position still has its stop | none if protected; kill state 1 if not | desk cancels; owner checks |
+| `TRADE_SYNC_FAILED` | one trade was not brought up to date this poll | execution's log: the trade and the cause code | none while it does not repeat; if it does, the row of the cause code | desk retries; owner |
+| `BROKER_REJECTED_ENTRY_<class>` | the broker refused an entry; entries go on | execution's log: the class | none now; explain it before the next session | owner |
+| `ARM_REFUSED`, `ARM_SOURCE_UNREACHABLE`, `ARM_WINDOW_NOT_READY` | an arming was, or would be, refused | execution's log: the refused checks | do not arm until each check passes | owner |
+| `CASH_FLOWS_UNREADABLE`, `EOD_CASH_FLOWS_UNREADABLE` | the day's deposits and withdrawals could not be read | Alpaca app: the day's activities | move no cash while armed | owner |
+| `ARRIVAL_MARK_FAILED` | a cost-analysis mark was not written; orders unaffected | execution's log | none | owner, when convenient |
+| `DNE_SENT` | a do-not-exercise was sent | execution's log | none | none |
+| `DELIVERY_PROTECTED` | a delivered position now has a plain stop | Alpaca app: the position and its stop | close it with `close_delivery` when you choose | desk protects; owner |
+| `DELIVERIES_NO_CALENDAR`, `DELIVERIES_UNREADABLE` | the deliveries job could not read the calendar or the broker | the job's log | before the next session: Alpaca app for any delivered position | owner |
 | any URGENT code with no row here | not classified ([alert-tiers.md](alert-tiers.md), "Not classified") | section 1 above | kill state 1 at least | owner |
 
 ## 4. Write it down (same day)
