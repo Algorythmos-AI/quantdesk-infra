@@ -1,0 +1,77 @@
+name: release
+
+# Two checks that keep `main` a history of releases. The file names no repository and no path, so the same file is
+# copied unchanged to every quantdesk-* repository.
+#
+#   release-source   every pull request. Into `main` it passes only when the head is `integration` (a release) or
+#                    `hotfix/*`, from this repository, never a fork. Into any other branch it passes at once. No path
+#                    filter: a required check that does not run leaves a pull request waiting forever. `edited`
+#                    re-runs it when a pull request's base is changed to `main`.
+#   release-merge    every push to `main`. It fails, and says why, when the commit now at the head of `main` has one
+#                    parent: a release or hotfix that was squashed or rebased instead of merged with a merge commit.
+#                    `main` must keep `integration`'s commits as ancestors, or the next release conflicts and the
+#                    back-merge has to be made by hand. The check runs after the merge, so it cannot undo it; it makes
+#                    the miss visible at once.
+#
+# The pattern is trading-lab-research's `release-source` check (its release.yml on main); nothing is copied but the
+# idea. The job names are stable: the branch ruleset of `main` names `release-source` as a required check.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  release-source:
+    name: release-source
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: main takes pull requests from integration and hotfix/* only
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$BASE" != "main" ]; then
+            echo "into $BASE: no source rule"; exit 0
+          fi
+          if [ "$HEAD_REPO" != "$REPO" ]; then
+            echo "::error::main takes pull requests from this repository only, not from $HEAD_REPO."; exit 1
+          fi
+          case "$HEAD" in
+            integration|hotfix/?*) echo "ok: $HEAD -> main" ;;
+            *)
+              echo "::error::main takes pull requests from integration (a release) or hotfix/* only, not from $HEAD."
+              echo "Retarget this pull request to integration."
+              exit 1 ;;
+          esac
+
+  release-merge:
+    name: release-merge
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: the commit at the head of main is a merge commit
+        run: |
+          # The header of the commit object holds one "parent <sha>" line per parent, whatever the depth of the checkout.
+          head=$(git rev-parse HEAD)
+          parents=$(git cat-file -p "$head" | sed "/^$/q" | grep -c "^parent " || true)
+          if [ "$parents" -ge 2 ]; then
+            echo "ok: $head is a merge commit ($parents parents)"; exit 0
+          fi
+          echo "::error::$head on main has $parents parent(s): the pull request was squashed or rebased, not merged."
+          echo "main no longer has integration's commits as ancestors. Nothing on the host is changed by this alone."
+          echo "To repair: open a pull request from main into integration and merge it with a merge commit (the"
+          echo "back-merge), and merge the next release with 'Create a merge commit'."
+          exit 1
