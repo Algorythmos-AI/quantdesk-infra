@@ -10,7 +10,7 @@
 # where the host runs it from (/usr/local/sbin, /srv/quantdesk/infra/bin) ignores it too.
 qd_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
 if [[ "${QD_TEST_PATHS:-}" != 1 || "$qd_lib_dir" == /usr/local/sbin || "$qd_lib_dir" == /srv/quantdesk/infra/bin ]]; then
-  unset QD_ROOT QD_INFRA QD_RUN QD_PAGING QD_HEALTH_WAIT_S QD_START_CHECK_S
+  unset QD_ROOT QD_INFRA QD_RUN QD_PAGING QD_HEALTH_WAIT_S QD_START_CHECK_S QD_HEAD_READ_S QD_DUMP_S QD_STEPDOWN_S
 fi
 unset qd_lib_dir
 QD_ROOT="${QD_ROOT:-/srv/quantdesk}"
@@ -22,6 +22,11 @@ QD_DEPLOY_LOG="$QD_ROOT/deploy"
 QD_ARMED="$QD_ROOT/execution/armed"          # written by execution while a session is armed (docs/architecture.md)
 QD_REGISTRY="ghcr.io/algorythmos-ai"
 QD_HEALTH_WAIT_S="${QD_HEALTH_WAIT_S:-180}"
+# The api schema step-down (qd_api_*): with two health waits these stay inside QD_WINDOW_LEAD_MIN.
+QD_HEAD_READ_S="${QD_HEAD_READ_S:-30}"       # reading the migrations an api image carries
+QD_DUMP_S="${QD_DUMP_S:-300}"                # the pg_dump before a step-down
+QD_STEPDOWN_S="${QD_STEPDOWN_S:-120}"        # the step-down itself (it waits at most 10 s for its table lock)
+QD_DUMPS_KEEP=5                              # pre-step-down dumps kept on the host, newest first
 QD_DISK_MIN_GB=15                            # qd-disk-check pages under this much free space on the disk of QD_ROOT
 
 # app | compose project | service started by `up` ("-" = jobs only) | image repository | gate:
@@ -355,6 +360,16 @@ qd_gate() {
   if [[ "$gated" == yes ]]; then
     qd_window_check "$app" || return 1
   fi
+  if [[ "$app" == api ]]; then
+    # The api's own jobs (anchor, digest, jwks-refresh: qd-job names them qd-api-<job>) read the schema a deploy or a
+    # rollback may change. Wait for them; fail closed if Docker cannot be asked.
+    local api_jobs
+    api_jobs=$(docker ps -q --filter "name=^qd-api-" 2>/dev/null) || { qd_log "refused: cannot list running jobs"; return 1; }
+    if [[ -n "$api_jobs" ]]; then
+      qd_log "refused: an api job is running (sudo qd-status); try again when it ends."
+      return 1
+    fi
+  fi
 }
 
 # Take the host-wide deploy lock on fd 9; fails if another deploy holds it.
@@ -374,4 +389,77 @@ qd_restic_env() {
   AWS_SECRET_ACCESS_KEY=$(cat "$s/r2_backup_secret")
   export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
   export AWS_DEFAULT_REGION=auto RESTIC_CACHE_DIR=/var/cache/restic
+}
+
+# ---- the api schema across releases (qd-rollback, qd-deploy) ------------------------------------------------------
+# An api image starts only on a schema it knows (quantdesk-api: DB_AHEAD_OF_IMAGE). Going back to an older image
+# therefore needs the newer image to step the schema down first (`python -m quantdesk_api downgrade <rev>`, which
+# refuses any step that would drop rows); going forward needs nothing (serve migrates up).
+
+# qd_api_revs <ref>: two lines read from the image alone (no network, no secrets, no pull): its newest migration(s),
+# then every migration it knows.
+qd_api_revs() {
+  timeout -k 5 "$QD_HEAD_READ_S" docker run --rm --pull never --network none --entrypoint python "$1" -I -c \
+    'from alembic.script import ScriptDirectory; from quantdesk_api import migrate; d = ScriptDirectory.from_config(migrate._config()); print(" ".join(d.get_heads())); print(" ".join(s.revision for s in d.walk_revisions()))' \
+    </dev/null 2>/dev/null | tail -2
+}
+
+# qd_api_schema_plan <running ref> <target ref>: what moving the api from the running image to the target needs.
+# Prints "same", "up" (the target knows the running head: its serve migrates up), or "down <head>" (the running image
+# knows the target's head: step down to it first). Fails when a head cannot be read, an image has two heads, or
+# neither image knows the other's head.
+qd_api_schema_plan() {
+  local a b rh rk th tk re='^[0-9A-Za-z_]{1,32}$'
+  a=$(qd_api_revs "$1" || true); b=$(qd_api_revs "$2" || true)
+  rh=$(sed -n 1p <<<"$a"); rk=" $(sed -n 2p <<<"$a") "
+  th=$(sed -n 1p <<<"$b"); tk=" $(sed -n 2p <<<"$b") "
+  if [[ ! "$rh" =~ $re || ! "$th" =~ $re ]]; then
+    qd_log "cannot read one newest migration from both api images (running '${rh:-none}', target '${th:-none}')"
+    return 1
+  fi
+  if [[ "$rh" == "$th" ]]; then echo same
+  elif [[ "$rk" == *" $th "* ]]; then echo "down $th"
+  elif [[ "$tk" == *" $rh "* ]]; then echo up
+  else qd_log "the api images' migrations are unrelated (running $rh, target $th)"; return 1
+  fi
+}
+
+# qd_api_dump: a custom-format pg_dump of the read model into backups/pre-step-down (0700), the newest
+# QD_DUMPS_KEEP kept. Prints its path; fails (and leaves nothing) when it cannot be written or is empty.
+qd_api_dump() {
+  local dir="$QD_ROOT/backups/pre-step-down" f pg
+  f="$dir/api-$(qd_now_utc | tr -d ':').dump"
+  install -d -m 0700 "$dir" || return 1
+  pg=$(qd_compose qd-platform ps -q postgres 2>/dev/null </dev/null | head -1 || true)
+  [[ -n "$pg" ]] || { qd_log "postgres is not running: no dump"; return 1; }
+  if ! (umask 077; timeout -k 10 "$QD_DUMP_S" docker exec "$pg" pg_dump -U qd_admin -d quantdesk -Fc >"$f.part" </dev/null) \
+      || [[ ! -s "$f.part" ]]; then
+    rm -f "$f.part"; return 1
+  fi
+  mv -f "$f.part" "$f"
+  # shellcheck disable=SC2012  # names are fixed: api-<UTC stamp>.dump
+  ls -1t "$dir"/api-*.dump 2>/dev/null | tail -n +"$((QD_DUMPS_KEEP + 1))" | while IFS= read -r old; do rm -f -- "$old"; done
+  echo "$f"
+}
+
+# qd_api_step_down <head>: with the api stopped, the image releases/api.env names now runs `downgrade <head>`, as a
+# one-off of compose service `job` (the api image with the api's database secret and settings, restart "no", no
+# healthcheck). 0 done; 1 failed (the api is left stopped: the caller restarts what it needs). Run qd_api_dump first.
+qd_api_step_down() {
+  local -a args=()
+  local a
+  qd_stop_service api
+  if [[ -n "$(qd_compose qd-platform ps -q api 2>/dev/null </dev/null | head -1)" ]]; then
+    qd_log "the api did not stop; no step-down"
+    return 1
+  fi
+  while IFS= read -r a; do args+=("$a"); done < <(qd_compose_args qd-platform)
+  docker rm -f qd-stepdown-api >/dev/null 2>&1 || true
+  if ! timeout -k 10 "$QD_STEPDOWN_S" docker "${args[@]}" run --rm --no-deps --name qd-stepdown-api job downgrade "$1" \
+      </dev/null; then
+    docker rm -f qd-stepdown-api >/dev/null 2>&1 || true
+    qd_log "the schema step-down to $1 failed"
+    return 1
+  fi
+  qd_log "schema stepped down to $1"
 }

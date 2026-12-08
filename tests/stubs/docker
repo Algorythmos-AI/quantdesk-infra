@@ -6,9 +6,14 @@ set -uo pipefail
 echo "docker $*" >> "$STUB_LOG"
 case "$1" in
   run)
-    # docker run ... --entrypoint python <ref> -c ...: an api image reports its newest migration. STUB_HEADS holds
-    # space-separated <ref part>=<head> pairs; a ref matching none prints nothing (the head cannot be read).
-    for pair in ${STUB_HEADS:-}; do [[ "$*" == *"${pair%%=*}"* ]] && { echo "${pair#*=}" | tr + " "; exit 0; }; done
+    # docker run ... --entrypoint python <ref> -c ...: an api image reports its migrations, two lines: its head(s),
+    # then every revision it knows. STUB_HEADS holds space-separated <ref part>=<heads>:<known> entries (+ joins two
+    # heads, commas separate known revisions); a ref matching none prints nothing (cannot be read).
+    [[ -n "${STUB_ARM_ON_READ:-}" ]] && touch "$STUB_ARM_ON_READ"   # trading armed while the images are read
+    for pair in ${STUB_HEADS:-}; do
+      [[ "$*" == *"${pair%%=*}"* ]] || continue
+      v="${pair#*=}"; echo "${v%%:*}" | tr + " "; echo "${v#*:}" | tr , " "; exit 0
+    done
     exit 1 ;;
   exec)
     # docker exec <cid> pg_dump ...: STUB_DUMP_FAIL=1 fails; STUB_DUMP_EMPTY=1 succeeds with no bytes.
@@ -48,17 +53,21 @@ case "$1" in
         for b in ${STUB_BAD_REFS:-}; do [[ "$ref" == *"$b"* ]] && exit 1; done
         exit 0 ;;
       run)
-        # The schema step-down of an api rollback: `run ... api downgrade <rev>` exits STUB_STEPDOWN_RC (default 0).
-        if [[ "$*" == *" api downgrade "* ]]; then
-          cat "${envs[@]}" 2>/dev/null | sed -n 's/^QD_IMAGE_API=//p' | tail -1 > "$STUB_STATE/stepdown-ref"
+        # The schema step-down of an api rollback: `run ... job downgrade <rev>` exits STUB_STEPDOWN_RC (default 0).
+        if [[ "$*" == *" job downgrade "* ]]; then
+          img=$(cat "${envs[@]}" 2>/dev/null | sed -n 's/^QD_IMAGE_API=//p' | tail -1)
+          printf '%s\n' "$img" > "$STUB_STATE/stepdown-ref"
+          target="${*: -1}"; known=""
+          for pair in ${STUB_HEADS:-}; do [[ "$img" == *"${pair%%=*}"* ]] && known=",${pair#*:},"; done
+          [[ "$known" == *",$target,"* ]] || exit 2   # like the real command: UNKNOWN_TARGET
           exit "${STUB_STEPDOWN_RC:-0}"
         fi
         # The start check of a jobs-only app (qd_apply): `run ... job --help` exits 0 unless the release names a bad ref.
         ref=$(cat "${envs[@]}" 2>/dev/null | sed -n 's/^QD_IMAGE_[A-Z_]*=//p' | tail -1)
         for b in ${STUB_BAD_REFS:-}; do [[ "$ref" == *"$b"* ]] && exit 1; done
         exit 0 ;;
-      ps) echo cid0123; exit 0 ;;
-      stop) rm -f "$STUB_STATE/running"; exit 0 ;;
+      ps) { [[ "$*" == *postgres* || -e "$STUB_STATE/running" ]] && echo cid0123; } || true; exit 0 ;;   # a stopped service lists nothing
+      stop) [[ "${STUB_STOP_FAIL:-}" == 1 ]] || rm -f "$STUB_STATE/running"; exit 0 ;;   # STUB_STOP_FAIL: stop does nothing
       config) exit 0 ;;
     esac ;;
 esac

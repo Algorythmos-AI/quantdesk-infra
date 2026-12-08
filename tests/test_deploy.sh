@@ -16,7 +16,8 @@ setup() {
   export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_LOG="$T/docker.log" STUB_STATE="$T" \
          STUB_PAGES="$T/pages" STUB_GHCR="$T/ghcr" PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000" QD_HEALTH_WAIT_S=1
   unset STUB_BAD_REFS STUB_PULL_FAIL STUB_DATE_FAIL STUB_LOCKED STUB_RUNNING_JOB STUB_PS_FAIL STUB_GHCR_FAIL STUB_TZ \
-        STUB_TIMEOUT_EXPIRE STUB_CACHED STUB_IMAGE_DIGESTS STUB_HEADS STUB_DUMP_FAIL STUB_DUMP_EMPTY STUB_STEPDOWN_RC
+        STUB_TIMEOUT_EXPIRE STUB_CACHED STUB_IMAGE_DIGESTS STUB_HEADS STUB_DUMP_FAIL STUB_DUMP_EMPTY STUB_STEPDOWN_RC \
+        STUB_ARM_ON_READ STUB_STOP_FAIL
   mkdir -p "$QD_ROOT/execution" "$QD_ROOT/infra/compose" "$QD_RUN/secrets/host" "$STUB_GHCR"
   printf 'QD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\nQD_TELEGRAM_CHAT_ID=-1007\n' > "$QD_PAGING"
   printf 'ghcr-reader\n' > "$T/ghcr-user"                                   # next to the paging file
@@ -455,28 +456,28 @@ check "qd_page: a malformed token is never sent" test "$rc" = 0 -a ! -s "$STUB_P
 # shellcheck disable=SC2317,SC2329  # called through check
 in_order() { local log="$1" n=0 line; shift; for p in "$@"; do line=$(grep -n -- "$p" "$log" | head -1 | cut -d: -f1); [[ -n "$line" && "$line" -gt "$n" ]] || return 1; n=$line; done; }
 # shellcheck disable=SC2317,SC2329  # called through check
-dumps() { find "$QD_ROOT/backups/pre-rollback" -name 'api-*.dump' -size +0 2>/dev/null | wc -l | tr -d ' '; }
+dumps() { find "$QD_ROOT/backups/pre-step-down" -name 'api-*.dump' -size +0 2>/dev/null | wc -l | tr -d ' '; }
 
-setup; two_releases api; export STUB_HEADS="$A=0002 $B=0002"; rc=$(run "$BIN/qd-rollback" api)
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0002:0002,0001"; rc=$(run "$BIN/qd-rollback" api)
 check "api rollback, same migration in both images: exit 0, no dump and no step-down" \
   bash -c "test $rc = 0 && ! grep -q 'pg_dump' '$STUB_LOG' && ! grep -q ' downgrade ' '$STUB_LOG'"
 check "api rollback, same migration: runs the previous digest" test "$(rel api)" = "$REG/quantdesk-api@$A"
 unset STUB_HEADS
 
-setup; two_releases api; export STUB_HEADS="$A=0002 $B=0003"; rc=$(run "$BIN/qd-rollback" api)
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001"; rc=$(run "$BIN/qd-rollback" api)
 check "api rollback across a migration: exit 0, runs the previous digest" test "$rc" = 0 -a "$(rel api)" = "$REG/quantdesk-api@$A"
 check "api rollback across a migration: dump, stop, step-down to 0002, then the previous image up, in that order" \
-  in_order "$STUB_LOG" "exec .* pg_dump" " stop api" "run --rm --no-deps --name qd-stepdown-api api downgrade 0002" " up "
+  in_order "$STUB_LOG" "exec .* pg_dump" " stop api" "run --rm --no-deps --name qd-stepdown-api job downgrade 0002" " up "
 check "api rollback across a migration: the step-down runs on the current image (before the swap)" \
   test "$(cat "$STUB_STATE/stepdown-ref")" = "$REG/quantdesk-api@$B"
 check "api rollback across a migration: one non-empty dump on the host" test "$(dumps)" = 1
 check "api rollback across a migration: recorded stepped-down with the dump path, then ok" \
-  bash -c "grep -q '\"result\":\"stepped-down\".*\"note\":\"$QD_ROOT/backups/pre-rollback/api-' '$QD_ROOT/deploy/deploys.jsonl' && test '$(last_result)' = ok"
+  bash -c "grep -q '\"result\":\"stepped-down\".*\"note\":\"$QD_ROOT/backups/pre-step-down/api-' '$QD_ROOT/deploy/deploys.jsonl' && test '$(last_result)' = ok"
 check "api rollback across a migration: the images are read with no network and no pull" \
   bash -c "grep -q 'run --rm --pull never --network none --entrypoint python $REG/quantdesk-api@$A' '$STUB_LOG'"
 unset STUB_HEADS
 
-setup; two_releases api; export STUB_HEADS="$A=0002 $B=0003" STUB_DUMP_FAIL=1; rc=$(run "$BIN/qd-rollback" api)
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_DUMP_FAIL=1; rc=$(run "$BIN/qd-rollback" api)
 check "api rollback, the dump fails: refused (2), api never stopped, nothing stepped down" \
   bash -c "test $rc = 2 && ! grep -q ' stop ' '$STUB_LOG' && ! grep -q ' downgrade ' '$STUB_LOG'"
 check "api rollback, the dump fails: recorded dump-failed, no dump file left" \
@@ -484,11 +485,11 @@ check "api rollback, the dump fails: recorded dump-failed, no dump file left" \
 check "api rollback, the dump fails: release files unchanged" unchanged api
 unset STUB_DUMP_FAIL
 
-setup; two_releases api; export STUB_HEADS="$A=0002 $B=0003" STUB_DUMP_EMPTY=1; rc=$(run "$BIN/qd-rollback" api)
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_DUMP_EMPTY=1; rc=$(run "$BIN/qd-rollback" api)
 check "api rollback, an empty dump: refused (2), nothing stopped" bash -c "test $rc = 2 && ! grep -q ' stop ' '$STUB_LOG'"
 unset STUB_DUMP_EMPTY
 
-setup; two_releases api; export STUB_HEADS="$A=0002 $B=0003" STUB_STEPDOWN_RC=2; rc=$(run "$BIN/qd-rollback" api)
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_STEPDOWN_RC=2; rc=$(run "$BIN/qd-rollback" api)
 check "api rollback, the step-down is refused: exit 1, nothing swapped, the current image up again" \
   bash -c "test $rc = 1 && test '$(rel api)' = '$REG/quantdesk-api@$B' && test \"\$(cat '$STUB_STATE/running')\" = '$REG/quantdesk-api@$B'"
 check "api rollback, the step-down is refused: recorded step-down-failed-restored, paged at priority 4" \
@@ -496,30 +497,90 @@ check "api rollback, the step-down is refused: recorded step-down-failed-restore
 check "api rollback, the step-down is refused: release files unchanged" unchanged api
 unset STUB_STEPDOWN_RC
 
-setup; two_releases api; export STUB_HEADS="$A=0002 $B=0003" STUB_STEPDOWN_RC=1 STUB_BAD_REFS="$B"; rc=$(run "$BIN/qd-rollback" api)
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_STEPDOWN_RC=1 STUB_BAD_REFS="$B"; rc=$(run "$BIN/qd-rollback" api)
 check "api rollback, step-down fails and the current image does not come back: exit 1, stopped, URGENT page" \
   bash -c "test $rc = 1 && test '$(last_result)' = step-down-failed-stopped && grep -q '^QuantDesk URGENT: api is down' '$STUB_PAGES'"
 unset STUB_STEPDOWN_RC STUB_BAD_REFS
 
-setup; two_releases api; export STUB_HEADS="$A=0002 $B=0003" STUB_BAD_REFS="$A"; rc=$(run "$BIN/qd-rollback" api)
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_BAD_REFS="$A"; rc=$(run "$BIN/qd-rollback" api)
 check "api rollback, stepped down but the previous image unhealthy: exit 1, the current image back (it migrates up again)" \
   bash -c "test $rc = 1 && test '$(last_result)' = failed-restored && test '$(rel api)' = '$REG/quantdesk-api@$B'"
 unset STUB_BAD_REFS
 
-setup; two_releases api; export STUB_HEADS="$B=0003"; rc=$(run "$BIN/qd-rollback" api)
+setup; two_releases api; export STUB_HEADS="$B=0003:0003,0002,0001"; rc=$(run "$BIN/qd-rollback" api)
 check "api rollback, the previous image's migration cannot be read: refused (2), nothing stopped or dumped" \
-  bash -c "test $rc = 2 && test '$(last_result)' = head-unreadable && ! grep -q -e ' stop ' -e pg_dump '$STUB_LOG'"
+  bash -c "test $rc = 2 && test '$(last_result)' = schema-unknown && ! grep -q -e ' stop ' -e pg_dump '$STUB_LOG'"
 check "api rollback, head unreadable: release files unchanged" unchanged api
-setup; two_releases api; export STUB_HEADS="$A=0002+0002b $B=0003"; rc=$(run "$BIN/qd-rollback" api)
+setup; two_releases api; export STUB_HEADS="$A=0002+0002b:0002,0002b,0001 $B=0003:0003,0002,0001"; rc=$(run "$BIN/qd-rollback" api)
 check "api rollback, an image with two newest migrations: refused (2), nothing stopped" \
   bash -c "test $rc = 2 && ! grep -q ' stop ' '$STUB_LOG'"
 unset STUB_HEADS
 
-setup; two_releases api; export STUB_HEADS="$A=0002 $B=0003"; touch "$QD_ROOT/execution/armed"; rc=$(run "$BIN/qd-rollback" api)
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001"; touch "$QD_ROOT/execution/armed"; rc=$(run "$BIN/qd-rollback" api)
 check "api rollback while armed: refused before any image is read" bash -c "test $rc = 2 && test ! -s '$STUB_LOG'"
 unset STUB_HEADS
 
-setup; two_releases execution; export STUB_HEADS="$A=0002 $B=0003"; rc=$(run "$BIN/qd-rollback" execution)
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001"; run "$BIN/qd-rollback" api >/dev/null; : > "$STUB_LOG"; : > "$STUB_PAGES"
+rc=$(run "$BIN/qd-rollback" api)
+check "api forward again after a step-down: exit 0, runs the newer digest" test "$rc" = 0 -a "$(rel api)" = "$REG/quantdesk-api@$B"
+check "api forward again: no dump, no step-down, no page (the newer image migrates up)" \
+  bash -c "! grep -q -e pg_dump -e ' downgrade ' '$STUB_LOG' && test ! -s '$STUB_PAGES'"
+unset STUB_HEADS
+
+setup; two_releases api; export STUB_HEADS="$A=0009:0009,0008 $B=0003:0003,0002,0001"; rc=$(run "$BIN/qd-rollback" api)
+check "api rollback between unrelated migration histories: refused (2), nothing stopped" \
+  bash -c "test $rc = 2 && test '$(last_result)' = schema-unknown && ! grep -q ' stop ' '$STUB_LOG'"
+unset STUB_HEADS
+
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_RUNNING_JOB=api-jwks; rc=$(run "$BIN/qd-rollback" api)
+check "api rollback while an api job runs: refused (2) before any image is read" \
+  bash -c "test $rc = 2 && ! grep -q -e 'entrypoint python' -e ' pull ' '$STUB_LOG'"
+unset STUB_HEADS STUB_RUNNING_JOB
+
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001"; mkdir -p "$QD_ROOT/backups/pre-step-down"
+for i in 1 2 3 4 5 6; do echo old > "$QD_ROOT/backups/pre-step-down/api-2026010${i}T000000Z.dump"; touch -t 20260101000$i "$QD_ROOT/backups/pre-step-down/api-2026010${i}T000000Z.dump"; done
+rc=$(run "$BIN/qd-rollback" api)
+check "pre-step-down dumps: the newest five are kept, today's among them" \
+  bash -c "test $rc = 0 && test \"\$(ls '$QD_ROOT/backups/pre-step-down' | wc -l | tr -d ' ')\" = 5 && ls '$QD_ROOT/backups/pre-step-down' | grep -qv '^api-2026010'"
+unset STUB_HEADS
+
+setup; run dep api "$A" >/dev/null; : > "$STUB_LOG"; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_BAD_REFS="$B"; rc=$(run dep api "$B")
+check "deploy of an api that migrates and then fails: the new image steps the schema down before the old one starts" \
+  bash -c "test $rc = 1 && test '$(cat "$STUB_STATE/stepdown-ref" 2>/dev/null)' = '$REG/quantdesk-api@$B' && grep -q '\"result\":\"stepped-down\"' '$QD_ROOT/deploy/deploys.jsonl'"
+check "...and the previous image runs again (recorded rolled-back)" \
+  bash -c "test '$(last_result)' = rolled-back && test '$(rel api)' = '$REG/quantdesk-api@$A'"
+unset STUB_HEADS STUB_BAD_REFS
+
+setup; run dep api "$A" >/dev/null; : > "$STUB_LOG"; export STUB_HEADS="$A=0002:0002,0001 $B=0002:0002,0001" STUB_BAD_REFS="$B"; rc=$(run dep api "$B")
+check "deploy of an api with the same migration that fails: no step-down" \
+  bash -c "test $rc = 1 && ! grep -q ' downgrade ' '$STUB_LOG' && test '$(last_result)' = rolled-back"
+unset STUB_HEADS STUB_BAD_REFS
+
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_ARM_ON_READ="$QD_ROOT/execution/armed"; rc=$(run "$BIN/qd-rollback" api)
+check "api rollback, armed while the images were read: refused (2) before the dump or the stop" \
+  bash -c "test $rc = 2 && ! grep -q -e pg_dump -e ' stop ' '$STUB_LOG'"
+check "api rollback, armed during the reads: release files unchanged" unchanged api
+unset STUB_HEADS STUB_ARM_ON_READ
+
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001"; rc=$(run "$BIN/qd-rollback" api)
+check "api step-down: a leftover qd-stepdown-api container is removed before the run" \
+  in_order "$STUB_LOG" "rm -f qd-stepdown-api" "run --rm --no-deps --name qd-stepdown-api job downgrade 0002"
+check "api step-down: the dump is readable by its owner only" \
+  bash -c "f=\$(ls '$QD_ROOT'/backups/pre-step-down/api-*.dump | head -1); test \"\$(stat -f %Lp \"\$f\" 2>/dev/null || stat -c %a \"\$f\")\" = 600"
+unset STUB_HEADS
+
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_STOP_FAIL=1; rc=$(run "$BIN/qd-rollback" api)
+check "api step-down when the api does not stop: no downgrade runs, nothing swapped, exit 1" \
+  bash -c "test $rc = 1 && ! grep -q ' downgrade ' '$STUB_LOG' && test '$(rel api)' = '$REG/quantdesk-api@$B'"
+unset STUB_HEADS STUB_STOP_FAIL
+
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001"; rm -f "$QD_ROOT/deploy/deploys.jsonl"; mkdir -p "$QD_ROOT/deploy/deploys.jsonl"
+rc=$(run "$BIN/qd-rollback" api)
+check "api step-down with a deploy record that cannot be written: the swap still happens (the api is not left stopped)" \
+  test "$(cat "$STUB_STATE/running")" = "$REG/quantdesk-api@$A"
+unset STUB_HEADS
+
+setup; two_releases execution; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001"; rc=$(run "$BIN/qd-rollback" execution)
 check "a rollback of another app never reads migrations or dumps" \
   bash -c "test $rc = 0 && ! grep -q -e 'entrypoint python' -e pg_dump '$STUB_LOG'"
 unset STUB_HEADS

@@ -51,25 +51,41 @@ Between steps 1 and 3, check the app does its work on the previous release:
 
 ### api across a migration
 
-When the two api images carry different newest migrations, `qd-rollback api` steps the schema down before the swap:
+`qd-rollback api` first reads the migrations of both images from the images themselves (no network). What it does
+next depends on which image knows the other's newest migration:
 
-1. Both heads are read from the images with no network.
-2. A `pg_dump` goes to `/srv/quantdesk/backups/pre-rollback/`; the rollback is refused if it cannot be written.
-3. The api is stopped.
-4. The current image runs `python -m quantdesk_api downgrade <previous head>`.
-5. The previous image comes up.
+- **The same newest migration:** nothing more.
+- **Going back to an image that does not know the current schema** (drill step 1 after a release that migrated):
+  1. Arming and the window are checked again.
+  2. A `pg_dump` goes to `/srv/quantdesk/backups/pre-step-down/` (mode 0600, the newest 5 kept); the rollback is
+     refused if it cannot be written.
+  3. The api is stopped.
+  4. The current image runs `downgrade <previous head>` as a one-off of compose service `job`.
+  5. The previous image comes up.
 
-The deploy record gains a `stepped-down` line with the dump path. Step 3 of the drill, going forward again, needs no
-step-down: the newer image migrates up at start.
+  The deploy record gains a `stepped-down` line with the dump path. The dump is taken before the stop, so it misses
+  writes made in the seconds between.
+- **Going forward again** (drill step 3): nothing more. The newer image's `serve` migrates up at start.
+- **Neither image knows the other's newest migration, or a migration list cannot be read:** refused with
+  `schema-unknown` (exit 2). Nothing changed.
 
+Other outcomes:
 - A `downgrade` that refuses means some step between the two migrations would drop rows. Do not force it: go forward
   and fix it in a release.
-- `head-unreadable` or `dump-failed` (exit 2) changed nothing.
+- `dump-failed` (exit 2) changed nothing.
 - `step-down-failed-restored` (exit 1, ALERT) means the current image is running again.
-- `step-down-failed-stopped` (exit 1, URGENT) means the api is down: deploy the current digest again with `qd-deploy`.
+- `interrupted` (exit 1, ALERT) means the run was stopped during the step-down; the current image was started again.
+- `step-down-failed-stopped` (exit 1, URGENT) means the api is down: `sudo qd-up` starts it on the release it has (the
+  current image, which migrates up).
+
+While an api job (anchor, digest, jwks-refresh) runs, `qd-deploy api` and `qd-rollback api` are refused; try again a
+minute later.
+
+When a deploy of a new api image fails its health check after it migrated, `qd-deploy` steps the schema down with the
+new image before it starts the previous one (record `stepped-down`, then `rolled-back`).
 
 Images released before api's `downgrade` command cannot step down. The newer image always does it, so this works for
-any rollback whose current image has the command.
+any move whose newer image has the command.
 
 ## Passed when
 
