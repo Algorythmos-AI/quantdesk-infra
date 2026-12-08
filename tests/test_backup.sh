@@ -57,6 +57,28 @@ check "one success ping" bash -c "grep -q 'qd-backup\"' '$STUB_PAGES' && ! grep 
 check "the exclude file is removed at exit" bash -c "test -s '$STUB_LOG.exclude-path' && test ! -e \"\$(cat '$STUB_LOG.exclude-path')\""
 rm -rf "$T"
 
+setup; session 2026-12-04 ok; echo '{"session":"2026-12-04","dropped_rows":3}' > "$QD_ROOT/market-data/tape/2026-12-04/manifest.json"
+session 2026-12-05 ok; rm "$QD_ROOT/market-data/tape/2026-12-05/manifest.json"
+session 2026-12-07 none; echo '[true]' > "$QD_ROOT/market-data/tape/receipts/2026-12-07.json"
+session 2026-12-08 ok; chmod 000 "$QD_ROOT/market-data/tape/2026-12-08/manifest.json"
+session 2026-12-09 ok; backup
+tape="$QD_ROOT/market-data/tape"
+check "a manifest changed after its receipt: the session stays in" kept "$tape/2026-12-04"
+check "a receipt whose manifest is gone: the session stays in" kept "$tape/2026-12-05"
+check "a receipt that is not an object: the session stays in" kept "$tape/2026-12-07"
+check "an unreadable manifest: the session stays in and the backup still succeeds" \
+  bash -c "test $rc = 0 && ! grep -q '/fail' '$STUB_PAGES'"
+if [[ "$(/usr/bin/id -u)" != 0 ]]; then   # root reads a mode-000 file: the case only exists for other users
+  check "an unreadable manifest: the session stays in" kept "$tape/2026-12-08"
+fi
+check "...while a good session beside them is still left out" excluded "$tape/2026-12-09"
+chmod 644 "$tape/2026-12-08/manifest.json"; rm -rf "$T"
+
+check "the default tape bucket is the one compose gives market-data" \
+  bash -c "grep -q '^tape_bucket=\"\${QD_MD_TAPE_BUCKET:-qd-md-tape}\"' '$HERE/../bin/qd-backup' && test \"\$(grep -c 'QD_MD_TAPE_BUCKET: qd-md-tape ' '$HERE/../compose/qd-market-data.yaml')\" -ge 1 && ! grep -E 'QD_MD_TAPE_BUCKET: ' '$HERE/../compose/qd-market-data.yaml' | grep -vq 'qd-md-tape '"
+check "the tape root is the market-data data folder's tape (compose mounts /srv/quantdesk/market-data at /data)" \
+  grep -q -- '- /srv/quantdesk/market-data:/data' "$HERE/../compose/qd-market-data.yaml"
+
 setup; QD_MD_TAPE_BUCKET=other; export QD_MD_TAPE_BUCKET; session 2026-12-07 otherbucket; session 2026-12-04 ok; backup
 check "the bucket comes from QD_MD_TAPE_BUCKET when set" excluded "$QD_ROOT/market-data/tape/2026-12-07"
 check "...and a receipt for the default bucket then does not count" kept "$QD_ROOT/market-data/tape/2026-12-04"
