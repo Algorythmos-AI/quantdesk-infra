@@ -42,7 +42,18 @@ fi
 # The first change is next: an override of the window is recorded and paged here, not for a command refused above.
 if qd_window_app "$app"; then qd_window_gate "$app" || exit 2; fi
 
-docker pull --quiet "$prev" >/dev/null || { qd_record "$app" rollback pull-failed "$cur" "$prev"; qd_die "could not pull $prev"; }
+# The previous image is usually still on the host (qd-deploy pulled it before). Use that copy when Docker holds it under
+# exactly this repository and digest, so a rollback does not depend on the registry; otherwise pull it.
+cached_ref() {
+  local digests
+  digests=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$1" 2>/dev/null) || return 1
+  grep -qxF -- "$1" <<<"$digests"
+}
+if cached_ref "$prev"; then
+  qd_log "using the local copy of $prev (no pull)"
+else
+  docker pull --quiet "$prev" >/dev/null || { qd_record "$app" rollback pull-failed "$cur" "$prev"; qd_die "could not pull $prev, and Docker holds no local copy of it"; }
+fi
 
 qd_write_release "$app" "$prev"      # the current file becomes .previous: the swap
 if qd_apply "$app" "$prev"; then
