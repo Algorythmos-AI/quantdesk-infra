@@ -100,6 +100,7 @@ services:
     mem_limit: ${QD_JOB_MEMORY_MAX:-512m}
     cpus: 1.0
     pids_limit: 200
+    healthcheck: {disable: true}   # the image HEALTHCHECK reads the health document only `serve` writes
     networks:
       qd-internal: {ipv4_address: 172.30.0.32}
       qd-engines: {}

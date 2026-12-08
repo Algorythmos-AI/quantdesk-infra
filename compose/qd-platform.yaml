@@ -138,6 +138,7 @@ services:
     mem_limit: ${QD_JOB_MEMORY_MAX:-256m}
     cpus: 0.5
     pids_limit: 100
+    healthcheck: {disable: true}   # the image HEALTHCHECK probes /livez, which only the api service serves
     networks:
       qd-internal: {ipv4_address: 172.30.0.14}
 
