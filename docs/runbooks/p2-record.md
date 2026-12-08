@@ -248,7 +248,9 @@ Times in the Evidence column are UTC with New York in brackets; the Date column 
    `HEALTHCHECK`, so every job container also runs `python -m quantdesk_market_data healthcheck` against a port the job
    does not serve (seen in `docker top` of the report container, which `docker ps` showed as `unhealthy`). Harmless:
    wasted CPU and a misleading status. **Fix, a follow-up infra pull request:** `healthcheck: {disable: true}` on the
-   `job` service in `compose/qd-market-data.yaml`, with the compose test updated.
+   `job` service in `compose/qd-market-data.yaml`, with the compose test updated. Fixed by #48, which disables it on the
+   `job` service of `qd-market-data.yaml`, `qd-execution.yaml` and `qd-platform.yaml` (the other three images'
+   healthcheck tests only the image itself).
 
 ## Deviation from D-030, recorded
 
