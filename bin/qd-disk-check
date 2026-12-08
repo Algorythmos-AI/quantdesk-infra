@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Every 15 minutes (qd-disk-check.timer): read the free space of the filesystem that holds /srv/quantdesk (the
+# journals, the market-data tape, postgres) and ping the dead-man check qd-disk (monitoring/healthchecks.md).
+# QD_DISK_MIN_GB (bin/qd-lib.sh) or more free: ping success, exit 0. Less, or a df that cannot be read: ping /fail
+# and exit 1 (OnFailure=qd-alert@ pages, once an hour while it stays so). Reads only: it deletes nothing.
+# `sudo qd-status` shows the same number and the size of the tape.
+set -uo pipefail
+QD_PROG=qd-disk-check
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+
+if ! kb=$(qd_disk_kb); then
+  qd_log "cannot read the free space of $QD_ROOT (df gave no answer)"
+  qd_hc qd-disk fail
+  exit 1       # OnFailure=qd-alert@ pages: an unreadable disk is not a healthy one
+fi
+free_kb="${kb% *}"
+if (( free_kb < QD_DISK_MIN_GB * 1048576 )); then
+  qd_log "disk low: $(qd_kb_as_gb "$free_kb") GB free under $QD_ROOT (limit ${QD_DISK_MIN_GB} GB); see sudo qd-status"
+  qd_hc qd-disk fail
+  exit 1       # OnFailure=qd-alert@ pages
+fi
+qd_hc qd-disk
+exit 0

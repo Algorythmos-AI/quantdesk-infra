@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One screen of host state for the owner: armed or not, the session gate, the kill files, the failed qd-* units,
-# each app's release and health, the last deploys, the qd-* timers and the age of the rendered secrets. Reads only;
+# the free space of the data disk and the size of the market-data tape, each app's release and health, the last
+# deploys, the qd-* timers and the age of the rendered secrets. Reads only;
 # prints no secret value.
 #
 #   sudo qd-status
@@ -34,6 +35,28 @@ if failed=$(systemctl list-units 'qd-*' --state=failed --no-legend --no-pager --
   if [[ -n "$failed" ]]; then printf '%s\n' "$failed"; echo "(check: journalctl -u <unit>)"; else echo "none"; fi
 else
   echo "systemctl not available"
+fi
+
+echo
+echo "== disk"
+if kb=$(qd_disk_kb); then
+  free_kb="${kb% *}"; total_kb="${kb#* }"
+  low=""
+  (( free_kb < QD_DISK_MIN_GB * 1048576 )) && low="  LOW: under the ${QD_DISK_MIN_GB} GB limit (qd-disk-check pages)"
+  printf 'data disk:    %s GB free of %s GB (%s)%s\n' "$(qd_kb_as_gb "$free_kb")" "$(qd_kb_as_gb "$total_kb")" "$QD_ROOT" "$low"
+else
+  echo "data disk:    UNREADABLE (df $QD_ROOT gave no answer)"
+fi
+tape="$QD_ROOT/market-data/tape"
+if [[ -d "$tape" ]]; then
+  tape_kb=$(du -sk "$tape" 2>/dev/null | awk 'NR == 1 && $1 ~ /^[0-9]+$/ {print $1}')
+  if [[ -n "$tape_kb" ]]; then
+    printf 'tape:         %s GB in %s\n' "$(qd_kb_as_gb "$tape_kb")" "$tape"
+  else
+    echo "tape:         UNREADABLE ($tape)"
+  fi
+else
+  echo "tape:         none yet ($tape does not exist)"
 fi
 
 short() { local d="${1##*@}"; if [[ -n "$1" ]]; then printf '%s' "${d:7:12}"; else printf 'none'; fi; }
