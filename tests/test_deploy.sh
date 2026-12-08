@@ -16,7 +16,7 @@ setup() {
   export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_LOG="$T/docker.log" STUB_STATE="$T" \
          STUB_PAGES="$T/pages" STUB_GHCR="$T/ghcr" PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000" QD_HEALTH_WAIT_S=1
   unset STUB_BAD_REFS STUB_PULL_FAIL STUB_DATE_FAIL STUB_LOCKED STUB_RUNNING_JOB STUB_PS_FAIL STUB_GHCR_FAIL STUB_TZ \
-        STUB_TIMEOUT_EXPIRE
+        STUB_TIMEOUT_EXPIRE STUB_CACHED STUB_IMAGE_DIGESTS
   mkdir -p "$QD_ROOT/execution" "$QD_ROOT/infra/compose" "$QD_RUN/secrets/host" "$STUB_GHCR"
   printf 'QD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\nQD_TELEGRAM_CHAT_ID=-1007\n' > "$QD_PAGING"
   printf 'ghcr-reader\n' > "$T/ghcr-user"                                   # next to the paging file
@@ -185,7 +185,22 @@ setup; two_releases execution; export STUB_PULL_FAIL="$A"; rc=$(run "$BIN/qd-rol
 check "rollback whose pull fails: exit 2, recorded pull-failed, nothing started" \
   bash -c "test $rc = 2 -a '$(last_result)' = pull-failed && ! grep -q ' up ' '$STUB_LOG'"
 check "rollback whose pull fails: both release files unchanged" unchanged execution
+check "rollback whose pull fails: the refusal says no local copy was held" grep -q "no local copy" "$T/out"
 unset STUB_PULL_FAIL
+setup; two_releases execution; export STUB_PULL_FAIL="$A" STUB_CACHED="$A"; rc=$(run "$BIN/qd-rollback" execution)
+check "rollback with the registry down but the previous image held locally: exit 0, nothing pulled" \
+  bash -c "test $rc = 0 && ! grep -q ' pull ' '$STUB_LOG' && grep -q 'using the local copy' '$T/out'"
+check "rollback from the local copy: runs the previous digest, recorded ok" \
+  test "$(rel execution)" = "$REG/quantdesk-execution@$A" -a "$(last_result)" = ok
+unset STUB_PULL_FAIL STUB_CACHED
+setup; two_releases execution; export STUB_CACHED="$A" STUB_IMAGE_DIGESTS="$REG/quantdesk-execution@$C"
+rc=$(run "$BIN/qd-rollback" execution)
+check "a local image under another digest is not used: the previous digest is pulled" \
+  bash -c "test $rc = 0 && grep -q 'pull --quiet $REG/quantdesk-execution@$A' '$STUB_LOG' && ! grep -q 'using the local copy' '$T/out'"
+unset STUB_CACHED STUB_IMAGE_DIGESTS
+setup; two_releases execution; export STUB_CACHED="$A"; touch "$QD_ROOT/execution/armed"; rc=$(run "$BIN/qd-rollback" execution)
+check "a local copy does not open the armed gate: refused" test "$rc" = 2 -a "$(rel execution)" = "$REG/quantdesk-execution@$B"
+unset STUB_CACHED
 setup; two_releases execution; cp "$QD_ROOT/releases/execution.env" "$QD_ROOT/releases/execution.env.previous"
 rc=$(run "$BIN/qd-rollback" execution)
 check "rollback when the previous release is the running one: refused, nothing pulled" \

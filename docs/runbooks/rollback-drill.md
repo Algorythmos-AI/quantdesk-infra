@@ -4,8 +4,13 @@
 every deployed app, that the way back works before it is needed. The owner runs every command; nothing here arms,
 places or changes an order.
 
-`sudo qd-rollback <app>` returns the app to the digest in `releases/<app>.env.previous`, through the same gates as
-`qd-deploy`, and swaps the two release files. Run twice, it goes forward again. That is the whole drill: there and
+`sudo qd-rollback <app>` returns the app to the digest in `releases/<app>.env.previous` and swaps the two release
+files. Run twice, it goes forward again. It passes the same lock, armed refusal, running-job rule and deploy window as
+`qd-deploy` (`--override-window <REASON_CODE>` for an emergency, recorded and paged; nothing overrides armed), but not
+the `:main` check: the previous release is whatever ran before. It uses the copy of the previous image that Docker
+still holds under exactly that digest, and pulls it only when there is none, so a rollback works while the registry
+is down as long as the image was not pruned. The deploy record (`deploys.jsonl`) logs each change; `qd-rollback`
+reads only the release files. That is the whole drill: there and
 back, so the host ends on the release it started on.
 
 ## When
@@ -27,7 +32,7 @@ back, so the host ends on the release it started on.
 Order: console, api, market-data, then (once they are deployed) research, the engines, and execution last.
 
 ```bash
-sudo qd-rollback <app>        # 1. back: exit 0, "now runs <previous>"
+sudo qd-rollback <app>        # 1. back: exit 0, "using the local copy ...", then "now runs <previous>"
 sudo qd-status                # 2. RUNNING and PREVIOUS have swapped; the app is running/healthy
 sudo qd-rollback <app>        # 3. forward again: exit 0
 sudo qd-status                # 4. RUNNING and PREVIOUS are as written down before the drill
@@ -53,7 +58,8 @@ holds two `rollback ok` lines per app, the digests end as they started, and no p
 
 | Exit and page | Meaning | Do |
 |---|---|---|
-| exit 2, no page | refused: armed, in the window, a job running, another deploy running, or no previous release | read the line it printed; nothing changed |
+| exit 2, no page | refused: armed, in the window, a job running, another deploy running, no previous release, the previous release is the one running, or it names no digest | read the line it printed; nothing changed |
+| exit 2, no page, `could not pull ... no local copy` | the previous image is neither on the host nor reachable in the registry; recorded `pull-failed` | nothing changed; [incident.md](incident.md), "A rollback is refused" |
 | exit 1, `ALERT: rollback of <app> failed` | the previous image failed its health check; the image that ran before the command is running again | nothing urgent; the previous release cannot be returned to. Find out why before relying on it |
 | exit 1, `URGENT: <app> is down: rollback failed` | neither image is healthy and the app is stopped | [incident.md](incident.md); for execution with anything open at the broker, [kill-and-flatten.md](kill-and-flatten.md) first |
 

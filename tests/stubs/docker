@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test double for the docker CLI (tests/ only). Records every call; decides health by the image the release file
 # names: STUB_BAD_REFS (space-separated) never become healthy and fail a jobs-only app's start check; STUB_PULL_FAIL
-# refs cannot be pulled.
+# refs cannot be pulled; STUB_CACHED refs are held locally (docker image inspect).
 set -uo pipefail
 echo "docker $*" >> "$STUB_LOG"
 case "$1" in
@@ -14,6 +14,14 @@ case "$1" in
     exit 0 ;;
   inspect)
     cat "$STUB_STATE/running" 2>/dev/null; exit 0 ;;
+  image)
+    # docker image inspect <ref>: found when the ref contains one of STUB_CACHED (space-separated); it then prints the
+    # ref as its repo digest, or STUB_IMAGE_DIGESTS instead when set (a local copy under another digest).
+    ref="${*: -1}"
+    for r in ${STUB_CACHED:-}; do
+      [[ "$ref" == *"$r"* ]] && { printf '%s\n' "${STUB_IMAGE_DIGESTS:-$ref}"; exit 0; }
+    done
+    exit 1 ;;
   compose)
     shift; envs=(); sub=""
     while (( $# )); do

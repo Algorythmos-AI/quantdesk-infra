@@ -57,6 +57,9 @@ others'). When an app adds, removes or re-prioritises a page, its row changes he
 
 ## Dead-man checks (healthchecks.io)
 
+Every check of [../../monitoring/healthchecks.md](../../monitoring/healthchecks.md), including the liveness checks
+and job pings added with #57. A check added there gets its row here in the same pull request.
+
 | Check | Tier | The one first action |
 |---|---|---|
 | `qd-execution` | URGENT | Alpaca app: positions and their stops (the broker-side stops are the backstop); then the host |

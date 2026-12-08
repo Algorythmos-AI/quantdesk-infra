@@ -42,6 +42,24 @@ Logs are JSON, one event per line, with no secrets. Pages carry no symbol or pri
 | api, console, Postgres or tunnel not healthy (`qd-stack-live`, two reads in a row) | `sudo qd-status`; `docker compose -p qd-platform logs --since 30m <service>`; `sudo qd-up` starts one that is not running |
 | disk low (`qd-disk-check`: under 15 GB free) | `sudo qd-status`, section "disk": the free space and the size of the tape; `sudo du -xh --max-depth=2 /srv/quantdesk \| sort -h \| tail` shows what grew. Never remove a journal or an outbox. A tape session is removed only after the `tape-archive` job has verified its upload (`journalctl -u qd-market-data-tape-archive`) |
 
+### A rollback is refused
+
+`qd-rollback` refuses (exit 2) and prints why. Two cases need more than waiting:
+
+- **`trading is armed` while nothing is armed.** The marker `/srv/quantdesk/execution/armed` is written and removed by
+  execution; it can stay behind if execution stopped while armed or could not remove it (`ARMED_MARKER_UNWRITABLE`).
+  No flag overrides it, by design. Safe action, in this order: disarm from the console (kill state 1 at least);
+  confirm at the broker that nothing is working that should not be; confirm `sudo qd-status` and the console agree
+  that execution is disarmed or stopped. Only then remove the marker by hand (`sudo rm /srv/quantdesk/execution/armed`),
+  name it in the write-up, and run the rollback. Execution writes the marker again at the next arming. Never remove
+  it while execution reports armed. Who acts: the owner.
+- **`could not pull ..., and Docker holds no local copy of it`** (recorded `pull-failed`). `qd-rollback` uses the copy
+  of the previous image that Docker still holds under the same digest; this means the copy was pruned and the
+  registry cannot be reached. Safe action: leave the app on what it runs, check the registry's status and the host's
+  read token (`sudo qd-status`; [secret-rotation.md](secret-rotation.md), the GHCR row), and roll back when it answers.
+  If the running release is the problem and execution is affected, stay disarmed meanwhile. Never prune images on
+  the host while a release may still need rolling back. Who acts: the owner.
+
 ## URGENT codes: one entry each
 
 Every URGENT page in [alert-tiers.md](alert-tiers.md), in one line: what it means, the first thing to look at, the
