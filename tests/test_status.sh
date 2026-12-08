@@ -37,7 +37,7 @@ rm -rf "$T"
 
 # ---- the disk section --------------------------------------------------------------------------------------------
 GB=1048576   # KiB
-# shellcheck disable=SC2329  # called through check
+# shellcheck disable=SC2317,SC2329  # called through check
 disk_line() { grep -c "^$1" "$T/out" | grep -qx 1 && grep "^$1" "$T/out" | grep -q -- "$2"; }
 
 setup; export STUB_DF="$((47 * GB)) $((58 * GB))"; status
