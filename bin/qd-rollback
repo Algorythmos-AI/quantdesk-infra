@@ -8,9 +8,18 @@
 # 04:00-20:00 New York), is recorded with its reason and paged, and never overrides the armed marker. The previous
 # digest is whatever ran before: it is not compared with the `:main` image.
 #
+# api only: an image starts only on a schema it knows. When the previous image's newest migration differs from the
+# current image's, the schema is stepped down before the swap: a pg_dump first (refused if it cannot be written), then
+# the api is stopped and the current image runs `python -m quantdesk_api downgrade <previous head>` (it refuses any
+# step that would drop rows). If the step-down fails, nothing is swapped and the current image is started again (its
+# serve migrates back to its head). Both heads are read from the images themselves, with no network and no secrets.
+#
 # Exit: 0 rolled back and healthy; 1 failed (the app is put back on what it ran, or stopped); 2 refused or misused.
 set -euo pipefail
 QD_PROG=qd-rollback
+QD_HEAD_READ_S="${QD_HEAD_READ_S:-60}"     # reading an image's newest migration
+QD_DUMP_S="${QD_DUMP_S:-600}"              # the pg_dump before a schema step-down
+QD_STEPDOWN_S="${QD_STEPDOWN_S:-180}"      # the step-down itself (it waits at most 10 s for its lock)
 # shellcheck source=bin/qd-lib.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
 
@@ -53,6 +62,53 @@ if cached_ref "$prev"; then
   qd_log "using the local copy of $prev (no pull)"
 else
   docker pull --quiet "$prev" >/dev/null || { qd_record "$app" rollback pull-failed "$cur" "$prev"; qd_die "could not pull $prev, and Docker holds no local copy of it"; }
+fi
+
+# The newest migration an api image carries, read from the image alone; empty when it cannot be read.
+image_head() {
+  timeout -k 5 "$QD_HEAD_READ_S" docker run --rm --pull never --network none --entrypoint python "$1" -I -c \
+    'from alembic.script import ScriptDirectory; from quantdesk_api import migrate; print(" ".join(ScriptDirectory.from_config(migrate._config()).get_heads()))' \
+    </dev/null 2>/dev/null | tail -1
+}
+if [[ "$app" == api ]]; then
+  prev_head=$(image_head "$prev" || true); cur_head=$(image_head "$cur" || true)
+  rev_re='^[0-9A-Za-z_]{1,32}$'
+  if [[ ! "$prev_head" =~ $rev_re || ! "$cur_head" =~ $rev_re ]]; then
+    qd_record "$app" rollback head-unreadable "$cur" "$prev"
+    qd_die "cannot read one newest migration from both api images (previous '${prev_head:-none}', current '${cur_head:-none}'); nothing changed"
+  fi
+  if [[ "$prev_head" != "$cur_head" ]]; then
+    dumps="$QD_ROOT/backups/pre-rollback"
+    dump="$dumps/api-$(qd_now_utc | tr -d ':')-$cur_head.dump"
+    install -d -m 0700 "$dumps"
+    pg=$(qd_compose qd-platform ps -q postgres 2>/dev/null | head -1 || true)
+    if [[ -z "$pg" ]] || ! timeout -k 10 "$QD_DUMP_S" docker exec "$pg" pg_dump -U qd_admin -d quantdesk -Fc >"$dump.part" \
+        || [[ ! -s "$dump.part" ]]; then
+      rm -f "$dump.part"
+      qd_record "$app" rollback dump-failed "$cur" "$prev"
+      qd_die "no database dump could be written before the schema step-down $cur_head -> $prev_head; nothing changed"
+    fi
+    mv -f "$dump.part" "$dump"
+    qd_log "database dump before the schema step-down: $dump"
+    qd_stop_service "$app"
+    args=()
+    while IFS= read -r a; do args+=("$a"); done < <(qd_compose_args qd-platform)
+    if ! timeout -k 10 "$QD_STEPDOWN_S" docker "${args[@]}" run --rm --no-deps --name qd-stepdown-api api downgrade "$prev_head" \
+        </dev/null; then
+      docker rm -f qd-stepdown-api >/dev/null 2>&1 || true
+      if qd_apply "$app" "$cur"; then
+        qd_record "$app" rollback step-down-failed-restored "$cur" "$prev" "$dump"
+        qd_page "rollback of $app refused" "The schema step-down to the previous image's migration failed; nothing was swapped and the current image is running again." 4
+      else
+        qd_stop_service "$app"
+        qd_record "$app" rollback step-down-failed-stopped "$cur" "$prev" "$dump"
+        qd_page "$app is down: rollback step-down failed" "The schema step-down failed and the current image did not come back healthy. A dump from just before is on the host. If anything is open at the broker, follow kill-and-flatten.md." 5
+      fi
+      exit 1
+    fi
+    qd_record "$app" rollback stepped-down "$cur" "$prev" "$dump"
+    qd_log "schema stepped down $cur_head -> $prev_head"
+  fi
 fi
 
 qd_write_release "$app" "$prev"      # the current file becomes .previous: the swap

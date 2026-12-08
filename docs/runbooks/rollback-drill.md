@@ -49,6 +49,28 @@ Between steps 1 and 3, check the app does its work on the previous release:
 | research, gap-hunter, options-clone | jobs only: nothing is started; the release file names the previous digest and the next job would use it. Go forward again before any job's timer |
 | execution | healthy, disarmed, `GET /calendar` answers; never armed during the drill |
 
+### api across a migration
+
+When the two api images carry different newest migrations, `qd-rollback api` steps the schema down before the swap:
+
+1. Both heads are read from the images with no network.
+2. A `pg_dump` goes to `/srv/quantdesk/backups/pre-rollback/`; the rollback is refused if it cannot be written.
+3. The api is stopped.
+4. The current image runs `python -m quantdesk_api downgrade <previous head>`.
+5. The previous image comes up.
+
+The deploy record gains a `stepped-down` line with the dump path. Step 3 of the drill, going forward again, needs no
+step-down: the newer image migrates up at start.
+
+- A `downgrade` that refuses means some step between the two migrations would drop rows. Do not force it: go forward
+  and fix it in a release.
+- `head-unreadable` or `dump-failed` (exit 2) changed nothing.
+- `step-down-failed-restored` (exit 1, ALERT) means the current image is running again.
+- `step-down-failed-stopped` (exit 1, URGENT) means the api is down: deploy the current digest again with `qd-deploy`.
+
+Images released before api's `downgrade` command cannot step down. The newer image always does it, so this works for
+any rollback whose current image has the command.
+
 ## Passed when
 
 Every `qd-rollback` exited 0, each app was healthy within the health wait (180 seconds) both ways, the deploy record

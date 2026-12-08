@@ -284,14 +284,16 @@ qd_stop_service() {
   qd_compose "$project" stop "$service" || true
 }
 
-# qd_record <app> <action> <result> <from> <to>: one JSON file per event plus one line in deploys.jsonl.
+# qd_record <app> <action> <result> <from> <to> [note]: one JSON file per event plus one line in deploys.jsonl. The
+# note (a path or a fixed word, never a secret) is added as "note" only when given.
 qd_record() {
-  local app="$1" action="$2" result="$3" from="$4" to="$5" ts line
+  local app="$1" action="$2" result="$3" from="$4" to="$5" note="${6:-}" ts line
   ts=$(qd_now_utc)
   install -d -m 0755 "$QD_DEPLOY_LOG" || return 1
   line=$(jq -cn --arg ts "$ts" --arg app "$app" --arg action "$action" --arg result "$result" \
-    --arg from "$from" --arg to "$to" --arg by "${SUDO_USER:-root}" \
-    '{ts:$ts, app:$app, action:$action, result:$result, from:$from, to:$to, by:$by}') || return 1
+    --arg from "$from" --arg to "$to" --arg by "${SUDO_USER:-root}" --arg note "$note" \
+    '{ts:$ts, app:$app, action:$action, result:$result, from:$from, to:$to, by:$by}
+     + (if $note == "" then {} else {note:$note} end)') || return 1
   printf '%s\n' "$line" > "$QD_DEPLOY_LOG/${ts//:/}-$app-$action.json" || return 1
   printf '%s\n' "$line" >> "$QD_DEPLOY_LOG/deploys.jsonl" || return 1
 }

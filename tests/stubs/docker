@@ -5,6 +5,16 @@
 set -uo pipefail
 echo "docker $*" >> "$STUB_LOG"
 case "$1" in
+  run)
+    # docker run ... --entrypoint python <ref> -c ...: an api image reports its newest migration. STUB_HEADS holds
+    # space-separated <ref part>=<head> pairs; a ref matching none prints nothing (the head cannot be read).
+    for pair in ${STUB_HEADS:-}; do [[ "$*" == *"${pair%%=*}"* ]] && { echo "${pair#*=}" | tr + " "; exit 0; }; done
+    exit 1 ;;
+  exec)
+    # docker exec <cid> pg_dump ...: STUB_DUMP_FAIL=1 fails; STUB_DUMP_EMPTY=1 succeeds with no bytes.
+    [[ "${STUB_DUMP_FAIL:-}" == 1 ]] && exit 1
+    [[ "${STUB_DUMP_EMPTY:-}" == 1 ]] || echo PGDMP-fake
+    exit 0 ;;
   pull)
     for r in ${STUB_PULL_FAIL:-}; do [[ "$*" == *"$r"* ]] && exit 1; done; exit 0 ;;
   ps)
@@ -38,6 +48,11 @@ case "$1" in
         for b in ${STUB_BAD_REFS:-}; do [[ "$ref" == *"$b"* ]] && exit 1; done
         exit 0 ;;
       run)
+        # The schema step-down of an api rollback: `run ... api downgrade <rev>` exits STUB_STEPDOWN_RC (default 0).
+        if [[ "$*" == *" api downgrade "* ]]; then
+          cat "${envs[@]}" 2>/dev/null | sed -n 's/^QD_IMAGE_API=//p' | tail -1 > "$STUB_STATE/stepdown-ref"
+          exit "${STUB_STEPDOWN_RC:-0}"
+        fi
         # The start check of a jobs-only app (qd_apply): `run ... job --help` exits 0 unless the release names a bad ref.
         ref=$(cat "${envs[@]}" 2>/dev/null | sed -n 's/^QD_IMAGE_[A-Z_]*=//p' | tail -1)
         for b in ${STUB_BAD_REFS:-}; do [[ "$ref" == *"$b"* ]] && exit 1; done
