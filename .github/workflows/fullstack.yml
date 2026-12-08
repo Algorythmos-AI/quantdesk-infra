@@ -1,0 +1,61 @@
+name: fullstack
+
+# The full-stack integration test (make fullstack-test): the api image CI publishes for `integration`, with its
+# hardened Postgres from compose/qd-platform.yaml, on --internal networks only, with throwaway secrets generated in the
+# job, then a named scenario matrix that ends each scenario in a checked safe state. Nothing here reaches a host, a
+# cloud project or a broker.
+#
+# Pulling the images: QD_PACKAGES_READ_TOKEN (a read-only packages token) is used when it is set; when it is empty or
+# unset the job's own token is used, which works while each package grants this repository read access.
+
+on:
+  pull_request:
+  push:
+    branches: [integration]
+  workflow_dispatch:
+    inputs:
+      api_tag:
+        description: api image tag to test
+        required: false
+        default: integration
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: fullstack-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fullstack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      API_REPO: ghcr.io/algorythmos-ai/quantdesk-api
+      API_TAG: ${{ inputs.api_tag || 'integration' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Log in to the image registry (read only)
+        env:
+          QD_PACKAGES_READ_TOKEN: ${{ secrets.QD_PACKAGES_READ_TOKEN }}
+          JOB_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "${QD_PACKAGES_READ_TOKEN:-}" ]; then
+            printf '%s' "$QD_PACKAGES_READ_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          else
+            printf '%s' "$JOB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          fi
+      - name: Pull the api image and pin it by digest
+        run: |
+          docker pull -q "$API_REPO:$API_TAG"
+          ref=$(docker inspect -f '{{index .RepoDigests 0}}' "$API_REPO:$API_TAG")
+          echo "QD_IMAGE_API=$ref" >> "$GITHUB_ENV"
+          echo "api image: \`$ref\` (tag $API_TAG)" >> "$GITHUB_STEP_SUMMARY"
+      - name: make fullstack-test
+        run: make fullstack-test
+      - name: Log out
+        if: always()
+        run: docker logout ghcr.io || true
