@@ -1,0 +1,63 @@
+# Rollback drill (owner)
+
+`qd-rollback` is the way back from a release that passed its health check and is still wrong. The drill proves, for
+every deployed app, that the way back works before it is needed. The owner runs every command; nothing here arms,
+places or changes an order.
+
+`sudo qd-rollback <app>` returns the app to the digest in `releases/<app>.env.previous`, through the same gates as
+`qd-deploy`, and swaps the two release files. Run twice, it goes forward again. That is the whole drill: there and
+back, so the host ends on the release it started on.
+
+## When
+
+- After an app's second deploy (before that there is no previous release, and `qd-rollback` refuses).
+- Again after any change to `qd-deploy`, `qd-rollback` or `qd-lib.sh`, and before the first arming
+  ([go-live-checklist.md](go-live-checklist.md)).
+
+## Before
+
+- [ ] **Outside the window, disarmed, flat.** Saturday or Sunday, or a weekday before 04:00 or after 20:00 New York;
+      `sudo qd-status` reads `armed: no`; no position and no working order at the broker.
+- [ ] `sudo qd-status`: for the app, both RUNNING and PREVIOUS show a digest and they differ; no job of a jobs-only
+      engine is running; no failed unit.
+- [ ] Write down RUNNING and PREVIOUS for each app.
+
+## The drill, one app at a time
+
+Order: console, api, market-data, then (once they are deployed) research, the engines, and execution last.
+
+```bash
+sudo qd-rollback <app>        # 1. back: exit 0, "now runs <previous>"
+sudo qd-status                # 2. RUNNING and PREVIOUS have swapped; the app is running/healthy
+sudo qd-rollback <app>        # 3. forward again: exit 0
+sudo qd-status                # 4. RUNNING and PREVIOUS are as written down before the drill
+tail -n 2 /srv/quantdesk/deploy/deploys.jsonl    # 5. two lines: action rollback, result ok
+```
+
+Between steps 1 and 3, check the app does its work on the previous release:
+
+| App | Check on the previous release |
+|---|---|
+| console | its pages load through the tunnel |
+| api | the console's pages still load; market-data's next heartbeat is accepted (the console shows it fresh) |
+| market-data | `/health` answers 200 from the host (`sudo systemctl start qd-md-live.service` exits 0) |
+| research, gap-hunter, options-clone | jobs only: nothing is started; the release file names the previous digest and the next job would use it. Go forward again before any job's timer |
+| execution | healthy, disarmed, `GET /calendar` answers; never armed during the drill |
+
+## Passed when
+
+Every `qd-rollback` exited 0, each app was healthy within the health wait (180 seconds) both ways, the deploy record
+holds two `rollback ok` lines per app, the digests end as they started, and no page arrived.
+
+## What a failure looks like
+
+| Exit and page | Meaning | Do |
+|---|---|---|
+| exit 2, no page | refused: armed, in the window, a job running, another deploy running, or no previous release | read the line it printed; nothing changed |
+| exit 1, `ALERT: rollback of <app> failed` | the previous image failed its health check; the image that ran before the command is running again | nothing urgent; the previous release cannot be returned to. Find out why before relying on it |
+| exit 1, `URGENT: <app> is down: rollback failed` | neither image is healthy and the app is stopped | [incident.md](incident.md); for execution with anything open at the broker, [kill-and-flatten.md](kill-and-flatten.md) first |
+
+## Record
+
+In the phase record: the date, each app, the two digests, the seconds each direction took, and anything that was
+not as written here.
