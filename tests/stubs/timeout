@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Test double (macOS has no timeout): records its options and the limit to $STUB_LOG and runs the command without a
-# limit. STUB_TIMEOUT_EXPIRE=1 answers as an expired limit does (124) without running the command.
+# limit. STUB_TIMEOUT_EXPIRE=1 answers as an expired limit does (124) without running the command; for `docker pull`
+# STUB_PULL_TIMEOUT=1 does instead.
 opts=()
 while [[ "${1:-}" == -* ]]; do opts+=("$1"); [[ "$1" == -k ]] && { opts+=("$2"); shift; }; shift; done
 echo "timeout ${opts[*]:+${opts[*]} }$1" >> "${STUB_LOG:-/dev/null}"
 shift
-[[ "${STUB_TIMEOUT_EXPIRE:-}" == 1 ]] && exit 124
+if [[ "$1 ${2:-}" == "docker pull" ]]; then [[ "${STUB_PULL_TIMEOUT:-}" == 1 ]] && exit 124
+elif [[ "${STUB_TIMEOUT_EXPIRE:-}" == 1 ]]; then exit 124; fi
 exec "$@"

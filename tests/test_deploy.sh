@@ -17,7 +17,7 @@ setup() {
          STUB_PAGES="$T/pages" STUB_GHCR="$T/ghcr" PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000" QD_HEALTH_WAIT_S=1
   unset STUB_BAD_REFS STUB_PULL_FAIL STUB_DATE_FAIL STUB_LOCKED STUB_RUNNING_JOB STUB_PS_FAIL STUB_GHCR_FAIL STUB_TZ \
         STUB_TIMEOUT_EXPIRE STUB_CACHED STUB_IMAGE_DIGESTS STUB_HEADS STUB_DUMP_FAIL STUB_DUMP_EMPTY STUB_STEPDOWN_RC \
-        STUB_ARM_ON_READ STUB_STOP_FAIL STUB_JOB_ON_READ STUB_HUP_ON_STEPDOWN
+        STUB_ARM_ON_READ STUB_STOP_FAIL STUB_JOB_ON_READ STUB_HUP_ON_STEPDOWN STUB_ARM_ON_PULL STUB_NOW_ON_PULL STUB_JOB_ON_PULL STUB_PULL_TIMEOUT
   mkdir -p "$QD_ROOT/execution" "$QD_ROOT/infra/compose" "$QD_RUN/secrets/host" "$STUB_GHCR"
   printf 'QD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\nQD_TELEGRAM_CHAT_ID=-1007\n' > "$QD_PAGING"
   printf 'ghcr-reader\n' > "$T/ghcr-user"                                   # next to the paging file
@@ -407,7 +407,23 @@ rc=$(units --anything)
 check "qd-install-units with an unknown argument: refused" test "$rc" = 2
 export STUB_DATE_FAIL=1; rc=$(units)
 check "qd-install-units when the time cannot be read: refused (fail closed)" test "$rc" = 2
-unset STUB_DATE_FAIL QD_INFRA
+unset STUB_DATE_FAIL
+# F55-1: Docker is restarted only with the deploy lock held and no job running.
+units_d() {   # as units, with `install -d` working, so the run gets as far as the lock and the job check
+  mkdir -p "$T/noinstall"
+  # shellcheck disable=SC2016  # the double's own arguments
+  printf '#!/bin/sh\n[ "$1" = -d ] && exec /usr/bin/install "$@"; exit 1\n' > "$T/noinstall/install"
+  chmod +x "$T/noinstall/install"; PATH="$T/noinstall:$PATH" "$BIN/qd-install-units" >"$T/out" 2>&1; echo $?
+}
+rc=$(STUB_RUNNING_JOB=api-anchor units_d)
+check "qd-install-units while a job runs: refused, docker not restarted" \
+  bash -c "test $rc = 2 && grep -q 'a job is running' '$T/out' && ! grep -q 'restart docker' '$STUB_LOG'"
+rc=$(STUB_LOCKED=1 units_d)
+check "qd-install-units while a deploy holds the lock: refused, docker not restarted" \
+  bash -c "test $rc = 2 && grep -q 'another deploy or rollback is running' '$T/out' && ! grep -q 'restart docker' '$STUB_LOG'"
+rc=$(STUB_PS_FAIL=1 units_d)
+check "qd-install-units when running jobs cannot be listed: refused (fail closed)" test "$rc" = 2
+unset QD_INFRA
 
 # The gate the helper calls, with the override (run from the library: the helper would go on to install).
 gate() { bash -c '. "$1/qd-lib.sh"; QD_PROG=qd-install-units; QD_OVERRIDE="$2"; qd_window_gate units' _ "$BIN" "$1" >"$T/out" 2>&1; echo $?; }
@@ -608,5 +624,27 @@ unset STUB_HEADS
 setup; rc=$(STUB_CURL_ANSWER='{"ok":false,"description":"Forbidden"}' run page "t" "b" 4)
 check "qd_page: a refused send is logged and still exits 0" test "$rc" = 0
 check "qd_page: the refusal is logged" grep -q "Telegram unreachable or refused" "$T/out"
+
+# 58-M1: the gates are checked again after the pull, which can take minutes, before anything changes.
+setup; run dep execution "$A" >/dev/null; : > "$STUB_PAGES"; : > "$STUB_LOG"; export STUB_ARM_ON_PULL="$QD_ROOT/execution/armed"
+rc=$(run dep execution "$B")
+check "armed during the deploy's pull: refused" test "$rc" = 2
+check "armed during the deploy's pull: the release file is unchanged" test "$(rel execution)" = "$REG/quantdesk-execution@$A"
+check "armed during the deploy's pull: no compose up" bash -c "! grep -q 'compose.* up' '$STUB_LOG'"
+check "armed during the deploy's pull: recorded" test "$(last_result)" = refused-after-pull
+setup; run dep market-data "$A" >/dev/null; export STUB_NOW_ON_PULL="3 1000"; rc=$(run dep market-data "$B")
+check "the window opens during the deploy's pull: refused, release unchanged" \
+  test "$rc" = 2 -a "$(rel market-data)" = "$REG/quantdesk-market-data@$A"
+setup; run dep api "$A" >/dev/null; export STUB_JOB_ON_PULL=1; rc=$(run dep api "$B")
+check "an api job starts during the deploy's pull: refused, release unchanged" \
+  test "$rc" = 2 -a "$(rel api)" = "$REG/quantdesk-api@$A"
+setup; rc=$(STUB_PULL_TIMEOUT=1 run dep execution "$A")
+check "a pull past its time limit: nothing changed" test "$rc" = 1 -a ! -e "$QD_ROOT/releases/execution.env"
+setup; run dep execution "$A" >/dev/null; rc=$(run dep execution "$B")
+check "the deploy's pull runs under the time limit" grep -q "^timeout -k 10 600$" "$STUB_LOG"
+setup; two_releases execution; export STUB_ARM_ON_PULL="$QD_ROOT/execution/armed"; rc=$(run "$BIN/qd-rollback" execution)
+check "armed during the rollback's pull: refused, both release files unchanged" test "$rc" = 2 && unchanged execution
+setup; two_releases market-data; export STUB_NOW_ON_PULL="3 1000"; rc=$(run "$BIN/qd-rollback" market-data)
+check "the window opens during the rollback's pull: refused, both release files unchanged" test "$rc" = 2 && unchanged market-data
 
 exit "$fails"

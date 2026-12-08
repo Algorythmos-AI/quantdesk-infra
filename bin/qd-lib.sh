@@ -10,7 +10,7 @@
 # where the host runs it from (/usr/local/sbin, /srv/quantdesk/infra/bin) ignores it too.
 qd_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
 if [[ "${QD_TEST_PATHS:-}" != 1 || "$qd_lib_dir" == /usr/local/sbin || "$qd_lib_dir" == /srv/quantdesk/infra/bin ]]; then
-  unset QD_ROOT QD_INFRA QD_RUN QD_PAGING QD_HEALTH_WAIT_S QD_START_CHECK_S QD_HEAD_READ_S QD_DUMP_S QD_STEPDOWN_S
+  unset QD_ROOT QD_INFRA QD_RUN QD_PAGING QD_HEALTH_WAIT_S QD_START_CHECK_S QD_HEAD_READ_S QD_DUMP_S QD_STEPDOWN_S QD_PULL_S
 fi
 unset qd_lib_dir
 QD_ROOT="${QD_ROOT:-/srv/quantdesk}"
@@ -25,6 +25,7 @@ QD_HEALTH_WAIT_S="${QD_HEALTH_WAIT_S:-180}"
 # The api schema step-down (qd_api_*): with two health waits these stay inside QD_WINDOW_LEAD_MIN.
 QD_HEAD_READ_S="${QD_HEAD_READ_S:-30}"       # reading the migrations an api image carries
 QD_DUMP_S="${QD_DUMP_S:-300}"                # the pg_dump before a step-down
+QD_PULL_S="${QD_PULL_S:-600}"                # one image pull; then the gates are checked again before any change
 QD_STEPDOWN_S="${QD_STEPDOWN_S:-120}"        # the step-down itself (it waits at most 10 s for its table lock)
 QD_DUMPS_KEEP=5                              # pre-step-down dumps kept on the host, newest first
 QD_DISK_MIN_GB=15                            # qd-disk-check pages under this much free space on the disk of QD_ROOT
@@ -371,6 +372,16 @@ qd_gate() {
       return 1
     fi
   fi
+}
+
+# qd_pull <ref>: docker pull with a time limit, so a slow registry cannot carry a change into the window.
+qd_pull() { timeout -k 10 "$QD_PULL_S" docker pull --quiet "$1" >/dev/null; }
+
+# qd_regate <app>: the gates again, right before the first change, after a pull or a read that may have taken
+# minutes: arming, the window (an override recorded earlier still stands) and running jobs. Fails when one closed.
+qd_regate() {
+  qd_log "checking the gates again before the change"
+  qd_gate "$1"
 }
 
 # Take the host-wide deploy lock on fd 9; fails if another deploy holds it.

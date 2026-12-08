@@ -115,10 +115,16 @@ if $allow_non_main; then
   fi
 fi
 
-if ! docker pull --quiet "$ref" >/dev/null; then
-  qd_record "$app" deploy pull-failed "$from" "$ref"
-  qd_log "could not pull $ref; nothing changed"
+if ! qd_pull "$ref"; then
+  qd_record "$app" deploy pull-failed "$from" "$ref" || true
+  qd_log "could not pull $ref within ${QD_PULL_S} s; nothing changed"
   exit 1
+fi
+# The pull can take minutes: arming, the window and running jobs are checked again before the swap.
+if ! qd_regate "$app"; then
+  qd_record "$app" deploy refused-after-pull "$from" "$ref" || true
+  qd_log "refused after the pull; nothing changed (the image stays pulled)"
+  exit 2
 fi
 
 qd_write_release "$app" "$ref"
@@ -148,18 +154,18 @@ if [[ -n "$from" ]]; then
   if qd_apply "$app" "$from"; then
     # The release file is back to what it was before; the failed digest lives only in the deploy record, so no
     # later qd-rollback can put it back by accident.
-    qd_record "$app" deploy rolled-back "$from" "$ref"
+    qd_record "$app" deploy rolled-back "$from" "$ref" || qd_log "the rollback could not be recorded"
     qd_page "deploy of $app rolled back" "The new $app image failed its $check; the previous image is running again. Nothing to do now; see the deploy record on the host." 4
     exit 1
   fi
   qd_stop_service "$app"
-  qd_record "$app" deploy rollback-failed "$from" "$ref"
+  qd_record "$app" deploy rollback-failed "$from" "$ref" || qd_log "the failure could not be recorded"
   qd_page "$app is down: deploy and rollback both failed" "Neither the new nor the previous $app image passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
   exit 1
 fi
 
 qd_stop_service "$app"
 qd_restore_release "$app"
-qd_record "$app" deploy failed-no-previous "" "$ref"
+qd_record "$app" deploy failed-no-previous "" "$ref" || qd_log "the failure could not be recorded"
 qd_page "first deploy of $app failed" "The $app image failed its $check and there is no previous image to return to; $none." 4
 exit 1

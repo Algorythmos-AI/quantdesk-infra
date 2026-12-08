@@ -27,6 +27,14 @@ elif [[ $# -ne 0 ]]; then
 fi
 if [[ -e "$QD_ARMED" ]]; then qd_die "refused: trading is armed"; fi
 qd_window_check units || exit 2
+# Docker is restarted below: never under a deploy, a rollback (an api schema step-down) or qd-up (the lock), nor while
+# a job runs (qd-job's `compose run` containers). Docker not running yet (first boot) runs nothing.
+qd_lock || exit 2
+if systemctl is-active --quiet docker.service; then
+  jobs_running=$(docker ps -q --filter label=com.docker.compose.oneoff=True 2>/dev/null) \
+    || qd_die "refused: cannot list running jobs; nothing changed"
+  [[ -z "$jobs_running" ]] || qd_die "refused: a job is running (sudo qd-status); install the units after it ends."
+fi
 
 # Render first: a bad jobs file changes nothing.
 out=$(mktemp -d)

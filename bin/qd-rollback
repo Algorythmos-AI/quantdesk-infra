@@ -59,7 +59,13 @@ cached_ref() {
 if cached_ref "$prev"; then
   qd_log "using the local copy of $prev (no pull)"
 else
-  docker pull --quiet "$prev" >/dev/null || { qd_record "$app" rollback pull-failed "$cur" "$prev"; qd_die "could not pull $prev, and Docker holds no local copy of it"; }
+  qd_pull "$prev" || { qd_record "$app" rollback pull-failed "$cur" "$prev" || true; qd_die "could not pull $prev within ${QD_PULL_S} s, and Docker holds no local copy of it"; }
+fi
+# The pull can take minutes: arming, the window and running jobs are checked again before anything changes (before
+# the api's schema reads too, so no refusal can come after a step-down).
+if ! qd_regate "$app"; then
+  qd_record "$app" rollback refused-after-pull "$cur" "$prev" || true
+  qd_die "refused after the pull; nothing changed"
 fi
 
 if [[ "$app" == api ]]; then

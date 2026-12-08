@@ -38,7 +38,7 @@ first time (P5), and after any restart of both:
 1. Deploy or start execution first and wait until it is healthy (`sudo qd-status`).
 2. Check that the relay answers, from the host (execution's fixed address in `compose/qd-execution.yaml`):
    ```bash
-   curl -s -o /dev/null -w '%{http_code}\n' --max-time 5 http://172.30.0.20:8000/calendar    # 200
+   d=$(TZ=America/New_York date +%F); curl -s -o /dev/null -w '%{http_code}\n' --max-time 5 "http://172.30.0.20:8000/calendar?start=$d&end=$d"    # 200
    ```
 3. Start market-data after that. If market-data was already running before the relay answered, restart it, outside
    04:00-20:00 New York (its streams drop), so it reads the calendar at once instead of on its next refresh:
