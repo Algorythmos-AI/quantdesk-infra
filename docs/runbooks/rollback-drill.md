@@ -56,9 +56,9 @@ next depends on which image knows the other's newest migration:
 
 - **The same newest migration:** nothing more.
 - **Going back to an image that does not know the current schema** (drill step 1 after a release that migrated):
-  1. Arming and the window are checked again.
-  2. A `pg_dump` goes to `/srv/quantdesk/backups/pre-step-down/` (mode 0600, the newest 5 kept); the rollback is
+  1. A `pg_dump` goes to `/srv/quantdesk/backups/pre-step-down/` (mode 0600, the newest 5 kept); the rollback is
      refused if it cannot be written.
+  2. Arming, the window and running api jobs are checked again (a refusal here removes the dump).
   3. The api is stopped.
   4. The current image runs `downgrade <previous head>` as a one-off of compose service `job`.
   5. The previous image comes up.
@@ -74,13 +74,16 @@ Other outcomes:
   and fix it in a release.
 - `dump-failed` (exit 2) changed nothing.
 - `step-down-failed-restored` (exit 1, ALERT) means the current image is running again.
-- `interrupted-restored` (exit 1, ALERT) means the run was stopped during the step-down; the current image was started
-  again. `interrupted-stopped` (URGENT) means it did not come back: as for `step-down-failed-stopped`.
+- `interrupted-restored` (exit 1, ALERT; its log is `backups/pre-step-down/interrupted.log`) means the run was stopped
+  during the step-down; the current image was started again. `interrupted-stopped` (URGENT) means it did not come back: as for `step-down-failed-stopped`.
 - `step-down-failed-stopped` (exit 1, URGENT) means the api is down: `sudo qd-up` starts it on the release it has (the
-  current image, which migrates up). If that fails too, the schema is between the two images: deploy the newer digest
-  again (`sudo qd-deploy api <digest>`), and only if that fails restore the dump named in the deploy record
-  (`pg_restore --clean` into `quantdesk`, with the api stopped) and start the image that matches it.
+  current image, which migrates up). If that fails too, restore the dump named in the deploy record
+  (`pg_restore --clean` into `quantdesk`, with the api stopped), then `sudo qd-up`. Do not deploy the same digest again:
+  `qd-deploy` sees it in the release file and does nothing.
 - `qd-deploy api` with `stepped-down` then `rollback-failed` (URGENT): the same as the line above.
+
+A step-down keeps the api down for up to a few minutes. From Cloud Shell or SSH, run it so a dropped session does not
+cut it short: `sudo nohup qd-rollback api >/tmp/qd-rollback-api.log 2>&1 </dev/null &`, then read the log.
 
 While an api job (anchor, digest, jwks-refresh) runs, `qd-deploy api` and `qd-rollback api` are refused; try again a
 minute later.

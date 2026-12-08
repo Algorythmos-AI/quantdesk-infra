@@ -17,7 +17,7 @@ setup() {
          STUB_PAGES="$T/pages" STUB_GHCR="$T/ghcr" PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000" QD_HEALTH_WAIT_S=1
   unset STUB_BAD_REFS STUB_PULL_FAIL STUB_DATE_FAIL STUB_LOCKED STUB_RUNNING_JOB STUB_PS_FAIL STUB_GHCR_FAIL STUB_TZ \
         STUB_TIMEOUT_EXPIRE STUB_CACHED STUB_IMAGE_DIGESTS STUB_HEADS STUB_DUMP_FAIL STUB_DUMP_EMPTY STUB_STEPDOWN_RC \
-        STUB_ARM_ON_READ STUB_STOP_FAIL STUB_JOB_ON_READ
+        STUB_ARM_ON_READ STUB_STOP_FAIL STUB_JOB_ON_READ STUB_HUP_ON_STEPDOWN
   mkdir -p "$QD_ROOT/execution" "$QD_ROOT/infra/compose" "$QD_RUN/secrets/host" "$STUB_GHCR"
   printf 'QD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\nQD_TELEGRAM_CHAT_ID=-1007\n' > "$QD_PAGING"
   printf 'ghcr-reader\n' > "$T/ghcr-user"                                   # next to the paging file
@@ -560,7 +560,19 @@ setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,
 check "api rollback, armed while the images were read: refused (2) after the dump, before the stop" \
   bash -c "test $rc = 2 && grep -q pg_dump '$STUB_LOG' && ! grep -q -e ' stop ' -e ' downgrade ' '$STUB_LOG'"
 check "api rollback, armed during the reads: release files unchanged" unchanged api
+check "api rollback, refused after the dump: that dump is removed" bash -c "! ls '$QD_ROOT'/backups/pre-step-down/api-*.dump 2>/dev/null | grep -q ."
 unset STUB_HEADS STUB_ARM_ON_READ
+
+# The session drops during the step-down: a HUP arrives and the terminal is gone (stderr closed from the start).
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_HUP_ON_STEPDOWN=1
+rc=0; "$BIN/qd-rollback" api >/dev/null 2>&- </dev/null || rc=$?
+check "api rollback, HUP during the step-down with no terminal: exit 1, recorded interrupted-restored" \
+  bash -c "test $rc = 1 && test '$(last_result)' = interrupted-restored"
+check "api rollback, HUP during the step-down: the current image started again, release files unchanged" unchanged api
+check "api rollback, HUP during the step-down: paged" grep -q "interrupted" "$STUB_PAGES"
+check "api rollback, HUP during the step-down: the handler wrote its log next to the dump" \
+  grep -q "interrupted during the step-down" "$QD_ROOT/backups/pre-step-down/interrupted.log"
+unset STUB_HEADS STUB_HUP_ON_STEPDOWN
 
 setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_JOB_ON_READ=1; rc=$(run "$BIN/qd-rollback" api)
 check "api rollback, an api job started while the images were read: refused (2) after the dump, before the stop" \

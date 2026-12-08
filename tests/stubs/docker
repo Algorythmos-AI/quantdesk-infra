@@ -62,6 +62,12 @@ case "$1" in
           target="${*: -1}"; known=""
           for pair in ${STUB_HEADS:-}; do [[ "$img" == *"${pair%%=*}"* ]] && known=",${pair#*:},"; done
           [[ "$known" == *",$target,"* ]] || exit 2   # like the real command: UNKNOWN_TARGET
+          # STUB_HUP_ON_STEPDOWN: the session drops during the step-down; qd-rollback gets a HUP (handled once this exits).
+          if [[ -n "${STUB_HUP_ON_STEPDOWN:-}" ]]; then
+            p=$PPID
+            while [[ "$p" -gt 1 ]] && ! ps -o command= -p "$p" | grep -q qd-rollback; do p=$(ps -o ppid= -p "$p" | tr -d ' '); done
+            [[ "$p" -gt 1 ]] && kill -HUP "$p"
+          fi
           exit "${STUB_STEPDOWN_RC:-0}"
         fi
         # The start check of a jobs-only app (qd_apply): `run ... job --help` exits 0 unless the release names a bad ref.

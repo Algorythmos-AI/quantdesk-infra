@@ -57,8 +57,9 @@ QD_WINDOW_TEXT="Mon-Fri 04:00-20:00 America/New_York"
 # Set by the helpers from `--override-window <REASON_CODE>`; empty means no override was asked for.
 QD_OVERRIDE=""
 
-qd_die() { echo "${QD_PROG:-qd}: $*" >&2; exit 2; }
-qd_log() { echo "${QD_PROG:-qd}: $*" >&2; }
+# A closed or dead terminal (a dropped SSH or Cloud Shell session) must not stop a run half-way: logging never fails.
+qd_die() { echo "${QD_PROG:-qd}: $*" >&2 || true; exit 2; }
+qd_log() { echo "${QD_PROG:-qd}: $*" >&2 || true; }
 
 # qd_app_field <app> <1..5>: prints the field, or fails for an unknown app.
 qd_app_field() {
