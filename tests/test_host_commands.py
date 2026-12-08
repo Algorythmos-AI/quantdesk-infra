@@ -49,6 +49,7 @@ def run_host(tmp_path: Path, cmd: list[str], **env: str) -> tuple[int, str, str]
         f.write_text("")
     # The doubles go in front of PATH and the variables in through env(1), so the caller's environment is kept.
     settings = {
+        "QD_TEST_PATHS": "1",  # the library takes its paths from the environment for the tests only
         "QD_ROOT": str(tmp_path / "srv"),
         "QD_RUN": str(tmp_path / "run"),
         "QD_PAGING": str(paging),
