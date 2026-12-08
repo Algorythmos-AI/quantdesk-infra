@@ -16,9 +16,20 @@ Design (from the production renderer, adapted to containers):
     service's mem_limit); timeout_s is RuntimeMaxSec, and ExecStopPost removes the named container, so a timeout
     or a stop never leaves it running.
   * OnFailure pages through qd-alert@, which does not depend on the secrets unit.
-  * No start-rate limit (StartLimitIntervalSec=0). Restart=no, so there is no loop to bound, and systemd counts
+  * No start-rate limit (StartLimitIntervalSec=0) and Restart=no, except the jobs of RESTART below. systemd counts
     timer starts against the limit: with the former 3 starts in 6 h an hourly job (api jwks-refresh) or a 5-minute job
     (market-data liveness-ping) was refused from its fourth start, failed, and paged.
+  * RESTART: a job that is started again after a failure (Restart=on-failure, 10 s apart, at most 3 starts in
+    8 hours, which is longer than a session, so the count is per session and not per crash rate; then the unit
+    fails and OnFailure pages). Only a job whose second start is known to be safe is listed: it keeps what it
+    planned before it sends, sends with the same ids, and so picks up where the first start stopped. The exit codes
+    that mean "do not run" are never restarted. Each failed run pages at once (qd-alert --stopped), because
+    OnFailure waits for the last restart.
+    Known limit: options-clone holds two of its entries-off states in memory only (pages lost; the poll keeps
+    failing), so a restart clears them and entries can be on again. Until the engine keeps them on disk, a
+    "stopped early" page is read with docs/runbooks/incident.md, "session started again".
+  * PINGS: the dead-man ping the unit sends for a job that cannot send its own (monitoring/healthchecks.md):
+    "start" once the job's command was started, "result" when the unit stops, by systemd's result.
   * Every field is checked here with strict patterns as well as by jobs.schema.json: this text becomes root's
     ExecStart. A bad file renders nothing.
 
@@ -48,6 +59,17 @@ REQUIRED = ("name", "calendar", "project", "service", "timeout_s", "memory_max")
 OPTIONAL = ("args", "description")
 ZONE = "America/New_York"
 JOB_RUNNER = "/usr/local/sbin/qd-job"
+HC_PING = "/usr/local/sbin/qd-hc-ping"
+ALERT = "/usr/local/sbin/qd-alert"
+# (project, job) -> (healthchecks.io slug, "start" or "result"). The slugs are in monitoring/healthchecks.md.
+PINGS = {
+    ("options-clone", "session"): ("qd-options-clone-session", "start"),
+    ("execution", "expiry-sweep"): ("qd-execution-expiry-sweep", "result"),
+    ("execution", "eod-reconcile"): ("qd-execution-eod-reconcile", "result"),
+}
+# (project, job) -> the exit codes that are never restarted (the job refused to run).
+RESTART_WINDOW_S = 28800  # 8 h: longer than any session, so at most 3 starts a session
+RESTART = {("options-clone", "session"): (2, 3)}
 
 
 class Invalid(ValueError):
@@ -108,8 +130,12 @@ def unit_base(job: dict[str, Any]) -> str:
 
 def service(job: dict[str, Any]) -> str:
     base = unit_base(job)
+    key = (job["project"], job["name"])
     what = job["description"] or f"{job['project']} job {job['name']}"
     argv = " ".join([JOB_RUNNER, job["project"], job["name"], job["service"], *job["args"]])
+    slug, when = PINGS.get(key, ("", ""))
+    no_restart = RESTART.get(key)
+    codes = " ".join(str(c) for c in no_restart or ())
     return "\n".join(
         [
             "[Unit]",
@@ -117,7 +143,11 @@ def service(job: dict[str, Any]) -> str:
             "Wants=docker.service network-online.target time-sync.target qd-secrets.service",
             "After=docker.service network-online.target time-sync.target qd-secrets.service",
             "OnFailure=qd-alert@%n.service",
-            "StartLimitIntervalSec=0",
+            *(
+                [f"StartLimitIntervalSec={RESTART_WINDOW_S}", "StartLimitBurst=3"]
+                if no_restart
+                else ["StartLimitIntervalSec=0"]
+            ),
             "",
             "[Service]",
             "Type=exec",
@@ -126,11 +156,18 @@ def service(job: dict[str, Any]) -> str:
             f"Environment=QD_JOB_MEMORY_MAX={job['memory_max']}",
             f"ExecStartPre=-/usr/bin/docker rm -f {base}",
             f"ExecStart={argv}",
+            *([f"ExecStartPost=-{HC_PING} {slug}"] if when == "start" else []),
             f"ExecStopPost=-/usr/bin/docker rm -f {base}",
+            *([f"ExecStopPost=-{HC_PING} {slug} result"] if when == "result" else []),
+            *([f"ExecStopPost=-{ALERT} --stopped %n {codes}"] if no_restart else []),
             f"RuntimeMaxSec={job['timeout_s']}",
             "KillMode=mixed",
             "TimeoutStopSec=60",
-            "Restart=no",
+            *(
+                ["Restart=on-failure", "RestartSec=10", f"RestartPreventExitStatus={codes}"]
+                if no_restart
+                else ["Restart=no"]
+            ),
             "LimitCORE=0",
             "NoNewPrivileges=yes",
             "",

@@ -1,0 +1,9 @@
+[Unit]
+Description=QuantDesk: read the health of api, console, Postgres and the tunnel and ping their dead-man checks
+After=docker.service
+OnFailure=qd-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/qd-stack-live
+TimeoutStartSec=90

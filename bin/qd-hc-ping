@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# The dead-man ping a rendered job unit sends for itself (qd-render-units, monitoring/healthchecks.md). The engines
+# have no egress and execution's jobs do not ping, so the unit does it from the host:
+#   qd-hc-ping <slug>           success ping (ExecStartPost: the unit started the job)
+#   qd-hc-ping <slug> result    ExecStopPost: success when systemd's $SERVICE_RESULT is "success", /fail otherwise
+# Fixed words only, the key through qd_hc. Never fails its caller.
+set -uo pipefail
+QD_PROG=qd-hc-ping
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+
+slug="${1:-}"; mode="${2:-ok}"
+[[ "$slug" =~ ^qd-[a-z0-9-]{1,60}$ ]] || { qd_log "bad slug; no ping"; exit 0; }
+case "$mode" in
+  ok) qd_hc "$slug" ;;
+  result) if [[ "${SERVICE_RESULT:-}" == success ]]; then qd_hc "$slug"; else qd_hc "$slug" fail; fi ;;
+  *) qd_log "unknown mode '$mode'; no ping" ;;
+esac
+exit 0

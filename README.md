@@ -22,8 +22,9 @@ gcp/                     project bootstrap (owner steps) and vm/cloud-init.yaml 
 compose/                 qd-platform, qd-execution, qd-market-data, qd-gap-hunter, qd-options-clone, qd-research
 egress-proxy/squid.conf  the per-container egress allowlist
 secrets/                 qd-render-secrets, qd-sm-read and the manifest
-systemd/                 quantdesk.slice, the qd-* services and timers, docker.service's drop-in
-bin/                     qd-deploy, qd-rollback, qd-status, qd-render-units, qd-job, qd-install-units,
+systemd/                 quantdesk.slice, the qd-* services and timers, docker.service's drop-ins
+bin/                     qd-deploy, qd-rollback, qd-status, qd-render-units, qd-job, qd-hc-ping, qd-stack-live,
+                         qd-secrets-after, qd-up, qd-install-units,
                          qd-firewall, qd-networks, qd-backup, qd-restore-test, qd-anchor, qd-alert,
                          qd-clock-check, qd-disk-check, qd-md-live, qd-deploy-notify, qd-proxy-check, qd-kill,
                          qd-lib.sh

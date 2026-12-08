@@ -1,0 +1,11 @@
+[Unit]
+Description=QuantDesk: liveness of api, console, Postgres and the tunnel every 5 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+AccuracySec=1s
+Unit=qd-stack-live.service
+
+[Install]
+WantedBy=timers.target

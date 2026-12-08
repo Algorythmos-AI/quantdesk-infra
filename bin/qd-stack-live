@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Every 5 minutes (qd-stack-live.timer): read Docker's health for the api, the console, Postgres and the tunnel
+# (cloudflared) and send one dead-man ping each (monitoring/healthchecks.md). The checks live off the host, so a
+# service that is down, a dead Docker daemon and a dead host all page the same way: the ping stops.
+#   a deploy or rollback is running   nothing is read or sent this round (the deploy lock is held)
+#   running/healthy                   success ping
+#   running/starting                  no ping this round (a restart; the check's grace covers it)
+#   anything else, the first time     no ping this round, and the read is remembered
+#   anything else, twice in a row     /fail ping, and exit 1 at the end (OnFailure=qd-alert@ pages, once an hour)
+# One bad read never pages: a container that is recreated, or Docker restarting under qd-install-units, is gone for
+# one read. A service that stays down is reported on the second read, 5 minutes later; the off-host check, whose
+# grace is 10 minutes, reports it at about the same time when the /fail cannot be sent.
+# The tunnel check is cloudflared's own readiness (a connection to the edge is up). It is not a request from outside
+# through the tunnel: nothing in this repository sends one.
+set -uo pipefail
+QD_PROG=qd-stack-live
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+CHECKS="api|qd-api-live console|qd-console-live postgres|qd-postgres-live cloudflared|qd-tunnel-live"
+
+# A deploy or rollback holds the lock while it stops and starts containers. Asked without waiting, on its own
+# descriptor, and released at once, before anything is read: a deploy never waits for this helper.
+install -d -m 0755 "$QD_RUN" 2>/dev/null || true
+if exec 8>>"$QD_RUN/deploy.lock"; then
+  if ! flock -n 8; then
+    qd_log "a deploy or rollback is running: nothing read this round"
+    exit 0
+  fi
+  exec 8>&-
+fi
+
+seen="$QD_RUN/stack-live"
+install -d -m 0700 "$seen" 2>/dev/null || true
+rc=0
+for pair in $CHECKS; do
+  service="${pair%%|*}"; slug="${pair##*|}"
+  state="not running"
+  cid=$(qd_compose qd-platform ps -q "$service" 2>/dev/null </dev/null | head -1)
+  if [[ -n "$cid" ]]; then
+    state=$(docker inspect --format '{{.State.Status}}/{{if .State.Health}}{{.State.Health.Status}}{{else}}no-check{{end}}' "$cid" 2>/dev/null </dev/null) || state=unknown
+  fi
+  case "$state" in
+    running/healthy) rm -f "$seen/$service.bad"; qd_hc "$slug" ;;
+    running/starting) qd_log "$service is starting: no ping this round" ;;
+    *)
+      if [[ -e "$seen/$service.bad" ]]; then
+        qd_log "$service is '${state:-unknown}' for the second read in a row (running/healthy expected)"
+        qd_hc "$slug" fail
+        rc=1
+      else
+        qd_log "$service is '${state:-unknown}': first bad read, no ping this round"
+        touch "$seen/$service.bad" 2>/dev/null || { qd_hc "$slug" fail; rc=1; }   # cannot remember: report now
+      fi ;;
+  esac
+done
+exit "$rc"       # 1: OnFailure=qd-alert@ pages
