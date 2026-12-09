@@ -83,6 +83,10 @@ case "$1" in
       ps) { [[ "$*" == *postgres* || -e "$STUB_STATE/running" ]] && echo cid0123; } || true; exit 0 ;;   # a stopped service lists nothing
       stop) [[ "${STUB_STOP_FAIL:-}" == 1 ]] || rm -f "$STUB_STATE/running"; exit 0 ;;   # STUB_STOP_FAIL: stop does nothing
       config) exit 0 ;;
+      pull)   # the base images: the same slow-pull doubles as `docker pull`
+        [[ -n "${STUB_ARM_ON_PULL:-}" ]] && touch "$STUB_ARM_ON_PULL"
+        [[ -n "${STUB_NOW_ON_PULL:-}" ]] && echo "$STUB_NOW_ON_PULL" > "$STUB_STATE/now"
+        exit 0 ;;
     esac ;;
 esac
 exit 0

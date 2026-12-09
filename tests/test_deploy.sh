@@ -17,7 +17,7 @@ setup() {
          STUB_PAGES="$T/pages" STUB_GHCR="$T/ghcr" PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000" QD_HEALTH_WAIT_S=1
   unset STUB_BAD_REFS STUB_PULL_FAIL STUB_DATE_FAIL STUB_LOCKED STUB_RUNNING_JOB STUB_PS_FAIL STUB_GHCR_FAIL STUB_TZ \
         STUB_TIMEOUT_EXPIRE STUB_CACHED STUB_IMAGE_DIGESTS STUB_HEADS STUB_DUMP_FAIL STUB_DUMP_EMPTY STUB_STEPDOWN_RC \
-        STUB_ARM_ON_READ STUB_STOP_FAIL STUB_JOB_ON_READ STUB_HUP_ON_STEPDOWN STUB_ARM_ON_PULL STUB_NOW_ON_PULL STUB_JOB_ON_PULL STUB_PULL_TIMEOUT
+        STUB_ARM_ON_READ STUB_STOP_FAIL STUB_JOB_ON_READ STUB_HUP_ON_STEPDOWN STUB_ARM_ON_PULL STUB_NOW_ON_PULL STUB_JOB_ON_PULL STUB_PULL_TIMEOUT STUB_DOCKER_INACTIVE STUB_ACTIVE_UNITS
   mkdir -p "$QD_ROOT/execution" "$QD_ROOT/infra/compose" "$QD_RUN/secrets/host" "$STUB_GHCR"
   printf 'QD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\nQD_TELEGRAM_CHAT_ID=-1007\n' > "$QD_PAGING"
   printf 'ghcr-reader\n' > "$T/ghcr-user"                                   # next to the paging file
@@ -423,6 +423,11 @@ check "qd-install-units while a deploy holds the lock: refused, docker not resta
   bash -c "test $rc = 2 && grep -q 'another deploy or rollback is running' '$T/out' && ! grep -q 'restart docker' '$STUB_LOG'"
 rc=$(STUB_PS_FAIL=1 units_d)
 check "qd-install-units when running jobs cannot be listed: refused (fail closed)" test "$rc" = 2
+rc=$(STUB_ACTIVE_UNITS=qd-backup.service units_d)
+check "qd-install-units while the backup runs: refused, docker not restarted" \
+  bash -c "test $rc = 2 && grep -q 'backup or the restore test is running' '$T/out' && ! grep -q 'restart docker' '$STUB_LOG'"
+rc=$(STUB_DOCKER_INACTIVE=1 STUB_PS_FAIL=1 units_d)
+check "qd-install-units at first boot (docker not running): no job check" bash -c "! grep -q 'running jobs\|a job is running' '$T/out'"
 unset QD_INFRA
 
 # The gate the helper calls, with the override (run from the library: the helper would go on to install).
@@ -641,10 +646,45 @@ check "an api job starts during the deploy's pull: refused, release unchanged" \
 setup; rc=$(STUB_PULL_TIMEOUT=1 run dep execution "$A")
 check "a pull past its time limit: nothing changed" test "$rc" = 1 -a ! -e "$QD_ROOT/releases/execution.env"
 setup; run dep execution "$A" >/dev/null; rc=$(run dep execution "$B")
-check "the deploy's pull runs under the time limit" grep -q "^timeout -k 10 600$" "$STUB_LOG"
+check "the deploy's pull runs under the time limit, in the foreground" grep -q "^timeout --foreground -k 10 600$" "$STUB_LOG"
 setup; two_releases execution; export STUB_ARM_ON_PULL="$QD_ROOT/execution/armed"; rc=$(run "$BIN/qd-rollback" execution)
-check "armed during the rollback's pull: refused, both release files unchanged" test "$rc" = 2 && unchanged execution
+# shellcheck disable=SC2317,SC2329  # called through check
+refused_unchanged() { test "$rc" = 2 && unchanged "$1"; }
+check "armed during the rollback's pull: refused, both release files unchanged" refused_unchanged execution
 setup; two_releases market-data; export STUB_NOW_ON_PULL="3 1000"; rc=$(run "$BIN/qd-rollback" market-data)
-check "the window opens during the rollback's pull: refused, both release files unchanged" test "$rc" = 2 && unchanged market-data
+check "the window opens during the rollback's pull: refused, both release files unchanged" refused_unchanged market-data
+# R12-a F11: qd-deploy base pulls first, under the time limit, and checks again before `up`.
+setup; export STUB_ARM_ON_PULL="$QD_ROOT/execution/armed"; rc=$(run "$BIN/qd-deploy" base)
+check "base: armed during the pull: refused, nothing started" bash -c "test $rc = 2 && ! grep -q 'compose.* up' '$STUB_LOG'"
+setup; export STUB_NOW_ON_PULL="1 0350"; rc=$(run "$BIN/qd-deploy" base)
+check "base: the window opens during the pull: refused, nothing started" bash -c "test $rc = 2 && ! grep -q 'compose.* up' '$STUB_LOG'"
+setup; rc=$(run "$BIN/qd-deploy" base)
+check "base: the pull runs under the time limit and up pulls nothing" \
+  bash -c "test $rc = 0 && grep -q '^timeout --foreground -k 10 600$' '$STUB_LOG' && grep -q 'compose.* up .*--pull never' '$STUB_LOG'"
+# R12-b F1: an override given while the window was closed is recorded and paged once the pull carries the run into it.
+setup; run dep execution "$A" >/dev/null; : > "$STUB_PAGES"; export STUB_NOW_ON_PULL="1 0350"
+rc=$(run dep execution "$B" --override-window LATE_FIX)
+check "override given before the window, pull runs into it: deployed" test "$rc" = 0 -a "$(rel execution)" = "$REG/quantdesk-execution@$B"
+check "override given before the window, pull runs into it: recorded once" test "$(recorded window-override)" = 1
+check "override given before the window, pull runs into it: paged once" test "$(grep -c 'deploy window overridden' "$STUB_PAGES")" = 1
+setup; two_releases market-data; export STUB_NOW_ON_PULL="1 0350"; rc=$(run "$BIN/qd-rollback" market-data --override-window LATE_FIX)
+check "rollback with an override given before the window, pull runs into it: recorded and paged once" \
+  bash -c "test $rc = 0 -a '$(recorded window-override)' = 1 && test \$(grep -c 'deploy window overridden' '$STUB_PAGES') = 1"
+setup; export STUB_NOW="3 1000"; run dep execution "$A" --override-window HOST_REPAIR >/dev/null
+check "an override inside the window: recorded once, though the gates are checked twice" test "$(recorded window-override)" = 1
+# R12-b F3: a deploy record that cannot be written does not cost the failure page.
+# shellcheck disable=SC2317,SC2329  # called through run
+norecord() {   # a jq that cannot build a deploy record line (as on a full disk, the record step fails)
+  mkdir -p "$T/norecord"; local real; real=$(command -v jq)
+  printf '#!/usr/bin/env bash\n[[ "$*" == *"--arg by"* ]] && exit 1\nexec %q "$@"\n' "$real" > "$T/norecord/jq"
+  chmod +x "$T/norecord/jq"; PATH="$T/norecord:$PATH" "$@"
+}
+setup; two_releases execution; export STUB_BAD_REFS="$A $B"
+rc=$(run norecord "$BIN/qd-rollback" execution)
+check "rollback fails and the record cannot be written: still exit 1 and the URGENT page" \
+  bash -c "test $rc = 1 && grep -q 'is down: rollback failed' '$STUB_PAGES'"
+setup; run dep execution "$A" >/dev/null; main_is execution "$B"; rc=$(run norecord "$BIN/qd-deploy" execution "$B")
+check "a good deploy whose record cannot be written: exit 0, the new release in place" \
+  test "$rc" = 0 -a "$(rel execution)" = "$REG/quantdesk-execution@$B"
 
 exit "$fails"

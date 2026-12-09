@@ -59,7 +59,7 @@ cached_ref() {
 if cached_ref "$prev"; then
   qd_log "using the local copy of $prev (no pull)"
 else
-  qd_pull "$prev" || { qd_record "$app" rollback pull-failed "$cur" "$prev" || true; qd_die "could not pull $prev within ${QD_PULL_S} s, and Docker holds no local copy of it"; }
+  qd_pull "$prev" || { qd_record "$app" rollback pull-failed "$cur" "$prev" || true; qd_die "could not pull $prev, and Docker holds no local copy of it"; }
 fi
 # The pull can take minutes: arming, the window and running jobs are checked again before anything changes (before
 # the api's schema reads too, so no refusal can come after a step-down).
@@ -84,7 +84,7 @@ if [[ "$app" == api ]]; then
     # A refusal here removes this run's dump, so refused retries cannot prune the dump of an earlier real step-down.
     refuse() { rm -f -- "$dump"; qd_die "$@"; }
     if [[ -e "$QD_ARMED" ]]; then refuse "refused: trading was armed during the rollback; nothing changed"; fi
-    if [[ -z "${QD_OVERRIDE:-}" ]] && qd_window_app "$app" && ! qd_window_check "$app"; then
+    if qd_window_app "$app" && ! qd_window_gate "$app"; then
       refuse "refused: the deploy window opened during the rollback; nothing changed"
     fi
     # The step-down is a one-off of service job, which every api job uses too (one fixed address): none may run now.
@@ -132,18 +132,18 @@ fi
 qd_write_release "$app" "$prev"      # the current file becomes .previous: the swap
 if qd_apply "$app" "$prev"; then
   qd_release_commit "$app"
-  qd_record "$app" rollback ok "$cur" "$prev"
+  qd_record "$app" rollback ok "$cur" "$prev" || qd_log "$app runs its previous image, but the deploy record could not be written"
   echo "qd-rollback: $app now runs ${prev##*@} (was ${cur##*@})"
   exit 0
 fi
 
 qd_restore_release "$app"            # back to what ran before this command
 if [[ -n "$cur" ]] && qd_apply "$app" "$cur"; then
-  qd_record "$app" rollback failed-restored "$cur" "$prev"
+  qd_record "$app" rollback failed-restored "$cur" "$prev" || qd_log "the failure could not be recorded"
   qd_page "rollback of $app failed" "The previous $app image failed its $check; the image it ran before the rollback is running again." 4
   exit 1
 fi
 qd_stop_service "$app"
-qd_record "$app" rollback failed-stopped "$cur" "$prev"
+qd_record "$app" rollback failed-stopped "$cur" "$prev" || qd_log "the failure could not be recorded"
 qd_page "$app is down: rollback failed" "Neither image of $app passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
 exit 1

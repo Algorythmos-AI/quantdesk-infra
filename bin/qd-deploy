@@ -52,12 +52,22 @@ if [[ "$app" == base ]]; then
   # The proxy carries execution's broker connection and market-data's streams: restarting it inside the window is a
   # deploy of both.
   qd_window_gate base || exit 2
-  if qd_compose qd-platform up -d --no-deps --wait --wait-timeout "$QD_HEALTH_WAIT_S" postgres egress-proxy cloudflared; then
-    qd_record base deploy ok "" ""
+  # The pinned images first, under a time limit; then arming and the window again, so a slow registry cannot carry a
+  # proxy restart into the window. `up` itself then pulls nothing.
+  if ! qd_compose_pull qd-platform postgres egress-proxy cloudflared; then
+    qd_record base deploy pull-failed "" "" || true
+    qd_log "could not pull the base images; nothing changed"
+    exit 1
+  fi
+  if [[ -e "$QD_ARMED" ]]; then qd_log "refused after the pull: trading is armed; nothing changed"; exit 2; fi
+  qd_window_check base || exit 2
+  qd_window_gate base || exit 2
+  if qd_compose qd-platform up -d --no-deps --pull never --wait --wait-timeout "$QD_HEALTH_WAIT_S" postgres egress-proxy cloudflared; then
+    qd_record base deploy ok "" "" || qd_log "base is healthy, but the deploy record could not be written"
     echo "qd-deploy: base healthy"
     exit 0
   fi
-  qd_record base deploy failed "" ""
+  qd_record base deploy failed "" "" || qd_log "the failure could not be recorded"
   qd_page "base services unhealthy after deploy" "postgres, egress-proxy or cloudflared failed its health check after qd-deploy base. Run qd-status on the host." 5
   exit 1
 fi
@@ -117,7 +127,7 @@ fi
 
 if ! qd_pull "$ref"; then
   qd_record "$app" deploy pull-failed "$from" "$ref" || true
-  qd_log "could not pull $ref within ${QD_PULL_S} s; nothing changed"
+  qd_log "could not pull $ref; nothing changed"
   exit 1
 fi
 # The pull can take minutes: arming, the window and running jobs are checked again before the swap.
@@ -130,7 +140,7 @@ fi
 qd_write_release "$app" "$ref"
 if qd_apply "$app" "$ref"; then
   qd_release_commit "$app"
-  qd_record "$app" deploy ok "$from" "$ref"
+  qd_record "$app" deploy ok "$from" "$ref" || qd_log "$app runs the new image, but the deploy record could not be written"
   echo "qd-deploy: $app now runs $digest (previous: ${from:-none}). Back: sudo qd-rollback $app"
   exit 0
 fi
