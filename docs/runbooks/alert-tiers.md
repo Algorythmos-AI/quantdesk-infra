@@ -155,7 +155,7 @@ Every code is sent as `market data` with the code, once per key while it keeps f
 | `TAPE_DISK_LOW`, `TAPE_WRITE_FAILED` | 5 (URGENT) | the tape cannot be written | [incident.md](incident.md), "disk low" |
 | `STREAM_INTERNAL_ERROR`, `STREAM_SYMBOL_LIMIT` | 4 (WARN) | a stream error the service recovers from, or too many symbols asked for | market-data's log before the next session |
 | `ARCHIVE_NOT_CONFIGURED`, `ARCHIVE_UPLOAD_FAILED` | 4 (WARN) | the day's tape did not reach R2 | `journalctl -u qd-market-data-tape-archive`; the next run uploads what is due |
-| `TAPE_LOCKED` (key `md-archive-locked`) | 4 (WARN) | the archive run found the tape lock held (a prune run by hand was running) and did nothing; it is not retried before the next scheduled run, which resolves the page | `journalctl -u qd-market-data-tape-archive`; do not run a prune by hand around 17:00 |
+| `TAPE_LOCKED` (key `md-archive-locked`) | 4 (WARN) | the archive run found the tape lock held (a prune run by hand was running) and did nothing; it is not retried before the next scheduled run, which resolves the page | `journalctl -u qd-market-data-tape-archive`; do not run a prune by hand between 17:00 and 19:00 |
 
 ### api
 
