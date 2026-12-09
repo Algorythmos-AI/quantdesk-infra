@@ -10,7 +10,7 @@
 # where the host runs it from (/usr/local/sbin, /srv/quantdesk/infra/bin) ignores it too.
 qd_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
 if [[ "${QD_TEST_PATHS:-}" != 1 || "$qd_lib_dir" == /usr/local/sbin || "$qd_lib_dir" == /srv/quantdesk/infra/bin ]]; then
-  unset QD_ROOT QD_INFRA QD_RUN QD_PAGING QD_HEALTH_WAIT_S QD_START_CHECK_S QD_HEAD_READ_S QD_DUMP_S QD_STEPDOWN_S QD_PULL_S
+  unset QD_ROOT QD_INFRA QD_RUN QD_PAGING QD_HEALTH_WAIT_S QD_START_CHECK_S QD_HEAD_READ_S QD_DUMP_S QD_STEPDOWN_S QD_PULL_S QD_JOB_WAIT_S
 fi
 unset qd_lib_dir
 QD_ROOT="${QD_ROOT:-/srv/quantdesk}"
@@ -27,6 +27,7 @@ QD_HEAD_READ_S="${QD_HEAD_READ_S:-30}"       # reading the migrations an api ima
 QD_DUMP_S="${QD_DUMP_S:-300}"                # the pg_dump before a step-down
 QD_PULL_S="${QD_PULL_S:-600}"                # one image pull; then the gates are checked again before any change
 QD_STEPDOWN_S="${QD_STEPDOWN_S:-120}"        # the step-down itself (it waits at most 10 s for its table lock)
+QD_JOB_WAIT_S="${QD_JOB_WAIT_S:-120}"        # how long a failed api deploy waits for api jobs before its step-down
 QD_DUMPS_KEEP=5                              # pre-step-down dumps kept on the host, newest first
 QD_DISK_MIN_GB=15                            # qd-disk-check pages under this much free space on the disk of QD_ROOT
 
@@ -486,6 +487,18 @@ qd_api_dump_prune() {
 # qd_api_step_down <head>: with the api stopped, the image releases/api.env names now runs `downgrade <head>`, as a
 # one-off of compose service `job` (the api image with the api's database secret and settings, restart "no", no
 # healthcheck). 0 done; 1 failed (the api is left stopped: the caller restarts what it needs). Run qd_api_dump first.
+# qd_wait_api_jobs: wait up to QD_JOB_WAIT_S for the api's own jobs to end (the step-down shares their service and
+# address). 0 when none runs; 1 when one still runs, or Docker cannot be asked.
+qd_wait_api_jobs() {
+  local waited=0 running
+  while :; do
+    running=$(docker ps -q --filter "name=^qd-api-" 2>/dev/null) || return 1
+    [[ -z "$running" ]] && return 0
+    (( waited >= QD_JOB_WAIT_S )) && return 1
+    sleep 5; waited=$((waited + 5))
+  done
+}
+
 qd_api_step_down() {
   local -a args=()
   local a

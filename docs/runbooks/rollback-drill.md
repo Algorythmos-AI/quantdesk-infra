@@ -93,6 +93,13 @@ When a deploy of a new api image fails its health check after it migrated, `qd-d
 new image before it starts the previous one (record `stepped-down`, then `rolled-back`). It tries a dump first but
 steps down even without one: the step-down drops no rows, and refusing would leave the api down.
 
+**Scopes before an api rollback.** An api image checks every read scope in `/srv/quantdesk/api/config/scopes.json`
+against the scopes it knows, and refuses the whole file on one it does not know: every machine call (engines, the
+console's reads) is then refused until the file is fixed. The `metrics` scope is new with the api release that
+serves `GET /metrics`. Before rolling the api back to a release without it, remove `"metrics"` from every key's
+`read` list (`sudoedit`); put it back after going forward again. Add it in the first place only once that api release
+runs.
+
 Images released before api's `downgrade` command cannot step down. The newer image always does it, so this works for
 any move whose newer image has the command.
 
@@ -109,6 +116,7 @@ holds two `rollback ok` lines per app, the digests end as they started, and no p
 | exit 2, no page, `could not pull ... no local copy` | the previous image is neither on the host nor reachable in the registry; recorded `pull-failed` | nothing changed; [incident.md](incident.md), "A rollback is refused" |
 | exit 2, no page, `refused after the pull` | arming, the window or a job changed while the image was pulled; recorded `refused-after-pull` | nothing changed; run it again when the gate is open |
 | the rollback's own result (exit 0 when it worked), `ALERT: deploy window overridden` | an override given before the window was used after the pull ran into it; recorded `window-override` | confirm it was you; name the reason in the write-up |
+| exit 1, `ALERT: deploy of <app> interrupted` (`qd-deploy`) | the session dropped or Ctrl-C during the switch; the previous release is back and running; recorded `interrupted-restored` (`interrupted-stopped`, URGENT, if it did not come back) | read `/srv/quantdesk/deploy/interrupted.log`; deploy again from a session that cannot drop (`nohup`) |
 | exit 1, `ALERT: rollback of <app> failed` | the previous image failed its health check; the image that ran before the command is running again | nothing urgent; the previous release cannot be returned to. Find out why before relying on it |
 | exit 1, `URGENT: <app> is down: rollback failed` | neither image is healthy and the app is stopped | [incident.md](incident.md); for execution with anything open at the broker, [kill-and-flatten.md](kill-and-flatten.md) first |
 

@@ -14,10 +14,10 @@ REG=ghcr.io/algorythmos-ai
 setup() {
   T=$(mktemp -d)
   export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_LOG="$T/docker.log" STUB_STATE="$T" \
-         STUB_PAGES="$T/pages" STUB_GHCR="$T/ghcr" PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000" QD_HEALTH_WAIT_S=1
+         STUB_PAGES="$T/pages" STUB_GHCR="$T/ghcr" PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000" QD_HEALTH_WAIT_S=1 QD_JOB_WAIT_S=0
   unset STUB_BAD_REFS STUB_PULL_FAIL STUB_DATE_FAIL STUB_LOCKED STUB_RUNNING_JOB STUB_PS_FAIL STUB_GHCR_FAIL STUB_TZ \
         STUB_TIMEOUT_EXPIRE STUB_CACHED STUB_IMAGE_DIGESTS STUB_HEADS STUB_DUMP_FAIL STUB_DUMP_EMPTY STUB_STEPDOWN_RC \
-        STUB_ARM_ON_READ STUB_STOP_FAIL STUB_JOB_ON_READ STUB_HUP_ON_STEPDOWN STUB_ARM_ON_PULL STUB_NOW_ON_PULL STUB_JOB_ON_PULL STUB_PULL_TIMEOUT STUB_DOCKER_INACTIVE STUB_ACTIVE_UNITS STUB_COMPOSE_PULL_FAIL
+        STUB_ARM_ON_READ STUB_STOP_FAIL STUB_JOB_ON_READ STUB_HUP_ON_STEPDOWN STUB_ARM_ON_PULL STUB_NOW_ON_PULL STUB_JOB_ON_PULL STUB_PULL_TIMEOUT STUB_DOCKER_INACTIVE STUB_ACTIVE_UNITS STUB_COMPOSE_PULL_FAIL STUB_HUP_ON_UP STUB_JOB_ON_UP
   mkdir -p "$QD_ROOT/execution" "$QD_ROOT/infra/compose" "$QD_RUN/secrets/host" "$STUB_GHCR"
   printf 'QD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\nQD_TELEGRAM_CHAT_ID=-1007\n' > "$QD_PAGING"
   printf 'ghcr-reader\n' > "$T/ghcr-user"                                   # next to the paging file
@@ -690,5 +690,25 @@ check "rollback fails and the record cannot be written: still exit 1 and the URG
 setup; run dep execution "$A" >/dev/null; main_is execution "$B"; rc=$(run norecord "$BIN/qd-deploy" execution "$B")
 check "a good deploy whose record cannot be written: exit 0, the new release in place" \
   test "$rc" = 0 -a "$(rel execution)" = "$REG/quantdesk-execution@$B"
+
+# Audit P2: an interrupt after the swap puts the previous release back and pages.
+setup; run dep execution "$A" >/dev/null; : > "$STUB_PAGES"; export STUB_HUP_ON_UP="$B"; rc=$(run dep execution "$B")
+check "deploy interrupted during the switch: exit 1, the previous release back and running" \
+  bash -c "test $rc = 1 && test '$(rel execution)' = '$REG/quantdesk-execution@$A' && test \"\$(cat '$STUB_STATE/running')\" = '$REG/quantdesk-execution@$A'"
+check "deploy interrupted during the switch: recorded interrupted-restored, paged" \
+  bash -c "test '$(last_result)' = interrupted-restored && grep -q 'deploy of execution interrupted' '$STUB_PAGES'"
+setup; export STUB_HUP_ON_UP="$A"; rc=$(run dep execution "$A")
+check "first deploy interrupted: exit 1, no release left, recorded interrupted-no-previous" \
+  bash -c "test $rc = 1 && test ! -e '$QD_ROOT/releases/execution.env' && test '$(last_result)' = interrupted-no-previous"
+setup; run dep execution "$A" >/dev/null; export STUB_HUP_ON_UP="$A" STUB_BAD_REFS="$B"; rc=$(run dep execution "$B")
+check "an interrupt while a failed deploy restores the previous image: the restore finishes once (rolled-back)" \
+  bash -c "test $rc = 1 && test '$(last_result)' = rolled-back && test '$(rel execution)' = '$REG/quantdesk-execution@$A'"
+unset STUB_HUP_ON_UP STUB_BAD_REFS
+# Audit F10: a failed api deploy does not step the schema down while an api job runs.
+setup; run dep api "$A" >/dev/null; : > "$STUB_LOG"; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_BAD_REFS="$B" STUB_JOB_ON_UP=1
+rc=$(run dep api "$B")
+check "failed api deploy with an api job running: no step-down, the reason logged" \
+  bash -c "test $rc = 1 && ! grep -q 'job downgrade' '$STUB_LOG' && grep -q 'an api job is still running' '$T/out'"
+unset STUB_HEADS STUB_BAD_REFS STUB_JOB_ON_UP
 
 exit "$fails"

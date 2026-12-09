@@ -163,11 +163,11 @@ def test_only_the_listed_session_job_is_started_again_after_a_failure() -> None:
     for line in (
         "Restart=on-failure",
         "RestartSec=10",
-        "RestartPreventExitStatus=2 3",
+        "RestartPreventExitStatus=2 3 124 137",  # 124/137: the run reached its time limit; it is over, not restarted
         "StartLimitIntervalSec=28800",  # longer than a session: 3 starts a session, not 3 per 10 minutes
         "StartLimitBurst=3",
         "OnFailure=qd-alert@%n.service",
-        "ExecStopPost=-/usr/local/sbin/qd-alert --stopped %n 2 3",
+        "ExecStopPost=-/usr/local/sbin/qd-alert --stopped %n 2 3 124 137",
     ):
         assert line in text.splitlines(), line
     assert "Restart=no" not in text and "StartLimitIntervalSec=0" not in text
@@ -223,3 +223,15 @@ def test_every_vendored_jobs_file_renders_and_names_a_real_job_service(tmp_path:
             assert svc is not None, f"{f.name}: {job['name']} runs service {job['service']!r}, absent from compose"
             assert "jobs" in svc.get("profiles", []), f"{f.name}: {job['service']} is not a profile-only job service"
             assert (tmp_path / f"qd-{project}-{job['name']}.timer").exists()
+
+
+def test_a_restartable_job_ends_at_its_time_limit_and_is_not_started_again() -> None:
+    """systemd restarts a unit that RuntimeMaxSec ended (Restart=on-failure counts a timeout): the session's own limit
+    is `timeout`, whose exit is never restarted, and RuntimeMaxSec is only a later backstop."""
+    t = base_job()["timeout_s"]
+    lines = named_job("options-clone", "session").splitlines()
+    start = next(x for x in lines if x.startswith("ExecStart="))
+    assert start.startswith(f"ExecStart=/usr/bin/timeout -k 60 {t} /usr/local/sbin/qd-job options-clone session ")
+    assert f"RuntimeMaxSec={t + 300}" in lines
+    plain = named_job("execution", "expiry-sweep").splitlines()
+    assert f"RuntimeMaxSec={t}" in plain and not any(x.startswith("ExecStart=/usr/bin/timeout") for x in plain)

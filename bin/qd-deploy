@@ -139,19 +139,47 @@ if ! qd_regate "$app"; then
   exit 2
 fi
 
+# From the swap on, an interrupt (a dropped SSH or Cloud Shell session, Ctrl-C) puts the previous release back and
+# pages, instead of leaving the release file naming an image that may not run, with no record.
+# shellcheck disable=SC2317,SC2329  # called through the trap below (older shellcheck says SC2317)
+on_interrupt() {
+  trap '' INT TERM HUP
+  set +e
+  exec >>"$QD_DEPLOY_LOG/interrupted.log" 2>&1
+  qd_log "$(qd_now_utc) deploy of $app to $digest interrupted: putting the previous release back"
+  qd_restore_release "$app"
+  if [[ -n "$from" ]] && qd_apply "$app" "$from"; then
+    qd_record "$app" deploy interrupted-restored "$from" "$ref" || true
+    qd_page "deploy of $app interrupted" "qd-deploy was stopped during the switch; the previous $app image is running again (check sudo qd-status)." 4
+  elif [[ -n "$from" ]]; then
+    qd_stop_service "$app"
+    qd_record "$app" deploy interrupted-stopped "$from" "$ref" || true
+    qd_page "$app is down: deploy interrupted" "qd-deploy was stopped during the switch and the previous $app image did not come back healthy, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
+  else
+    qd_stop_service "$app"
+    qd_record "$app" deploy interrupted-no-previous "" "$ref" || true
+    qd_page "first deploy of $app interrupted" "qd-deploy was stopped during the first deploy of $app; there is no previous image; $none." 4
+  fi
+  exit 1
+}
+trap on_interrupt INT TERM HUP
 qd_write_release "$app" "$ref"
 if qd_apply "$app" "$ref"; then
+  trap '' INT TERM HUP   # it runs: an interrupt now must not undo it
   qd_release_commit "$app"
   qd_record "$app" deploy ok "$from" "$ref" || qd_log "$app runs the new image, but the deploy record could not be written"
   echo "qd-deploy: $app now runs $digest (previous: ${from:-none}). Back: sudo qd-rollback $app"
   exit 0
 fi
 
+trap '' INT TERM HUP   # the restore below must finish; an interrupt would only start it a second time
 qd_log "$app failed its $check on $digest"
 if [[ -n "$from" && "$app" == api ]]; then
   # The new image may have migrated the schema before it failed; the previous one would then not start. Step it down
   # with the new image (its release file is still in place) when the previous image does not know its head.
-  if plan=$(qd_api_schema_plan "$ref" "$from") && [[ "$plan" == down\ * ]]; then
+  if plan=$(qd_api_schema_plan "$ref" "$from") && [[ "$plan" == down\ * ]] && ! qd_wait_api_jobs; then
+    qd_log "an api job is still running after ${QD_JOB_WAIT_S} s: no schema step-down (it shares the jobs' service); the previous image may refuse to start"
+  elif [[ "${plan:-}" == down\ * ]]; then
     if dump=$(qd_api_dump); then qd_log "database dump before the schema step-down: $dump"; else dump=""; qd_log "no dump could be written; stepping down anyway (downgrade drops no rows)"; fi
     if qd_api_step_down "${plan#down }"; then
       qd_record "$app" deploy stepped-down "$from" "$ref" "$dump" || true

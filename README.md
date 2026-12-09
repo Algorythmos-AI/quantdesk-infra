@@ -68,6 +68,10 @@ Python tools come from the shared venv `../.venv` (`uv pip install pyyaml pytest
    - **The digest is the release:** `qd-deploy` refuses a digest that is not the one the app's `:main` tag names,
      and refuses when the registry cannot say. `--allow-non-main` deploys another build and is written to the
      deploy record; for execution, market-data and api it pages as well.
+   - **Checked again before the change:** the image pull has a time limit (`QD_PULL_S`); arming, the window and
+     running jobs are checked again after it, right before the first change (`refused-after-pull`). An interrupt
+     after the swap puts the previous release back and pages. `qd-install-units` takes the deploy lock and refuses
+     while a job, the backup or the restore test runs.
    - **Health:** a service app must pass its health check; a jobs-only app must pass a start check (its `job`
      service run once on the new image with `--help`). On a failure `qd-deploy` rolls back by itself and pages.
    - **Emergencies:** `--override-window <REASON_CODE>` on `qd-deploy`, `qd-rollback` and `qd-install-units` opens
