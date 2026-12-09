@@ -6,43 +6,62 @@
 # address on qd-internal, so a 5-minute job would collide with the 06:30 probe and the 17:00 archive
 # (docs/runbooks/p2-record.md, defect 2). The ping carries the host's key through qd_hc and a fixed body only.
 # Dropped tape rows: /health stays 200 while the recorder drops rows (2026-12-09: 86 M rows, all green). Each run adds
-# up the counts in market-data's tape/dropped/<session>.json files; when the total has grown since the last run, the
-# live ping still goes out (market-data is up) but the run exits 1, so OnFailure=qd-alert@ pages (once an hour while
-# rows keep dropping). The last total is kept under QD_RUN; with none yet (first run, after a reboot) it only records.
+# up the counts in market-data's tape/dropped/<session>.json files, one file at a time. When the total has grown since
+# the last page, it pages "market-data is dropping tape rows" itself (its own words and its own hour, apart from
+# qd-alert@'s "qd-md-live failed", which stays the page for no answer). Within the hour it does not page, and the
+# total is not moved on, so the next run after the hour pages everything dropped since. A file that cannot be read is
+# logged by name each run and paged once. The total is kept on the data disk, so a reboot does not hide drops.
 set -uo pipefail
 QD_PROG=qd-md-live
 # shellcheck source=bin/qd-lib.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
 URL=http://172.30.0.21:8081/health          # market-data's fixed address (compose/qd-market-data.yaml)
 DROPPED_DIR="$QD_ROOT/market-data/tape/dropped"
-DROPPED_STATE="$QD_RUN/md-live.dropped"
+DROPPED_STATE="$QD_ROOT/monitor/md-live.dropped"     # line 1: total last paged (or first seen); then unreadable files
+DROPPED_STAMP="$QD_RUN/alert/md-live-dropped"          # the hour of the last drop page
 
-# Rows dropped from every session still on disk (0 when there is no file). An unreadable file counts as unknown: no page.
-dropped_total() {
-  local files=("$DROPPED_DIR"/*.json)
-  [[ -e "${files[0]}" ]] || { echo 0; return 0; }
-  jq -s 'map([.[]? | numbers] | add // 0) | add // 0' "${files[@]}" 2>/dev/null
-}
-
-# 0: no new drops (or not known). 1: the total grew since the last run.
-dropped_grew() {
-  local now last
-  now=$(dropped_total) || return 0
-  [[ "$now" =~ ^[0-9]+$ ]] || return 0
-  last=$(cat "$DROPPED_STATE" 2>/dev/null || true)
-  mkdir -p "$QD_RUN" 2>/dev/null; printf '%s\n' "$now" > "$DROPPED_STATE" 2>/dev/null || true
-  [[ "$last" =~ ^[0-9]+$ ]] || return 0
-  if (( now > last )); then
-    qd_log "market-data dropped $((now - last)) tape rows since the last check ($now on disk); the tape is not complete"
-    return 1
+drop_check() {
+  local f n total=0 bad=() last="" lastbad="" newbad=()
+  for f in "$DROPPED_DIR"/*.json; do
+    [[ -e "$f" ]] || continue
+    n=$(jq '[.[]? | numbers] | add // 0' "$f" 2>/dev/null)
+    if [[ "$n" =~ ^[0-9]+$ ]]; then
+      total=$((total + n))
+    else
+      bad+=("$(basename "$f")")
+      qd_log "cannot read the dropped counts in $(basename "$f"); left out of the total"
+    fi
+  done
+  install -d -m 0700 "$(dirname "$DROPPED_STATE")" 2>/dev/null || true
+  if [[ -r "$DROPPED_STATE" ]]; then
+    last=$(sed -n 1p "$DROPPED_STATE"); lastbad=$(sed -n '2,$p' "$DROPPED_STATE")
   fi
+  for f in ${bad[@]+"${bad[@]}"}; do grep -qxF "$f" <<<"$lastbad" || newbad+=("$f"); done
+  local keep="$total"
+  if [[ "$last" =~ ^[0-9]+$ ]] && (( total > last )); then
+    qd_log "market-data dropped $((total - last)) tape rows since the last page ($total on disk); the tape is not complete"
+    install -d -m 0700 "$(dirname "$DROPPED_STAMP")" 2>/dev/null || true
+    if [[ -n "$(find "$DROPPED_STAMP" -mmin -60 2>/dev/null)" ]]; then
+      keep="$last"     # paged within the hour: the next page after it carries these rows too
+    else
+      touch "$DROPPED_STAMP" 2>/dev/null || true
+      qd_page "market-data is dropping tape rows" \
+        "$((total - last)) rows dropped since the last check. market-data is up, but the session's tape is not complete. Check: journalctl -u qd-md-live, market-data's /health tape check, and docker stats for its CPU." 4
+    fi
+  fi
+  if (( ${#newbad[@]} > 0 )); then   # bash 3.2 (tests on macOS): ${#a[@]} of an empty array is fine under set -u
+    qd_page "market-data dropped counts unreadable" \
+      "qd-md-live cannot read ${#newbad[@]} file(s) in market-data's tape/dropped folder, so drops there are not counted. Check: journalctl -u qd-md-live." 4
+  fi
+  { printf '%s\n' "$keep"; if (( ${#bad[@]} > 0 )); then printf '%s\n' "${bad[@]}"; fi; } > "$DROPPED_STATE.tmp" 2>/dev/null \
+    && mv -f "$DROPPED_STATE.tmp" "$DROPPED_STATE" 2>/dev/null
   return 0
 }
 
 code=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' "$URL" 2>/dev/null </dev/null) || code=000
 if [[ "$code" == 200 ]]; then
   qd_hc qd-market-data-live
-  dropped_grew || exit 1    # up, but losing tape rows: OnFailure=qd-alert@ pages
+  drop_check     # up, but maybe losing tape rows: pages on its own, never fails the unit
   exit 0
 fi
 qd_log "market-data /health answered '$code' (200 ok or degraded expected)"

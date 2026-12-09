@@ -29,28 +29,50 @@ setup; STUB_CURL_ANSWER=000 "$HERE/../bin/qd-md-live" >/dev/null 2>&1; rc=$?
 check "no answer: exit 1 and a /fail ping" bash -c "test $rc = 1 && grep -q 'qd-market-data-live/fail\"' '$STUB_PAGES'"
 rm -rf "$T"
 
-# Dropped tape rows (2026-12-09): /health is 200, so the ping is a success, but new drops exit 1 (the page).
+# Dropped tape rows (2026-12-09): /health is 200 and the unit never fails for them; qd-md-live pages on its own,
+# once an hour, with its own words, and keeps the total on the data disk.
 drops() { mkdir -p "$QD_ROOT/market-data/tape/dropped"; printf '%s' "$2" > "$QD_ROOT/market-data/tape/dropped/$1.json"; }
-setup; drops 2026-12-09 '{"backlog": 100, "late": 0, "stop": 0, "write": 0}'
-STUB_CURL_ANSWER=200 "$HERE/../bin/qd-md-live" >/dev/null 2>&1; rc=$?
-check "drops, first run: records the total and exits 0" bash -c "test $rc = 0 && grep -qx 100 '$QD_RUN/md-live.dropped'"
-STUB_CURL_ANSWER=200 "$HERE/../bin/qd-md-live" >/dev/null 2>&1; rc=$?
-check "drops, no new rows: exit 0" test "$rc" = 0
+tg() { printf 'QD_HC_PING_KEY=fake-ping-key-for-tests\nQD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\nQD_TELEGRAM_CHAT_ID=-1007\n' > "$QD_PAGING"; }
+run() { STUB_CURL_ANSWER=200 "$HERE/../bin/qd-md-live" 2>>"$T/err" >/dev/null; }
+pages() { grep -c 'market-data is dropping tape rows' "$STUB_PAGES" || true; }
+state() { sed -n 1p "$QD_ROOT/monitor/md-live.dropped"; }
+
+setup; tg; drops 2026-12-09 '{"backlog": 100, "late": 0, "stop": 0, "write": 0}'
+run; rc=$?
+check "drops, first run: records the total on the data disk, exit 0, no page" bash -c "test $rc = 0 && test \"\$(sed -n 1p '$QD_ROOT/monitor/md-live.dropped')\" = 100 && ! grep -q 'dropping tape rows' '$STUB_PAGES'"
+run; check "drops, no new rows: no page" test "$(pages)" = 0
 drops 2026-12-09 '{"backlog": 150, "late": 0, "stop": 0, "write": 2}'
-: > "$STUB_PAGES"
-STUB_CURL_ANSWER=200 "$HERE/../bin/qd-md-live" 2>"$T/err" >/dev/null; rc=$?
-check "drops grew: exit 1 (OnFailure pages)" test "$rc" = 1
+run; rc=$?
+check "drops grew: exit 0 (the unit does not fail)" test "$rc" = 0
+check "drops grew: one drop page, in its own words" test "$(pages)" = 1
 check "drops grew: the live ping is still a success" \
   bash -c "grep -q 'qd-market-data-live\"' '$STUB_PAGES' && ! grep -q '/fail' '$STUB_PAGES'"
 check "drops grew: the log names the new rows" grep -q "dropped 52 tape rows" "$T/err"
+check "drops grew: the total moves on" test "$(state)" = 152
 drops 2026-12-08 '{"late": 7}'
-STUB_CURL_ANSWER=200 "$HERE/../bin/qd-md-live" >/dev/null 2>&1; rc=$?
-check "drops in another session add up: exit 1" bash -c "test $rc = 1 && grep -qx 159 '$QD_RUN/md-live.dropped'"
-rm "$QD_ROOT/market-data/tape/dropped/2026-12-08.json"
-STUB_CURL_ANSWER=200 "$HERE/../bin/qd-md-live" >/dev/null 2>&1; rc=$?
-check "a session removed (archive, prune): total falls, exit 0" test "$rc" = 0
-printf 'not json' > "$QD_ROOT/market-data/tape/dropped/2026-12-10.json"
-STUB_CURL_ANSWER=200 "$HERE/../bin/qd-md-live" >/dev/null 2>&1; rc=$?
-check "an unreadable file: not known, no page" test "$rc" = 0
+run
+check "more drops within the hour: no second page" test "$(pages)" = 1
+check "more drops within the hour: the total is held for the next page" test "$(state)" = 152
+touch -t 202001010000 "$QD_RUN/alert/md-live-dropped"
+run
+check "after the hour: one page for everything since" bash -c "test \"\$(grep -c 'dropping tape rows' '$STUB_PAGES')\" = 2 && grep -q 'dropped 7 tape rows' '$T/err'"
+check "after the hour: the total moves on" test "$(state)" = 159
+rm -rf "$T"
+
+setup; tg; drops 2026-12-09 '{"backlog": 10}'; run
+printf 'not json' > "$QD_ROOT/market-data/tape/dropped/2026-12-05.json"
+drops 2026-12-09 '{"backlog": 20}'
+run
+check "an unreadable file: logged by name" grep -q "cannot read the dropped counts in 2026-12-05.json" "$T/err"
+check "an unreadable file: paged once" bash -c "test \"\$(grep -c 'dropped counts unreadable' '$STUB_PAGES')\" = 1"
+check "an unreadable file does not hide drops in the others" test "$(pages)" = 1
+touch -t 202001010000 "$QD_RUN/alert/md-live-dropped"; run
+check "the same unreadable file: not paged again" bash -c "test \"\$(grep -c 'dropped counts unreadable' '$STUB_PAGES')\" = 1"
+rm -rf "$T"
+
+setup; tg; drops 2026-12-09 '{"backlog": 10}'; run
+rm -rf "$QD_RUN"; drops 2026-12-09 '{"backlog": 15, "stop": 3}'
+run
+check "after a reboot (QD_RUN empty): drops since the last run still page" test "$(pages)" = 1
 rm -rf "$T"
 exit "$fails"
