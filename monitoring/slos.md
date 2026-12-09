@@ -14,7 +14,7 @@ Host-side objectives that support them (paged by the units in `systemd/`):
 - clock offset < 100 ms (`qd-clock-check`; execution disarms at 2 s);
 - the journals anchored every 15 minutes in session (`qd-anchor`);
 - nightly backup and the Saturday restore test (`qd-backup`, `qd-restore-test`);
-- at least 15 GB free on the data disk, read every 15 minutes (`qd-disk-check`).
+- at least 15 GiB free on the data disk, read every 15 minutes (`qd-disk-check`).
 
 **Where the numbers live.** Apps publish their measurements to the api (contracts in `quantdesk-core/contracts`);
 the api keeps them in the read model and pages through Telegram (execution and market-data may also page directly;

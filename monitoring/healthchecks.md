@@ -27,7 +27,7 @@ see the `quantdesk` project is in the wrong account.
 ## The checks
 
 Only slugs something actually pings are created. Read from the code at the final heads (2026-11-29; market-data's
-three from `ec1c2d2`, 2026-12-05).
+three from `ec1c2d2`, 2026-12-05; `qd-market-data-prune` from PR #17 `3122f46`, at 22:30 from PR #21, merged as `a9babe8`, 2026-12-09).
 
 | Slug | Who pings (where) | Schedule (Cron, NY) | Grace | A page means |
 |---|---|---|---|---|
@@ -38,6 +38,7 @@ three from `ec1c2d2`, 2026-12-05).
 | `qd-market-data-live` | `qd-md-live` (host), every 5 min 04:00–19:55: `GET /health` on market-data's address; 200 (`ok` or `degraded`) pings, a 503 or no answer pings `/fail` and the unit fails (market-data's own `liveness-ping` job of `ec1c2d2` would do the same from inside, but is not rendered: one fixed job address, `docs/runbooks/p2-record.md` defect 2) | `*/5 4-19 * * 1-5` | 10 min | **market-data is not answering `/health`, or the job that asks cannot run: no data, so no entries.** The 60 s heartbeat to the api shows the same on the console; this one is off the host |
 | `qd-market-data-probe` | the `entitlement-probe` job at 06:30 (`/fail` with the exit code when SIP or OPRA did not answer 200) | `30 6 * * 1-5` | 15 min (the job's timeout is 300 s) | the pre-session entitlement check did not run or failed: market-data serves nothing until a probe passes |
 | `qd-market-data-archive` | the `tape-archive` job at 17:00 (`/fail` with the exit code when a session's upload or verify failed) | `0 17 * * 1-5` | 35 min (the job's timeout is 1800 s) | the day's tape did not reach R2 verified; the next run seals and uploads what is still due |
+| `qd-market-data-prune` | the `tape-prune` job (`prune --delete`) at 22:30, with its exit code (`/fail` on exit 1, a session past retention that could not be proven against its upload receipt and R2 and so was kept, or exit 2, a refusal: `TAPE_LOCKED`, a retention or bucket setting not valid). A listing by hand (`prune` without `--delete`) never pings. **Create it only after the market-data release that carries PR #17 is deployed and `sudo qd-install-units` has rendered `qd-market-data-tape-prune.timer`** | `30 22 * * 1-5` | 35 min (the job's timeout is 1800 s) | the local tape was not pruned: sessions past retention stay on the data disk. Nothing is lost (a session is deleted only against a verified receipt and R2); watch `qd-disk` |
 | `qd-api-live` | `qd-stack-live` (host), every 5 min, all week: Docker's health for the api container; `running/healthy` pings; `starting`, a first bad read, and a round during a deploy or rollback send nothing; a second bad read in a row (or no container twice) pings `/fail` and the unit fails, which pages through `qd-alert@` as well | period 5 min (Simple) | 10 min | **the api is not healthy, or the host or Docker is gone.** No sign-in, no kill from the console: `sudo qd-kill` on the host still works |
 | `qd-console-live` | `qd-stack-live`, the same for the console container | period 5 min (Simple) | 10 min | the console is not healthy |
 | `qd-postgres-live` | `qd-stack-live`, the same for Postgres (`pg_isready`) | period 5 min (Simple) | 10 min | **Postgres is not accepting connections**: the api and execution cannot write |
@@ -47,7 +48,7 @@ three from `ec1c2d2`, 2026-12-05).
 | `qd-execution-eod-reconcile` | the unit `qd-execution-eod-reconcile.service` when the run ends, the same way. **Create it with the one above** | `45 16 * * 1-5` | 20 min (the job's timeout is 600 s) | the end-of-day reconcile did not run or failed |
 | `qd-backup` | `qd-backup` (host) | `30 19 * * *` | 2 h | the nightly backup did not finish |
 | `qd-restore-test` | `qd-restore-test` (host) | `0 12 * * 6` | 3 h | the backups could not be read back: fix before the next session |
-| `qd-disk` | `qd-disk-check` (host), every 15 min: the free space of the filesystem that holds `/srv/quantdesk`; 15 GB or more pings, less (or a `df` that cannot be read) pings `/fail` and the unit fails, which pages through `qd-alert@` | period 15 min (Simple) | 20 min | **under 15 GB free on the data disk, or the check cannot run.** `sudo qd-status` shows the free space and the size of the market-data tape; [../docs/runbooks/incident.md](../docs/runbooks/incident.md), "disk low" |
+| `qd-disk` | `qd-disk-check` (host), every 15 min: the free space of the filesystem that holds `/srv/quantdesk`; 15 GiB or more pings, less (or a `df` that cannot be read) pings `/fail` and the unit fails, which pages through `qd-alert@` | period 15 min (Simple) | 20 min | **under 15 GiB free on the data disk, or the check cannot run.** `sudo qd-status` shows the free space and the size of the market-data tape; [../docs/runbooks/incident.md](../docs/runbooks/incident.md), "disk low" |
 | `qd-drill` | the owner, by hand | period 1 min (Simple) | 1 min | the P1 drill ("the dead-man page fires"); paused afterwards |
 
 ### Wanted, but nothing pings them yet (do not create them until the named repo sends the ping)

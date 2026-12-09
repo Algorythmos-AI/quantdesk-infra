@@ -1,5 +1,5 @@
 [Unit]
-Description=QuantDesk: page when the data disk has under 15 GB free, and ping qd-disk
+Description=QuantDesk: page when the data disk has under 15 GiB free, and ping qd-disk
 OnFailure=qd-alert@%n.service
 
 [Service]
