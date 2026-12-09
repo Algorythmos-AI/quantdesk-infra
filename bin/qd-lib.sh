@@ -10,7 +10,7 @@
 # where the host runs it from (/usr/local/sbin, /srv/quantdesk/infra/bin) ignores it too.
 qd_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
 if [[ "${QD_TEST_PATHS:-}" != 1 || "$qd_lib_dir" == /usr/local/sbin || "$qd_lib_dir" == /srv/quantdesk/infra/bin ]]; then
-  unset QD_ROOT QD_INFRA QD_RUN QD_PAGING QD_HEALTH_WAIT_S QD_START_CHECK_S QD_HEAD_READ_S QD_DUMP_S QD_STEPDOWN_S
+  unset QD_ROOT QD_INFRA QD_RUN QD_PAGING QD_HEALTH_WAIT_S QD_START_CHECK_S QD_HEAD_READ_S QD_DUMP_S QD_STEPDOWN_S QD_PULL_S
 fi
 unset qd_lib_dir
 QD_ROOT="${QD_ROOT:-/srv/quantdesk}"
@@ -25,6 +25,7 @@ QD_HEALTH_WAIT_S="${QD_HEALTH_WAIT_S:-180}"
 # The api schema step-down (qd_api_*): with two health waits these stay inside QD_WINDOW_LEAD_MIN.
 QD_HEAD_READ_S="${QD_HEAD_READ_S:-30}"       # reading the migrations an api image carries
 QD_DUMP_S="${QD_DUMP_S:-300}"                # the pg_dump before a step-down
+QD_PULL_S="${QD_PULL_S:-600}"                # one image pull; then the gates are checked again before any change
 QD_STEPDOWN_S="${QD_STEPDOWN_S:-120}"        # the step-down itself (it waits at most 10 s for its table lock)
 QD_DUMPS_KEEP=5                              # pre-step-down dumps kept on the host, newest first
 QD_DISK_MIN_GB=15                            # qd-disk-check pages under this much free space on the disk of QD_ROOT
@@ -56,6 +57,7 @@ QD_WINDOW_LEAD_MIN=15
 QD_WINDOW_TEXT="Mon-Fri 04:00-20:00 America/New_York"
 # Set by the helpers from `--override-window <REASON_CODE>`; empty means no override was asked for.
 QD_OVERRIDE=""
+QD_OVERRIDE_RECORDED=""                       # set once qd_window_gate has recorded and paged the override
 
 # A closed or dead terminal (a dropped SSH or Cloud Shell session) must not stop a run half-way: logging never fails.
 qd_die() { echo "${QD_PROG:-qd}: $*" >&2 || true; exit 2; }
@@ -324,6 +326,7 @@ qd_window_check() {
 qd_window_gate() {
   local subject="$1"
   qd_in_window || return 0          # the clock is read once here: the answer cannot change between two reads
+  [[ -n "$QD_OVERRIDE_RECORDED" ]] && return 0   # recorded and paged once per run
   if [[ -z "$QD_OVERRIDE" ]]; then
     qd_log "refused: $subject is not changed inside the deploy window ($QD_WINDOW_TEXT) or in the $QD_WINDOW_LEAD_MIN minutes before it opens. For an emergency only: --override-window <REASON_CODE> (recorded and paged)."
     return 1
@@ -334,6 +337,7 @@ qd_window_gate() {
   fi
   qd_log "OVERRIDE: $subject is changed inside the deploy window ($QD_WINDOW_TEXT); reason $QD_OVERRIDE; recorded, paging now"
   qd_page "deploy window overridden" "The owner ran ${QD_PROG:-a helper} for $subject inside the deploy window with the override flag. The reason is in the deploy record on the host." 4
+  QD_OVERRIDE_RECORDED=1
   return 0
 }
 
@@ -371,6 +375,36 @@ qd_gate() {
       return 1
     fi
   fi
+}
+
+# qd_pull <ref>: docker pull with a time limit, so a slow registry cannot carry a change into the window.
+# --foreground keeps the pull in the terminal's process group, so Ctrl-C still stops it (and with it the command).
+qd_pull() {
+  local rc=0
+  timeout --foreground -k 10 "$QD_PULL_S" docker pull --quiet "$1" >/dev/null || rc=$?
+  (( rc == 124 || rc == 137 )) && qd_log "the pull of $1 ran past ${QD_PULL_S} s"
+  return "$rc"
+}
+
+# qd_regate <app>: the gates again, right before the first change, after a pull or a read that may have taken
+# minutes: arming, the window (an override recorded earlier still stands) and running jobs. Fails when one closed.
+qd_regate() {
+  qd_log "checking the gates again before the change"
+  qd_gate "$1" || return 1
+  # The window may have opened meanwhile: an override given while it was closed is recorded and paged now.
+  if qd_window_app "$1"; then qd_window_gate "$1" || return 1; fi
+}
+
+# qd_compose_pull <project> <service...>: the services' pinned images not already on the host (a registry outage does
+# not stop a restart on local images), under the same time limit as qd_pull.
+qd_compose_pull() {
+  local project="$1"; shift
+  local -a args=()
+  local a rc=0
+  while IFS= read -r a; do args+=("$a"); done < <(qd_compose_args "$project")
+  timeout --foreground -k 10 "$QD_PULL_S" docker "${args[@]}" pull --quiet --policy missing "$@" >/dev/null || rc=$?
+  (( rc == 124 || rc == 137 )) && qd_log "the pull of the $project images ran past ${QD_PULL_S} s"
+  return "$rc"
 }
 
 # Take the host-wide deploy lock on fd 9; fails if another deploy holds it.

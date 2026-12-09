@@ -107,6 +107,8 @@ holds two `rollback ok` lines per app, the digests end as they started, and no p
 |---|---|---|
 | exit 2, no page | refused: armed, in the window, a job running, another deploy running, no previous release, the previous release is the one running, or it names no digest | read the line it printed; nothing changed |
 | exit 2, no page, `could not pull ... no local copy` | the previous image is neither on the host nor reachable in the registry; recorded `pull-failed` | nothing changed; [incident.md](incident.md), "A rollback is refused" |
+| exit 2, no page, `refused after the pull` | arming, the window or a job changed while the image was pulled; recorded `refused-after-pull` | nothing changed; run it again when the gate is open |
+| the rollback's own result (exit 0 when it worked), `ALERT: deploy window overridden` | an override given before the window was used after the pull ran into it; recorded `window-override` | confirm it was you; name the reason in the write-up |
 | exit 1, `ALERT: rollback of <app> failed` | the previous image failed its health check; the image that ran before the command is running again | nothing urgent; the previous release cannot be returned to. Find out why before relying on it |
 | exit 1, `URGENT: <app> is down: rollback failed` | neither image is healthy and the app is stopped | [incident.md](incident.md); for execution with anything open at the broker, [kill-and-flatten.md](kill-and-flatten.md) first |
 
