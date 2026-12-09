@@ -534,9 +534,9 @@ qd_finish_from_here() {
   # write to the terminal.
   trap '' INT TERM HUP QUIT TSTP PIPE TTIN TTOU
   trap _qd_on_exit EXIT
-  # shellcheck disable=SC2329  # used by the functions above from here on
+  # shellcheck disable=SC2317,SC2329  # used by the functions above from here on (older shellcheck: SC2317)
   docker() { qd_detached docker "$@"; }
-  # shellcheck disable=SC2329
+  # shellcheck disable=SC2317,SC2329
   timeout() { qd_detached timeout "$@"; }
   { exec 3>&1; } 2>/dev/null || exec 3>&-   # a closed stdout must not end the run (set -e); qd_say then fails
   # Writes to a terminal that may be gone run in a subshell: a failed builtin echo leaves its text in bash's buffer,
@@ -554,7 +554,7 @@ qd_say() { ( echo "$QD_PROG: $*" >&3 ) 2>/dev/null; }   # a subshell: see qd_fin
 # qd_done <exit code>: the end of a run after qd_finish_from_here that recorded and paged its own outcome.
 qd_done() { _qd_done=1; exit "$1"; }
 
-# shellcheck disable=SC2329  # the EXIT trap of qd_finish_from_here
+# shellcheck disable=SC2317,SC2329  # the EXIT trap of qd_finish_from_here
 _qd_on_exit() {
   local rc=$?
   [[ -n "${_qd_done:-}" ]] && return 0
