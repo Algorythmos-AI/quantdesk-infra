@@ -71,7 +71,8 @@ def test_one_failure_does_not_hide_the_next() -> None:
 def test_every_scenario_of_the_matrix_is_listed_once_in_order() -> None:
     names = [n for n, _ in d.SCENARIOS]
     assert names[0] == "s00_stack_baseline"
-    assert [n[:3] for n in names[1:]] == [f"s{i:02d}" for i in range(1, len(names))]
+    assert sorted(n[:3] for n in names) == [f"s{i:02d}" for i in range(len(names))]
+    assert names[-1] == "s08_api_down"  # it needs the audit rows s12 writes
     assert len(set(names)) == len(names)
 
 

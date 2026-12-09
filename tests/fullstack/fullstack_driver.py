@@ -20,6 +20,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -215,17 +216,37 @@ class Stack:
         del h["content-type"]
         return self.http("GET", path, None, h)
 
-    def owner_post(self, path: str, doc: dict[str, Any], step_up: str | None = None) -> Reply:
-        """A control call as the owner: a fresh Access JWT, and the TOTP step-up when asked for."""
+    def owner_post(
+        self,
+        path: str,
+        doc: dict[str, Any],
+        step_up: str | None = None,
+        *,
+        key_pem: Path | None = None,
+        claims: dict[str, str] | None = None,
+    ) -> Reply:
+        """A control call as the owner: a fresh Access JWT, and the TOTP step-up when asked for. `key_pem` signs with
+        another key and `claims` overrides access fields (audience, owner_email), for the refusal checks."""
         access = json.loads((self.work / "api" / "config" / "api.json").read_text(encoding="utf-8"))["access"]
-        token = owner_jwt(access, self.work / "secrets" / "access_owner_key.pem", int(time.time()))
+        access = {**access, **(claims or {})}
+        token = owner_jwt(access, key_pem or self.work / "secrets" / "access_owner_key.pem", int(time.time()))
         headers = {"content-type": "application/json", "cf-access-jwt-assertion": token}
         if step_up is not None:
             headers["x-qd-step-up"] = step_up
         return self.http("POST", path, json.dumps(doc).encode("utf-8"), headers)
 
-    def step_up_code(self) -> str:
-        return totp_code((self.work / "secrets" / "qd_totp_secret").read_text(encoding="utf-8"), time.time())
+    def step_up_code(self, at: float | None = None) -> str:
+        secret = (self.work / "secrets" / "qd_totp_secret").read_text(encoding="utf-8")
+        return totp_code(secret, time.time() if at is None else at)
+
+    def wrong_step_up_code(self) -> str:
+        """A six-digit code valid for none of the steps the api accepts now (its window is one step either side)."""
+        t = time.time()
+        valid = {self.step_up_code(t + k * 30) for k in (-2, -1, 0, 1, 2)}
+        return next(c for c in ("000000", "111111", "222222", "333333", "444444", "555555") if c not in valid)
+
+    def root_kill(self) -> Any:
+        return self.control_state().get("kill", {}).get("root", {}).get("state")
 
     def service_health(self, service: str) -> dict[str, Any]:
         """The entry for `service` in the api's GET /health (a signed read), or a ScenarioFailed."""
@@ -363,8 +384,16 @@ def s05_market_data_down(st: Stack) -> list[str]:
     check(after == before + 1, f"the digest spooled {after - before} pages, expected 1 (spool {before} -> {after})")
     page = st.newest_page()
     check(page.get("priority") == 4, f"the digest page has priority {page.get('priority')}, not 4 (desk not ok)")
-    check("not ok" in str(page.get("message", "")), "the digest page does not count services that are not ok")
-    notes.append("digest job spooled one priority-4 page")
+    # quantdesk-api jobs.run_digest: "Health digest <NY date>: <status>; <n> services, <k> not ok (<names>)", then
+    # core's scrubber. The scrubber takes "data" out of "(market-data)" as a ticker-shaped word (pinned core
+    # 91eab81b sanitise._LOWER_TICKER), so the page reads "(market-(sym))": what survives of the name is "market-".
+    # The page carries no STALE code (the digest lists names only); STALE is asserted exactly on /health above.
+    msg = str(page.get("message", ""))
+    check(
+        re.search(r": down; 1 services, 1 not ok \(market-", msg) is not None,
+        f"the digest page does not name {MD} as the one service not ok: {msg[:200]}",
+    )
+    notes.append("digest job spooled one priority-4 page: down, 1 of 1 services not ok, names market-")
 
     r = st.signed_post("/ingest/health", health_doc(now(), MD))
     check(200 <= r.status < 300, f"the recovery heartbeat answered {r.status} {r.body[:200]}")
@@ -385,7 +414,9 @@ def s08_api_down(st: Stack) -> list[str]:
     check(200 <= r.status < 300, f"a signed heartbeat answered {r.status} {r.body[:200]}")
     signed_at = int(headers["x-qd-timestamp"])
     beat = st.service_health(MD).get("reported_at")
+    check(beat is not None, f"{MD} has no stored heartbeat before the stop")
     seq = st.control_state().get("audit_head", {}).get("seq")
+    check(isinstance(seq, int) and seq > 0, f"the audit chain is empty before the stop (head {seq}): run s08 after s12")
     spool = st.spooled_pages()
     journals = st.journal_sizes()
     check(spool >= 0 and all(n > 0 for n in journals.values()), f"before: spool {spool}, journals {journals}")
@@ -503,12 +534,83 @@ def s12_kill3_with_stale_view(st: Stack) -> list[str]:
     check(stale(), f"{MD} was not stale when the kill was taken")
     notes.append(f"kill 3 accepted with {MD} STALE: root state 3, audit row {audit_entry['seq']}")
 
-    r = st.owner_post("/control/kill_clear", {"scope": "root", "reason_code": "FULLSTACK_TEST"}, st.step_up_code())
+    # Refusals, each with the api's exact answer (quantdesk-api cfaccess.verify_owner, control._verify_step_up,
+    # control.kill_clear), and the kill still at 3 after each. Three step-up failures stay under the lockout (5 in 10
+    # minutes, 429 STEP_UP_LOCKED).
+    clear = {"scope": "root", "reason_code": "FULLSTACK_TEST"}
+    other_key = st.work / "secrets" / "access_other_key.pem"
+    subprocess.run(["openssl", "genrsa", "-out", str(other_key), "2048"], capture_output=True, check=True)
+    refusals: list[tuple[str, Callable[[], Reply], int, str, str | None]] = [
+        (
+            "no step-up code",
+            lambda: st.owner_post("/control/kill_clear", clear),
+            403,
+            "STEP_UP_REFUSED",
+            "STEP_UP_MISSING",
+        ),
+        (
+            "a wrong step-up code",
+            lambda: st.owner_post("/control/kill_clear", clear, st.wrong_step_up_code()),
+            403,
+            "STEP_UP_REFUSED",
+            "STEP_UP_INVALID",
+        ),
+        (
+            "a JWT signed by another key",
+            lambda: st.owner_post("/control/kill_clear", clear, st.step_up_code(), key_pem=other_key),
+            401,
+            "UNAUTHORIZED",
+            None,
+        ),
+        (
+            "a JWT for another audience",
+            lambda: st.owner_post("/control/kill_clear", clear, st.step_up_code(), claims={"audience": "f" * 32}),
+            401,
+            "UNAUTHORIZED",
+            None,
+        ),
+        (
+            "a JWT for another email",
+            lambda: st.owner_post(
+                "/control/kill_clear", clear, st.step_up_code(), claims={"owner_email": "other@example.invalid"}
+            ),
+            403,
+            "NOT_OWNER",
+            None,
+        ),
+    ]
+    for what, call, status, error, code in refusals:
+        r = call()
+        b = r.json() or {}
+        check(r.status == status and b.get("error") == error, f"kill_clear with {what}: {r.status} {r.body[:200]}")
+        if code is not None:
+            check(code in (b.get("codes") or []), f"kill_clear with {what}: codes {b.get('codes')}, not {code}")
+        check(st.root_kill() == 3, f"the root kill is {st.root_kill()} after kill_clear with {what}, not 3")
+    notes.append("kill_clear refused, kill still 3: " + ", ".join(f"{w} {s} {c or e}" for w, _, s, e, c in refusals))
+
+    used = st.step_up_code()
+    r = st.owner_post("/control/kill_clear", clear, used)
     check(r.status == 200, f"kill_clear with the step-up answered {r.status} {r.body[:300]}")
     cs = st.control_state()
     check(cs.get("kill", {}).get("root", {}).get("state") is None, f"root kill after clear: {cs.get('kill')}")
     check((cs.get("audit_head", {}).get("seq") or 0) > audit_entry["seq"], "the clear left no audit row")
     notes.append("cleared with the TOTP step-up: root state none, audited")
+
+    r = st.owner_post("/control/kill", kill)
+    check(r.status == 200 and st.root_kill() == 3, f"the second kill 3 answered {r.status} {r.body[:200]}")
+    r = st.owner_post("/control/kill_clear", clear, used)
+    b = r.json() or {}
+    check(
+        r.status == 403 and b.get("error") == "STEP_UP_REFUSED" and "STEP_UP_REUSED" in (b.get("codes") or []),
+        f"kill_clear with a reused code: {r.status} {r.body[:200]}",
+    )
+    check(st.root_kill() == 3, f"the root kill is {st.root_kill()} after a reused code, not 3")
+    notes.append("a reused step-up code 403 STEP_UP_REUSED, kill still 3")
+
+    wait_for("the next TOTP step", lambda: st.step_up_code() != used, 40, 1)
+    r = st.owner_post("/control/kill_clear", clear, st.step_up_code())
+    check(r.status == 200 and st.root_kill() is None, f"kill_clear with a fresh code: {r.status} {r.body[:200]}")
+    notes.append("a fresh code from the next step clears it")
     return notes
 
 
@@ -524,7 +626,7 @@ class NotBuilt:
 
 NEEDS_EXECUTION = "needs the execution service and a fake broker image"
 
-# The matrix, in order.
+# The matrix, in run order (by number, except s08, which needs the audit rows s12 writes).
 SCENARIOS: Sequence[tuple[str, Scenario | NotBuilt]] = (
     ("s00_stack_baseline", s00_stack_baseline),
     ("s01_scripted_trade", NotBuilt(NEEDS_EXECUTION)),
@@ -534,11 +636,11 @@ SCENARIOS: Sequence[tuple[str, Scenario | NotBuilt]] = (
     ("s05_market_data_down", s05_market_data_down),
     ("s06_market_data_403", NotBuilt("needs the market-data service and a fake data vendor")),
     ("s07_calendar_unreachable_at_start", NotBuilt("needs the market-data service (the calendar) and execution")),
-    ("s08_api_down", s08_api_down),
     ("s09_postgres_down", s09_postgres_down),
     ("s10_kill_restart_clock_skew", NotBuilt("needs execution: a kill held across its restart, its 2 s skew disarm")),
     ("s11_signed_clock_skew", s11_signed_clock_skew),
     ("s12_kill3_with_stale_view", s12_kill3_with_stale_view),
+    ("s08_api_down", s08_api_down),  # last: it checks the audit chain s12 wrote survives a stop and start
 )
 
 # How many rows of SCENARIOS are built. The job fails when fewer are: raise it with every row you build, never lower it.
