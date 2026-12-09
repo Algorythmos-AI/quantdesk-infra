@@ -58,7 +58,11 @@ drop_check() {
     if [[ "$QD_PAGE_SENT" != yes ]]; then files=$(printf '%s' "$files" | sed 's/ bad$//'); rc=1; fi   # not paged: try again next run
   fi
   install -d -m 0700 "$(dirname "$DROPPED_STATE")" 2>/dev/null || true
-  { printf '%s\n' "$paged"; printf '%s' "$files"; } > "$DROPPED_STATE.tmp" 2>/dev/null && mv -f "$DROPPED_STATE.tmp" "$DROPPED_STATE" 2>/dev/null
+  if ! { { printf '%s\n' "$paged"; printf '%s' "$files"; } > "$DROPPED_STATE.tmp" 2>/dev/null \
+         && mv -f "$DROPPED_STATE.tmp" "$DROPPED_STATE" 2>/dev/null; }; then
+    qd_log "cannot write $DROPPED_STATE; drops cannot be followed"
+    rc=1     # never silent: the unit fails and qd-alert@ pages
+  fi
   return "$rc"
 }
 

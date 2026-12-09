@@ -88,4 +88,10 @@ rm -rf "$QD_RUN"; drops 2026-12-09 '{"backlog": 15, "stop": 3}'
 run
 check "after a reboot (QD_RUN empty): drops since the last run still page" test "$(pages)" = 1
 rm -rf "$T"
+setup; tg; drops 2026-12-09 '{"backlog": 10}'
+mkdir -p "$QD_ROOT/monitor/md-live.dropped.tmp"    # a folder where the temp file goes: the write fails
+run; rc=$?
+check "the state cannot be written: the run fails" test "$rc" = 1
+check "the state cannot be written: logged" grep -q "cannot write .*md-live.dropped" "$T/err"
+rm -rf "$T"
 exit "$fails"
