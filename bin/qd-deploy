@@ -59,9 +59,11 @@ if [[ "$app" == base ]]; then
     qd_log "could not pull the base images; nothing changed"
     exit 1
   fi
-  if [[ -e "$QD_ARMED" ]]; then qd_log "refused after the pull: trading is armed; nothing changed"; exit 2; fi
-  qd_window_check base || exit 2
-  qd_window_gate base || exit 2
+  if [[ -e "$QD_ARMED" ]] || ! qd_window_check base || ! qd_window_gate base; then
+    qd_record base deploy refused-after-pull "" "" || true
+    qd_log "refused after the pull (armed, or the window opened); nothing changed"
+    exit 2
+  fi
   if qd_compose qd-platform up -d --no-deps --pull never --wait --wait-timeout "$QD_HEALTH_WAIT_S" postgres egress-proxy cloudflared; then
     qd_record base deploy ok "" "" || qd_log "base is healthy, but the deploy record could not be written"
     echo "qd-deploy: base healthy"

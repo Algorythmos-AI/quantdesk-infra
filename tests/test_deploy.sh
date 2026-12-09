@@ -17,7 +17,7 @@ setup() {
          STUB_PAGES="$T/pages" STUB_GHCR="$T/ghcr" PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000" QD_HEALTH_WAIT_S=1
   unset STUB_BAD_REFS STUB_PULL_FAIL STUB_DATE_FAIL STUB_LOCKED STUB_RUNNING_JOB STUB_PS_FAIL STUB_GHCR_FAIL STUB_TZ \
         STUB_TIMEOUT_EXPIRE STUB_CACHED STUB_IMAGE_DIGESTS STUB_HEADS STUB_DUMP_FAIL STUB_DUMP_EMPTY STUB_STEPDOWN_RC \
-        STUB_ARM_ON_READ STUB_STOP_FAIL STUB_JOB_ON_READ STUB_HUP_ON_STEPDOWN STUB_ARM_ON_PULL STUB_NOW_ON_PULL STUB_JOB_ON_PULL STUB_PULL_TIMEOUT STUB_DOCKER_INACTIVE STUB_ACTIVE_UNITS
+        STUB_ARM_ON_READ STUB_STOP_FAIL STUB_JOB_ON_READ STUB_HUP_ON_STEPDOWN STUB_ARM_ON_PULL STUB_NOW_ON_PULL STUB_JOB_ON_PULL STUB_PULL_TIMEOUT STUB_DOCKER_INACTIVE STUB_ACTIVE_UNITS STUB_COMPOSE_PULL_FAIL
   mkdir -p "$QD_ROOT/execution" "$QD_ROOT/infra/compose" "$QD_RUN/secrets/host" "$STUB_GHCR"
   printf 'QD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\nQD_TELEGRAM_CHAT_ID=-1007\n' > "$QD_PAGING"
   printf 'ghcr-reader\n' > "$T/ghcr-user"                                   # next to the paging file
@@ -656,11 +656,15 @@ check "the window opens during the rollback's pull: refused, both release files 
 # R12-a F11: qd-deploy base pulls first, under the time limit, and checks again before `up`.
 setup; export STUB_ARM_ON_PULL="$QD_ROOT/execution/armed"; rc=$(run "$BIN/qd-deploy" base)
 check "base: armed during the pull: refused, nothing started" bash -c "test $rc = 2 && ! grep -q 'compose.* up' '$STUB_LOG'"
+check "base: armed during the pull: recorded refused-after-pull" test "$(last_result)" = refused-after-pull
 setup; export STUB_NOW_ON_PULL="1 0350"; rc=$(run "$BIN/qd-deploy" base)
 check "base: the window opens during the pull: refused, nothing started" bash -c "test $rc = 2 && ! grep -q 'compose.* up' '$STUB_LOG'"
 setup; rc=$(run "$BIN/qd-deploy" base)
-check "base: the pull runs under the time limit and up pulls nothing" \
-  bash -c "test $rc = 0 && grep -q '^timeout --foreground -k 10 600$' '$STUB_LOG' && grep -q 'compose.* up .*--pull never' '$STUB_LOG'"
+check "base: only missing images are pulled, under the time limit, and up pulls nothing" \
+  bash -c "test $rc = 0 && grep -q '^timeout --foreground -k 10 600$' '$STUB_LOG' && grep -q 'compose.* pull --quiet --policy missing' '$STUB_LOG' && grep -q 'compose.* up .*--pull never' '$STUB_LOG'"
+setup; rc=$(STUB_COMPOSE_PULL_FAIL=1 run "$BIN/qd-deploy" base)
+check "base: a failed pull: exit 1, nothing started, recorded pull-failed" \
+  bash -c "test $rc = 1 && ! grep -q 'compose.* up' '$STUB_LOG' && test '$(last_result)' = pull-failed"
 # R12-b F1: an override given while the window was closed is recorded and paged once the pull carries the run into it.
 setup; run dep execution "$A" >/dev/null; : > "$STUB_PAGES"; export STUB_NOW_ON_PULL="1 0350"
 rc=$(run dep execution "$B" --override-window LATE_FIX)

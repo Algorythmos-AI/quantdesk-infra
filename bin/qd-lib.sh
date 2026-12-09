@@ -395,13 +395,16 @@ qd_regate() {
   if qd_window_app "$1"; then qd_window_gate "$1" || return 1; fi
 }
 
-# qd_compose_pull <project> <service...>: the services' pinned images, under the same time limit as qd_pull.
+# qd_compose_pull <project> <service...>: the services' pinned images not already on the host (a registry outage does
+# not stop a restart on local images), under the same time limit as qd_pull.
 qd_compose_pull() {
   local project="$1"; shift
   local -a args=()
-  local a
+  local a rc=0
   while IFS= read -r a; do args+=("$a"); done < <(qd_compose_args "$project")
-  timeout --foreground -k 10 "$QD_PULL_S" docker "${args[@]}" pull --quiet "$@" >/dev/null
+  timeout --foreground -k 10 "$QD_PULL_S" docker "${args[@]}" pull --quiet --policy missing "$@" >/dev/null || rc=$?
+  (( rc == 124 || rc == 137 )) && qd_log "the pull of the $project images ran past ${QD_PULL_S} s"
+  return "$rc"
 }
 
 # Take the host-wide deploy lock on fd 9; fails if another deploy holds it.

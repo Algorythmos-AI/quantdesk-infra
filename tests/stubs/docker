@@ -86,6 +86,7 @@ case "$1" in
       pull)   # the base images: the same slow-pull doubles as `docker pull`
         [[ -n "${STUB_ARM_ON_PULL:-}" ]] && touch "$STUB_ARM_ON_PULL"
         [[ -n "${STUB_NOW_ON_PULL:-}" ]] && echo "$STUB_NOW_ON_PULL" > "$STUB_STATE/now"
+        [[ "${STUB_COMPOSE_PULL_FAIL:-}" == 1 ]] && exit 1
         exit 0 ;;
     esac ;;
 esac
