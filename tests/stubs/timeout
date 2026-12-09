@@ -7,5 +7,8 @@ while [[ "${1:-}" == -* ]]; do opts+=("$1"); [[ "$1" == -k ]] && { opts+=("$2");
 echo "timeout ${opts[*]:+${opts[*]} }$1" >> "${STUB_LOG:-/dev/null}"
 shift
 if [[ "$1 ${2:-}" == "docker pull" ]]; then [[ "${STUB_PULL_TIMEOUT:-}" == 1 ]] && exit 124
-elif [[ "${STUB_TIMEOUT_EXPIRE:-}" == 1 ]]; then exit 124; fi
-exec "$@"
+elif [[ "${STUB_TIMEOUT_EXPIRE:-}" == 1 && " $* " == *" run "* ]]; then exit 124; fi   # the start check's run only
+# Like the real one: without --foreground the command runs in a process group of its own (the terminal's Ctrl-C does
+# not reach it); with it, it stays in the caller's group.
+[[ " ${opts[*]:-} " == *" --foreground "* ]] && exec "$@"
+exec perl -e 'setpgrp(0, 0); exec @ARGV or die "exec: $!"' "$@"

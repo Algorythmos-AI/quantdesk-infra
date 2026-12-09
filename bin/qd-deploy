@@ -64,7 +64,7 @@ if [[ "$app" == base ]]; then
     qd_log "refused after the pull (armed, or the window opened); nothing changed"
     exit 2
   fi
-  qd_finish_from_here "restarting postgres, egress-proxy and cloudflared" || qd_die "cannot write $QD_DEPLOY_LOG/switch.log; nothing changed"
+  qd_finish_from_here base deploy "restarting postgres, egress-proxy and cloudflared" || qd_die "cannot write $QD_DEPLOY_LOG/switch.log; nothing changed"
   qd_log "$(qd_now_utc) restarting the base services"
   base_args=()
   while IFS= read -r a; do base_args+=("$a"); done < <(qd_compose_args qd-platform)
@@ -74,12 +74,12 @@ if [[ "$app" == base ]]; then
     qd_record base deploy ok "" "" || qd_log "base is healthy, but the deploy record could not be written"
     qd_log "base healthy"
     qd_say "base healthy" || qd_page "deploy of base finished" "The session that started qd-deploy base ended during the restart; postgres, egress-proxy and cloudflared are healthy (deploy record: ok)." 3
-    exit 0
+    qd_done 0
   fi
   qd_record base deploy failed "" "" || qd_log "the failure could not be recorded"
   qd_page "base services unhealthy after deploy" "postgres, egress-proxy or cloudflared failed its health check after qd-deploy base. Run qd-status on the host." 5
   qd_say "base services unhealthy after deploy (exit 1; details in $QD_DEPLOY_LOG/switch.log)" || true
-  exit 1
+  qd_done 1
 fi
 
 [[ $# -eq 2 ]] || usage
@@ -148,7 +148,7 @@ if ! qd_regate "$app"; then
 fi
 
 switch_log="$QD_DEPLOY_LOG/switch.log"
-qd_finish_from_here "switching $app to $digest" || qd_die "cannot write $switch_log; nothing changed"
+qd_finish_from_here "$app" deploy "switching $app to $digest" || qd_die "cannot write $switch_log; nothing changed"
 say() { qd_say "$@" || true; }
 qd_log "$(qd_now_utc) switching $app from ${from:-none} to $digest"
 
@@ -163,7 +163,7 @@ if qd_apply "$app" "$ref"; then
     # best effort): the failures below page anyway, a success says so here.
     qd_page "deploy of $app finished" "The session that started qd-deploy ended during the switch; the deploy finished and $app now runs the new image (deploy record: ok)." 3
   fi
-  exit 0
+  qd_done 0
 fi
 
 qd_log "$app failed its $check on $digest"
@@ -199,7 +199,7 @@ if [[ -n "$from" ]]; then
     qd_record "$app" deploy rolled-back "$from" "$ref" || qd_log "the rollback could not be recorded"
     qd_page "deploy of $app rolled back" "The new $app image failed its $check; the previous image is running again. Nothing to do now; see the deploy record on the host." 4
     say "deploy of $app rolled back (exit 1; details in $switch_log)"
-    exit 1
+    qd_done 1
   fi
   qd_stop_service "$app"
   if [[ -n "$skipped" ]]; then
@@ -213,12 +213,12 @@ if [[ -n "$from" ]]; then
     qd_record "$app" deploy rollback-failed "$from" "$ref" "release-on-new:$skipped" || qd_log "the failure could not be recorded"
     qd_page "$app is down: deploy failed, schema not stepped down" "The new api image failed its $check and the schema was not stepped down ($skipped). The api is stopped and its release names the new image again: once no api job runs, sudo qd-rollback api$override_note steps the schema down and starts the previous image (rollback-drill.md).$plan_note If anything is open at the broker, follow kill-and-flatten.md." 5
     say "$app is down: deploy failed, schema not stepped down (exit 1; details in $switch_log)"
-    exit 1
+    qd_done 1
   fi
   qd_record "$app" deploy rollback-failed "$from" "$ref" || qd_log "the failure could not be recorded"
   qd_page "$app is down: deploy and rollback both failed" "Neither the new nor the previous $app image passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
   say "$app is down: deploy and rollback both failed (exit 1; details in $switch_log)"
-  exit 1
+  qd_done 1
 fi
 
 qd_stop_service "$app"
@@ -226,4 +226,4 @@ qd_restore_release "$app"
 qd_record "$app" deploy failed-no-previous "" "$ref" || qd_log "the failure could not be recorded"
 qd_page "first deploy of $app failed" "The $app image failed its $check and there is no previous image to return to; $none." 4
 say "first deploy of $app failed (exit 1; details in $switch_log)"
-exit 1
+qd_done 1

@@ -100,6 +100,18 @@ qd_compose_args() {
   qd_env_args "$1"
 }
 
+# Docker reads and small changes on the paths a deploy or rollback finishes (signals ignored there): bounded, so a
+# stalled daemon ends the run through its failure path instead of holding it for ever.
+QD_DOCKER_QUICK_S=60
+qd_docker_quick() { timeout -k 5 "$QD_DOCKER_QUICK_S" docker "$@" </dev/null; }
+qd_compose_quick() {   # qd_compose_quick <project> <compose args...>
+  local project="$1"; shift
+  local -a args=()
+  local a
+  while IFS= read -r a; do args+=("$a"); done < <(qd_compose_args "$project")
+  qd_docker_quick "${args[@]}" "$@"
+}
+
 qd_compose() {   # qd_compose <project> <compose args...>
   local project="$1"; shift
   local -a args=()
@@ -266,14 +278,14 @@ qd_apply() {
   local app="$1" ref="$2" project service cid running
   project=$(qd_app_field "$app" 2); service=$(qd_app_field "$app" 3)
   if [[ "$service" == "-" ]]; then
-    qd_compose "$project" config -q || return 1
-    docker rm -f "qd-startcheck-$app" >/dev/null 2>&1 || true
+    qd_compose_quick "$project" config -q || return 1
+    qd_docker_quick rm -f "qd-startcheck-$app" >/dev/null 2>&1 || true
     local -a args=()
     local a
     while IFS= read -r a; do args+=("$a"); done < <(qd_compose_args "$project")
     if ! timeout -k 10 "$QD_START_CHECK_S" docker "${args[@]}" run --rm --no-deps --name "qd-startcheck-$app" job --help \
         </dev/null >/dev/null; then
-      docker rm -f "qd-startcheck-$app" >/dev/null 2>&1 || true
+      qd_docker_quick rm -f "qd-startcheck-$app" >/dev/null 2>&1 || true
       qd_log "$app failed its start check (job --help did not exit 0 within ${QD_START_CHECK_S}s)"
       return 1
     fi
@@ -285,9 +297,9 @@ qd_apply() {
   # Bounded beyond compose's own health wait, so a stuck daemon cannot hold a deploy (which ignores Ctrl-C) for ever.
   timeout -k 10 "$((QD_HEALTH_WAIT_S + 120))" docker "${up_args[@]}" up -d --no-deps --wait --wait-timeout "$QD_HEALTH_WAIT_S" \
     "$service" </dev/null || return 1
-  cid=$(qd_compose "$project" ps -q "$service" | head -1)
+  cid=$(qd_compose_quick "$project" ps -q "$service" | head -1)
   [[ -n "$cid" ]] || return 1
-  running=$(docker inspect --format '{{.Config.Image}}' "$cid") || return 1
+  running=$(qd_docker_quick inspect --format '{{.Config.Image}}' "$cid") || return 1
   [[ "$running" == "$ref" ]] || { qd_log "$app runs $running, expected $ref"; return 1; }
 }
 
@@ -443,7 +455,7 @@ qd_restic_env() {
 # qd_api_revs <ref>: two lines read from the image alone (no network, no secrets, no pull): its newest migration(s),
 # then every migration it knows.
 qd_api_revs() {
-  timeout -k 5 "$QD_HEAD_READ_S" docker run --rm --pull never --network none --entrypoint python "$1" -I -c \
+  timeout --foreground -k 5 "$QD_HEAD_READ_S" docker run --rm --pull never --network none --entrypoint python "$1" -I -c \
     'from alembic.script import ScriptDirectory; from quantdesk_api import migrate; d = ScriptDirectory.from_config(migrate._config()); print(" ".join(d.get_heads())); print(" ".join(s.revision for s in d.walk_revisions()))' \
     </dev/null 2>/dev/null | tail -2
 }
@@ -476,7 +488,7 @@ qd_api_dump() {
   install -d -m 0700 "$dir" || return 1
   pg=$(qd_compose qd-platform ps -q postgres 2>/dev/null </dev/null | head -1 || true)
   [[ -n "$pg" ]] || { qd_log "postgres is not running: no dump"; return 1; }
-  if ! (umask 077; timeout -k 10 "$QD_DUMP_S" docker exec "$pg" pg_dump -U qd_admin -d quantdesk -Fc >"$f.part" </dev/null) \
+  if ! (umask 077; timeout --foreground -k 10 "$QD_DUMP_S" docker exec "$pg" pg_dump -U qd_admin -d quantdesk -Fc >"$f.part" </dev/null) \
       || [[ ! -s "$f.part" ]]; then
     rm -f "$f.part"; return 1
   fi
@@ -510,24 +522,49 @@ qd_switch_log_ok() {
 # recovery of its own. So INT, TERM, HUP, QUIT and TSTP are ignored from here (only SIGKILL from another shell stops
 # it: rollback-drill.md), and every command started later inherits that; docker and timeout, which listen for those
 # signals again, run in a session of their own (qd_detached), out of reach of the terminal; and the output goes to
-# the switch log, the terminal staying on fd 3 for qd_say. Calling it again does nothing. Fails, with nothing
-# changed, when the log cannot be written.
+# the switch log, the terminal staying on fd 3 for qd_say. A run that then ends other than through qd_done (an
+# unexpected failure under set -e: a full disk while a release file is written) is recorded `aborted` and paged
+# URGENT on its way out. Calling it again does nothing. Fails, with nothing changed, when the log cannot be written.
+#   qd_finish_from_here <app> <deploy|rollback> <first line>
 qd_finish_from_here() {
   [[ -n "${_qd_finishing:-}" ]] && return 0
-  qd_switch_log_ok || { qd_log "cannot write $QD_DEPLOY_LOG/switch.log"; return 1; }
-  trap '' INT TERM HUP QUIT TSTP
+  qd_switch_log_ok || return 1
+  _qd_app="$1" _qd_action="$2"; shift 2
+  # PIPE: a terminal line into a pipe whose reader is gone must not end the run; TTIN/TTOU: nor a background read or
+  # write to the terminal.
+  trap '' INT TERM HUP QUIT TSTP PIPE TTIN TTOU
+  trap _qd_on_exit EXIT
   # shellcheck disable=SC2329  # used by the functions above from here on
   docker() { qd_detached docker "$@"; }
   # shellcheck disable=SC2329
   timeout() { qd_detached timeout "$@"; }
-  { exec 3>&1; } 2>/dev/null || exec 3>/dev/null   # a closed stdout must not end the run here (set -e)
-  echo "$QD_PROG: $1; it finishes even if this session ends. Progress: $QD_DEPLOY_LOG/switch.log" || true
+  { exec 3>&1; } 2>/dev/null || exec 3>&-   # a closed stdout must not end the run (set -e); qd_say then fails
+  # Writes to a terminal that may be gone run in a subshell: a failed builtin echo leaves its text in bash's buffer,
+  # and it came out with a later write (seen: in the page's token read, so the page was refused).
+  ( echo "$QD_PROG: $1; it finishes even if this session ends. Progress: $QD_DEPLOY_LOG/switch.log" ) 2>/dev/null || true
   exec >>"$QD_DEPLOY_LOG/switch.log" 2>&1
   _qd_finishing=1
 }
 
+_qd_finishing="" _qd_done=""
+
 # qd_say <text>: a line for whoever started the run, if they can still read it (fails when they cannot).
-qd_say() { echo "$QD_PROG: $*" >&3 2>/dev/null; }
+qd_say() { ( echo "$QD_PROG: $*" >&3 ) 2>/dev/null; }   # a subshell: see qd_finish_from_here
+
+# qd_done <exit code>: the end of a run after qd_finish_from_here that recorded and paged its own outcome.
+qd_done() { _qd_done=1; exit "$1"; }
+
+# shellcheck disable=SC2329  # the EXIT trap of qd_finish_from_here
+_qd_on_exit() {
+  local rc=$?
+  [[ -n "${_qd_done:-}" ]] && return 0
+  set +e
+  qd_log "$(qd_now_utc) the $_qd_action of $_qd_app stopped part-way: an unexpected failure (exit $rc)"
+  qd_record "$_qd_app" "$_qd_action" aborted "" "" "exit $rc"
+  qd_page "$_qd_app: $_qd_action stopped part-way" "qd-$_qd_action stopped on an unexpected failure (exit $rc) after its first change: $_qd_app may be stopped, and its release files may name either image. Run sudo qd-status and read /srv/quantdesk/deploy/switch.log (rollback-drill.md). If anything is open at the broker, follow kill-and-flatten.md." 5
+  qd_say "the $_qd_action of $_qd_app stopped part-way: an unexpected failure (exit $rc; details in $QD_DEPLOY_LOG/switch.log)"
+  return 0
+}
 
 # qd_wait_api_jobs: wait up to QD_JOB_WAIT_S for the api's own jobs to end (the step-down shares their service and
 # address). 0 when none runs; 1 when one still runs; 2 when Docker cannot be asked.
@@ -547,22 +584,22 @@ qd_wait_api_jobs() {
 qd_api_step_down() {
   local -a args=()
   local a
-  local jobs
+  local jobs stopped
   # Checked again right here: an api job (jwks-refresh is hourly) may have started since the caller looked.
-  if ! jobs=$(docker ps -q --filter "name=^qd-api-" 2>/dev/null) || [[ -n "$jobs" ]]; then
+  if ! jobs=$(qd_docker_quick ps -q --filter "name=^qd-api-" 2>/dev/null) || [[ -n "$jobs" ]]; then
     qd_log "an api job is running, or Docker cannot say: no step-down"
     return 1
   fi
   qd_stop_service api
-  if [[ -n "$(qd_compose qd-platform ps -q api 2>/dev/null </dev/null | head -1)" ]]; then
+  if ! stopped=$(qd_compose_quick qd-platform ps -q api 2>/dev/null) || [[ -n "$stopped" ]]; then
     qd_log "the api did not stop; no step-down"
     return 1
   fi
   while IFS= read -r a; do args+=("$a"); done < <(qd_compose_args qd-platform)
-  docker rm -f qd-stepdown-api >/dev/null 2>&1 || true
+  qd_docker_quick rm -f qd-stepdown-api >/dev/null 2>&1 || true
   if ! timeout -k 10 "$QD_STEPDOWN_S" docker "${args[@]}" run --rm --no-deps --name qd-stepdown-api job downgrade "$1" \
       </dev/null; then
-    docker rm -f qd-stepdown-api >/dev/null 2>&1 || true
+    qd_docker_quick rm -f qd-stepdown-api >/dev/null 2>&1 || true
     qd_log "the schema step-down to $1 failed"
     return 1
   fi

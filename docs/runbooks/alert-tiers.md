@@ -43,16 +43,20 @@ others'). When an app adds, removes or re-prioritises a page, its row changes he
 | `<app> is down: deploy and rollback both failed` | `qd-deploy` | URGENT | `sudo qd-status`; anything open at the broker: [kill-and-flatten.md](kill-and-flatten.md) |
 | `<app> is down: rollback failed` | `qd-rollback` | URGENT | the same |
 | `base services unhealthy after deploy` | `qd-deploy base` | URGENT | `sudo qd-status`, section "base services" |
+| `<app>: deploy stopped part-way`, `<app>: rollback stopped part-way` | `qd-deploy`, `qd-rollback` (record `aborted`) | URGENT | `sudo qd-status`, then `/srv/quantdesk/deploy/switch.log`; [rollback-drill.md](rollback-drill.md) |
+| `<app> is down: rollback step-down failed` | `qd-rollback api` | URGENT | `sudo qd-up`; [rollback-drill.md](rollback-drill.md), api section |
 | any other `qd-… failed`: the rendered jobs (`qd-api-audit-anchor`, `qd-api-health-digest`, `qd-api-jwks-refresh`, `qd-market-data-entitlement-probe`, `qd-market-data-tape-archive`), `qd-backup`, `qd-restore-test`, `qd-secrets`, `qd-md-live`, `qd-stack-live`, `qd-disk-check`, `qd-deploy-notify` | `qd-alert@` | WARN | `journalctl -u <unit>` and `sudo qd-status`; the row for that page in [incident.md](incident.md) |
 | `qd-… stopped early` (only a job started again after a failure: today `qd-options-clone-session`, once rendered) | `qd-alert --stopped` | WARN | [incident.md](incident.md), "session started again" |
 | `deploy of <app> rolled back` | `qd-deploy` | WARN | nothing now: the previous image runs. Read the deploy record before trying again |
 | `first deploy of <app> failed` | `qd-deploy` | WARN | the app is stopped and has no release: read the container's log, deploy a fixed digest |
 | `rollback of <app> failed` | `qd-rollback` | WARN | the image from before the rollback runs again; [rollback-drill.md](rollback-drill.md), "What a failure looks like" |
+| `rollback of <app> refused` | `qd-rollback api` | WARN | the schema step-down failed and the current image runs again; [rollback-drill.md](rollback-drill.md), api section |
 | `deploy window overridden` | `qd-deploy`, `qd-rollback`, `qd-install-units` | WARN | confirm it was you; name the reason code in the write-up ([incident-writeup.md](incident-writeup.md)) |
 | `deploy of a build that is not the release` | `qd-deploy --allow-non-main` (execution, market-data, api) | WARN | confirm it was you; return to the `:main` digest at the next release |
 | `secrets rendered after a failed try` | `qd-secrets-after` | WARN | `sudo qd-status`, then `sudo qd-up` ([reboot.md](reboot.md), section 5) |
 | `root kill state <n> set on the host` | `qd-kill` | WARN | confirm it was you; [kill-and-flatten.md](kill-and-flatten.md), "After any kill" |
 | `root kill cleared on the host` | `qd-kill` | WARN | confirm it was you; name it in the incident (no api audit row is written) |
+| `deploy of <app> finished`, `rollback of <app> finished`, `deploy of base finished` | `qd-deploy`, `qd-rollback` | NOTICE | nothing: the session that started it ended and the run finished (best effort; a failure pages its own row) |
 | `release ready` | `qd-deploy-notify` | INFO | run the `qd-deploy` lines it names, outside the window and disarmed, when you choose to |
 
 ## Dead-man checks (healthchecks.io)
