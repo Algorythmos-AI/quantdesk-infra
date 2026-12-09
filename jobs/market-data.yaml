@@ -1,4 +1,7 @@
 # Vendored from quantdesk-market-data jobs.yaml at ec1c2d2 (integration, PR #3). Change it there, then copy here by pull request.
+# Ahead of that pin: `tape-archive` timeout_s 7200 (was 1800), from quantdesk-market-data PR #23, which reads the unit's
+# QD_JOB_TIMEOUT_S and keeps its upload deadline 600 s inside it. Either repo may deploy first: the older archive only
+# gets more time, and the newer one under a 1800 s unit keeps a 1200 s deadline.
 # Not rendered here: ec1c2d2's `liveness-ping` (`live`, Mon..Fri 04..19:00/5:00). Every market-data job runs as the one `job`
 # compose service with one fixed address, so a 5-minute job would collide with the 06:30 probe and the 17:00 archive. The host
 # unit qd-md-live.timer (bin/qd-md-live) pings qd-market-data-live instead; docs/runbooks/p2-record.md, defect 2, names the
@@ -20,5 +23,5 @@ jobs:
     project: market-data
     service: job
     args: ["archive"]
-    timeout_s: 1800
+    timeout_s: 7200
     memory_max: 512M

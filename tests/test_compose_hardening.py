@@ -64,3 +64,12 @@ def test_job_services_do_not_run_the_image_healthcheck() -> None:
                 continue
             assert "jobs" not in svc.get("profiles", []), f"{f.name}:{name}"
             assert "disable" not in svc["healthcheck"], f"{f.name}:{name} keeps its healthcheck"
+
+
+def test_the_market_data_job_service_takes_the_units_limits() -> None:
+    """The unit sets QD_JOB_MEMORY_MAX and QD_JOB_TIMEOUT_S; `qd-job` runs `docker compose run` in that environment,
+    so the job service interpolates both: the memory as its mem_limit, the time limit passed into the container (the
+    tape archive sets its upload deadline from it; empty when the unit predates it, and the job then assumes 1800 s)."""
+    md = h.raw(ROOT / "compose" / "qd-market-data.yaml")["services"]["job"]
+    assert md["environment"]["QD_JOB_TIMEOUT_S"] == "${QD_JOB_TIMEOUT_S:-}"
+    assert md["mem_limit"] == "${QD_JOB_MEMORY_MAX:-512m}"

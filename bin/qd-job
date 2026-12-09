@@ -2,7 +2,8 @@
 # The ExecStart of every rendered job unit (qd-render-units). Runs one job container on the app's current release:
 #   qd-job <project> <name> <service> [args...]
 #   = docker compose -p qd-<project> run --rm --no-deps --name qd-<project>-<name> <service> [args...]
-# QD_JOB_MEMORY_MAX (set by the unit) is the job service's mem_limit. Refuses when the app has no release.
+# QD_JOB_MEMORY_MAX (set by the unit) is the job service's mem_limit; QD_JOB_TIMEOUT_S (the same) is passed to the
+# containers whose job service names it. Refuses when the app has no release.
 set -euo pipefail
 QD_PROG=qd-job
 # shellcheck source=bin/qd-lib.sh

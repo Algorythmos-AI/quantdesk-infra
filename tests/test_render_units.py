@@ -236,3 +236,14 @@ def test_a_restartable_job_ends_at_its_time_limit_and_is_not_started_again() -> 
     assert f"RuntimeMaxSec={t + 300}" in lines
     plain = named_job("execution", "expiry-sweep").splitlines()
     assert f"RuntimeMaxSec={t}" in plain and not any(x.startswith("ExecStart=/usr/bin/timeout") for x in plain)
+
+
+def test_the_unit_hands_the_job_its_time_limit() -> None:
+    """A job that keeps its own deadline (market-data's tape-archive) reads the unit's limit as QD_JOB_TIMEOUT_S: the
+    job's timeout_s, which is RuntimeMaxSec for a plain job and `timeout`'s limit for a restartable one."""
+    for project, name in (("gap-hunter", "premarket"), ("market-data", "tape-archive"), ("options-clone", "session")):
+        job = ru.validate({"jobs": [{**base_job(), "project": project, "name": name, "timeout_s": 7200}]}, "t")[0]
+        lines = ru.service(job).splitlines()
+        assert "Environment=QD_JOB_TIMEOUT_S=7200" in lines, (project, name)
+        kill = int(next(x for x in lines if x.startswith("RuntimeMaxSec=")).split("=")[1])
+        assert 7200 <= kill, (project, name)  # the job's limit is the kill or below it, never after it
