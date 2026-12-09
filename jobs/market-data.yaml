@@ -1,5 +1,5 @@
-# Vendored from quantdesk-market-data jobs.yaml at a9babe8 (integration, PR #21 merged; the prune from PR #17). Change it
-# there, then copy here by pull request.
+# Vendored from quantdesk-market-data jobs.yaml at release bc0d445 (main; tree equal to integration a9babe8, PR #21; the
+# prune from PR #17). Change it there, then copy here by pull request.
 # Not rendered here: its `liveness-ping` (`live`, Mon..Fri 04..19:00/5:00). Every market-data job runs as the one `job`
 # compose service with one fixed address, so a 5-minute job would collide with the 06:30 probe, the 17:00 archive and the
 # 22:30 prune. The host unit qd-md-live.timer (bin/qd-md-live) pings qd-market-data-live instead;
