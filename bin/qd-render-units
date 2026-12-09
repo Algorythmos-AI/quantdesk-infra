@@ -13,8 +13,8 @@ Design (from the production renderer, adapted to containers):
   * Timers fire in America/New_York (the expression is written without a zone; the zone is appended here), with
     AccuracySec=1s and Persistent=false: a start missed while the host was down is not replayed.
   * The limits act on the container, not on the docker CLI: memory_max goes in as QD_JOB_MEMORY_MAX (the job
-    service's mem_limit); timeout_s is RuntimeMaxSec, and ExecStopPost removes the named container, so a timeout
-    or a stop never leaves it running.
+    service's mem_limit); timeout_s is RuntimeMaxSec (for a RESTART job, `timeout`: below), and ExecStopPost removes
+    the named container, so a timeout or a stop never leaves it running.
   * OnFailure pages through qd-alert@, which does not depend on the secrets unit.
   * No start-rate limit (StartLimitIntervalSec=0) and Restart=no, except the jobs of RESTART below. systemd counts
     timer starts against the limit: with the former 3 starts in 6 h an hourly job (api jwks-refresh) or a 5-minute job
@@ -23,8 +23,10 @@ Design (from the production renderer, adapted to containers):
     8 hours, which is longer than a session, so the count is per session and not per crash rate; then the unit
     fails and OnFailure pages). Only a job whose second start is known to be safe is listed: it keeps what it
     planned before it sends, sends with the same ids, and so picks up where the first start stopped. The exit codes
-    that mean "do not run" are never restarted. Each failed run pages at once (qd-alert --stopped), because
-    OnFailure waits for the last restart.
+    that mean "do not run" are never restarted, nor is a run that reached its time limit: such a job runs under
+    `timeout` (exit 124), with RuntimeMaxSec only as a backstop (its time limit plus 300 s), because systemd restarts
+    a unit that RuntimeMaxSec ended (a session that hung at the close would start again after it). Each failed run
+    pages at once (qd-alert --stopped), because OnFailure waits for the last restart.
     Known limit: options-clone holds two of its entries-off states in memory only (pages lost; the poll keeps
     failing), so a restart clears them and entries can be on again. Until the engine keeps them on disk, a
     "stopped early" page is read with docs/runbooks/incident.md, "session started again".
@@ -61,6 +63,9 @@ ZONE = "America/New_York"
 JOB_RUNNER = "/usr/local/sbin/qd-job"
 HC_PING = "/usr/local/sbin/qd-hc-ping"
 ALERT = "/usr/local/sbin/qd-alert"
+TIMEOUT = "/usr/bin/timeout"
+TIMEOUT_KILL_S = 60  # after timeout's TERM, the KILL
+TIMEOUT_BACKSTOP_S = 300  # RuntimeMaxSec of a restartable job: its time limit plus this
 # (project, job) -> (healthchecks.io slug, "start" or "result"). The slugs are in monitoring/healthchecks.md.
 PINGS = {
     ("options-clone", "session"): ("qd-options-clone-session", "start"),
@@ -134,7 +139,15 @@ def service(job: dict[str, Any]) -> str:
     what = job["description"] or f"{job['project']} job {job['name']}"
     argv = " ".join([JOB_RUNNER, job["project"], job["name"], job["service"], *job["args"]])
     slug, when = PINGS.get(key, ("", ""))
-    no_restart = RESTART.get(key)
+    no_restart: tuple[int, ...] | None = RESTART.get(key)
+    runtime = job["timeout_s"]
+    if no_restart:
+        # A run that reaches its time limit is over, not failed: timeout ends it with 124, which is never restarted.
+        # 137 is not added: it is a container killed for memory or by `docker kill`, a crash that is restarted.
+        # RuntimeMaxSec stays as a backstop, reached only if timeout itself hangs.
+        argv = f"{TIMEOUT} -k {TIMEOUT_KILL_S} {job['timeout_s']} {argv}"
+        no_restart = (*no_restart, 124)
+        runtime = job["timeout_s"] + TIMEOUT_BACKSTOP_S
     codes = " ".join(str(c) for c in no_restart or ())
     return "\n".join(
         [
@@ -160,7 +173,7 @@ def service(job: dict[str, Any]) -> str:
             f"ExecStopPost=-/usr/bin/docker rm -f {base}",
             *([f"ExecStopPost=-{HC_PING} {slug} result"] if when == "result" else []),
             *([f"ExecStopPost=-{ALERT} --stopped %n {codes}"] if no_restart else []),
-            f"RuntimeMaxSec={job['timeout_s']}",
+            f"RuntimeMaxSec={runtime}",
             "KillMode=mixed",
             "TimeoutStopSec=60",
             *(

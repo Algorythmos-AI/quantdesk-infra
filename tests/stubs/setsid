@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# The host's setsid (util-linux): runs the command in a session of its own. Here: logged, then run in place (the
+# process chain stays, so the stubs below can still find qd-deploy).
+[[ "${1:-}" == --wait ]] && shift
+echo "setsid $1" >> "$STUB_LOG"   # the program only: the command itself is logged by its own stub
+exec "$@"

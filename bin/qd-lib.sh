@@ -10,7 +10,7 @@
 # where the host runs it from (/usr/local/sbin, /srv/quantdesk/infra/bin) ignores it too.
 qd_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
 if [[ "${QD_TEST_PATHS:-}" != 1 || "$qd_lib_dir" == /usr/local/sbin || "$qd_lib_dir" == /srv/quantdesk/infra/bin ]]; then
-  unset QD_ROOT QD_INFRA QD_RUN QD_PAGING QD_HEALTH_WAIT_S QD_START_CHECK_S QD_HEAD_READ_S QD_DUMP_S QD_STEPDOWN_S QD_PULL_S
+  unset QD_ROOT QD_INFRA QD_RUN QD_PAGING QD_HEALTH_WAIT_S QD_START_CHECK_S QD_HEAD_READ_S QD_DUMP_S QD_STEPDOWN_S QD_PULL_S QD_JOB_WAIT_S
 fi
 unset qd_lib_dir
 QD_ROOT="${QD_ROOT:-/srv/quantdesk}"
@@ -27,6 +27,7 @@ QD_HEAD_READ_S="${QD_HEAD_READ_S:-30}"       # reading the migrations an api ima
 QD_DUMP_S="${QD_DUMP_S:-300}"                # the pg_dump before a step-down
 QD_PULL_S="${QD_PULL_S:-600}"                # one image pull; then the gates are checked again before any change
 QD_STEPDOWN_S="${QD_STEPDOWN_S:-120}"        # the step-down itself (it waits at most 10 s for its table lock)
+QD_JOB_WAIT_S="${QD_JOB_WAIT_S:-330}"        # a failed api deploy waits this long for api jobs (audit-anchor runs up to 300 s)
 QD_DUMPS_KEEP=5                              # pre-step-down dumps kept on the host, newest first
 QD_DISK_MIN_GB=15                            # qd-disk-check pages under this much free space on the disk of QD_ROOT
 
@@ -278,7 +279,12 @@ qd_apply() {
     fi
     return 0
   fi
-  qd_compose "$project" up -d --no-deps --wait --wait-timeout "$QD_HEALTH_WAIT_S" "$service" || return 1
+  local -a up_args=()
+  local u
+  while IFS= read -r u; do up_args+=("$u"); done < <(qd_compose_args "$project")
+  # Bounded beyond compose's own health wait, so a stuck daemon cannot hold a deploy (which ignores Ctrl-C) for ever.
+  timeout -k 10 "$((QD_HEALTH_WAIT_S + 120))" docker "${up_args[@]}" up -d --no-deps --wait --wait-timeout "$QD_HEALTH_WAIT_S" \
+    "$service" </dev/null || return 1
   cid=$(qd_compose "$project" ps -q "$service" | head -1)
   [[ -n "$cid" ]] || return 1
   running=$(docker inspect --format '{{.Config.Image}}' "$cid") || return 1
@@ -289,7 +295,10 @@ qd_stop_service() {
   local app="$1" project service
   project=$(qd_app_field "$app" 2); service=$(qd_app_field "$app" 3)
   [[ "$service" == "-" ]] && return 0
-  qd_compose "$project" stop "$service" || true
+  local -a stop_args=()
+  local a
+  while IFS= read -r a; do stop_args+=("$a"); done < <(qd_compose_args "$project")
+  timeout -k 10 120 docker "${stop_args[@]}" stop "$service" </dev/null || true
 }
 
 # qd_record <app> <action> <result> <from> <to> [note]: one JSON file per event plus one line in deploys.jsonl. The
@@ -483,12 +492,36 @@ qd_api_dump_prune() {
     | while IFS= read -r old; do rm -f -- "$old"; done || true
 }
 
+# qd_detached <command> [args...]: run an external command in a session of its own where setsid exists (the host), so
+# a signal sent to the terminal's process group (Ctrl-C, a hangup) does not reach it; elsewhere, run it as it is.
+qd_detached() {
+  if command -v setsid >/dev/null 2>&1; then setsid --wait "$@"; else command "$@"; fi
+}
+
+# qd_wait_api_jobs: wait up to QD_JOB_WAIT_S for the api's own jobs to end (the step-down shares their service and
+# address). 0 when none runs; 1 when one still runs; 2 when Docker cannot be asked.
+qd_wait_api_jobs() {
+  local waited=0 running
+  while :; do
+    running=$(docker ps -q --filter "name=^qd-api-" 2>/dev/null) || return 2
+    [[ -z "$running" ]] && return 0
+    (( waited >= QD_JOB_WAIT_S )) && return 1
+    sleep 5; waited=$((waited + 5))
+  done
+}
+
 # qd_api_step_down <head>: with the api stopped, the image releases/api.env names now runs `downgrade <head>`, as a
 # one-off of compose service `job` (the api image with the api's database secret and settings, restart "no", no
 # healthcheck). 0 done; 1 failed (the api is left stopped: the caller restarts what it needs). Run qd_api_dump first.
 qd_api_step_down() {
   local -a args=()
   local a
+  local jobs
+  # Checked again right here: an api job (jwks-refresh is hourly) may have started since the caller looked.
+  if ! jobs=$(docker ps -q --filter "name=^qd-api-" 2>/dev/null) || [[ -n "$jobs" ]]; then
+    qd_log "an api job is running, or Docker cannot say: no step-down"
+    return 1
+  fi
   qd_stop_service api
   if [[ -n "$(qd_compose qd-platform ps -q api 2>/dev/null </dev/null | head -1)" ]]; then
     qd_log "the api did not stop; no step-down"

@@ -14,10 +14,10 @@ REG=ghcr.io/algorythmos-ai
 setup() {
   T=$(mktemp -d)
   export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_RUN="$T/run" QD_PAGING="$T/paging" STUB_LOG="$T/docker.log" STUB_STATE="$T" \
-         STUB_PAGES="$T/pages" STUB_GHCR="$T/ghcr" PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000" QD_HEALTH_WAIT_S=1
+         STUB_PAGES="$T/pages" STUB_GHCR="$T/ghcr" PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000" QD_HEALTH_WAIT_S=1 QD_JOB_WAIT_S=0
   unset STUB_BAD_REFS STUB_PULL_FAIL STUB_DATE_FAIL STUB_LOCKED STUB_RUNNING_JOB STUB_PS_FAIL STUB_GHCR_FAIL STUB_TZ \
         STUB_TIMEOUT_EXPIRE STUB_CACHED STUB_IMAGE_DIGESTS STUB_HEADS STUB_DUMP_FAIL STUB_DUMP_EMPTY STUB_STEPDOWN_RC \
-        STUB_ARM_ON_READ STUB_STOP_FAIL STUB_JOB_ON_READ STUB_HUP_ON_STEPDOWN STUB_ARM_ON_PULL STUB_NOW_ON_PULL STUB_JOB_ON_PULL STUB_PULL_TIMEOUT STUB_DOCKER_INACTIVE STUB_ACTIVE_UNITS STUB_COMPOSE_PULL_FAIL
+        STUB_ARM_ON_READ STUB_STOP_FAIL STUB_JOB_ON_READ STUB_HUP_ON_STEPDOWN STUB_ARM_ON_PULL STUB_NOW_ON_PULL STUB_JOB_ON_PULL STUB_PULL_TIMEOUT STUB_DOCKER_INACTIVE STUB_ACTIVE_UNITS STUB_COMPOSE_PULL_FAIL STUB_HUP_ON_UP STUB_JOB_ON_UP
   mkdir -p "$QD_ROOT/execution" "$QD_ROOT/infra/compose" "$QD_RUN/secrets/host" "$STUB_GHCR"
   printf 'QD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\nQD_TELEGRAM_CHAT_ID=-1007\n' > "$QD_PAGING"
   printf 'ghcr-reader\n' > "$T/ghcr-user"                                   # next to the paging file
@@ -690,5 +690,55 @@ check "rollback fails and the record cannot be written: still exit 1 and the URG
 setup; run dep execution "$A" >/dev/null; main_is execution "$B"; rc=$(run norecord "$BIN/qd-deploy" execution "$B")
 check "a good deploy whose record cannot be written: exit 0, the new release in place" \
   test "$rc" = 0 -a "$(rel execution)" = "$REG/quantdesk-execution@$B"
+
+# Audit P2, round 2: from the swap on, an interrupt does not stop the deploy; it finishes and records once.
+setup; run dep execution "$A" >/dev/null; : > "$STUB_PAGES"; export STUB_HUP_ON_UP="$B"; rc=$(run dep execution "$B")
+check "HUP during the switch: the deploy finishes (exit 0, ok, the new image runs)" \
+  bash -c "test $rc = 0 && test '$(last_result)' = ok && test '$(rel execution)' = '$REG/quantdesk-execution@$B' && test \"\$(cat '$STUB_STATE/running')\" = '$REG/quantdesk-execution@$B'"
+check "...the switch's progress is in the switch log, and nothing was paged (the session could still read the end)" \
+  bash -c "grep -q 'switching execution' '$QD_ROOT/deploy/switch.log' && test ! -s '$STUB_PAGES'"
+setup; export STUB_HUP_ON_UP="$A"; rc=$(run dep execution "$A")
+check "HUP during a first deploy: it finishes (exit 0, ok)" \
+  bash -c "test $rc = 0 && test '$(last_result)' = ok && test '$(rel execution)' = '$REG/quantdesk-execution@$A'"
+setup; run dep execution "$A" >/dev/null; export STUB_HUP_ON_UP="$A" STUB_BAD_REFS="$B"; rc=$(run dep execution "$B")
+check "HUP while a failed deploy restores the previous image: the restore finishes, recorded once (rolled-back)" \
+  bash -c "test $rc = 1 && test '$(last_result)' = rolled-back && test '$(rel execution)' = '$REG/quantdesk-execution@$A' && test \$(grep -c '\"result\":\"rolled-back\"' '$QD_ROOT/deploy/deploys.jsonl') = 1"
+unset STUB_BAD_REFS
+setup; run dep api "$A" >/dev/null; : > "$STUB_LOG"; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_HUP_ON_UP="$B"
+rc=$(run dep api "$B")
+check "HUP during an api deploy across a migration: it finishes on the new image, with no step-down" \
+  bash -c "test $rc = 0 && test '$(last_result)' = ok && ! grep -q 'job downgrade' '$STUB_LOG' && test '$(rel api)' = '$REG/quantdesk-api@$B'"
+check "...docker runs in a session of its own after the swap (setsid), not before it (the pull)" \
+  bash -c "p=\$(grep -n ' pull ' '$STUB_LOG' | tail -1 | cut -d: -f1); s=\$(grep -n '^setsid ' '$STUB_LOG' | head -1 | cut -d: -f1); test -n \"\$p\" -a -n \"\$s\" && test \"\$s\" -gt \"\$p\" && grep -q '^setsid docker$' '$STUB_LOG'"
+unset STUB_HEADS STUB_HUP_ON_UP
+setup; run dep execution "$A" >/dev/null; rm -f "$QD_ROOT/deploy/switch.log"; mkdir "$QD_ROOT/deploy/switch.log"; rc=$(run dep execution "$B")
+check "a switch log that cannot be written refuses before the swap (exit 2, the release unchanged)" \
+  bash -c "test $rc = 2 && test '$(rel execution)' = '$REG/quantdesk-execution@$A'"
+# Audit F10, round 2: a failed api deploy never steps the schema down beside an api job, and says so.
+setup; run dep api "$A" >/dev/null; : > "$STUB_LOG"; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_BAD_REFS="$B" STUB_JOB_ON_UP=1
+rc=$(run dep api "$B")
+check "failed api deploy with an api job running: no step-down, recorded step-down-skipped, the previous image back" \
+  bash -c "test $rc = 1 && ! grep -q 'job downgrade' '$STUB_LOG' && grep -q '\"result\":\"step-down-skipped\".*\"note\":\"api-job-running\"' '$QD_ROOT/deploy/deploys.jsonl' && test '$(last_result)' = rolled-back"
+unset STUB_BAD_REFS
+setup; run dep api "$A" >/dev/null; : > "$STUB_PAGES"
+export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_BAD_REFS="$A $B" STUB_JOB_ON_UP=1
+rc=$(run dep api "$B")
+check "...and when the previous image cannot start either: the release names the new image again, for qd-rollback api" \
+  bash -c "test $rc = 1 && test '$(rel api)' = '$REG/quantdesk-api@$B' && test \"\$(sed -n 's/^QD_IMAGE_API=//p' '$QD_ROOT/releases/api.env.previous')\" = '$REG/quantdesk-api@$A' && grep -q 'qd-rollback api' '$STUB_PAGES' && grep -q 'release-on-new:api-job-running' '$QD_ROOT/deploy/deploys.jsonl'"
+unset STUB_HEADS STUB_BAD_REFS STUB_JOB_ON_UP
+
+# Round 2 review R2-1: a step-down that fails (or meets an api job started after the wait) also leaves the release on
+# the new image when the previous one cannot start, and an unreadable migration plan is recorded too.
+setup; run dep api "$C" >/dev/null; run dep api "$A" >/dev/null; : > "$STUB_PAGES"
+export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_STEPDOWN_RC=1 STUB_BAD_REFS="$A $B"
+rc=$(run dep api "$B")
+check "failed step-down and the previous image cannot start: the release names the new image, for qd-rollback api" \
+  bash -c "test $rc = 1 && test '$(rel api)' = '$REG/quantdesk-api@$B' && test \"\$(sed -n 's/^QD_IMAGE_API=//p' '$QD_ROOT/releases/api.env.previous')\" = '$REG/quantdesk-api@$A' && grep -q 'release-on-new:step-down-failed' '$QD_ROOT/deploy/deploys.jsonl'"
+unset STUB_HEADS STUB_STEPDOWN_RC STUB_BAD_REFS
+setup; run dep api "$A" >/dev/null; export STUB_BAD_REFS="$B"; rc=$(run dep api "$B")
+check "failed api deploy whose migration plan cannot be read: recorded step-down-skipped plan-unreadable" \
+  bash -c "test $rc = 1 && grep -q '\"result\":\"step-down-skipped\".*\"note\":\"plan-unreadable\"' '$QD_ROOT/deploy/deploys.jsonl'"
+check "...and the failure's last line reaches the terminal" grep -q "deploy of api rolled back (exit 1" "$T/out"
+unset STUB_BAD_REFS
 
 exit "$fails"
