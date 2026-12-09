@@ -65,8 +65,19 @@ check "the read answers on the third try: rendered (exit 0)" test "$rc" = 0 -a "
 unset STUB_READER_FAIL_TIMES
 answers OK test-data-2; rc=$(run)
 
+# One secret's call times out (qd-sm-read prints ERROR and still exits 0): the whole read is tried again, 5 s and
+# 15 s apart, and a later answer renders.
+answers OK test-data-2c; sed 's/^qd-market-data-alpaca-key-id OK .*/qd-market-data-alpaca-key-id ERROR/' "$STUB_ANSWERS" > "$STUB_ANSWERS.err"
+: > "$STUB_LOG"; rm -f "$STUB_LOG.reads"; export STUB_ERROR_TIMES=1; rc=$(run)
+check "one secret timed out once: tried again, rendered (exit 0)" test "$rc" = 0 -a "$(cat "$S/market-data/qd_data_key_id")" = test-data-2c -a "$(grep '^sleep' "$STUB_LOG" | paste -sd, -)" = "sleep 5"
+check "the retry names the secret, not its value" grep -q 'qd-market-data-alpaca-key-id' "$T/out"
+unset STUB_ERROR_TIMES
+answers OK test-data-2; rc=$(run)
+
+: > "$STUB_LOG"
 answers OK test-data-3; sed -i 's/^qd-telegram-bot-token OK .*/qd-telegram-bot-token ERROR/' "$STUB_ANSWERS"; rc=$(run)
 check "one read refused: exit 1 and nothing changed" test "$rc" = 1 -a "$(cat "$S/market-data/qd_data_key_id")" = test-data-2
+check "one read refused: three tries, 5 s and 15 s apart, before giving up" test "$(grep '^sleep' "$STUB_LOG" | paste -sd, -)" = "sleep 5,sleep 15"
 
 answers OK test-data-3; sed -i 's/^qd-market-data-alpaca-key-id OK .*/qd-market-data-alpaca-key-id MISSING/' "$STUB_ANSWERS"; rc=$(run)
 check "a required secret missing: exit 1 and nothing changed" test "$rc" = 1 -a "$(cat "$S/market-data/qd_data_key_id")" = test-data-2
