@@ -28,4 +28,29 @@ rm -rf "$T"
 setup; STUB_CURL_ANSWER=000 "$HERE/../bin/qd-md-live" >/dev/null 2>&1; rc=$?
 check "no answer: exit 1 and a /fail ping" bash -c "test $rc = 1 && grep -q 'qd-market-data-live/fail\"' '$STUB_PAGES'"
 rm -rf "$T"
+
+# Dropped tape rows (2026-12-09): /health is 200, so the ping is a success, but new drops exit 1 (the page).
+drops() { mkdir -p "$QD_ROOT/market-data/tape/dropped"; printf '%s' "$2" > "$QD_ROOT/market-data/tape/dropped/$1.json"; }
+setup; drops 2026-12-09 '{"backlog": 100, "late": 0, "stop": 0, "write": 0}'
+STUB_CURL_ANSWER=200 "$HERE/../bin/qd-md-live" >/dev/null 2>&1; rc=$?
+check "drops, first run: records the total and exits 0" bash -c "test $rc = 0 && grep -qx 100 '$QD_RUN/md-live.dropped'"
+STUB_CURL_ANSWER=200 "$HERE/../bin/qd-md-live" >/dev/null 2>&1; rc=$?
+check "drops, no new rows: exit 0" test "$rc" = 0
+drops 2026-12-09 '{"backlog": 150, "late": 0, "stop": 0, "write": 2}'
+: > "$STUB_PAGES"
+STUB_CURL_ANSWER=200 "$HERE/../bin/qd-md-live" 2>"$T/err" >/dev/null; rc=$?
+check "drops grew: exit 1 (OnFailure pages)" test "$rc" = 1
+check "drops grew: the live ping is still a success" \
+  bash -c "grep -q 'qd-market-data-live\"' '$STUB_PAGES' && ! grep -q '/fail' '$STUB_PAGES'"
+check "drops grew: the log names the new rows" grep -q "dropped 52 tape rows" "$T/err"
+drops 2026-12-08 '{"late": 7}'
+STUB_CURL_ANSWER=200 "$HERE/../bin/qd-md-live" >/dev/null 2>&1; rc=$?
+check "drops in another session add up: exit 1" bash -c "test $rc = 1 && grep -qx 159 '$QD_RUN/md-live.dropped'"
+rm "$QD_ROOT/market-data/tape/dropped/2026-12-08.json"
+STUB_CURL_ANSWER=200 "$HERE/../bin/qd-md-live" >/dev/null 2>&1; rc=$?
+check "a session removed (archive, prune): total falls, exit 0" test "$rc" = 0
+printf 'not json' > "$QD_ROOT/market-data/tape/dropped/2026-12-10.json"
+STUB_CURL_ANSWER=200 "$HERE/../bin/qd-md-live" >/dev/null 2>&1; rc=$?
+check "an unreadable file: not known, no page" test "$rc" = 0
+rm -rf "$T"
 exit "$fails"

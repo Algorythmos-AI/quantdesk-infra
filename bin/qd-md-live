@@ -5,15 +5,44 @@
 # Stands in for market-data's own `liveness-ping` job, which is not rendered: every market-data job shares one fixed
 # address on qd-internal, so a 5-minute job would collide with the 06:30 probe and the 17:00 archive
 # (docs/runbooks/p2-record.md, defect 2). The ping carries the host's key through qd_hc and a fixed body only.
+# Dropped tape rows: /health stays 200 while the recorder drops rows (2026-12-09: 86 M rows, all green). Each run adds
+# up the counts in market-data's tape/dropped/<session>.json files; when the total has grown since the last run, the
+# live ping still goes out (market-data is up) but the run exits 1, so OnFailure=qd-alert@ pages (once an hour while
+# rows keep dropping). The last total is kept under QD_RUN; with none yet (first run, after a reboot) it only records.
 set -uo pipefail
 QD_PROG=qd-md-live
 # shellcheck source=bin/qd-lib.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
 URL=http://172.30.0.21:8081/health          # market-data's fixed address (compose/qd-market-data.yaml)
+DROPPED_DIR="$QD_ROOT/market-data/tape/dropped"
+DROPPED_STATE="$QD_RUN/md-live.dropped"
+
+# Rows dropped from every session still on disk (0 when there is no file). An unreadable file counts as unknown: no page.
+dropped_total() {
+  local files=("$DROPPED_DIR"/*.json)
+  [[ -e "${files[0]}" ]] || { echo 0; return 0; }
+  jq -s 'map([.[]? | numbers] | add // 0) | add // 0' "${files[@]}" 2>/dev/null
+}
+
+# 0: no new drops (or not known). 1: the total grew since the last run.
+dropped_grew() {
+  local now last
+  now=$(dropped_total) || return 0
+  [[ "$now" =~ ^[0-9]+$ ]] || return 0
+  last=$(cat "$DROPPED_STATE" 2>/dev/null || true)
+  mkdir -p "$QD_RUN" 2>/dev/null; printf '%s\n' "$now" > "$DROPPED_STATE" 2>/dev/null || true
+  [[ "$last" =~ ^[0-9]+$ ]] || return 0
+  if (( now > last )); then
+    qd_log "market-data dropped $((now - last)) tape rows since the last check ($now on disk); the tape is not complete"
+    return 1
+  fi
+  return 0
+}
 
 code=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' "$URL" 2>/dev/null </dev/null) || code=000
 if [[ "$code" == 200 ]]; then
   qd_hc qd-market-data-live
+  dropped_grew || exit 1    # up, but losing tape rows: OnFailure=qd-alert@ pages
   exit 0
 fi
 qd_log "market-data /health answered '$code' (200 ok or degraded expected)"
