@@ -6,62 +6,66 @@
 # address on qd-internal, so a 5-minute job would collide with the 06:30 probe and the 17:00 archive
 # (docs/runbooks/p2-record.md, defect 2). The ping carries the host's key through qd_hc and a fixed body only.
 # Dropped tape rows: /health stays 200 while the recorder drops rows (2026-12-09: 86 M rows, all green). Each run adds
-# up the counts in market-data's tape/dropped/<session>.json files, one file at a time. When the total has grown since
-# the last page, it pages "market-data is dropping tape rows" itself (its own words and its own hour, apart from
-# qd-alert@'s "qd-md-live failed", which stays the page for no answer). Within the hour it does not page, and the
-# total is not moved on, so the next run after the hour pages everything dropped since. A file that cannot be read is
-# logged by name each run and paged once. The total is kept on the data disk, so a reboot does not hide drops.
+# up the counts in market-data's tape/dropped/<session>.json files, one file at a time; a file that cannot be read
+# counts at its last good figure (so a brief misread never pages a false burst) and is paged once. When the total has
+# grown since the last page, it pages "market-data is dropping tape rows" itself, in its own words and its own hour
+# (qd-alert@'s "qd-md-live failed" stays the page for no answer). Within the hour, or when the page did not leave
+# (Telegram down), the paged total is held, so the next page carries every row since; a page that did not leave also
+# fails the run, so qd-alert@ and qd-status show it. The state is kept on the data disk, so a reboot hides nothing.
 set -uo pipefail
 QD_PROG=qd-md-live
 # shellcheck source=bin/qd-lib.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
 URL=http://172.30.0.21:8081/health          # market-data's fixed address (compose/qd-market-data.yaml)
 DROPPED_DIR="$QD_ROOT/market-data/tape/dropped"
-DROPPED_STATE="$QD_ROOT/monitor/md-live.dropped"     # line 1: total last paged (or first seen); then unreadable files
+DROPPED_STATE="$QD_ROOT/monitor/md-live.dropped"     # line 1: the total last paged; then "<file> <count> [bad]"
 DROPPED_STAMP="$QD_RUN/alert/md-live-dropped"          # the hour of the last drop page
 
 drop_check() {
-  local f n total=0 bad=() last="" lastbad="" newbad=()
+  local f name n prev total=0 last="" files="" newbad=0 rc=0 paged
+  [[ -r "$DROPPED_STATE" ]] && last=$(sed -n 1p "$DROPPED_STATE")
   for f in "$DROPPED_DIR"/*.json; do
     [[ -e "$f" ]] || continue
+    name=$(basename "$f")
     n=$(jq '[.[]? | numbers] | add // 0' "$f" 2>/dev/null)
     if [[ "$n" =~ ^[0-9]+$ ]]; then
-      total=$((total + n))
+      files+="$name $n"$'\n'
     else
-      bad+=("$(basename "$f")")
-      qd_log "cannot read the dropped counts in $(basename "$f"); left out of the total"
+      prev=$(awk -v f="$name" '$1 == f { print $2 }' "$DROPPED_STATE" 2>/dev/null | head -1)
+      [[ "$prev" =~ ^[0-9]+$ ]] || prev=0
+      qd_log "cannot read the dropped counts in $name; it counts at its last good figure, $prev"
+      awk -v f="$name" '$1 == f && $3 == "bad" { found = 1 } END { exit !found }' "$DROPPED_STATE" 2>/dev/null || newbad=$((newbad + 1))
+      n=$prev
+      files+="$name $n bad"$'\n'
     fi
+    total=$((total + n))
   done
-  install -d -m 0700 "$(dirname "$DROPPED_STATE")" 2>/dev/null || true
-  if [[ -r "$DROPPED_STATE" ]]; then
-    last=$(sed -n 1p "$DROPPED_STATE"); lastbad=$(sed -n '2,$p' "$DROPPED_STATE")
-  fi
-  for f in ${bad[@]+"${bad[@]}"}; do grep -qxF "$f" <<<"$lastbad" || newbad+=("$f"); done
-  local keep="$total"
+  paged="$total"
   if [[ "$last" =~ ^[0-9]+$ ]] && (( total > last )); then
     qd_log "market-data dropped $((total - last)) tape rows since the last page ($total on disk); the tape is not complete"
     install -d -m 0700 "$(dirname "$DROPPED_STAMP")" 2>/dev/null || true
     if [[ -n "$(find "$DROPPED_STAMP" -mmin -60 2>/dev/null)" ]]; then
-      keep="$last"     # paged within the hour: the next page after it carries these rows too
+      paged="$last"     # paged within the hour: the next page after it carries these rows too
     else
-      touch "$DROPPED_STAMP" 2>/dev/null || true
       qd_page "market-data is dropping tape rows" \
         "$((total - last)) rows dropped since the last check. market-data is up, but the session's tape is not complete. Check: journalctl -u qd-md-live, market-data's /health tape check, and docker stats for its CPU." 4
+      if [[ "$QD_PAGE_SENT" == yes ]]; then touch "$DROPPED_STAMP" 2>/dev/null || true; else paged="$last"; rc=1; fi
     fi
   fi
-  if (( ${#newbad[@]} > 0 )); then   # bash 3.2 (tests on macOS): ${#a[@]} of an empty array is fine under set -u
+  if (( newbad > 0 )); then
     qd_page "market-data dropped counts unreadable" \
-      "qd-md-live cannot read ${#newbad[@]} file(s) in market-data's tape/dropped folder, so drops there are not counted. Check: journalctl -u qd-md-live." 4
+      "qd-md-live cannot read $newbad file(s) in market-data's tape/dropped folder; each counts at its last good figure until it reads again. Check: journalctl -u qd-md-live." 4
+    if [[ "$QD_PAGE_SENT" != yes ]]; then files=$(printf '%s' "$files" | sed 's/ bad$//'); rc=1; fi   # not paged: try again next run
   fi
-  { printf '%s\n' "$keep"; if (( ${#bad[@]} > 0 )); then printf '%s\n' "${bad[@]}"; fi; } > "$DROPPED_STATE.tmp" 2>/dev/null \
-    && mv -f "$DROPPED_STATE.tmp" "$DROPPED_STATE" 2>/dev/null
-  return 0
+  install -d -m 0700 "$(dirname "$DROPPED_STATE")" 2>/dev/null || true
+  { printf '%s\n' "$paged"; printf '%s' "$files"; } > "$DROPPED_STATE.tmp" 2>/dev/null && mv -f "$DROPPED_STATE.tmp" "$DROPPED_STATE" 2>/dev/null
+  return "$rc"
 }
 
 code=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' "$URL" 2>/dev/null </dev/null) || code=000
 if [[ "$code" == 200 ]]; then
   qd_hc qd-market-data-live
-  drop_check     # up, but maybe losing tape rows: pages on its own, never fails the unit
+  drop_check || exit 1    # up, but losing tape rows and the page did not leave: fail, so qd-alert@ tries
   exit 0
 fi
 qd_log "market-data /health answered '$code' (200 ok or degraded expected)"
