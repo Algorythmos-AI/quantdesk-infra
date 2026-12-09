@@ -27,7 +27,7 @@ see the `quantdesk` project is in the wrong account.
 ## The checks
 
 Only slugs something actually pings are created. Read from the code at the final heads (2026-11-29; market-data's
-three from `ec1c2d2`, 2026-12-05; `qd-market-data-prune` from PR #17 `3122f46`, at 22:30 from PR #21 `76cf6c9`, 2026-12-09).
+three from `ec1c2d2`, 2026-12-05; `qd-market-data-prune` from PR #17 `3122f46`, at 22:30 from PR #21, merged as `a9babe8`, 2026-12-09).
 
 | Slug | Who pings (where) | Schedule (Cron, NY) | Grace | A page means |
 |---|---|---|---|---|
