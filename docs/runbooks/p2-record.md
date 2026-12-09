@@ -85,22 +85,35 @@ From the plan (revision 4, P2; `docs/runbooks/shared-login.md`) and the P1 recor
 A session is **clean** when every item holds. The five sessions need not be consecutive, but each must be a full
 weekday session (no early close), and a row that fails is kept, explained, and not counted.
 
-Disk: after the first session the tape's bytes per session are projected over the five sessions and the 14-day
-retention against the 60 GB disk; a projected shortfall is a stop-and-report, like a 429.
+Disk: after the first session the tape's bytes per session are projected over the five sessions and the tape prune's
+retention (market-data's `QD_MD_TAPE_RETENTION_DAYS`, 7 days when unset, as the host runs it) against the 60 GB disk;
+a projected shortfall is a stop-and-report, like a 429.
 
 **Disk after session 2 (read 2026-12-09 01:15 UTC; a stop-and-report):** the root filesystem is 58G with 15G used and
 43G free; the tape folder holds 8.7G for the two sessions. Session 2 alone wrote 5,311,056,094 bytes (SIP 490 MB, OPRA
 4.82 GB; session 1 wrote 3.5 GB). At session 2's size, the space left for the tape (free plus the tape, less the 2 GiB
 guard) holds about ten sessions, so with nothing removed the guard trips around the tenth session (2026-12-18), before
-the 14-day retention would free anything. P2's own five sessions fit. The fix is the tape prune job in
-quantdesk-market-data (it removes only sessions whose upload is verified), which must be deployed before the canary.
+the prune frees anything. P2's own five sessions fit. The fix is the tape prune job in quantdesk-market-data (it
+removes only sessions whose upload is verified), which must be deployed before the canary.
+
+**Projection with the prune at its 7-day default (2026-12-09, from the numbers above; GiB throughout).** Space for the
+tape: 43 free + 8.7 tape - 2 guard = 49.7 GiB; session 2 = 5,311,056,094 bytes = 4.95 GiB. The 22:30 run deletes a
+session whose 17:00 close is more than 7 days old, and any 7 calendar days hold at most 5 weekday sessions, so after a
+run at most 5 sealed sessions are kept. The peak is just before the next run: those 5, the one sealed at 17:00 that day
+and the one recording (counted whole, so an upper bound), 7 x 4.95 = 34.6 GiB, leaving 49.7 - 34.6 = 15.1 GiB, about 3 sessions. A session is deleted only
+under a verified upload receipt, so each weekday the archive fails to upload adds a session: 17.1 - 3 x 4.95 = 2.25 GiB
+is still above the guard, so the guard trips during the fourth session of upload lag. Free space at the peak is 43 + 8.7 - 34.6 = 17.1 GiB (18.4 GB), just above
+`qd-disk`'s 15 GB floor, so `qd-disk` pages after about one session of lag, before the guard. This holds while a session
+stays near session 2's size: at 7 sessions on disk the guard is reached at about 7.1 GiB (7.6 GB) a session with no
+lag at all.
 
 ## The daily procedure
 
 After 20:00 New York (the window has closed), on the host over IAP SSH, numbers and codes only:
 
-Once `qd-market-data-tape-prune.timer` is installed (README, "The tape prune job"), start `p2-report` before 20:15 or
-after 21:00: every market-data job shares one fixed address, so it and the 20:30 prune cannot run at once.
+Once `qd-market-data-tape-prune.timer` is installed (README, "The tape prune job"), run `p2-report` between 20:05 and
+22:15 and see it end (`docker ps`) before 22:30: every market-data job shares one fixed address, so it and the 22:30
+prune cannot run at once.
 
 ```bash
 # p2-report takes about 10 minutes (defect 5): start it in the background, read the file when the container is gone

@@ -238,15 +238,15 @@ def test_a_restartable_job_ends_at_its_time_limit_and_is_not_started_again() -> 
     assert f"RuntimeMaxSec={t}" in plain and not any(x.startswith("ExecStart=/usr/bin/timeout") for x in plain)
 
 
-def test_the_vendored_market_data_tape_prune_renders_at_2030_new_york_and_pings_for_itself(tmp_path: Path) -> None:
-    """market-data PR #17: the deleting prune. The app pings qd-market-data-prune itself (it has egress), so the unit
-    does not; liveness-ping stays out (qd-md-live stands in for it)."""
+def test_the_vendored_market_data_tape_prune_renders_at_2230_new_york_and_pings_for_itself(tmp_path: Path) -> None:
+    """market-data PRs #17 and #21: the deleting prune, at 22:30 (after the evening p2-report). The app pings
+    qd-market-data-prune itself (it has egress), so the unit does not; liveness-ping stays out."""
     assert ru.main(["--out", str(tmp_path), str(ROOT / "jobs" / "market-data.yaml")]) == 0
     names = {p.name for p in tmp_path.iterdir()}
     assert "qd-market-data-tape-prune.timer" in names and "qd-market-data-tape-prune.service" in names
     assert not any("liveness" in n for n in names)
     timer_lines = (tmp_path / "qd-market-data-tape-prune.timer").read_text().splitlines()
-    assert "OnCalendar=Mon..Fri 20:30 America/New_York" in timer_lines
+    assert "OnCalendar=Mon..Fri 22:30 America/New_York" in timer_lines
     lines = (tmp_path / "qd-market-data-tape-prune.service").read_text().splitlines()
     assert "ExecStart=/usr/local/sbin/qd-job market-data tape-prune job prune --delete" in lines
     assert "RuntimeMaxSec=1800" in lines and "Environment=QD_JOB_MEMORY_MAX=256M" in lines

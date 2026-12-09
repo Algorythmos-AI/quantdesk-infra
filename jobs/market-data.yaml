@@ -1,10 +1,11 @@
-# Vendored from quantdesk-market-data jobs.yaml at 3122f46 (integration, PR #17). Change it there, then copy here by pull request.
+# Vendored from quantdesk-market-data jobs.yaml at 76cf6c9 (PR #21's head, on PR #17's 3122f46; re-pinned to the merge commit
+# once #21 is merged). Change it there, then copy here by pull request.
 # Not rendered here: its `liveness-ping` (`live`, Mon..Fri 04..19:00/5:00). Every market-data job runs as the one `job`
 # compose service with one fixed address, so a 5-minute job would collide with the 06:30 probe, the 17:00 archive and the
-# 20:30 prune. The host unit qd-md-live.timer (bin/qd-md-live) pings qd-market-data-live instead;
+# 22:30 prune. The host unit qd-md-live.timer (bin/qd-md-live) pings qd-market-data-live instead;
 # docs/runbooks/p2-record.md, defect 2, names the follow-up that gives the job an address of its own and renders it.
 # `tape-prune` needs a market-data image that has the `prune` command (PR #17): install these units only after that
-# release is deployed, or the 20:30 run exits non-zero and pages (README, "How it is deployed").
+# release is deployed, or the 22:30 run exits non-zero and pages (README, "How it is deployed").
 # Scheduled work. bin/qd-render-units in quantdesk-infra turns each job into a systemd timer that runs
 # `docker compose -p qd-market-data run --rm job <args>`. Calendars are read in America/New_York (no zone here).
 jobs:
@@ -26,7 +27,7 @@ jobs:
     memory_max: 512M
   - name: tape-prune
     description: Remove local tape sessions past retention whose every file R2 holds under a verified receipt
-    calendar: "Mon..Fri 20:30"
+    calendar: "Mon..Fri 22:30"
     project: market-data
     service: job
     args: ["prune", "--delete"]
