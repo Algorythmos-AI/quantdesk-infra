@@ -163,14 +163,15 @@ def test_only_the_listed_session_job_is_started_again_after_a_failure() -> None:
     for line in (
         "Restart=on-failure",
         "RestartSec=10",
-        "RestartPreventExitStatus=2 3 124 137",  # 124/137: the run reached its time limit; it is over, not restarted
+        "RestartPreventExitStatus=2 3 124",  # 124: the run reached its time limit; it is over, not restarted
         "StartLimitIntervalSec=28800",  # longer than a session: 3 starts a session, not 3 per 10 minutes
         "StartLimitBurst=3",
         "OnFailure=qd-alert@%n.service",
-        "ExecStopPost=-/usr/local/sbin/qd-alert --stopped %n 2 3 124 137",
+        "ExecStopPost=-/usr/local/sbin/qd-alert --stopped %n 2 3 124",
     ):
         assert line in text.splitlines(), line
     assert "Restart=no" not in text and "StartLimitIntervalSec=0" not in text
+    assert "137" not in text  # an OOM kill or `docker kill` (137) is a crash: restarted, and paged as stopped early
     # [Unit] holds the limit, [Service] the restart rule
     unit, svc = text.split("[Service]")
     assert "StartLimitBurst=3" in unit and "Restart=on-failure" in svc

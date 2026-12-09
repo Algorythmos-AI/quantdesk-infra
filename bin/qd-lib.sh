@@ -27,7 +27,7 @@ QD_HEAD_READ_S="${QD_HEAD_READ_S:-30}"       # reading the migrations an api ima
 QD_DUMP_S="${QD_DUMP_S:-300}"                # the pg_dump before a step-down
 QD_PULL_S="${QD_PULL_S:-600}"                # one image pull; then the gates are checked again before any change
 QD_STEPDOWN_S="${QD_STEPDOWN_S:-120}"        # the step-down itself (it waits at most 10 s for its table lock)
-QD_JOB_WAIT_S="${QD_JOB_WAIT_S:-120}"        # how long a failed api deploy waits for api jobs before its step-down
+QD_JOB_WAIT_S="${QD_JOB_WAIT_S:-330}"        # a failed api deploy waits this long for api jobs (audit-anchor runs up to 300 s)
 QD_DUMPS_KEEP=5                              # pre-step-down dumps kept on the host, newest first
 QD_DISK_MIN_GB=15                            # qd-disk-check pages under this much free space on the disk of QD_ROOT
 
@@ -484,24 +484,36 @@ qd_api_dump_prune() {
     | while IFS= read -r old; do rm -f -- "$old"; done || true
 }
 
-# qd_api_step_down <head>: with the api stopped, the image releases/api.env names now runs `downgrade <head>`, as a
-# one-off of compose service `job` (the api image with the api's database secret and settings, restart "no", no
-# healthcheck). 0 done; 1 failed (the api is left stopped: the caller restarts what it needs). Run qd_api_dump first.
+# qd_detached <command> [args...]: run an external command in a session of its own where setsid exists (the host), so
+# a signal sent to the terminal's process group (Ctrl-C, a hangup) does not reach it; elsewhere, run it as it is.
+qd_detached() {
+  if command -v setsid >/dev/null 2>&1; then setsid --wait "$@"; else command "$@"; fi
+}
+
 # qd_wait_api_jobs: wait up to QD_JOB_WAIT_S for the api's own jobs to end (the step-down shares their service and
-# address). 0 when none runs; 1 when one still runs, or Docker cannot be asked.
+# address). 0 when none runs; 1 when one still runs; 2 when Docker cannot be asked.
 qd_wait_api_jobs() {
   local waited=0 running
   while :; do
-    running=$(docker ps -q --filter "name=^qd-api-" 2>/dev/null) || return 1
+    running=$(docker ps -q --filter "name=^qd-api-" 2>/dev/null) || return 2
     [[ -z "$running" ]] && return 0
     (( waited >= QD_JOB_WAIT_S )) && return 1
     sleep 5; waited=$((waited + 5))
   done
 }
 
+# qd_api_step_down <head>: with the api stopped, the image releases/api.env names now runs `downgrade <head>`, as a
+# one-off of compose service `job` (the api image with the api's database secret and settings, restart "no", no
+# healthcheck). 0 done; 1 failed (the api is left stopped: the caller restarts what it needs). Run qd_api_dump first.
 qd_api_step_down() {
   local -a args=()
   local a
+  local jobs
+  # Checked again right here: an api job (jwks-refresh is hourly) may have started since the caller looked.
+  if ! jobs=$(docker ps -q --filter "name=^qd-api-" 2>/dev/null) || [[ -n "$jobs" ]]; then
+    qd_log "an api job is running, or Docker cannot say: no step-down"
+    return 1
+  fi
   qd_stop_service api
   if [[ -n "$(qd_compose qd-platform ps -q api 2>/dev/null </dev/null | head -1)" ]]; then
     qd_log "the api did not stop; no step-down"

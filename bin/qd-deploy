@@ -139,47 +139,51 @@ if ! qd_regate "$app"; then
   exit 2
 fi
 
-# From the swap on, an interrupt (a dropped SSH or Cloud Shell session, Ctrl-C) puts the previous release back and
-# pages, instead of leaving the release file naming an image that may not run, with no record.
-# shellcheck disable=SC2317,SC2329  # called through the trap below (older shellcheck says SC2317)
-on_interrupt() {
-  trap '' INT TERM HUP
-  set +e
-  exec >>"$QD_DEPLOY_LOG/interrupted.log" 2>&1
-  qd_log "$(qd_now_utc) deploy of $app to $digest interrupted: putting the previous release back"
-  qd_restore_release "$app"
-  if [[ -n "$from" ]] && qd_apply "$app" "$from"; then
-    qd_record "$app" deploy interrupted-restored "$from" "$ref" || true
-    qd_page "deploy of $app interrupted" "qd-deploy was stopped during the switch; the previous $app image is running again (check sudo qd-status)." 4
-  elif [[ -n "$from" ]]; then
-    qd_stop_service "$app"
-    qd_record "$app" deploy interrupted-stopped "$from" "$ref" || true
-    qd_page "$app is down: deploy interrupted" "qd-deploy was stopped during the switch and the previous $app image did not come back healthy, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
-  else
-    qd_stop_service "$app"
-    qd_record "$app" deploy interrupted-no-previous "" "$ref" || true
-    qd_page "first deploy of $app interrupted" "qd-deploy was stopped during the first deploy of $app; there is no previous image; $none." 4
-  fi
-  exit 1
-}
-trap on_interrupt INT TERM HUP
+# From the swap on, the deploy finishes whatever happens to the session that started it (a dropped SSH or Cloud Shell
+# session, Ctrl-C). An undo started by an interrupt would have to step the api schema down from inside a trap, and
+# would undo a deploy that was about to pass; finishing needs no recovery of its own. So: INT, TERM and HUP are ignored
+# from here, and every command started below inherits that; docker and timeout, which listen for those signals again,
+# run in a session of their own (qd_detached), out of reach of the terminal's Ctrl-C and hangup; and the output goes to
+# a log, not to a terminal that may be gone. A log that cannot be written refuses here, with nothing changed.
+switch_log="$QD_DEPLOY_LOG/switch.log"
+if ! { install -d -m 0755 "$QD_DEPLOY_LOG" && : >>"$switch_log"; } 2>/dev/null; then
+  qd_die "cannot write $switch_log; nothing changed"
+fi
+trap '' INT TERM HUP
+# shellcheck disable=SC2329  # called by qd-lib.sh's functions from here on
+docker() { qd_detached docker "$@"; }
+# shellcheck disable=SC2329
+timeout() { qd_detached timeout "$@"; }
+exec 3>&1
+echo "qd-deploy: switching $app to $digest; it finishes even if this session ends. Progress: $switch_log" || true
+exec >>"$switch_log" 2>&1
+qd_log "$(qd_now_utc) switching $app from ${from:-none} to $digest"
+
 qd_write_release "$app" "$ref"
 if qd_apply "$app" "$ref"; then
-  trap '' INT TERM HUP   # it runs: an interrupt now must not undo it
   qd_release_commit "$app"
   qd_record "$app" deploy ok "$from" "$ref" || qd_log "$app runs the new image, but the deploy record could not be written"
-  echo "qd-deploy: $app now runs $digest (previous: ${from:-none}). Back: sudo qd-rollback $app"
+  done_msg="$app now runs $digest (previous: ${from:-none}). Back: sudo qd-rollback $app"
+  qd_log "$done_msg"
+  if ! echo "qd-deploy: $done_msg" >&3 2>/dev/null; then
+    # Nobody saw the end: the failures below page anyway, a success says so here.
+    qd_page "deploy of $app finished" "The session that started qd-deploy ended during the switch; the deploy finished and $app now runs the new image (deploy record: ok)." 3
+  fi
   exit 0
 fi
 
-trap '' INT TERM HUP   # the restore below must finish; an interrupt would only start it a second time
 qd_log "$app failed its $check on $digest"
-if [[ -n "$from" && "$app" == api ]]; then
+skipped=""   # why the schema step-down was skipped, if it was
+if [[ -n "$from" && "$app" == api ]] && plan=$(qd_api_schema_plan "$ref" "$from") && [[ "$plan" == down\ * ]]; then
   # The new image may have migrated the schema before it failed; the previous one would then not start. Step it down
-  # with the new image (its release file is still in place) when the previous image does not know its head.
-  if plan=$(qd_api_schema_plan "$ref" "$from") && [[ "$plan" == down\ * ]] && ! qd_wait_api_jobs; then
-    qd_log "an api job is still running after ${QD_JOB_WAIT_S} s: no schema step-down (it shares the jobs' service); the previous image may refuse to start"
-  elif [[ "${plan:-}" == down\ * ]]; then
+  # with the new image (its release file is still in place), but never beside a running api job: it shares their
+  # service and address.
+  if qd_wait_api_jobs; then jobs_rc=0; else jobs_rc=$?; fi
+  if (( jobs_rc != 0 )); then
+    if (( jobs_rc == 1 )); then skipped=api-job-running; else skipped=docker-unreadable; fi
+    qd_log "no schema step-down ($skipped after ${QD_JOB_WAIT_S} s)"
+    qd_record "$app" deploy step-down-skipped "$from" "$ref" "$skipped" || true
+  else
     if dump=$(qd_api_dump); then qd_log "database dump before the schema step-down: $dump"; else dump=""; qd_log "no dump could be written; stepping down anyway (downgrade drops no rows)"; fi
     if qd_api_step_down "${plan#down }"; then
       qd_record "$app" deploy stepped-down "$from" "$ref" "$dump" || true
@@ -199,6 +203,15 @@ if [[ -n "$from" ]]; then
     exit 1
   fi
   qd_stop_service "$app"
+  if [[ -n "$skipped" ]]; then
+    # The previous image most likely refuses the migrated schema. Only the new image can step it down, so its release
+    # goes back in place (the previous one as .previous): qd-rollback api then steps down and starts the previous one.
+    qd_write_release "$app" "$ref"
+    qd_release_commit "$app"
+    qd_record "$app" deploy rollback-failed "$from" "$ref" "release-on-new:$skipped" || qd_log "the failure could not be recorded"
+    qd_page "$app is down: deploy failed, schema not stepped down" "The new api image failed its $check and the schema step-down was skipped ($skipped). The api is stopped and its release names the new image again: once no api job runs, sudo qd-rollback api steps the schema down and starts the previous image (rollback-drill.md). If anything is open at the broker, follow kill-and-flatten.md." 5
+    exit 1
+  fi
   qd_record "$app" deploy rollback-failed "$from" "$ref" || qd_log "the failure could not be recorded"
   qd_page "$app is down: deploy and rollback both failed" "Neither the new nor the previous $app image passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
   exit 1

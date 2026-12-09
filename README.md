@@ -51,7 +51,8 @@ Python tools come from the shared venv `../.venv` (`uv pip install pyyaml pytest
 2. The host holds a checkout of this repository at `/srv/quantdesk/infra`. Since 2026-12-06 (P2 step 3e in
    [docs/runbooks/p2-record.md](docs/runbooks/p2-record.md)) it is at the first release, `4fe54dd` (#41, the merge
    commit on `main`), and api, console and market-data run the `:main` image digests of that release. A later release
-   is taken the same way: `git checkout` of the merge commit, `sudo qd-install-units` below, then `qd-deploy` per app.
+   is taken the same way: `git checkout` of the merge commit, `sudo /srv/quantdesk/infra/bin/qd-install-units` below
+   (the checkout's copy: the installed one is the previous release's), then `qd-deploy` per app.
    `qd-deploy-notify` (weekdays 17:15 New York) compares each deployed app with its `:main` image by build time and
    pages, silently, only when main's image was built after the one the host runs: it is quiet while an app has no
    release, while the host runs the release, and while the host runs a later integration build.
@@ -69,9 +70,10 @@ Python tools come from the shared venv `../.venv` (`uv pip install pyyaml pytest
      and refuses when the registry cannot say. `--allow-non-main` deploys another build and is written to the
      deploy record; for execution, market-data and api it pages as well.
    - **Checked again before the change:** the image pull has a time limit (`QD_PULL_S`); arming, the window and
-     running jobs are checked again after it, right before the first change (`refused-after-pull`). An interrupt
-     after the swap puts the previous release back and pages. `qd-install-units` takes the deploy lock and refuses
-     while a job, the backup or the restore test runs.
+     running jobs are checked again after it, right before the first change (`refused-after-pull`). From the switch
+     on, a dropped session or Ctrl-C does not stop the deploy: it finishes (or rolls back by itself), its output goes
+     to `/srv/quantdesk/deploy/switch.log`, and a success that nobody saw is paged. `qd-install-units` takes the
+     deploy lock and refuses while a job, the backup or the restore test runs.
    - **Health:** a service app must pass its health check; a jobs-only app must pass a start check (its `job`
      service run once on the new image with `--help`). On a failure `qd-deploy` rolls back by itself and pages.
    - **Emergencies:** `--override-window <REASON_CODE>` on `qd-deploy`, `qd-rollback` and `qd-install-units` opens
