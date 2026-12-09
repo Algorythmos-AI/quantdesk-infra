@@ -14,11 +14,13 @@ to $GITHUB_STEP_SUMMARY, so a green check is never read as the whole matrix.
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import hashlib
 import hmac
 import json
 import os
+import struct
 import subprocess
 import sys
 import time
@@ -79,6 +81,54 @@ def alert_doc(now: dt.datetime, key: str) -> bytes:
     """What core's relay client posts to /internal/alerts."""
     doc = {"key": key, "priority": 3, "title": "fullstack test", "message": "page sink check", "at": utc_iso(now)}
     return json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+# ---- the owner: a throwaway Access identity and step-up -----------------------------------------------------------
+# The stack's JWKS holds one RSA key that run.sh generated for this run; the driver signs the owner's Access JWT with
+# its private half through openssl (stdlib has no RSA). The api checks it exactly as it checks Cloudflare's (RS256,
+# audience, issuer https://<team_domain>, exp/iat, email == owner_email).
+OWNER_KID = "fullstack-owner"
+
+
+def b64url(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def jwks_for_modulus(modulus_hex: str, kid: str = OWNER_KID) -> dict[str, Any]:
+    """A JWKS with one RS256 key, from `openssl rsa -noout -modulus` output (with or without "Modulus=")."""
+    n = bytes.fromhex(modulus_hex.strip().removeprefix("Modulus="))
+    return {"keys": [{"kty": "RSA", "kid": kid, "alg": "RS256", "use": "sig", "n": b64url(n), "e": "AQAB"}]}
+
+
+def jwt_signing_input(access: dict[str, Any], at: int, kid: str = OWNER_KID) -> bytes:
+    header = {"alg": "RS256", "kid": kid, "typ": "JWT"}
+    claims = {
+        "aud": [access["audience"]],
+        "iss": f"https://{access['team_domain']}",
+        "email": access["owner_email"],
+        "iat": at,
+        "exp": at + 300,
+    }
+    enc = [b64url(json.dumps(x, separators=(",", ":")).encode("utf-8")) for x in (header, claims)]
+    return ".".join(enc).encode("ascii")
+
+
+def owner_jwt(access: dict[str, Any], key_pem: Path, at: int) -> str:
+    signing_input = jwt_signing_input(access, at)
+    r = subprocess.run(
+        ["openssl", "dgst", "-sha256", "-sign", str(key_pem)], input=signing_input, capture_output=True, check=True
+    )
+    return signing_input.decode("ascii") + "." + b64url(r.stdout)
+
+
+def totp_code(b32_secret: str, at: float, step_s: int = 30, digits: int = 6) -> str:
+    """RFC 6238 (SHA-1), as quantdesk-api's totp.code_at computes it."""
+    text = b32_secret.strip().replace(" ", "").upper()
+    key = base64.b32decode(text + "=" * (-len(text) % 8))
+    digest = hmac.new(key, struct.pack(">Q", int(at) // step_s), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    value = struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF
+    return str(value % 10**digits).zfill(digits)
 
 
 # ---- the stack ----------------------------------------------------------------------------------------------------
@@ -164,6 +214,18 @@ class Stack:
         h = signed_headers(f"GET {path}".encode(), PROBE_KEY_ID, self.key, ts)
         del h["content-type"]
         return self.http("GET", path, None, h)
+
+    def owner_post(self, path: str, doc: dict[str, Any], step_up: str | None = None) -> Reply:
+        """A control call as the owner: a fresh Access JWT, and the TOTP step-up when asked for."""
+        access = json.loads((self.work / "api" / "config" / "api.json").read_text(encoding="utf-8"))["access"]
+        token = owner_jwt(access, self.work / "secrets" / "access_owner_key.pem", int(time.time()))
+        headers = {"content-type": "application/json", "cf-access-jwt-assertion": token}
+        if step_up is not None:
+            headers["x-qd-step-up"] = step_up
+        return self.http("POST", path, json.dumps(doc).encode("utf-8"), headers)
+
+    def step_up_code(self) -> str:
+        return totp_code((self.work / "secrets" / "qd_totp_secret").read_text(encoding="utf-8"), time.time())
 
     def service_health(self, service: str) -> dict[str, Any]:
         """The entry for `service` in the api's GET /health (a signed read), or a ScenarioFailed."""
@@ -411,6 +473,45 @@ def s11_signed_clock_skew(st: Stack) -> list[str]:
     return notes
 
 
+def s12_kill3_with_stale_view(st: Stack) -> list[str]:
+    """The owner's root kill at state 3 while market-data's view is stale: the api takes it (200), writes the kill
+    file (GET /control/state shows root state 3) and records it in the audit chain (a new head); a machine key on the
+    same route is refused (403 MACHINE_KEY_REFUSED). Then the owner clears it with the TOTP step-up and the state is
+    empty again. (Execution's reaction to the kill is s10, not built.)"""
+    notes: list[str] = []
+
+    def stale() -> bool:
+        e = st.service_health(MD)
+        return e.get("status") == "down" and e.get("code") == "STALE"
+
+    wait_for(f"{MD} STALE before the kill", stale, 30)
+    kill = {"scope": "root", "state": 3, "reason_code": "FULLSTACK_TEST"}
+    r = st.signed_post("/control/kill", json.dumps(kill).encode("utf-8"))
+    check(r.status == 403 and (r.json() or {}).get("error") == "MACHINE_KEY_REFUSED", f"machine key: {r.status}")
+    notes.append("machine key on /control/kill 403 MACHINE_KEY_REFUSED")
+
+    seq0 = st.control_state().get("audit_head", {}).get("seq") or 0
+    r = st.owner_post("/control/kill", kill)
+    check(r.status == 200, f"the owner's kill 3 answered {r.status} {r.body[:300]}")
+    body = r.json() or {}
+    audit_entry = body.get("audit") or {}
+    check((body.get("record") or {}).get("state") == 3, f"the kill record is not state 3: {body.get('record')}")
+    check(isinstance(audit_entry.get("seq"), int) and audit_entry["seq"] > seq0, f"no new audit row: {body}")
+    cs = st.control_state()
+    check(cs.get("kill", {}).get("root", {}).get("state") == 3, f"control state after the kill: {cs.get('kill')}")
+    check(cs.get("audit_head", {}).get("seq") == audit_entry["seq"], "the audit head is not the kill's row")
+    check(stale(), f"{MD} was not stale when the kill was taken")
+    notes.append(f"kill 3 accepted with {MD} STALE: root state 3, audit row {audit_entry['seq']}")
+
+    r = st.owner_post("/control/kill_clear", {"scope": "root", "reason_code": "FULLSTACK_TEST"}, st.step_up_code())
+    check(r.status == 200, f"kill_clear with the step-up answered {r.status} {r.body[:300]}")
+    cs = st.control_state()
+    check(cs.get("kill", {}).get("root", {}).get("state") is None, f"root kill after clear: {cs.get('kill')}")
+    check((cs.get("audit_head", {}).get("seq") or 0) > audit_entry["seq"], "the clear left no audit row")
+    notes.append("cleared with the TOTP step-up: root state none, audited")
+    return notes
+
+
 Scenario = Callable[[Stack], list[str]]
 
 
@@ -437,10 +538,11 @@ SCENARIOS: Sequence[tuple[str, Scenario | NotBuilt]] = (
     ("s09_postgres_down", s09_postgres_down),
     ("s10_kill_restart_clock_skew", NotBuilt("needs execution: a kill held across its restart, its 2 s skew disarm")),
     ("s11_signed_clock_skew", s11_signed_clock_skew),
+    ("s12_kill3_with_stale_view", s12_kill3_with_stale_view),
 )
 
 # How many rows of SCENARIOS are built. The job fails when fewer are: raise it with every row you build, never lower it.
-BUILT_EXPECTED = 5
+BUILT_EXPECTED = 6
 
 
 def built_count(scenarios: Sequence[tuple[str, Scenario | NotBuilt]]) -> int:
@@ -504,7 +606,10 @@ def verdict(results: Sequence[Result], expected: int = BUILT_EXPECTED) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    del argv
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) == 2 and args[0] == "jwks":  # run.sh: the JWKS for the run's throwaway owner key
+        print(json.dumps(jwks_for_modulus(args[1])))
+        return 0
     st = Stack(os.environ["QD_FULLSTACK_PROJECT"], Path(os.environ["QD_FULLSTACK_WORK"]))
     results = run_all(st, SCENARIOS)
     text = summary(results)

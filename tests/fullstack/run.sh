@@ -42,6 +42,8 @@ printf '%s' "$probe_key" >"$W/secrets/fullstack_probe_key"                     #
 head -c 20 /dev/urandom | base32 | tr -d '=\n' >"$W/secrets/qd_totp_secret"
 hex 32 >"$W/secrets/qd_console_key"
 hex 32 >"$W/secrets/tunnel_token"
+# The owner's Access identity for this run: an RSA key whose public half is the api's whole JWKS (see the driver).
+openssl genrsa -out "$W/secrets/access_owner_key.pem" 2048 2>/dev/null
 chmod 0644 "$W"/secrets/*   # test values; on the host they are 0400 and owned by the app's uid
 
 # ---- the api's policy and scopes: test values, one probe key ------------------------------------------------------
@@ -66,7 +68,8 @@ JSON
 cat >"$W/api/config/scopes.json" <<'JSON'
 {"keys": {"fullstack-probe": {"ingest": ["health", "alerts"], "read": ["health", "control"], "services": ["market-data"]}}}
 JSON
-printf '{"keys": []}' >"$W/api/config/jwks.json"
+python3 -I fullstack_driver.py jwks "$(openssl rsa -in "$W/secrets/access_owner_key.pem" -noout -modulus)" \
+  >"$W/api/config/jwks.json"
 chmod 0644 "$W"/api/config/*
 chmod 0777 "$W/api" "$W/control"   # the api (uid 10010) writes its journals, spool and kill files here
 

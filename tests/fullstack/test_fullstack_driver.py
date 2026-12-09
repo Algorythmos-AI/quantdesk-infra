@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import hashlib
 import hmac
 import json
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import fullstack_driver as d
+import pytest
 
 
 def test_sign_matches_the_api_scheme() -> None:
@@ -112,3 +116,52 @@ def test_explicit_ts_signing_does_not_move_the_default_second(tmp_path: Path) ->
     a = int(st.post_headers(b"{}")["x-qd-timestamp"])
     b = int(st.post_headers(b"{}")["x-qd-timestamp"])
     assert b == a + 1
+
+
+def test_totp_matches_rfc_6238() -> None:
+    # RFC 6238 appendix B, SHA-1, secret "12345678901234567890", 8 digits; our 6 digits are the last 6
+    secret = base64.b32encode(b"12345678901234567890").decode()
+    assert d.totp_code(secret, 59, digits=8) == "94287082"
+    assert d.totp_code(secret, 1111111109, digits=8) == "07081804"
+    assert d.totp_code(secret, 1111111109) == "081804"
+
+
+def test_the_owner_jwt_carries_what_the_api_checks() -> None:
+    access = {"audience": "a" * 32, "team_domain": "t.cloudflareaccess.com", "owner_email": "o@example.invalid"}
+    head, claims = (
+        json.loads(base64.urlsafe_b64decode(p + b"==")) for p in d.jwt_signing_input(access, 100).split(b".")
+    )
+    assert head == {"alg": "RS256", "kid": d.OWNER_KID, "typ": "JWT"}
+    assert claims == {
+        "aud": ["a" * 32],
+        "iss": "https://t.cloudflareaccess.com",
+        "email": "o@example.invalid",
+        "iat": 100,
+        "exp": 400,
+    }
+
+
+def test_jwks_for_modulus() -> None:
+    jwks = d.jwks_for_modulus("Modulus=00FF10\n")
+    assert jwks == {
+        "keys": [{"kty": "RSA", "kid": d.OWNER_KID, "alg": "RS256", "use": "sig", "n": "AP8Q", "e": "AQAB"}]
+    }
+
+
+@pytest.mark.skipif(shutil.which("openssl") is None, reason="openssl is not installed")
+def test_owner_jwt_signature_verifies_with_openssl(tmp_path: Path) -> None:
+    key = tmp_path / "k.pem"
+    subprocess.run(["openssl", "genrsa", "-out", str(key), "2048"], check=True, capture_output=True)
+    access = {"audience": "a" * 32, "team_domain": "t.cloudflareaccess.com", "owner_email": "o@example.invalid"}
+    token = d.owner_jwt(access, key, 100)
+    signing_input, _, sig = token.rpartition(".")
+    (tmp_path / "sig").write_bytes(base64.urlsafe_b64decode(sig + "=" * (-len(sig) % 4)))
+    pub = subprocess.run(["openssl", "rsa", "-in", str(key), "-pubout"], check=True, capture_output=True).stdout
+    (tmp_path / "pub.pem").write_bytes(pub)
+    r = subprocess.run(
+        ["openssl", "dgst", "-sha256", "-verify", str(tmp_path / "pub.pem"), "-signature", str(tmp_path / "sig")],
+        input=signing_input.encode(),
+        capture_output=True,
+        check=False,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
