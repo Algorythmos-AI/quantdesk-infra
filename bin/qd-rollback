@@ -15,6 +15,9 @@
 # needs nothing: the newer image's serve migrates up. If the step-down fails, nothing is swapped and the current image
 # is started again (its serve migrates back to its head). Images that are unrelated, or unreadable: refused.
 #
+# From its first change (the step-down, or the swap) it finishes whatever happens to the session that started it, as
+# qd-deploy does: Ctrl-C and a dropped session are ignored, and the output goes to /srv/quantdesk/deploy/switch.log.
+#
 # Exit: 0 rolled back and healthy; 1 failed (the app is put back on what it ran, or stopped); 2 refused or misused.
 set -euo pipefail
 QD_PROG=qd-rollback
@@ -67,6 +70,8 @@ if ! qd_regate "$app"; then
   qd_record "$app" rollback refused-after-pull "$cur" "$prev" || true
   qd_die "refused after the pull; nothing changed"
 fi
+qd_switch_log_ok || qd_die "cannot write $QD_DEPLOY_LOG/switch.log; nothing changed"
+target_msg="rolling $app back to ${prev##*@}"
 
 if [[ "$app" == api ]]; then
   if ! plan=$(qd_api_schema_plan "$cur" "$prev"); then
@@ -90,50 +95,37 @@ if [[ "$app" == api ]]; then
     # The step-down is a one-off of service job, which every api job uses too (one fixed address): none may run now.
     jobs_now=$(docker ps -q --filter "name=^qd-api-" 2>/dev/null) || refuse "refused: cannot list running jobs; nothing changed"
     [[ -z "$jobs_now" ]] || refuse "refused: an api job started during the rollback; nothing changed (try again when it ends)"
-    # From the stop to the swap the api is down: an interrupted run (a dropped SSH or Cloud Shell session) starts the
-    # current image again and pages, instead of leaving it stopped.
-    # shellcheck disable=SC2317,SC2329  # called through the trap below (older shellcheck says SC2317)
-    on_interrupt() {
-      # Further signals are ignored so they cannot kill the restore; the terminal may be gone, so output goes to a
-      # file next to the dump, and no failing command may stop the handler.
-      trap '' INT TERM HUP
-      set +e
-      exec >>"$QD_ROOT/backups/pre-step-down/interrupted.log" 2>&1
-      qd_log "$(qd_now_utc) interrupted during the step-down: starting the current image again"
-      docker rm -f qd-stepdown-api >/dev/null 2>&1 || true
-      if qd_apply "$app" "$cur"; then
-        qd_page "rollback of $app interrupted" "qd-rollback was stopped during the schema step-down; the current image was started again (check sudo qd-status)." 4
-        qd_record "$app" rollback interrupted-restored "$cur" "$prev" "$dump" || true
-      else
-        qd_page "$app is down: rollback interrupted" "qd-rollback was stopped during the schema step-down and the current image did not come back healthy. A dump from just before is on the host (rollback-drill.md, api section). If anything is open at the broker, follow kill-and-flatten.md." 5
-        qd_record "$app" rollback interrupted-stopped "$cur" "$prev" "$dump" || true
-      fi
-      exit 1
-    }
-    trap on_interrupt INT TERM HUP
+    # From the stop to the swap the api is down: from here the run finishes (qd_finish_from_here).
+    qd_finish_from_here "$target_msg (schema step-down to $head first)" \
+      || refuse "cannot write $QD_DEPLOY_LOG/switch.log; nothing changed"
     if ! qd_api_step_down "$head"; then
-      trap '' INT TERM HUP   # the restore below must finish; an interrupt would only start it a second time
       if qd_apply "$app" "$cur"; then
         qd_page "rollback of $app refused" "The schema step-down to the previous image's migration failed; nothing was swapped and the current image is running again." 4
         qd_record "$app" rollback step-down-failed-restored "$cur" "$prev" "$dump" || true
+        qd_say "rollback of $app refused: the step-down failed; the current image runs again (exit 1; details in $QD_DEPLOY_LOG/switch.log)" || true
       else
         qd_stop_service "$app"
         qd_page "$app is down: rollback step-down failed" "The schema step-down failed and the current image did not come back healthy (sudo qd-up starts it again). A dump from just before is on the host. If anything is open at the broker, follow kill-and-flatten.md." 5
         qd_record "$app" rollback step-down-failed-stopped "$cur" "$prev" "$dump" || true
+        qd_say "$app is down: rollback step-down failed (exit 1; details in $QD_DEPLOY_LOG/switch.log)" || true
       fi
       exit 1
     fi
     qd_record "$app" rollback stepped-down "$cur" "$prev" "$dump" || qd_log "the step-down could not be recorded; going on"
     qd_api_dump_prune
-    trap - INT TERM HUP   # from here the existing swap and restore paths hold
   fi
 fi
 
+qd_finish_from_here "$target_msg" || qd_die "cannot write $QD_DEPLOY_LOG/switch.log; nothing changed"
+qd_log "$(qd_now_utc) $target_msg (was ${cur##*@})"
 qd_write_release "$app" "$prev"      # the current file becomes .previous: the swap
 if qd_apply "$app" "$prev"; then
   qd_release_commit "$app"
   qd_record "$app" rollback ok "$cur" "$prev" || qd_log "$app runs its previous image, but the deploy record could not be written"
-  echo "qd-rollback: $app now runs ${prev##*@} (was ${cur##*@})"
+  done_msg="$app now runs ${prev##*@} (was ${cur##*@})"
+  qd_log "$done_msg"
+  # Nobody saw the end (best effort, as in qd-deploy): the failures below page anyway, a success says so here.
+  qd_say "$done_msg" || qd_page "rollback of $app finished" "The session that started qd-rollback ended during the switch; the rollback finished and $app runs its previous image (deploy record: ok)." 3
   exit 0
 fi
 
@@ -141,9 +133,11 @@ qd_restore_release "$app"            # back to what ran before this command
 if [[ -n "$cur" ]] && qd_apply "$app" "$cur"; then
   qd_record "$app" rollback failed-restored "$cur" "$prev" || qd_log "the failure could not be recorded"
   qd_page "rollback of $app failed" "The previous $app image failed its $check; the image it ran before the rollback is running again." 4
+  qd_say "rollback of $app failed; it runs the image from before again (exit 1; details in $QD_DEPLOY_LOG/switch.log)" || true
   exit 1
 fi
 qd_stop_service "$app"
 qd_record "$app" rollback failed-stopped "$cur" "$prev" || qd_log "the failure could not be recorded"
 qd_page "$app is down: rollback failed" "Neither image of $app passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
+qd_say "$app is down: rollback failed (exit 1; details in $QD_DEPLOY_LOG/switch.log)" || true
 exit 1

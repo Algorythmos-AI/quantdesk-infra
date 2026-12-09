@@ -64,13 +64,21 @@ if [[ "$app" == base ]]; then
     qd_log "refused after the pull (armed, or the window opened); nothing changed"
     exit 2
   fi
-  if qd_compose qd-platform up -d --no-deps --pull never --wait --wait-timeout "$QD_HEALTH_WAIT_S" postgres egress-proxy cloudflared; then
+  qd_finish_from_here "restarting postgres, egress-proxy and cloudflared" || qd_die "cannot write $QD_DEPLOY_LOG/switch.log; nothing changed"
+  qd_log "$(qd_now_utc) restarting the base services"
+  base_args=()
+  while IFS= read -r a; do base_args+=("$a"); done < <(qd_compose_args qd-platform)
+  # Bounded beyond compose's own health wait: signals are ignored now, so a stuck daemon must not hold the run for ever.
+  if timeout -k 10 "$((QD_HEALTH_WAIT_S + 120))" docker "${base_args[@]}" up -d --no-deps --pull never --wait \
+      --wait-timeout "$QD_HEALTH_WAIT_S" postgres egress-proxy cloudflared </dev/null; then
     qd_record base deploy ok "" "" || qd_log "base is healthy, but the deploy record could not be written"
-    echo "qd-deploy: base healthy"
+    qd_log "base healthy"
+    qd_say "base healthy" || qd_page "deploy of base finished" "The session that started qd-deploy base ended during the restart; postgres, egress-proxy and cloudflared are healthy (deploy record: ok)." 3
     exit 0
   fi
   qd_record base deploy failed "" "" || qd_log "the failure could not be recorded"
   qd_page "base services unhealthy after deploy" "postgres, egress-proxy or cloudflared failed its health check after qd-deploy base. Run qd-status on the host." 5
+  qd_say "base services unhealthy after deploy (exit 1; details in $QD_DEPLOY_LOG/switch.log)" || true
   exit 1
 fi
 
@@ -139,27 +147,9 @@ if ! qd_regate "$app"; then
   exit 2
 fi
 
-# From the swap on, the deploy finishes whatever happens to the session that started it (a dropped SSH or Cloud Shell
-# session, Ctrl-C). An undo started by an interrupt would have to step the api schema down from inside a trap, and
-# would undo a deploy that was about to pass; finishing needs no recovery of its own. So INT, TERM, HUP, QUIT and TSTP
-# are ignored from here (only SIGKILL from another shell stops it: rollback-drill.md), and every command started below
-# inherits that; docker and timeout, which listen for those signals again, run in a session of their own
-# (qd_detached), out of reach of the terminal's Ctrl-C and hangup; and the output goes to a log, not to a terminal
-# that may be gone. A log that cannot be written refuses here, with nothing changed.
 switch_log="$QD_DEPLOY_LOG/switch.log"
-if ! { install -d -m 0755 "$QD_DEPLOY_LOG" && : >>"$switch_log"; } 2>/dev/null; then
-  qd_die "cannot write $switch_log; nothing changed"
-fi
-trap '' INT TERM HUP QUIT TSTP
-# shellcheck disable=SC2329  # called by qd-lib.sh's functions from here on
-docker() { qd_detached docker "$@"; }
-# shellcheck disable=SC2329
-timeout() { qd_detached timeout "$@"; }
-{ exec 3>&1; } 2>/dev/null || exec 3>/dev/null   # a closed stdout must not end the deploy here (set -e)
-echo "qd-deploy: switching $app to $digest; it finishes even if this session ends. Progress: $switch_log" || true
-exec >>"$switch_log" 2>&1
-# The end of the run, for whoever started it, if they can still read it (the details are in the log).
-say() { echo "qd-deploy: $*" >&3 2>/dev/null || true; }
+qd_finish_from_here "switching $app to $digest" || qd_die "cannot write $switch_log; nothing changed"
+say() { qd_say "$@" || true; }
 qd_log "$(qd_now_utc) switching $app from ${from:-none} to $digest"
 
 qd_write_release "$app" "$ref"
@@ -168,7 +158,7 @@ if qd_apply "$app" "$ref"; then
   qd_record "$app" deploy ok "$from" "$ref" || qd_log "$app runs the new image, but the deploy record could not be written"
   done_msg="$app now runs $digest (previous: ${from:-none}). Back: sudo qd-rollback $app"
   qd_log "$done_msg"
-  if ! echo "qd-deploy: $done_msg" >&3 2>/dev/null; then
+  if ! qd_say "$done_msg"; then
     # Nobody saw the end (a terminal that is gone; under sudo's own pty the line may still be accepted, so this page is
     # best effort): the failures below page anyway, a success says so here.
     qd_page "deploy of $app finished" "The session that started qd-deploy ended during the switch; the deploy finished and $app now runs the new image (deploy record: ok)." 3

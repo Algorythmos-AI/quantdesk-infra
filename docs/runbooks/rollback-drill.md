@@ -74,17 +74,16 @@ Other outcomes:
   and fix it in a release.
 - `dump-failed` (exit 2) changed nothing.
 - `step-down-failed-restored` (exit 1, ALERT) means the current image is running again.
-- `interrupted-restored` (exit 1, ALERT; its log is `backups/pre-step-down/interrupted.log`) means the run was stopped
-  during the step-down; the current image was started again. `interrupted-stopped` (URGENT) means it did not come back: as for `step-down-failed-stopped`.
 - `step-down-failed-stopped` (exit 1, URGENT) means the api is down: `sudo qd-up` starts it on the release it has (the
   current image, which migrates up). If that fails too, restore the dump named in the deploy record
   (`pg_restore --clean` into `quantdesk`, with the api stopped), then `sudo qd-up`. Do not deploy the same digest again:
   `qd-deploy` sees it in the release file and does nothing.
 - `qd-deploy api` with `stepped-down` then `rollback-failed` (URGENT): the same as the line above.
 
-While `qd-rollback` starts or stops a service (compose runs under a time limit in a process group of its own), Ctrl-C takes effect only once that step ends: up to the health wait plus 2 minutes. A step-down keeps the api down for up to a few minutes. From Cloud Shell or SSH, run it so a dropped session does not
-cut it short: run `sudo -v` first (a background `sudo` that asks for a password never runs), then
-`sudo nohup qd-rollback api >/tmp/qd-rollback-api.log 2>&1 </dev/null &`, and read the log.
+A step-down keeps the api down for up to a few minutes. From its first change (the step-down, or the swap) `qd-rollback`
+finishes even if the session that started it ends or Ctrl-C is pressed, as `qd-deploy` does; its progress is in
+`/srv/quantdesk/deploy/switch.log`. Before that, Ctrl-C stops it with nothing changed. A run started from Cloud Shell
+therefore needs no `nohup`.
 
 While an api job (anchor, digest, jwks-refresh) runs, `qd-deploy api` and `qd-rollback api` are refused; try again a
 minute later.
@@ -118,8 +117,8 @@ holds two `rollback ok` lines per app, the digests end as they started, and no p
 | exit 2, no page, `could not pull ... no local copy` | the previous image is neither on the host nor reachable in the registry; recorded `pull-failed` | nothing changed; [incident.md](incident.md), "A rollback is refused" |
 | exit 2, no page, `refused after the pull` | arming, the window or a job changed while the image was pulled; recorded `refused-after-pull` | nothing changed; run it again when the gate is open |
 | the rollback's own result (exit 0 when it worked), `ALERT: deploy window overridden` | an override given before the window was used after the pull ran into it; recorded `window-override` | confirm it was you; name the reason in the write-up |
-| exit 0, `NOTICE: deploy of <app> finished` (`qd-deploy`) | the session dropped during the switch; the deploy went on and finished on the new image | read `/srv/quantdesk/deploy/switch.log` (a failed one pages its own outcome) |
-| a `qd-deploy` that has not ended long after its last line in `/srv/quantdesk/deploy/switch.log` (an api failure can take about 20 minutes) | from the switch on it ignores Ctrl-C, hangups and TERM | from another shell: `sudo pkill -KILL -x qd-deploy`, then wait until `sudo flock -n /run/quantdesk/deploy.lock true` succeeds (what it started runs on, holding the deploy lock, for up to the health wait plus about 2 minutes), then `sudo qd-status`; the release may name either image and nothing is recorded: `qd-rollback <app>` or deploy again |
+| exit 0, `NOTICE: deploy of <app> finished` (`qd-deploy`), `rollback of <app> finished` (`qd-rollback`) or `deploy of base finished` | the session dropped during the switch; the run went on and finished | read `/srv/quantdesk/deploy/switch.log` (a failed one pages its own outcome) |
+| a `qd-deploy` or `qd-rollback` that has not ended long after its last line in `/srv/quantdesk/deploy/switch.log` (an api failure can take about 20 minutes) | from its first change on it ignores Ctrl-C, hangups and TERM | from another shell: `sudo pkill -KILL -x qd-deploy` (or `qd-rollback`), then wait until `sudo flock -n /run/quantdesk/deploy.lock true` succeeds (what it started runs on, holding the deploy lock, for up to the health wait plus about 2 minutes), then `sudo qd-status`; the release may name either image and nothing is recorded: `qd-rollback <app>` or deploy again |
 | exit 1, `URGENT: api is down: deploy failed, schema not stepped down` | a failed api deploy found an api job still running (or Docker could not say) after `QD_JOB_WAIT_S`, recorded `step-down-skipped`, and the previous image did not start; the api is stopped and its release names the new image again | once no api job runs (`sudo qd-status`) and Docker answers: `sudo qd-rollback api` (with `--override-window <REASON>` inside the window or the 15 minutes before it; it refuses while armed or without room for its dump), which steps the schema down with the new image and starts the previous one. Do not `qd-up` first: the release names the failed image. If the note was `plan-unreadable` and `qd-rollback` refuses with `schema-unknown`, the migrations still cannot be read from the images: as for `schema-unknown` above |
 | exit 1, `ALERT: rollback of <app> failed` | the previous image failed its health check; the image that ran before the command is running again | nothing urgent; the previous release cannot be returned to. Find out why before relying on it |
 | exit 1, `URGENT: <app> is down: rollback failed` | neither image is healthy and the app is stopped | [incident.md](incident.md); for execution with anything open at the broker, [kill-and-flatten.md](kill-and-flatten.md) first |

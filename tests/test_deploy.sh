@@ -587,15 +587,14 @@ check "api rollback, refused after the dump: that dump is removed and the five e
   bash -c "test \"\$(ls '$QD_ROOT'/backups/pre-step-down/api-*.dump | wc -l | tr -d ' ')\" = 5 && ! ls '$QD_ROOT'/backups/pre-step-down | grep -qv '^api-2026010'"
 unset STUB_HEADS STUB_ARM_ON_READ
 
-# The session drops during the step-down: a HUP arrives and the terminal is gone (stderr closed from the start).
+# The session drops during the step-down: a HUP arrives and the terminal is gone (stderr closed from the start). From
+# its first change the rollback finishes instead of undoing.
 setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_HUP_ON_STEPDOWN=1
 rc=0; "$BIN/qd-rollback" api >/dev/null 2>&- </dev/null || rc=$?
-check "api rollback, HUP during the step-down with no terminal: exit 1, recorded interrupted-restored" \
-  bash -c "test $rc = 1 && test '$(last_result)' = interrupted-restored"
-check "api rollback, HUP during the step-down: the current image started again, release files unchanged" unchanged api
-check "api rollback, HUP during the step-down: paged" grep -q "interrupted" "$STUB_PAGES"
-check "api rollback, HUP during the step-down: the handler wrote its log next to the dump" \
-  grep -q "interrupted during the step-down" "$QD_ROOT/backups/pre-step-down/interrupted.log"
+check "api rollback, HUP during the step-down with no terminal: it finishes (exit 0, ok, files swapped)" \
+  bash -c "test $rc = 0 && test '$(last_result)' = ok && test '$(rel api)' = '$REG/quantdesk-api@$A' && test '$(prev api)' = '$REG/quantdesk-api@$B'"
+check "api rollback, HUP during the step-down: no ALERT or URGENT page" bash -c "! grep -qi 'interrupted\|is down' '$STUB_PAGES'"
+check "api rollback, HUP during the step-down: the switch log has the run" grep -q "rolling api back to" "$QD_ROOT/deploy/switch.log"
 unset STUB_HEADS STUB_HUP_ON_STEPDOWN
 
 setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_JOB_ON_READ=1; rc=$(run "$BIN/qd-rollback" api)
@@ -740,5 +739,29 @@ check "failed api deploy whose migration plan cannot be read: recorded step-down
   bash -c "test $rc = 1 && grep -q '\"result\":\"step-down-skipped\".*\"note\":\"plan-unreadable\"' '$QD_ROOT/deploy/deploys.jsonl'"
 check "...and the failure's last line reaches the terminal" grep -q "deploy of api rolled back (exit 1" "$T/out"
 unset STUB_BAD_REFS
+
+# Finish-on-interrupt for qd-rollback and qd-deploy base (as for the qd-deploy switch).
+setup; two_releases execution; export STUB_HUP_ON_UP="$A"; rc=$(run "$BIN/qd-rollback" execution)
+check "rollback, HUP while the previous image starts: it finishes (exit 0, ok, swapped), no page" \
+  bash -c "test $rc = 0 && test '$(last_result)' = ok && test '$(rel execution)' = '$REG/quantdesk-execution@$A' && test ! -s '$STUB_PAGES'"
+check "rollback: the start line and the end line reach the terminal" \
+  bash -c "grep -q 'rolling execution back to .*finishes even if this session ends' '$T/out' && grep -q 'qd-rollback: execution now runs' '$T/out'"
+check "rollback: docker runs in a session of its own after the switch begins" grep -q "^setsid docker" "$STUB_LOG"
+unset STUB_HUP_ON_UP
+setup; two_releases execution; export STUB_BAD_REFS="$A" STUB_HUP_ON_UP="$B"; rc=$(run "$BIN/qd-rollback" execution)
+check "rollback that fails, HUP during the restore: the restore finishes, failed-restored recorded once" \
+  bash -c "test $rc = 1 && test '$(last_result)' = failed-restored && test \"\$(grep -c failed-restored '$QD_ROOT/deploy/deploys.jsonl')\" = 1 && grep -q 'rollback of execution failed; .*(exit 1' '$T/out'"
+check "...and the release files name what ran before" unchanged execution
+unset STUB_BAD_REFS STUB_HUP_ON_UP
+setup; two_releases execution; rm -f "$QD_ROOT/deploy/switch.log"; mkdir -p "$QD_ROOT/deploy/switch.log"; rc=$(run "$BIN/qd-rollback" execution)
+check "rollback with an unwritable switch log: refused (2), nothing changed" bash -c "test $rc = 2 && ! grep -q 'compose.* up' '$STUB_LOG'"
+check "...release files unchanged" unchanged execution
+setup; export STUB_HUP_ON_UP=any; rc=$(run "$BIN/qd-deploy" base)
+check "base, HUP during the restart: it finishes (exit 0, ok), no page" bash -c "test $rc = 0 && test '$(last_result)' = ok && test ! -s '$STUB_PAGES'"
+check "base: up runs under a time limit, in a session of its own" \
+  bash -c "grep -q '^setsid timeout' '$STUB_LOG' && grep -qE '^timeout -k 10 [0-9]+$' '$STUB_LOG'"
+unset STUB_HUP_ON_UP
+setup; rm -f "$QD_ROOT/deploy/switch.log"; mkdir -p "$QD_ROOT/deploy/switch.log"; rc=$(run "$BIN/qd-deploy" base)
+check "base with an unwritable switch log: refused (2), nothing started" bash -c "test $rc = 2 && ! grep -q 'compose.* up' '$STUB_LOG'"
 
 exit "$fails"

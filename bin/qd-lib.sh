@@ -498,6 +498,37 @@ qd_detached() {
   if command -v setsid >/dev/null 2>&1; then setsid --wait "$@"; else command "$@"; fi
 }
 
+# The switch log of qd-deploy and qd-rollback. Checked before anything changes, so a log that cannot be written refuses
+# with nothing changed.
+qd_switch_log_ok() {
+  { install -d -m 0755 "$QD_DEPLOY_LOG" && : >>"$QD_DEPLOY_LOG/switch.log"; } 2>/dev/null
+}
+
+# qd_finish_from_here <first line>: from the first change on, a deploy or rollback finishes whatever happens to the
+# session that started it (a dropped SSH or Cloud Shell session, Ctrl-C). An undo started by an interrupt would have
+# to step the api schema down from inside a trap and would undo a run that was about to pass; finishing needs no
+# recovery of its own. So INT, TERM, HUP, QUIT and TSTP are ignored from here (only SIGKILL from another shell stops
+# it: rollback-drill.md), and every command started later inherits that; docker and timeout, which listen for those
+# signals again, run in a session of their own (qd_detached), out of reach of the terminal; and the output goes to
+# the switch log, the terminal staying on fd 3 for qd_say. Calling it again does nothing. Fails, with nothing
+# changed, when the log cannot be written.
+qd_finish_from_here() {
+  [[ -n "${_qd_finishing:-}" ]] && return 0
+  qd_switch_log_ok || { qd_log "cannot write $QD_DEPLOY_LOG/switch.log"; return 1; }
+  trap '' INT TERM HUP QUIT TSTP
+  # shellcheck disable=SC2329  # used by the functions above from here on
+  docker() { qd_detached docker "$@"; }
+  # shellcheck disable=SC2329
+  timeout() { qd_detached timeout "$@"; }
+  { exec 3>&1; } 2>/dev/null || exec 3>/dev/null   # a closed stdout must not end the run here (set -e)
+  echo "$QD_PROG: $1; it finishes even if this session ends. Progress: $QD_DEPLOY_LOG/switch.log" || true
+  exec >>"$QD_DEPLOY_LOG/switch.log" 2>&1
+  _qd_finishing=1
+}
+
+# qd_say <text>: a line for whoever started the run, if they can still read it (fails when they cannot).
+qd_say() { echo "$QD_PROG: $*" >&3 2>/dev/null; }
+
 # qd_wait_api_jobs: wait up to QD_JOB_WAIT_S for the api's own jobs to end (the step-down shares their service and
 # address). 0 when none runs; 1 when one still runs; 2 when Docker cannot be asked.
 qd_wait_api_jobs() {
