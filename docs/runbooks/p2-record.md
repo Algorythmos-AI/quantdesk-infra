@@ -155,7 +155,8 @@ the session, and production's option-quote row count for the compared roots.
 
 **Session 1 only, timed reads of the healthchecks page** (a check that has never been pinged does not alert, so a
 broken ping key or path pages nobody on its first day): about 04:10 New York `qd-market-data-live` shows a ping;
-about 06:40 `qd-market-data-probe`; about 17:35 `qd-market-data-archive`. A check still "new" at those times is a
+about 06:40 `qd-market-data-probe`; `qd-market-data-archive` when the archive ends (about 17:35 under the 1800 s unit; up to 19:00 once
+`qd-install-units` has rendered the 7200 s one). A check still "new" at those times is a
 finding for the evening row, not a wait.
 
 **The production 429 count** (row B, "429s in production's logs"). Since release `5ec38f08` (lab PR #827, on the
@@ -263,7 +264,8 @@ quantdesk-market-data PR #23.
 2. **One fixed address for every market-data job.** The compose `job` service is pinned to one address on
    `qd-internal` (the egress allowlist is by source address), so two market-data jobs cannot run at once: the second
    `docker compose run` fails to attach. `liveness-ping` (every 5 minutes) coincides with `entitlement-probe` at 06:30
-   (up to 300 s) and with `tape-archive` from 17:00 (up to 1800 s): one of each pair fails, pages, and sends no ping.
+   (up to 300 s) and with `tape-archive` from 17:00 (up to 7200 s, so to 19:00; 1800 s before infra PR #71): one of
+   each pair fails, pages, and sends no ping.
    **Decided 2026-12-05 (parent session): (b) for P2.** A static host unit, `qd-md-live.timer` → `bin/qd-md-live`
    (`Mon..Fri 04..19:00/5:00` New York, like `qd-clock-check`), asks `/health` on market-data's address from the host
    and pings `qd-market-data-live` with the host's key: 200 pings, a 503 or no answer pings `/fail` and the unit fails

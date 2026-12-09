@@ -14,7 +14,8 @@ Design (from the production renderer, adapted to containers):
     AccuracySec=1s and Persistent=false: a start missed while the host was down is not replayed.
   * The limits act on the container, not on the docker CLI: memory_max goes in as QD_JOB_MEMORY_MAX (the job
     service's mem_limit); timeout_s is RuntimeMaxSec (for a RESTART job, `timeout`: below), and ExecStopPost removes
-    the named container, so a timeout or a stop never leaves it running.
+    the named container, so a timeout or a stop never leaves it running. timeout_s also goes in as QD_JOB_TIMEOUT_S,
+    for a job that keeps its own deadline inside the kill (market-data's tape archive; the job service passes it on).
   * OnFailure pages through qd-alert@, which does not depend on the secrets unit.
   * No start-rate limit (StartLimitIntervalSec=0) and Restart=no, except the jobs of RESTART below. systemd counts
     timer starts against the limit: with the former 3 starts in 6 h an hourly job (api jwks-refresh) or a 5-minute job
@@ -167,6 +168,7 @@ def service(job: dict[str, Any]) -> str:
             "Slice=quantdesk.slice",
             "Environment=TZ=UTC",
             f"Environment=QD_JOB_MEMORY_MAX={job['memory_max']}",
+            f"Environment=QD_JOB_TIMEOUT_S={job['timeout_s']}",
             f"ExecStartPre=-/usr/bin/docker rm -f {base}",
             f"ExecStart={argv}",
             *([f"ExecStartPost=-{HC_PING} {slug}"] if when == "start" else []),

@@ -78,7 +78,9 @@ Python tools come from the shared venv `../.venv` (`uv pip install pyyaml pytest
      service run once on the new image with `--help`). On a failure `qd-deploy` rolls back by itself and pages.
    - **Emergencies:** `--override-window <REASON_CODE>` on `qd-deploy`, `qd-rollback` and `qd-install-units` opens
      the window for that one command. It is printed, recorded with its reason in `/srv/quantdesk/deploy/` and paged,
-     right before the first change; an override that cannot be recorded is refused.
+     right before the first change; an override that cannot be recorded is refused. Never override the window for
+     market-data 17:00-19:05 New York on weekdays: its gate checks only the window, not a running job, and the tape
+     archive runs then (up to 7200 s).
 
 ### The tape prune job (market-data PRs #17 and #21)
 
@@ -94,7 +96,8 @@ usual order is changed, disarmed and outside the deploy window:
 2. On healthchecks.io create `qd-market-data-prune` as [monitoring/healthchecks.md](monitoring/healthchecks.md) gives it
    (Cron `30 22 * * 1-5`, America/New_York, grace 35 min).
 3. On or after 2026-12-15, while no session past retention has been deleted yet, run the first deleting pass by hand:
-   `sudo qd-job market-data prune-hand job prune --delete` (`qd-job` needs no timer). Not 17:00-17:30 (the archive),
+   `sudo qd-job market-data prune-hand job prune --delete` (`qd-job` needs no timer). Not 17:00-19:00 (the archive, up
+   to 7200 s; a prune then is refused with `TAPE_LOCKED`),
    not while `p2-report` runs, and not 22:30-23:00 once the timer exists. It pings `qd-market-data-prune`. Run it in
    the foreground, or into a file as p2-report is run in docs/runbooks/p2-record.md (a `run --rm` container's output
    is gone once it ends).
@@ -114,7 +117,8 @@ tape during the ninth session, Mon 12-21, the canary date (43 - 2 = 41 GiB is 8.
 
 Every job on market-data's `job` service shares one fixed address, so two at once fail to start: the evening
 `p2-report` by hand (40 minutes or more) is started by 21:30 so that it ends before 22:30, and a hand prune runs
-outside 17:00-17:30 and 22:30-23:00 and never beside `p2-report`. The retention is market-data's
+outside 17:00-19:00 (the archive holds the address and the tape lock for up to 7200 s; a prune inside it is
+refused with `TAPE_LOCKED`) and 22:30-23:00 and never beside `p2-report`. The retention is market-data's
 `QD_MD_TAPE_RETENTION_DAYS` on the `job` service; unset, it is 7 days.
 
 ## What it never does
