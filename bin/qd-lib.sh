@@ -29,7 +29,7 @@ QD_PULL_S="${QD_PULL_S:-600}"                # one image pull; then the gates ar
 QD_STEPDOWN_S="${QD_STEPDOWN_S:-120}"        # the step-down itself (it waits at most 10 s for its table lock)
 QD_JOB_WAIT_S="${QD_JOB_WAIT_S:-330}"        # a failed api deploy waits this long for api jobs (audit-anchor runs up to 300 s)
 QD_DUMPS_KEEP=5                              # pre-step-down dumps kept on the host, newest first
-QD_DISK_MIN_GB=15                            # qd-disk-check pages under this much free space on the disk of QD_ROOT
+QD_DISK_MIN_GB=15                            # GiB, despite the name: qd-disk-check pages under this much free space on the disk of QD_ROOT
 
 # app | compose project | service started by `up` ("-" = jobs only) | image repository | gate:
 #   yes = refused in the deploy window (QD_WINDOW_*); job = refused while one of its job containers runs; no
@@ -147,7 +147,7 @@ qd_disk_kb() {
   printf '%s\n' "$out"
 }
 
-# KiB as GB with one decimal (1 GB = 1024 * 1024 KiB), for a screen.
+# KiB as GiB with one decimal (1 GiB = 1024 * 1024 KiB), for a screen.
 qd_kb_as_gb() { awk -v k="$1" 'BEGIN {printf "%.1f", k / 1048576}'; }
 
 # qd_page <title> <body> [priority]. Pages the owner's Telegram chat through the bot (docs/runbooks/telegram-paging.md).

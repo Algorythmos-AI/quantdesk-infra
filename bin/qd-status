@@ -42,8 +42,8 @@ echo "== disk"
 if kb=$(qd_disk_kb); then
   free_kb="${kb% *}"; total_kb="${kb#* }"
   low=""
-  (( free_kb < QD_DISK_MIN_GB * 1048576 )) && low="  LOW: under the ${QD_DISK_MIN_GB} GB limit (qd-disk-check pages)"
-  printf 'data disk:    %s GB free of %s GB (%s)%s\n' "$(qd_kb_as_gb "$free_kb")" "$(qd_kb_as_gb "$total_kb")" "$QD_ROOT" "$low"
+  (( free_kb < QD_DISK_MIN_GB * 1048576 )) && low="  LOW: under the ${QD_DISK_MIN_GB} GiB limit (qd-disk-check pages)"
+  printf 'data disk:    %s GiB free of %s GiB (%s)%s\n' "$(qd_kb_as_gb "$free_kb")" "$(qd_kb_as_gb "$total_kb")" "$QD_ROOT" "$low"
 else
   echo "data disk:    UNREADABLE (df $QD_ROOT gave no answer)"
 fi
@@ -51,7 +51,7 @@ tape="$QD_ROOT/market-data/tape"
 if [[ -d "$tape" ]]; then
   tape_kb=$(du -sk "$tape" 2>/dev/null | awk 'NR == 1 && $1 ~ /^[0-9]+$/ {print $1}')
   if [[ -n "$tape_kb" ]]; then
-    printf 'tape:         %s GB in %s\n' "$(qd_kb_as_gb "$tape_kb")" "$tape"
+    printf 'tape:         %s GiB in %s\n' "$(qd_kb_as_gb "$tape_kb")" "$tape"
   else
     echo "tape:         UNREADABLE ($tape)"
   fi
