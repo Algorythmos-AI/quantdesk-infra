@@ -14,7 +14,8 @@ see the `quantdesk` project is in the wrong account.
 
 - **Who pings.** Host helpers ping directly (`qd_hc` in `bin/qd-lib.sh`). Apps ping with core's `HealthChecks`
   through the proxy (execution, market-data and api have `hc-ping.com` in their allowlist). The engines and
-  research have no egress and send nothing themselves.
+  research have no egress and send nothing themselves: for a job that cannot ping, its systemd unit does, from the
+  host (`bin/qd-hc-ping`, the `PINGS` table in `bin/qd-render-units`).
 - **URL.** `https://hc-ping.com/<ping key>/<slug>` for success, `…/<slug>/fail` for a failure or a refusal,
   `…/<slug>/start` optionally at the start of a long run. The ping key is a secret (`qd-hc-ping-key`); it goes to
   curl in a config on stdin, never on a command line or in a log.
@@ -37,20 +38,32 @@ three from `ec1c2d2`, 2026-12-05).
 | `qd-market-data-live` | `qd-md-live` (host), every 5 min 04:00–19:55: `GET /health` on market-data's address; 200 (`ok` or `degraded`) pings, a 503 or no answer pings `/fail` and the unit fails (market-data's own `liveness-ping` job of `ec1c2d2` would do the same from inside, but is not rendered: one fixed job address, `docs/runbooks/p2-record.md` defect 2) | `*/5 4-19 * * 1-5` | 10 min | **market-data is not answering `/health`, or the job that asks cannot run: no data, so no entries.** The 60 s heartbeat to the api shows the same on the console; this one is off the host |
 | `qd-market-data-probe` | the `entitlement-probe` job at 06:30 (`/fail` with the exit code when SIP or OPRA did not answer 200) | `30 6 * * 1-5` | 15 min (the job's timeout is 300 s) | the pre-session entitlement check did not run or failed: market-data serves nothing until a probe passes |
 | `qd-market-data-archive` | the `tape-archive` job at 17:00 (`/fail` with the exit code when a session's upload or verify failed) | `0 17 * * 1-5` | 35 min (the job's timeout is 1800 s) | the day's tape did not reach R2 verified; the next run seals and uploads what is still due |
+| `qd-api-live` | `qd-stack-live` (host), every 5 min, all week: Docker's health for the api container; `running/healthy` pings; `starting`, a first bad read, and a round during a deploy or rollback send nothing; a second bad read in a row (or no container twice) pings `/fail` and the unit fails, which pages through `qd-alert@` as well | period 5 min (Simple) | 10 min | **the api is not healthy, or the host or Docker is gone.** No sign-in, no kill from the console: `sudo qd-kill` on the host still works |
+| `qd-console-live` | `qd-stack-live`, the same for the console container | period 5 min (Simple) | 10 min | the console is not healthy |
+| `qd-postgres-live` | `qd-stack-live`, the same for Postgres (`pg_isready`) | period 5 min (Simple) | 10 min | **Postgres is not accepting connections**: the api and execution cannot write |
+| `qd-tunnel-live` | `qd-stack-live`, the same for cloudflared (its own readiness: a connection to the edge is up) | period 5 min (Simple) | 10 min | the tunnel is down: the console is not reachable from outside. This is not a request from outside through the tunnel (see "Wanted" below) |
+| `qd-options-clone-session` | the unit `qd-options-clone-session.service`, once it has started the session job at 09:00 (`ExecStartPost`); a start after a failure pings again. **Create it only when `jobs/parked/options-clone.yaml` is moved out of `parked/`** | `0 9 * * 1-5` | 10 min | the session job was not started: no entries today. A job that starts and then fails pages through `qd-alert` |
+| `qd-execution-expiry-sweep` | the unit `qd-execution-expiry-sweep.service` when a run ends (`ExecStopPost`): success by systemd's result, `/fail` otherwise. **Create it only when `jobs/parked/execution.yaml` is moved out of `parked/`** | `55 11,14 * * 1-5` | 10 min (the job's timeout is 120 s) | **an expiry sweep did not run or failed**: see expiry-day in kill-and-flatten.md |
+| `qd-execution-eod-reconcile` | the unit `qd-execution-eod-reconcile.service` when the run ends, the same way. **Create it with the one above** | `45 16 * * 1-5` | 20 min (the job's timeout is 600 s) | the end-of-day reconcile did not run or failed |
 | `qd-backup` | `qd-backup` (host) | `30 19 * * *` | 2 h | the nightly backup did not finish |
 | `qd-restore-test` | `qd-restore-test` (host) | `0 12 * * 6` | 3 h | the backups could not be read back: fix before the next session |
+| `qd-disk` | `qd-disk-check` (host), every 15 min: the free space of the filesystem that holds `/srv/quantdesk`; 15 GB or more pings, less (or a `df` that cannot be read) pings `/fail` and the unit fails, which pages through `qd-alert@` | period 15 min (Simple) | 20 min | **under 15 GB free on the data disk, or the check cannot run.** `sudo qd-status` shows the free space and the size of the market-data tape; [../docs/runbooks/incident.md](../docs/runbooks/incident.md), "disk low" |
 | `qd-drill` | the owner, by hand | period 1 min (Simple) | 1 min | the P1 drill ("the dead-man page fires"); paused afterwards |
 
 ### Wanted, but nothing pings them yet (do not create them until the named repo sends the ping)
 
 | Wanted check | Why | Who must add the ping |
 |---|---|---|
-| the engines' session jobs (gap-hunter `session`, options-clone `session`) | a session that never started is silent: the engine is jobs-only and has no egress | **quantdesk-api**, from the heartbeats it already receives (or the job's exit, through the api relay); the engines cannot reach healthchecks.io |
-| the expiry sweep (11:55, 14:55) and the end-of-day reconcile | a missed do-not-exercise or reconcile is only seen in the journal | **quantdesk-execution** (its jobs run with the ping key in place) |
+| gap-hunter's `session` job | a session that never started is silent: the engine is jobs-only and has no egress. Its unit can ping the way options-clone's does (one line in `PINGS`) once the job is rendered | **quantdesk-infra**, when `jobs/parked/gap-hunter.yaml` leaves `parked/` |
+| a session that started but stopped trading | the start ping says the job was started, not that it is still working | **quantdesk-api**, from the heartbeats it already receives |
 | a check of the gateway that the gateway cannot keep green itself | `qd-execution` is pinged by execution, so a gateway that is alive but wrong keeps it green | **quantdesk-api**, from execution's published snapshots |
+| a request from outside through the tunnel to the console | `qd-tunnel-live` reads cloudflared's own readiness on the host; a broken route, certificate or access rule at the edge keeps it green | a probe that runs off the host (nothing in these repositories does) |
 
 Unit failures of every rendered job still page through `qd-alert@` (systemd `OnFailure`), so a job that crashes or
-times out is never silent; the table above is about jobs that never start or a host that is gone.
+times out is never silent; the table above is about jobs that never start or a host that is gone. One job is started
+again after a failure, options-clone's `session` (`RESTART` in `bin/qd-render-units`: 10 s apart, at most 3 starts in
+8 hours, so 3 a session, never after exit 2 or 3); each of its failed runs pages at once ("stopped early"), and the unit's failure
+pages when systemd gives up.
 
 ## What the owner does when one pages
 

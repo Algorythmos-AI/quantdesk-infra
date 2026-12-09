@@ -148,6 +148,58 @@ def test_job_units_have_no_start_rate_limit() -> None:
     assert "StartLimitIntervalSec=0" in text
     assert "StartLimitBurst" not in text
     assert "Restart=no" in text
+    assert "qd-hc-ping" not in text and "--stopped" not in text
+
+
+def named_job(project: str, name: str) -> str:
+    return str(ru.service(ru.validate({"jobs": [{**base_job(), "project": project, "name": name}]}, "t")[0]))
+
+
+def test_only_the_listed_session_job_is_started_again_after_a_failure() -> None:
+    """One daily start, so the bounded limit never refuses the timer; the two "do not run" exit codes are final; each
+    failed run pages at once, because OnFailure waits for the last restart."""
+    assert set(ru.RESTART) == {("options-clone", "session")}
+    text = named_job("options-clone", "session")
+    for line in (
+        "Restart=on-failure",
+        "RestartSec=10",
+        "RestartPreventExitStatus=2 3 124",  # 124: the run reached its time limit; it is over, not restarted
+        "StartLimitIntervalSec=28800",  # longer than a session: 3 starts a session, not 3 per 10 minutes
+        "StartLimitBurst=3",
+        "OnFailure=qd-alert@%n.service",
+        "ExecStopPost=-/usr/local/sbin/qd-alert --stopped %n 2 3 124",
+    ):
+        assert line in text.splitlines(), line
+    assert "Restart=no" not in text and "StartLimitIntervalSec=0" not in text
+    assert "137" not in text  # an OOM kill or `docker kill` (137) is a crash: restarted, and paged as stopped early
+    # [Unit] holds the limit, [Service] the restart rule
+    unit, svc = text.split("[Service]")
+    assert "StartLimitBurst=3" in unit and "Restart=on-failure" in svc
+    for project, name in (("gap-hunter", "gap-hunter-session"), ("execution", "expiry-sweep"), ("api", "session")):
+        assert "Restart=no" in named_job(project, name)
+
+
+def test_the_unit_pings_for_the_jobs_that_cannot() -> None:
+    text = named_job("options-clone", "session")
+    assert "ExecStartPost=-/usr/local/sbin/qd-hc-ping qd-options-clone-session" in text.splitlines()
+    for name in ("expiry-sweep", "eod-reconcile"):
+        lines = named_job("execution", name).splitlines()
+        assert f"ExecStopPost=-/usr/local/sbin/qd-hc-ping qd-execution-{name} result" in lines
+        assert not [ln for ln in lines if ln.startswith("ExecStartPost=")]
+        # the container is removed before the ping, so a slow ping never leaves it running
+        assert lines.index(f"ExecStopPost=-/usr/bin/docker rm -f qd-execution-{name}") < lines.index(
+            f"ExecStopPost=-/usr/local/sbin/qd-hc-ping qd-execution-{name} result"
+        )
+    doc = (ROOT / "monitoring" / "healthchecks.md").read_text()
+    for slug, _ in ru.PINGS.values():
+        assert f"| `{slug}` |" in doc, f"{slug} has no row in monitoring/healthchecks.md"
+
+
+def test_the_pinged_and_restarted_jobs_exist_in_the_vendored_files() -> None:
+    names = set()
+    for f in sorted((ROOT / "jobs").glob("*.yaml")) + sorted((ROOT / "jobs" / "parked").glob("*.yaml")):
+        names |= {(j["project"], j["name"]) for j in yaml.safe_load(f.read_text())["jobs"]}
+    assert set(ru.PINGS) | set(ru.RESTART) <= names
 
 
 def test_the_same_job_twice_is_refused(tmp_path: Path) -> None:
@@ -172,3 +224,15 @@ def test_every_vendored_jobs_file_renders_and_names_a_real_job_service(tmp_path:
             assert svc is not None, f"{f.name}: {job['name']} runs service {job['service']!r}, absent from compose"
             assert "jobs" in svc.get("profiles", []), f"{f.name}: {job['service']} is not a profile-only job service"
             assert (tmp_path / f"qd-{project}-{job['name']}.timer").exists()
+
+
+def test_a_restartable_job_ends_at_its_time_limit_and_is_not_started_again() -> None:
+    """systemd restarts a unit that RuntimeMaxSec ended (Restart=on-failure counts a timeout): the session's own limit
+    is `timeout`, whose exit is never restarted, and RuntimeMaxSec is only a later backstop."""
+    t = base_job()["timeout_s"]
+    lines = named_job("options-clone", "session").splitlines()
+    start = next(x for x in lines if x.startswith("ExecStart="))
+    assert start.startswith(f"ExecStart=/usr/bin/timeout -k 60 {t} /usr/local/sbin/qd-job options-clone session ")
+    assert f"RuntimeMaxSec={t + 300}" in lines
+    plain = named_job("execution", "expiry-sweep").splitlines()
+    assert f"RuntimeMaxSec={t}" in plain and not any(x.startswith("ExecStart=/usr/bin/timeout") for x in plain)

@@ -1,0 +1,11 @@
+[Unit]
+Description=QuantDesk: check the free space of the data disk every 15 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=15min
+AccuracySec=1s
+Unit=qd-disk-check.service
+
+[Install]
+WantedBy=timers.target

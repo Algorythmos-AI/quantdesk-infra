@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# The host's setsid (util-linux): runs the command in a session of its own. Here: logged, then run in a new session
+# too (perl), so a signal sent to the terminal's process group does not reach it; the parent chain stays, so the stubs
+# can still find qd-deploy or qd-rollback.
+[[ "${1:-}" == --wait ]] && shift
+echo "setsid $1" >> "$STUB_LOG"   # the program only: the command itself is logged by its own stub
+exec perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!"' "$@"

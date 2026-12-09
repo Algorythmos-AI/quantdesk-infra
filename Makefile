@@ -17,7 +17,7 @@ shellcheck:
 	shellcheck -x $(SHELL_SCRIPTS)
 	@echo "shellcheck: $(words $(SHELL_SCRIPTS)) scripts clean"
 
-PY_FILES := bin/qd-render-units ci/check-compose-hardening.py ci/check-secrets-manifest.py ci/check-no-prod-secret-names.py tests/test_render_units.py tests/test_compose_hardening.py tests/test_host_commands.py
+PY_FILES := bin/qd-render-units ci/check-compose-hardening.py ci/check-secrets-manifest.py ci/check-no-prod-secret-names.py tests/test_render_units.py tests/test_compose_hardening.py tests/test_host_commands.py tests/test_release_workflow.py
 
 python-lint:
 	$(PY) -m ruff check $(PY_FILES)
@@ -51,6 +51,8 @@ test:
 	tests/test_md_live.sh
 	tests/test_deploy_notify.sh
 	tests/test_status.sh
+	tests/test_disk_check.sh
+	tests/test_backup.sh
 	@if [ "$$(uname -s)" = Linux ] && sudo -n true 2>/dev/null; then sudo env "PATH=$$PATH" tests/test_render_secrets.sh; \
 	else tests/test_render_secrets.sh; fi
 	PY=$(PY) ci/units-verify.sh

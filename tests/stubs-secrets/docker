@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
-# Test double: records docker login calls; reads the password from stdin and drops it.
+# Test double: records docker login calls; reads the password from stdin and drops it. STUB_LOGIN_FAIL=1 refuses it.
 cat >/dev/null
 echo "docker ${1:-}" >> "$STUB_LOG"
+[[ "${STUB_LOGIN_FAIL:-}" == 1 ]] && exit 1
+exit 0

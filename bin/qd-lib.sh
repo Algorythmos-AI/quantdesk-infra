@@ -1,11 +1,18 @@
 # shellcheck shell=bash disable=SC2034  # variables here are read by the helpers that source this file
-# Shared by the qd-* host helpers (sourced, never run). Paths, the app table, the session gate and paging.
+# Shared by the qd-* host helpers (sourced, never run). Paths, the app table, the deploy window and paging.
 # The ideas (one gate, one lock, a page with fixed words) come from trading-lab-research@96b66c09 deploy/oci/bin;
 # no code is copied.
 #
-# Paths are fixed on the host. QD_ROOT, QD_INFRA, QD_RUN and QD_PAGING may be set to other directories (the tests
-# point them at a temp dir); they change where files are, never what the helpers do.
-
+# Paths are fixed on the host: whatever QD_ROOT, QD_INFRA, QD_RUN, QD_PAGING and the two wait times say in the
+# caller's environment is ignored. (The armed marker, the deploy record and the paging file hang off these paths, so
+# a value from the environment could hide the marker or silence a page.) The tests alone point them at a temp dir, by
+# setting QD_TEST_PATHS=1 as well; no helper and no unit sets it, sudo does not pass it on, and a library that sits
+# where the host runs it from (/usr/local/sbin, /srv/quantdesk/infra/bin) ignores it too.
+qd_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)"
+if [[ "${QD_TEST_PATHS:-}" != 1 || "$qd_lib_dir" == /usr/local/sbin || "$qd_lib_dir" == /srv/quantdesk/infra/bin ]]; then
+  unset QD_ROOT QD_INFRA QD_RUN QD_PAGING QD_HEALTH_WAIT_S QD_START_CHECK_S QD_HEAD_READ_S QD_DUMP_S QD_STEPDOWN_S QD_PULL_S QD_JOB_WAIT_S
+fi
+unset qd_lib_dir
 QD_ROOT="${QD_ROOT:-/srv/quantdesk}"
 QD_INFRA="${QD_INFRA:-$QD_ROOT/infra}"
 QD_RUN="${QD_RUN:-/run/quantdesk}"
@@ -15,11 +22,21 @@ QD_DEPLOY_LOG="$QD_ROOT/deploy"
 QD_ARMED="$QD_ROOT/execution/armed"          # written by execution while a session is armed (docs/architecture.md)
 QD_REGISTRY="ghcr.io/algorythmos-ai"
 QD_HEALTH_WAIT_S="${QD_HEALTH_WAIT_S:-180}"
+# The api schema step-down (qd_api_*): with two health waits these stay inside QD_WINDOW_LEAD_MIN.
+QD_HEAD_READ_S="${QD_HEAD_READ_S:-30}"       # reading the migrations an api image carries
+QD_DUMP_S="${QD_DUMP_S:-300}"                # the pg_dump before a step-down
+QD_PULL_S="${QD_PULL_S:-600}"                # one image pull; then the gates are checked again before any change
+QD_STEPDOWN_S="${QD_STEPDOWN_S:-120}"        # the step-down itself (it waits at most 10 s for its table lock)
+QD_JOB_WAIT_S="${QD_JOB_WAIT_S:-330}"        # a failed api deploy waits this long for api jobs (audit-anchor runs up to 300 s)
+QD_DUMPS_KEEP=5                              # pre-step-down dumps kept on the host, newest first
+QD_DISK_MIN_GB=15                            # qd-disk-check pages under this much free space on the disk of QD_ROOT
 
 # app | compose project | service started by `up` ("-" = jobs only) | image repository | gate:
-#   yes = refused in session (Mon-Fri 09:00-16:30 NY); job = refused while one of its job containers runs; no
+#   yes = refused in the deploy window (QD_WINDOW_*); job = refused while one of its job containers runs; no
+# The api is gated because market-data posts its heartbeat to it every minute of the window; the console and research
+# serve no other service.
 QD_APPS="
-api|qd-platform|api|quantdesk-api|no
+api|qd-platform|api|quantdesk-api|yes
 console|qd-platform|console|quantdesk-console|no
 execution|qd-execution|execution|quantdesk-execution|yes
 market-data|qd-market-data|market-data|quantdesk-market-data|yes
@@ -28,8 +45,24 @@ options-clone|qd-options-clone|-|quantdesk-options-clone|job
 research|qd-research|-|quantdesk-research|no
 "
 
-qd_die() { echo "${QD_PROG:-qd}: $*" >&2; exit 2; }
-qd_log() { echo "${QD_PROG:-qd}: $*" >&2; }
+QD_START_CHECK_S="${QD_START_CHECK_S:-60}"   # the start check of a jobs-only app (qd_apply)
+
+# The deploy window, the one place it is written: Mon..Fri from QD_WINDOW_OPEN_HM up to, not including,
+# QD_WINDOW_CLOSE_HM, America/New_York (market-data records 04:00-20:00). While it is open: no deploy or rollback of a
+# gated app, no `qd-deploy base`, no `qd-install-units`. QD_WINDOW_TEXT is what the helpers print.
+QD_WINDOW_OPEN_HM=0400
+QD_WINDOW_CLOSE_HM=2000
+# Refused from this many minutes before the window opens as well: a pull and the health wait (QD_HEALTH_WAIT_S) that
+# start at 03:59 would end inside it.
+QD_WINDOW_LEAD_MIN=15
+QD_WINDOW_TEXT="Mon-Fri 04:00-20:00 America/New_York"
+# Set by the helpers from `--override-window <REASON_CODE>`; empty means no override was asked for.
+QD_OVERRIDE=""
+QD_OVERRIDE_RECORDED=""                       # set once qd_window_gate has recorded and paged the override
+
+# A closed or dead terminal (a dropped SSH or Cloud Shell session) must not stop a run half-way: logging never fails.
+qd_die() { echo "${QD_PROG:-qd}: $*" >&2 || true; exit 2; }
+qd_log() { echo "${QD_PROG:-qd}: $*" >&2 || true; }
 
 # qd_app_field <app> <1..5>: prints the field, or fails for an unknown app.
 qd_app_field() {
@@ -60,27 +93,62 @@ qd_env_args() {
   return 0
 }
 
-qd_compose() {   # qd_compose <project> <compose args...>
-  local project="$1"; shift
-  local -a envs=()
-  local a
-  while IFS= read -r a; do envs+=("$a"); done < <(qd_env_args "$project")
-  docker compose -p "$project" -f "$(qd_compose_file "$project")" ${envs[@]+"${envs[@]}"} "$@"
+# The arguments after `docker` that address a project: compose -p <project> -f <file> [--env-file <release env>]...,
+# one per line.
+qd_compose_args() {
+  printf '%s\n' compose -p "$1" -f "$(qd_compose_file "$1")"
+  qd_env_args "$1"
 }
 
-# The session gate: Mon..Fri 09:00-16:30 America/New_York. Holidays are treated as sessions (the host does not
-# hold the calendar; the cautious side). Fails CLOSED: if the time cannot be read, we say "in session".
-qd_in_session() {
+# Docker reads and small changes on the paths a deploy or rollback finishes (signals ignored there): bounded, so a
+# stalled daemon ends the run through its failure path instead of holding it for ever.
+QD_DOCKER_QUICK_S=60
+qd_docker_quick() { timeout -k 5 "$QD_DOCKER_QUICK_S" docker "$@" </dev/null; }
+qd_compose_quick() {   # qd_compose_quick <project> <compose args...>
+  local project="$1"; shift
+  local -a args=()
+  local a
+  while IFS= read -r a; do args+=("$a"); done < <(qd_compose_args "$project")
+  qd_docker_quick "${args[@]}" "$@"
+}
+
+qd_compose() {   # qd_compose <project> <compose args...>
+  local project="$1"; shift
+  local -a args=()
+  local a
+  while IFS= read -r a; do args+=("$a"); done < <(qd_compose_args "$project")
+  docker "${args[@]}" "$@"
+}
+
+# Inside the deploy window, or in the QD_WINDOW_LEAD_MIN minutes before it opens? Holidays count as window days (the host does not hold the calendar; the cautious side).
+# Fails CLOSED: if the time cannot be read, or is not New York's (a host without the zone data answers in UTC), the
+# answer is "inside".
+qd_in_window() {
   local now dow hm
-  now=$(TZ=America/New_York date '+%u %H%M' 2>/dev/null) || return 0
-  [[ "$now" =~ ^([1-7])\ ([0-2][0-9][0-5][0-9])$ ]] || return 0
+  now=$(TZ=America/New_York date '+%u %H%M %Z' 2>/dev/null) || return 0
+  [[ "$now" =~ ^([1-7])\ ([0-2][0-9][0-5][0-9])\ E[SD]T$ ]] || return 0
   dow="${BASH_REMATCH[1]}"; hm="${BASH_REMATCH[2]}"
   (( dow >= 6 )) && return 1
-  (( 10#$hm >= 900 && 10#$hm < 1630 )) && return 0
+  local now_min=$(( 10#${hm:0:2} * 60 + 10#${hm:2:2} ))
+  local open_min=$(( 10#${QD_WINDOW_OPEN_HM:0:2} * 60 + 10#${QD_WINDOW_OPEN_HM:2:2} - QD_WINDOW_LEAD_MIN ))
+  local close_min=$(( 10#${QD_WINDOW_CLOSE_HM:0:2} * 60 + 10#${QD_WINDOW_CLOSE_HM:2:2} ))
+  (( now_min >= open_min && now_min < close_min )) && return 0
   return 1
 }
 
 qd_now_utc() { date -u '+%Y-%m-%dT%H:%M:%SZ'; }
+
+# Free and total space, in KiB, of the filesystem that holds QD_ROOT (journals, the tape, postgres): "<free> <total>".
+# Prints nothing and fails when df cannot be read or answers anything but two numbers.
+qd_disk_kb() {
+  local out
+  out=$(df -Pk "$QD_ROOT" 2>/dev/null | awk 'NR == 2 && $2 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ {print $4, $2}') || return 1
+  [[ "$out" =~ ^[0-9]+\ [0-9]+$ ]] || return 1
+  printf '%s\n' "$out"
+}
+
+# KiB as GB with one decimal (1 GB = 1024 * 1024 KiB), for a screen.
+qd_kb_as_gb() { awk -v k="$1" 'BEGIN {printf "%.1f", k / 1048576}'; }
 
 # qd_page <title> <body> [priority]. Pages the owner's Telegram chat through the bot (docs/runbooks/telegram-paging.md).
 # Fixed words only: a page leaves the host (Telegram keeps it and shows it on a locked phone), so it never carries a
@@ -114,6 +182,46 @@ qd_hc() {
   printf 'url = "https://hc-ping.com/%s/%s%s"\n' "$key" "$slug" "${kind:+/$kind}" \
     | curl -fsS --max-time 5 -K - -d "exit ${kind:-ok}" >/dev/null 2>&1 || true
   return 0
+}
+
+# ---- the registry (qd-deploy, qd-deploy-notify) -------------------------------------------------------------------
+# Read-only calls to ghcr.io. The read token and the bearer go to curl on stdin (-K -), never on a command line.
+QD_GHCR_ACCEPT='Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
+
+# qd_ghcr_bearer <repo>: prints a pull token for the repository, or nothing and fails (no read token, no user file,
+# or the registry did not answer). The GitHub account that owns the read token is in ghcr-user, next to the paging
+# file (not a secret).
+qd_ghcr_bearer() {
+  local token_file="$QD_RUN/secrets/host/ghcr_read_token" user bearer
+  user=$(cat "$(dirname "$QD_PAGING")/ghcr-user" 2>/dev/null || true)
+  [[ -r "$token_file" && -n "$user" ]] || return 1
+  bearer=$(printf 'user = "%s:%s"\nurl = "https://ghcr.io/token?scope=repository:%s:pull"\n' "$user" "$(cat "$token_file")" "$1" \
+    | curl -fsS --max-time 10 -K - | jq -r '.token // empty') || bearer=""
+  [[ -n "$bearer" ]] || return 1
+  printf '%s\n' "$bearer"
+}
+
+# qd_ghcr_head <bearer> <repo> <tag>: prints the digest the tag names. 0 found; 1 no such tag (404); 2 registry trouble.
+qd_ghcr_head() {
+  local out code digest
+  out=$(printf 'header = "Authorization: Bearer %s"\nurl = "https://ghcr.io/v2/%s/manifests/%s"\n' "$1" "$2" "$3" \
+    | curl -sSI --max-time 10 -K - -H "$QD_GHCR_ACCEPT" -w '%{http_code}') || return 2
+  code=$(printf '%s\n' "$out" | tail -1 | tr -d '\r')
+  digest=$(printf '%s\n' "$out" | tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p' | head -1)
+  case "$code" in
+    200) qd_valid_digest "$digest" || return 2; printf '%s\n' "$digest" ;;
+    404) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+
+# qd_main_digest <app>: prints the digest the app's `:main` tag names now (the released build: main takes releases
+# only). 0 found; 1 the app has no `:main` image (no release yet); 2 the registry could not be asked.
+qd_main_digest() {
+  local repo bearer
+  repo="algorythmos-ai/$(qd_app_field "$1" 4)"
+  bearer=$(qd_ghcr_bearer "$repo") || return 2
+  qd_ghcr_head "$bearer" "$repo" main
 }
 
 # ---- deploy helpers (qd-deploy, qd-rollback) ---------------------------------------------------------------------
@@ -160,18 +268,38 @@ qd_restore_release() {
 qd_release_commit() { rm -f "$QD_RELEASES/.$1.env.stash" "$QD_RELEASES/.$1.env.previous.stash"; }
 
 # Start the app's service on whatever its release file names and wait for its healthcheck. 0 = healthy and
-# running the expected image.
+# running the expected image. A jobs-only app has no service to wait for: its `job` service is started once on the
+# new image with `--help` (every engine's entry point answers it and exits 0), under the same hardening, mounts and
+# secrets as a real job, and must exit 0 within QD_START_CHECK_S. That proves the image is pulled and that a container
+# of it starts with its mounts and secrets and reaches the entry point, before the next timer depends on it. It does
+# not prove every job's own imports (an entry point may import a job's modules only when that job runs). It reads no
+# market data and sends nothing. The container's name is outside the qd-<app>- prefix of real jobs.
 qd_apply() {
   local app="$1" ref="$2" project service cid running
   project=$(qd_app_field "$app" 2); service=$(qd_app_field "$app" 3)
   if [[ "$service" == "-" ]]; then
-    qd_compose "$project" config -q
-    return
+    qd_compose_quick "$project" config -q || return 1
+    qd_docker_quick rm -f "qd-startcheck-$app" >/dev/null 2>&1 || true
+    local -a args=()
+    local a
+    while IFS= read -r a; do args+=("$a"); done < <(qd_compose_args "$project")
+    if ! timeout -k 10 "$QD_START_CHECK_S" docker "${args[@]}" run --rm --no-deps --name "qd-startcheck-$app" job --help \
+        </dev/null >/dev/null; then
+      qd_docker_quick rm -f "qd-startcheck-$app" >/dev/null 2>&1 || true
+      qd_log "$app failed its start check (job --help did not exit 0 within ${QD_START_CHECK_S}s)"
+      return 1
+    fi
+    return 0
   fi
-  qd_compose "$project" up -d --no-deps --wait --wait-timeout "$QD_HEALTH_WAIT_S" "$service" || return 1
-  cid=$(qd_compose "$project" ps -q "$service" | head -1)
+  local -a up_args=()
+  local u
+  while IFS= read -r u; do up_args+=("$u"); done < <(qd_compose_args "$project")
+  # Bounded beyond compose's own health wait, so a stuck daemon cannot hold a deploy (which ignores Ctrl-C) for ever.
+  timeout -k 10 "$((QD_HEALTH_WAIT_S + 120))" docker "${up_args[@]}" up -d --no-deps --wait --wait-timeout "$QD_HEALTH_WAIT_S" \
+    "$service" </dev/null || return 1
+  cid=$(qd_compose_quick "$project" ps -q "$service" | head -1)
   [[ -n "$cid" ]] || return 1
-  running=$(docker inspect --format '{{.Config.Image}}' "$cid") || return 1
+  running=$(qd_docker_quick inspect --format '{{.Config.Image}}' "$cid") || return 1
   [[ "$running" == "$ref" ]] || { qd_log "$app runs $running, expected $ref"; return 1; }
 }
 
@@ -179,20 +307,63 @@ qd_stop_service() {
   local app="$1" project service
   project=$(qd_app_field "$app" 2); service=$(qd_app_field "$app" 3)
   [[ "$service" == "-" ]] && return 0
-  qd_compose "$project" stop "$service" || true
+  local -a stop_args=()
+  local a
+  while IFS= read -r a; do stop_args+=("$a"); done < <(qd_compose_args "$project")
+  timeout -k 10 120 docker "${stop_args[@]}" stop "$service" </dev/null || true
 }
 
-# qd_record <app> <action> <result> <from> <to>: one JSON file per event plus one line in deploys.jsonl.
+# qd_record <app> <action> <result> <from> <to> [note]: one JSON file per event plus one line in deploys.jsonl. The
+# note (a path or a fixed word, never a secret) is added as "note" only when given.
 qd_record() {
-  local app="$1" action="$2" result="$3" from="$4" to="$5" ts line
+  local app="$1" action="$2" result="$3" from="$4" to="$5" note="${6:-}" ts line
   ts=$(qd_now_utc)
-  install -d -m 0755 "$QD_DEPLOY_LOG"
+  install -d -m 0755 "$QD_DEPLOY_LOG" || return 1
   line=$(jq -cn --arg ts "$ts" --arg app "$app" --arg action "$action" --arg result "$result" \
-    --arg from "$from" --arg to "$to" --arg by "${SUDO_USER:-root}" \
-    '{ts:$ts, app:$app, action:$action, result:$result, from:$from, to:$to, by:$by}')
-  printf '%s\n' "$line" > "$QD_DEPLOY_LOG/${ts//:/}-$app-$action.json"
-  printf '%s\n' "$line" >> "$QD_DEPLOY_LOG/deploys.jsonl"
+    --arg from "$from" --arg to "$to" --arg by "${SUDO_USER:-root}" --arg note "$note" \
+    '{ts:$ts, app:$app, action:$action, result:$result, from:$from, to:$to, by:$by}
+     + (if $note == "" then {} else {note:$note} end)') || return 1
+  printf '%s\n' "$line" > "$QD_DEPLOY_LOG/${ts//:/}-$app-$action.json" || return 1
+  printf '%s\n' "$line" >> "$QD_DEPLOY_LOG/deploys.jsonl" || return 1
 }
+
+# The deploy window, in two steps, so nothing is recorded or paged for a command that is then refused for another
+# reason (already running, not the :main digest, no previous release, a bad jobs file).
+#   qd_window_check <subject>   early: 0 when <subject> (an app, base, units) may be changed now: outside the window,
+#                               or inside it with --override-window <REASON_CODE>. Changes and sends nothing.
+#   qd_window_gate <subject>    right before the first change: the same check again, and for an override it writes
+#                               the reason to the deploy record, then pages (fixed words: the reason stays on the host).
+#                               An override that cannot be recorded is refused. The page is best effort, as every page
+#                               is: an emergency is not blocked by a pager that is down.
+# The override opens the window only: the armed marker, the running-job rule and the deploy lock are never overridden.
+qd_window_check() {
+  local subject="$1"
+  qd_in_window || return 0
+  [[ -n "$QD_OVERRIDE" ]] && return 0
+  qd_log "refused: $subject is not changed inside the deploy window ($QD_WINDOW_TEXT) or in the $QD_WINDOW_LEAD_MIN minutes before it opens. For an emergency only: --override-window <REASON_CODE> (recorded and paged)."
+  return 1
+}
+
+qd_window_gate() {
+  local subject="$1"
+  qd_in_window || return 0          # the clock is read once here: the answer cannot change between two reads
+  [[ -n "$QD_OVERRIDE_RECORDED" ]] && return 0   # recorded and paged once per run
+  if [[ -z "$QD_OVERRIDE" ]]; then
+    qd_log "refused: $subject is not changed inside the deploy window ($QD_WINDOW_TEXT) or in the $QD_WINDOW_LEAD_MIN minutes before it opens. For an emergency only: --override-window <REASON_CODE> (recorded and paged)."
+    return 1
+  fi
+  if ! qd_record "$subject" window-override "$QD_OVERRIDE" "" ""; then
+    qd_log "refused: the override for $subject could not be written to the deploy record; nothing changed"
+    return 1
+  fi
+  qd_log "OVERRIDE: $subject is changed inside the deploy window ($QD_WINDOW_TEXT); reason $QD_OVERRIDE; recorded, paging now"
+  qd_page "deploy window overridden" "The owner ran ${QD_PROG:-a helper} for $subject inside the deploy window with the override flag. The reason is in the deploy record on the host." 4
+  QD_OVERRIDE_RECORDED=1
+  return 0
+}
+
+# Is <app> one the deploy window applies to?
+qd_window_app() { [[ "$(qd_app_field "$1" 5)" == yes ]]; }
 
 # The gates every deploy and rollback passes. Prints why and fails when closed.
 qd_gate() {
@@ -202,10 +373,6 @@ qd_gate() {
     return 1
   fi
   gated=$(qd_app_field "$app" 5)
-  if [[ "$gated" == yes ]] && qd_in_session; then
-    qd_log "refused: $app is not deployed in session (Mon-Fri 09:00-16:30 America/New_York)."
-    return 1
-  fi
   if [[ "$gated" == job ]]; then
     # Jobs-only engines: the new image takes effect at the next job. Refused while one runs (its container is named
     # qd-<app>-<job> by qd-job), and fail closed if Docker cannot be asked.
@@ -216,6 +383,49 @@ qd_gate() {
       return 1
     fi
   fi
+  if [[ "$gated" == yes ]]; then
+    qd_window_check "$app" || return 1
+  fi
+  if [[ "$app" == api ]]; then
+    # The api's own jobs (anchor, digest, jwks-refresh: qd-job names them qd-api-<job>) read the schema a deploy or a
+    # rollback may change. Wait for them; fail closed if Docker cannot be asked.
+    local api_jobs
+    api_jobs=$(docker ps -q --filter "name=^qd-api-" 2>/dev/null) || { qd_log "refused: cannot list running jobs"; return 1; }
+    if [[ -n "$api_jobs" ]]; then
+      qd_log "refused: an api job is running (sudo qd-status); try again when it ends."
+      return 1
+    fi
+  fi
+}
+
+# qd_pull <ref>: docker pull with a time limit, so a slow registry cannot carry a change into the window.
+# --foreground keeps the pull in the terminal's process group, so Ctrl-C still stops it (and with it the command).
+qd_pull() {
+  local rc=0
+  timeout --foreground -k 10 "$QD_PULL_S" docker pull --quiet "$1" >/dev/null || rc=$?
+  (( rc == 124 || rc == 137 )) && qd_log "the pull of $1 ran past ${QD_PULL_S} s"
+  return "$rc"
+}
+
+# qd_regate <app>: the gates again, right before the first change, after a pull or a read that may have taken
+# minutes: arming, the window (an override recorded earlier still stands) and running jobs. Fails when one closed.
+qd_regate() {
+  qd_log "checking the gates again before the change"
+  qd_gate "$1" || return 1
+  # The window may have opened meanwhile: an override given while it was closed is recorded and paged now.
+  if qd_window_app "$1"; then qd_window_gate "$1" || return 1; fi
+}
+
+# qd_compose_pull <project> <service...>: the services' pinned images not already on the host (a registry outage does
+# not stop a restart on local images), under the same time limit as qd_pull.
+qd_compose_pull() {
+  local project="$1"; shift
+  local -a args=()
+  local a rc=0
+  while IFS= read -r a; do args+=("$a"); done < <(qd_compose_args "$project")
+  timeout --foreground -k 10 "$QD_PULL_S" docker "${args[@]}" pull --quiet --policy missing "$@" >/dev/null || rc=$?
+  (( rc == 124 || rc == 137 )) && qd_log "the pull of the $project images ran past ${QD_PULL_S} s"
+  return "$rc"
 }
 
 # Take the host-wide deploy lock on fd 9; fails if another deploy holds it.
@@ -235,4 +445,165 @@ qd_restic_env() {
   AWS_SECRET_ACCESS_KEY=$(cat "$s/r2_backup_secret")
   export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
   export AWS_DEFAULT_REGION=auto RESTIC_CACHE_DIR=/var/cache/restic
+}
+
+# ---- the api schema across releases (qd-rollback, qd-deploy) ------------------------------------------------------
+# An api image starts only on a schema it knows (quantdesk-api: DB_AHEAD_OF_IMAGE). Going back to an older image
+# therefore needs the newer image to step the schema down first (`python -m quantdesk_api downgrade <rev>`, which
+# refuses any step that would drop rows); going forward needs nothing (serve migrates up).
+
+# qd_api_revs <ref>: two lines read from the image alone (no network, no secrets, no pull): its newest migration(s),
+# then every migration it knows.
+qd_api_revs() {
+  timeout --foreground -k 5 "$QD_HEAD_READ_S" docker run --rm --pull never --network none --entrypoint python "$1" -I -c \
+    'from alembic.script import ScriptDirectory; from quantdesk_api import migrate; d = ScriptDirectory.from_config(migrate._config()); print(" ".join(d.get_heads())); print(" ".join(s.revision for s in d.walk_revisions()))' \
+    </dev/null 2>/dev/null | tail -2
+}
+
+# qd_api_schema_plan <running ref> <target ref>: what moving the api from the running image to the target needs.
+# Prints "same", "up" (the target knows the running head: its serve migrates up), or "down <head>" (the running image
+# knows the target's head: step down to it first). Fails when a head cannot be read, an image has two heads, or
+# neither image knows the other's head.
+qd_api_schema_plan() {
+  local a b rh rk th tk re='^[0-9A-Za-z_]{1,32}$'
+  a=$(qd_api_revs "$1" || true); b=$(qd_api_revs "$2" || true)
+  rh=$(sed -n 1p <<<"$a"); rk=" $(sed -n 2p <<<"$a") "
+  th=$(sed -n 1p <<<"$b"); tk=" $(sed -n 2p <<<"$b") "
+  if [[ ! "$rh" =~ $re || ! "$th" =~ $re ]]; then
+    qd_log "cannot read one newest migration from both api images (running '${rh:-none}', target '${th:-none}')"
+    return 1
+  fi
+  if [[ "$rh" == "$th" ]]; then echo same
+  elif [[ "$rk" == *" $th "* ]]; then echo "down $th"
+  elif [[ "$tk" == *" $rh "* ]]; then echo up
+  else qd_log "the api images' migrations are unrelated (running $rh, target $th)"; return 1
+  fi
+}
+
+# qd_api_dump: a custom-format pg_dump of the read model into backups/pre-step-down (0700), the newest
+# QD_DUMPS_KEEP kept. Prints its path; fails (and leaves nothing) when it cannot be written or is empty.
+qd_api_dump() {
+  local dir="$QD_ROOT/backups/pre-step-down" f pg
+  f="$dir/api-$(qd_now_utc | tr -d ':').dump"
+  install -d -m 0700 "$dir" || return 1
+  pg=$(qd_compose_quick qd-platform ps -q postgres 2>/dev/null | head -1 || true)
+  [[ -n "$pg" ]] || { qd_log "postgres is not running: no dump"; return 1; }
+  if ! (umask 077; timeout --foreground -k 10 "$QD_DUMP_S" docker exec "$pg" pg_dump -U qd_admin -d quantdesk -Fc >"$f.part" </dev/null) \
+      || [[ ! -s "$f.part" ]]; then
+    rm -f "$f.part"; return 1
+  fi
+  mv -f "$f.part" "$f"
+  echo "$f"
+}
+
+# qd_api_dump_prune: keeps the newest QD_DUMPS_KEEP dumps. Called only after a step-down ran, so refused runs (whose
+# dump is removed) never push out the dump of an earlier real step-down.
+qd_api_dump_prune() {
+  # shellcheck disable=SC2012  # names are fixed: api-<UTC stamp>.dump
+  ls -1t "$QD_ROOT/backups/pre-step-down"/api-*.dump 2>/dev/null | tail -n +"$((QD_DUMPS_KEEP + 1))" \
+    | while IFS= read -r old; do rm -f -- "$old"; done || true
+}
+
+# qd_detached <command> [args...]: run an external command in a session of its own where setsid exists (the host), so
+# a signal sent to the terminal's process group (Ctrl-C, a hangup) does not reach it; elsewhere, run it as it is.
+qd_detached() {
+  if command -v setsid >/dev/null 2>&1; then setsid --wait "$@"; else command "$@"; fi
+}
+
+# The switch log of qd-deploy and qd-rollback. Checked before anything changes, so a log that cannot be written refuses
+# with nothing changed.
+qd_switch_log_ok() {
+  { install -d -m 0755 "$QD_DEPLOY_LOG" && : >>"$QD_DEPLOY_LOG/switch.log"; } 2>/dev/null
+}
+
+# qd_finish_from_here <first line>: from the first change on, a deploy or rollback finishes whatever happens to the
+# session that started it (a dropped SSH or Cloud Shell session, Ctrl-C). An undo started by an interrupt would have
+# to step the api schema down from inside a trap and would undo a run that was about to pass; finishing needs no
+# recovery of its own. So INT, TERM, HUP, QUIT and TSTP are ignored from here (only SIGKILL from another shell stops
+# it: rollback-drill.md), and every command started later inherits that; docker and timeout, which listen for those
+# signals again, run in a session of their own (qd_detached), out of reach of the terminal; and the output goes to
+# the switch log, the terminal staying on fd 3 for qd_say. A run that then ends other than through qd_done (an
+# unexpected failure under set -e: a full disk while a release file is written) is recorded `aborted` and paged
+# URGENT on its way out. Calling it again does nothing. Fails, with nothing changed, when the log cannot be written.
+#   qd_finish_from_here <app> <deploy|rollback> <first line> [<from ref> <to ref>]
+qd_finish_from_here() {
+  [[ -n "${_qd_finishing:-}" ]] && return 0
+  qd_switch_log_ok || return 1
+  _qd_app="$1" _qd_action="$2" _qd_from="${4:-}" _qd_to="${5:-}"; shift 2
+  # PIPE: a terminal line into a pipe whose reader is gone must not end the run; TTIN/TTOU: nor a background read or
+  # write to the terminal.
+  trap '' INT TERM HUP QUIT TSTP PIPE TTIN TTOU
+  trap _qd_on_exit EXIT
+  # shellcheck disable=SC2317,SC2329  # used by the functions above from here on (older shellcheck: SC2317)
+  docker() { qd_detached docker "$@"; }
+  # shellcheck disable=SC2317,SC2329
+  timeout() { qd_detached timeout "$@"; }
+  { exec 3>&1; } 2>/dev/null || exec 3>&-   # a closed stdout must not end the run (set -e); qd_say then fails
+  # Writes to a terminal that may be gone run in a subshell: a failed builtin echo leaves its text in bash's buffer,
+  # and it came out with a later write (seen: in the page's token read, so the page was refused).
+  ( echo "$QD_PROG: $1; it finishes even if this session ends. Progress: $QD_DEPLOY_LOG/switch.log" ) 2>/dev/null || true
+  exec >>"$QD_DEPLOY_LOG/switch.log" 2>&1
+  _qd_finishing=1
+}
+
+_qd_finishing="" _qd_done=""
+
+# qd_say <text>: a line for whoever started the run, if they can still read it (fails when they cannot).
+qd_say() { ( echo "$QD_PROG: $*" >&3 ) 2>/dev/null; }   # a subshell: see qd_finish_from_here
+
+# qd_done <exit code>: the end of a run after qd_finish_from_here that recorded and paged its own outcome.
+qd_done() { _qd_done=1; exit "$1"; }
+
+# shellcheck disable=SC2317,SC2329  # the EXIT trap of qd_finish_from_here
+_qd_on_exit() {
+  local rc=$?
+  [[ -n "${_qd_done:-}" ]] && return 0
+  set +e
+  qd_log "$(qd_now_utc) the $_qd_action of $_qd_app stopped part-way: an unexpected failure (exit $rc)"
+  local schema=""
+  [[ "$_qd_app" == api ]] && schema=" The api schema may already be stepped down; a dump from just before is in /srv/quantdesk/backups/pre-step-down (rollback-drill.md, api section)."
+  qd_record "$_qd_app" "$_qd_action" aborted "$_qd_from" "$_qd_to" "exit $rc"
+  qd_page "$_qd_app: $_qd_action stopped part-way" "qd-$_qd_action stopped on an unexpected failure (exit $rc) after its first change: $_qd_app may be stopped, and its release files may name either image. Run sudo qd-status and read /srv/quantdesk/deploy/switch.log (rollback-drill.md).$schema If anything is open at the broker, follow kill-and-flatten.md." 5
+  qd_say "the $_qd_action of $_qd_app stopped part-way: an unexpected failure (exit $rc; details in $QD_DEPLOY_LOG/switch.log)"
+  return 0
+}
+
+# qd_wait_api_jobs: wait up to QD_JOB_WAIT_S for the api's own jobs to end (the step-down shares their service and
+# address). 0 when none runs; 1 when one still runs; 2 when Docker cannot be asked.
+qd_wait_api_jobs() {
+  local waited=0 running
+  while :; do
+    running=$(qd_docker_quick ps -q --filter "name=^qd-api-" 2>/dev/null) || return 2
+    [[ -z "$running" ]] && return 0
+    (( waited >= QD_JOB_WAIT_S )) && return 1
+    sleep 5; waited=$((waited + 5))
+  done
+}
+
+# qd_api_step_down <head>: with the api stopped, the image releases/api.env names now runs `downgrade <head>`, as a
+# one-off of compose service `job` (the api image with the api's database secret and settings, restart "no", no
+# healthcheck). 0 done; 1 failed (the api is left stopped: the caller restarts what it needs). Run qd_api_dump first.
+qd_api_step_down() {
+  local -a args=()
+  local a
+  local jobs stopped
+  # Checked again right here: an api job (jwks-refresh is hourly) may have started since the caller looked.
+  if ! jobs=$(qd_docker_quick ps -q --filter "name=^qd-api-" 2>/dev/null) || [[ -n "$jobs" ]]; then
+    qd_log "an api job is running, or Docker cannot say: no step-down"
+    return 1
+  fi
+  qd_stop_service api
+  if ! stopped=$(qd_compose_quick qd-platform ps -q api 2>/dev/null) || [[ -n "$stopped" ]]; then
+    qd_log "the api did not stop; no step-down"
+    return 1
+  fi
+  while IFS= read -r a; do args+=("$a"); done < <(qd_compose_args qd-platform)
+  qd_docker_quick rm -f qd-stepdown-api >/dev/null 2>&1 || true
+  if ! timeout -k 10 "$QD_STEPDOWN_S" docker "${args[@]}" run --rm --no-deps --name qd-stepdown-api job downgrade "$1" \
+      </dev/null; then
+    qd_docker_quick rm -f qd-stepdown-api >/dev/null 2>&1 || true
+    qd_log "the schema step-down to $1 failed"
+    return 1
+  fi
+  qd_log "schema stepped down to $1"
 }

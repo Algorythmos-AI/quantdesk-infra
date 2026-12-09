@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Test double: records the wait to $STUB_LOG and does not wait.
+echo "sleep $*" >> "$STUB_LOG"

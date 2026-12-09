@@ -5,11 +5,18 @@
 #   sudo qd-deploy <app> sha256:<64 hex>    pull ghcr.io/algorythmos-ai/quantdesk-<app>@<digest>, switch, health-check
 #   sudo qd-deploy base                     (re)start the infra-owned services of qd-platform (postgres,
 #                                           egress-proxy, cloudflared) on the digests pinned in compose/qd-platform.yaml
+#   options, after the arguments above:
+#     --allow-non-main                      deploy a digest that is not the one the app's `:main` tag names (an
+#                                           integration build, an older release); recorded in the deploy record
+#     --override-window <REASON_CODE>       emergencies only: deploy a gated app, or base, inside the deploy window;
+#                                           recorded with its reason and paged. It never overrides the armed marker.
 #
-# Refuses: while the armed marker exists (any app); in session (Mon-Fri 09:00-16:30 New York) for execution,
-# market-data and base; for the jobs-only engines, while one of their job containers runs (the new image is used
-# from the next job: pull and pin only); while another deploy runs. On a failed health check it rolls back to the
-# previous digest by itself and pages. Every outcome is recorded in /srv/quantdesk/deploy/.
+# Refuses: while the armed marker exists (any app, base); inside the deploy window (Mon-Fri 04:00-20:00 New York,
+# QD_WINDOW_* in qd-lib.sh) for execution, market-data, api and base; for the jobs-only engines, while one of their
+# job containers runs (the new image is used from the next job); a digest that is not the one the app's `:main` tag
+# names, or that cannot be compared with it (the registry does not answer, or the app has no release yet); while
+# another deploy runs. A service app must pass its health check and a jobs-only app its start check; on a failure
+# it rolls back to the previous digest by itself and pages. Every outcome is recorded in /srv/quantdesk/deploy/.
 #
 # Exit: 0 deployed; 1 failed (rolled back, or stopped when there was nothing to roll back to); 2 refused or misused.
 set -euo pipefail
@@ -17,26 +24,62 @@ QD_PROG=qd-deploy
 # shellcheck source=bin/qd-lib.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
 
-usage() { qd_die "usage: sudo qd-deploy <app> sha256:<64 hex> | sudo qd-deploy base   (apps: $(qd_app_names | tr '\n' ' '))"; }
+usage() { qd_die "usage: sudo qd-deploy <app> sha256:<64 hex> [--allow-non-main] [--override-window <REASON_CODE>] | sudo qd-deploy base [--override-window <REASON_CODE>]   (apps: $(qd_app_names | tr '\n' ' '))"; }
 
 [[ "$(id -u)" -eq 0 ]] || qd_die "run with sudo"
+# The options first: what is left is <app> [<digest>]. (No process substitution here: QD_OVERRIDE is set in this shell.)
+allow_non_main=false
+args=()
+while (( $# )); do
+  case "$1" in
+    --allow-non-main) allow_non_main=true; shift ;;
+    --override-window)
+      [[ $# -ge 2 && "$2" =~ ^[A-Z][A-Z0-9_]{2,31}$ ]] || qd_die "--override-window needs a reason code (capitals, digits and _, 3 to 32 characters, e.g. BROKER_API_CHANGE)"
+      QD_OVERRIDE="$2"; shift 2 ;;
+    --*) usage ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+set -- ${args[@]+"${args[@]}"}
 [[ $# -ge 1 ]] || usage
 app="$1"
 
 if [[ "$app" == base ]]; then
   [[ $# -eq 1 ]] || usage
   qd_lock || exit 2
+  $allow_non_main && usage
   if [[ -e "$QD_ARMED" ]]; then qd_log "refused: trading is armed"; exit 2; fi
-  # The proxy carries execution's broker connection: restarting it in session is a deploy of execution.
-  if qd_in_session; then qd_log "refused: base is not deployed in session"; exit 2; fi
-  if qd_compose qd-platform up -d --no-deps --wait --wait-timeout "$QD_HEALTH_WAIT_S" postgres egress-proxy cloudflared; then
-    qd_record base deploy ok "" ""
-    echo "qd-deploy: base healthy"
-    exit 0
+  # The proxy carries execution's broker connection and market-data's streams: restarting it inside the window is a
+  # deploy of both.
+  qd_window_gate base || exit 2
+  # The pinned images first, under a time limit; then arming and the window again, so a slow registry cannot carry a
+  # proxy restart into the window. `up` itself then pulls nothing.
+  if ! qd_compose_pull qd-platform postgres egress-proxy cloudflared; then
+    qd_record base deploy pull-failed "" "" || true
+    qd_log "could not pull the base images; nothing changed"
+    exit 1
   fi
-  qd_record base deploy failed "" ""
+  if [[ -e "$QD_ARMED" ]] || ! qd_window_check base || ! qd_window_gate base; then
+    qd_record base deploy refused-after-pull "" "" || true
+    qd_log "refused after the pull (armed, or the window opened); nothing changed"
+    exit 2
+  fi
+  qd_finish_from_here base deploy "restarting postgres, egress-proxy and cloudflared" || qd_die "cannot write $QD_DEPLOY_LOG/switch.log; nothing changed"
+  qd_log "$(qd_now_utc) restarting the base services"
+  base_args=()
+  while IFS= read -r a; do base_args+=("$a"); done < <(qd_compose_args qd-platform)
+  # Bounded beyond compose's own health wait: signals are ignored now, so a stuck daemon must not hold the run for ever.
+  if timeout -k 10 "$((QD_HEALTH_WAIT_S + 120))" docker "${base_args[@]}" up -d --no-deps --pull never --wait \
+      --wait-timeout "$QD_HEALTH_WAIT_S" postgres egress-proxy cloudflared </dev/null; then
+    qd_record base deploy ok "" "" || qd_log "base is healthy, but the deploy record could not be written"
+    qd_log "base healthy"
+    qd_say "base healthy" || qd_page "deploy of base finished" "The session that started qd-deploy base ended during the restart; postgres, egress-proxy and cloudflared are healthy (deploy record: ok)." 3
+    qd_done 0
+  fi
+  qd_record base deploy failed "" "" || qd_log "the failure could not be recorded"
   qd_page "base services unhealthy after deploy" "postgres, egress-proxy or cloudflared failed its health check after qd-deploy base. Run qd-status on the host." 5
-  exit 1
+  qd_say "base services unhealthy after deploy (exit 1; details in $QD_DEPLOY_LOG/switch.log)" || true
+  qd_done 1
 fi
 
 [[ $# -eq 2 ]] || usage
@@ -48,44 +91,139 @@ qd_lock || exit 2
 qd_gate "$app" || exit 2
 
 ref="$QD_REGISTRY/$(qd_app_field "$app" 4)@$digest"
+# The words for a page: a service app is stopped when nothing passes; a jobs-only app has nothing to stop.
+check="health check"; down="and $app is stopped"; none="$app is stopped"
+if [[ "$(qd_app_field "$app" 3)" == "-" ]]; then
+  check="start check"
+  down="and its release file names the previous image again: the next job starts on it, so disable its timers or deploy a good image first"
+  none="$app has no release, so its jobs refuse to start"
+fi
 from=$(qd_current_ref "$app")
 if [[ "$from" == "$ref" ]]; then
   echo "qd-deploy: $app already runs $digest; nothing to do"
   exit 0
 fi
 
-if ! docker pull --quiet "$ref" >/dev/null; then
-  qd_record "$app" deploy pull-failed "$from" "$ref"
+# The digest must be the released build: the one the app's `:main` tag names now. Anything that cannot be compared
+# is refused (fail closed); --allow-non-main is the owner's explicit word for another build.
+if $allow_non_main; then
+  qd_log "--allow-non-main: $digest is not compared with the :main image of $app"
+else
+  main_digest=$(qd_main_digest "$app") && rc=0 || rc=$?
+  if (( rc == 1 )); then
+    qd_log "refused: $app has no :main image (no release yet), so $digest cannot be the release. For another build: --allow-non-main."
+    exit 2
+  elif (( rc != 0 )); then
+    qd_log "refused: the registry did not say which digest the :main tag of $app names (the read token, or ghcr.io), so $digest cannot be compared. Nothing changed. For another build: --allow-non-main."
+    exit 2
+  elif [[ "$main_digest" != "$digest" ]]; then
+    qd_log "refused: $digest is not the digest the :main tag of $app names ($main_digest). Deploy that one, or pass --allow-non-main for another build."
+    exit 2
+  fi
+fi
+
+# The first change is next: an override of the window is recorded and paged here, not for a command refused above.
+if qd_window_app "$app"; then qd_window_gate "$app" || exit 2; fi
+# --allow-non-main is written to the deploy record for every app, and paged as well for a window-gated one (fixed
+# words: the digest stays in the record).
+if $allow_non_main; then
+  qd_record "$app" allow-non-main ok "$from" "$ref" \
+    || { qd_log "refused: --allow-non-main could not be written to the deploy record; nothing changed"; exit 2; }
+  qd_log "--allow-non-main: recorded"
+  if qd_window_app "$app"; then
+    qd_page "deploy of a build that is not the release" "The owner ran qd-deploy for $app with --allow-non-main: the image is not compared with the app's :main image. The digest is in the deploy record on the host." 4
+  fi
+fi
+
+if ! qd_pull "$ref"; then
+  qd_record "$app" deploy pull-failed "$from" "$ref" || true
   qd_log "could not pull $ref; nothing changed"
   exit 1
 fi
+# The pull can take minutes: arming, the window and running jobs are checked again before the swap.
+if ! qd_regate "$app"; then
+  qd_record "$app" deploy refused-after-pull "$from" "$ref" || true
+  qd_log "refused after the pull; nothing changed (the image stays pulled)"
+  exit 2
+fi
+
+switch_log="$QD_DEPLOY_LOG/switch.log"
+qd_finish_from_here "$app" deploy "switching $app to $digest" "$from" "$ref" || qd_die "cannot write $switch_log; nothing changed"
+say() { qd_say "$@" || true; }
+qd_log "$(qd_now_utc) switching $app from ${from:-none} to $digest"
 
 qd_write_release "$app" "$ref"
 if qd_apply "$app" "$ref"; then
   qd_release_commit "$app"
-  qd_record "$app" deploy ok "$from" "$ref"
-  echo "qd-deploy: $app now runs $digest (previous: ${from:-none}). Back: sudo qd-rollback $app"
-  exit 0
+  qd_record "$app" deploy ok "$from" "$ref" || qd_log "$app runs the new image, but the deploy record could not be written"
+  done_msg="$app now runs $digest (previous: ${from:-none}). Back: sudo qd-rollback $app"
+  qd_log "$done_msg"
+  if ! qd_say "$done_msg"; then
+    # Nobody saw the end (a terminal that is gone; under sudo's own pty the line may still be accepted, so this page is
+    # best effort): the failures below page anyway, a success says so here.
+    qd_page "deploy of $app finished" "The session that started qd-deploy ended during the switch; the deploy finished and $app now runs the new image (deploy record: ok)." 3
+  fi
+  qd_done 0
 fi
 
-qd_log "$app failed its health check on $digest"
+qd_log "$app failed its $check on $digest"
+skipped=""   # why the schema step-down was skipped, if it was
+if [[ -n "$from" && "$app" == api ]] && ! plan=$(qd_api_schema_plan "$ref" "$from"); then
+  skipped="plan-unreadable"
+  qd_record "$app" deploy step-down-skipped "$from" "$ref" "$skipped" || true
+elif [[ -n "$from" && "$app" == api && "$plan" == down\ * ]]; then
+  # The new image may have migrated the schema before it failed; the previous one would then not start. Step it down
+  # with the new image (its release file is still in place), but never beside a running api job: it shares their
+  # service and address.
+  if qd_wait_api_jobs; then jobs_rc=0; else jobs_rc=$?; fi
+  if (( jobs_rc != 0 )); then
+    if (( jobs_rc == 1 )); then skipped=api-job-running; else skipped=docker-unreadable; fi
+    qd_log "no schema step-down ($skipped after ${QD_JOB_WAIT_S} s)"
+    qd_record "$app" deploy step-down-skipped "$from" "$ref" "$skipped" || true
+  else
+    if dump=$(qd_api_dump); then qd_log "database dump before the schema step-down: $dump"; else dump=""; qd_log "no dump could be written; stepping down anyway (downgrade drops no rows)"; fi
+    if qd_api_step_down "${plan#down }"; then
+      qd_record "$app" deploy stepped-down "$from" "$ref" "$dump" || true
+      qd_api_dump_prune
+    else
+      skipped="step-down-failed"   # it failed, or an api job started after the wait: the schema is still the new one
+      qd_log "the schema step-down failed; the previous image may refuse to start (rollback-drill.md, api section)"
+    fi
+  fi
+fi
 if [[ -n "$from" ]]; then
   qd_restore_release "$app"
   if qd_apply "$app" "$from"; then
     # The release file is back to what it was before; the failed digest lives only in the deploy record, so no
     # later qd-rollback can put it back by accident.
-    qd_record "$app" deploy rolled-back "$from" "$ref"
-    qd_page "deploy of $app rolled back" "The new $app image failed its health check; the previous image is running again. Nothing to do now; see the deploy record on the host." 4
-    exit 1
+    qd_record "$app" deploy rolled-back "$from" "$ref" || qd_log "the rollback could not be recorded"
+    qd_page "deploy of $app rolled back" "The new $app image failed its $check; the previous image is running again. Nothing to do now; see the deploy record on the host." 4
+    say "deploy of $app rolled back (exit 1; details in $switch_log)"
+    qd_done 1
   fi
   qd_stop_service "$app"
-  qd_record "$app" deploy rollback-failed "$from" "$ref"
-  qd_page "$app is down: deploy and rollback both failed" "Neither the new nor the previous $app image passed its health check, and $app is stopped. If anything is open at the broker, follow kill-and-flatten.md." 5
-  exit 1
+  if [[ -n "$skipped" ]]; then
+    override_note="" plan_note=""
+    [[ -n "${QD_OVERRIDE:-}" ]] && override_note=" (inside the deploy window, add --override-window $QD_OVERRIDE)"
+    [[ "$skipped" == plan-unreadable ]] && plan_note=" If it refuses with schema-unknown, the migrations still cannot be read: rollback-drill.md, api section."
+    # The previous image most likely refuses the migrated schema. Only the new image can step it down, so its release
+    # goes back in place (the previous one as .previous): qd-rollback api then steps down and starts the previous one.
+    qd_write_release "$app" "$ref"
+    qd_release_commit "$app"
+    qd_record "$app" deploy rollback-failed "$from" "$ref" "release-on-new:$skipped" || qd_log "the failure could not be recorded"
+    qd_page "$app is down: deploy failed, schema not stepped down" "The new api image failed its $check and the schema was not stepped down ($skipped). The api is stopped and its release names the new image again: once no api job runs, sudo qd-rollback api$override_note steps the schema down and starts the previous image (rollback-drill.md).$plan_note If anything is open at the broker, follow kill-and-flatten.md." 5
+    say "$app is down: deploy failed, schema not stepped down (exit 1; details in $switch_log)"
+    qd_done 1
+  fi
+  qd_record "$app" deploy rollback-failed "$from" "$ref" || qd_log "the failure could not be recorded"
+  qd_page "$app is down: deploy and rollback both failed" "Neither the new nor the previous $app image passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
+  say "$app is down: deploy and rollback both failed (exit 1; details in $switch_log)"
+  qd_done 1
 fi
 
 qd_stop_service "$app"
 qd_restore_release "$app"
-qd_record "$app" deploy failed-no-previous "" "$ref"
-qd_page "first deploy of $app failed" "The $app image failed its health check and there is no previous image to return to; $app is stopped." 4
-exit 1
+qd_record "$app" deploy failed-no-previous "" "$ref" || qd_log "the failure could not be recorded"
+qd_page "first deploy of $app failed" "The $app image failed its $check and there is no previous image to return to; $none." 4
+say "first deploy of $app failed (exit 1; details in $switch_log)"
+qd_done 1

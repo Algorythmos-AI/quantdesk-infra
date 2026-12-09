@@ -1,18 +1,58 @@
 #!/usr/bin/env bash
 # Test double for the docker CLI (tests/ only). Records every call; decides health by the image the release file
-# names: STUB_BAD_REFS (space-separated) never become healthy; STUB_PULL_FAIL refs cannot be pulled.
+# names: STUB_BAD_REFS (space-separated) never become healthy and fail a jobs-only app's start check; STUB_PULL_FAIL
+# refs cannot be pulled; STUB_CACHED refs are held locally (docker image inspect).
 set -uo pipefail
 echo "docker $*" >> "$STUB_LOG"
 case "$1" in
+  run)
+    # docker run ... --entrypoint python <ref> -c ...: an api image reports its migrations, two lines: its head(s),
+    # then every revision it knows. STUB_HEADS holds space-separated <ref part>=<heads>:<known> entries (+ joins two
+    # heads, commas separate known revisions); a ref matching none prints nothing (cannot be read).
+    [[ -n "${STUB_ARM_ON_READ:-}" ]] && touch "$STUB_ARM_ON_READ"   # trading armed while the images are read
+    [[ "${STUB_JOB_ON_READ:-}" == 1 ]] && touch "$STUB_STATE/api-job"   # an api job starts while the images are read
+    for pair in ${STUB_HEADS:-}; do
+      [[ "$*" == *"${pair%%=*}"* ]] || continue
+      v="${pair#*=}"; echo "${v%%:*}" | tr + " "; echo "${v#*:}" | tr , " "; exit 0
+    done
+    exit 1 ;;
+  exec)
+    # docker exec <cid> pg_dump ...: STUB_GROUP_SIG_ON_DUMP=<SIG> sends that signal to qd-rollback's process group, as
+    # the terminal's Ctrl-C does (this stub dies of it too when it is in that group).
+    if [[ -n "${STUB_GROUP_SIG_ON_DUMP:-}" ]]; then
+      p=$PPID; while [[ "$p" -gt 1 ]] && ! ps -o command= -p "$p" | grep -qE 'qd-(deploy|rollback)'; do p=$(ps -o ppid= -p "$p" | tr -d ' '); done
+      touch "$STUB_STATE/dump-sig-sent"
+      [[ "$p" -gt 1 ]] && kill -"$STUB_GROUP_SIG_ON_DUMP" -- "-$(ps -o pgid= -p "$p" | tr -d ' ')"
+      sleep 1
+    fi
+    # docker exec <cid> pg_dump ...: STUB_DUMP_FAIL=1 fails; STUB_DUMP_EMPTY=1 succeeds with no bytes.
+    [[ "${STUB_DUMP_FAIL:-}" == 1 ]] && exit 1
+    [[ "${STUB_DUMP_EMPTY:-}" == 1 ]] || echo PGDMP-fake
+    exit 0 ;;
   pull)
+    # A slow pull: STUB_ARM_ON_PULL names a file to create (trading armed meanwhile), STUB_NOW_ON_PULL the clock after
+    # it (into the window), STUB_JOB_ON_PULL=1 starts an api job meanwhile.
+    [[ -n "${STUB_ARM_ON_PULL:-}" ]] && touch "$STUB_ARM_ON_PULL"
+    [[ -n "${STUB_NOW_ON_PULL:-}" ]] && echo "$STUB_NOW_ON_PULL" > "$STUB_STATE/now"
+    [[ "${STUB_JOB_ON_PULL:-}" == 1 ]] && touch "$STUB_STATE/api-job"
     for r in ${STUB_PULL_FAIL:-}; do [[ "$*" == *"$r"* ]] && exit 1; done; exit 0 ;;
   ps)
     # docker ps --filter name=^qd-<app>-: STUB_RUNNING_JOB names a running job container; STUB_PS_FAIL=1 fails.
     [[ "${STUB_PS_FAIL:-}" == 1 ]] && exit 1
     [[ -n "${STUB_RUNNING_JOB:-}" && "$*" == *"name=^qd-${STUB_RUNNING_JOB%-*}-"* ]] && echo cid-job
+    [[ -e "$STUB_STATE/api-job" && "$*" == *"name=^qd-api-"* ]] && echo cid-api-job
+    [[ -n "${STUB_RUNNING_JOB:-}" && "$*" == *"com.docker.compose.oneoff=True"* ]] && echo cid-job
     exit 0 ;;
   inspect)
     cat "$STUB_STATE/running" 2>/dev/null; exit 0 ;;
+  image)
+    # docker image inspect <ref>: found when the ref contains one of STUB_CACHED (space-separated); it then prints the
+    # ref as its repo digest, or STUB_IMAGE_DIGESTS instead when set (a local copy under another digest).
+    ref="${*: -1}"
+    for r in ${STUB_CACHED:-}; do
+      [[ "$ref" == *"$r"* ]] && { printf '%s\n' "${STUB_IMAGE_DIGESTS:-$ref}"; exit 0; }
+    done
+    exit 1 ;;
   compose)
     shift; envs=(); sub=""
     while (( $# )); do
@@ -24,13 +64,54 @@ case "$1" in
     done
     case "$sub" in
       up)
-        ref=$(cat "${envs[@]}" 2>/dev/null | sed -n 's/^QD_IMAGE_[A-Z_]*=//p' | tail -1)
+        ref=$(cat ${envs[@]+"${envs[@]}"} 2>/dev/null | sed -n 's/^QD_IMAGE_[A-Z_]*=//p' | tail -1)
         printf '%s' "$ref" > "$STUB_STATE/running"
+        # STUB_HUP_ON_UP=<ref part>, or "any": the session drops while that image starts (qd-deploy or qd-rollback gets a
+        # HUP once this exits); STUB_JOB_ON_UP=1: an api job starts meanwhile.
+        if [[ -n "${STUB_HUP_ON_UP:-}" && ( "$STUB_HUP_ON_UP" == any || "$ref" == *"$STUB_HUP_ON_UP"* ) \
+              && ! -e "$STUB_STATE/hup-sent" ]]; then
+          touch "$STUB_STATE/hup-sent"; p=$PPID
+          while [[ "$p" -gt 1 ]] && ! ps -o command= -p "$p" | grep -qE 'qd-(deploy|rollback)'; do p=$(ps -o ppid= -p "$p" | tr -d ' '); done
+          [[ "$p" -gt 1 ]] && kill -HUP "$p"
+        fi
+        # STUB_GROUP_SIG_ON_UP=<SIG>: the terminal's process group gets that signal while a service starts.
+        if [[ -n "${STUB_GROUP_SIG_ON_UP:-}" && ! -e "$STUB_STATE/sig-sent" ]]; then
+          touch "$STUB_STATE/sig-sent"; p=$PPID
+          while [[ "$p" -gt 1 ]] && ! ps -o command= -p "$p" | grep -qE 'qd-(deploy|rollback)'; do p=$(ps -o ppid= -p "$p" | tr -d ' '); done
+          [[ "$p" -gt 1 ]] && kill -"$STUB_GROUP_SIG_ON_UP" -- "-$(ps -o pgid= -p "$p" | tr -d ' ')"
+          sleep 1
+        fi
+        [[ "${STUB_JOB_ON_UP:-}" == 1 ]] && touch "$STUB_STATE/api-job"
         for b in ${STUB_BAD_REFS:-}; do [[ "$ref" == *"$b"* ]] && exit 1; done
         exit 0 ;;
-      ps) echo cid0123; exit 0 ;;
-      stop) rm -f "$STUB_STATE/running"; exit 0 ;;
+      run)
+        # The schema step-down of an api rollback: `run ... job downgrade <rev>` exits STUB_STEPDOWN_RC (default 0).
+        if [[ "$*" == *" job downgrade "* ]]; then
+          img=$(cat ${envs[@]+"${envs[@]}"} 2>/dev/null | sed -n 's/^QD_IMAGE_API=//p' | tail -1)
+          printf '%s\n' "$img" > "$STUB_STATE/stepdown-ref"
+          target="${*: -1}"; known=""
+          for pair in ${STUB_HEADS:-}; do [[ "$img" == *"${pair%%=*}"* ]] && known=",${pair#*:},"; done
+          [[ "$known" == *",$target,"* ]] || exit 2   # like the real command: UNKNOWN_TARGET
+          # STUB_HUP_ON_STEPDOWN: the session drops during the step-down; qd-rollback gets a HUP (handled once this exits).
+          if [[ -n "${STUB_HUP_ON_STEPDOWN:-}" ]]; then
+            p=$PPID
+            while [[ "$p" -gt 1 ]] && ! ps -o command= -p "$p" | grep -q qd-rollback; do p=$(ps -o ppid= -p "$p" | tr -d ' '); done
+            [[ "$p" -gt 1 ]] && kill -HUP "$p"
+          fi
+          exit "${STUB_STEPDOWN_RC:-0}"
+        fi
+        # The start check of a jobs-only app (qd_apply): `run ... job --help` exits 0 unless the release names a bad ref.
+        ref=$(cat ${envs[@]+"${envs[@]}"} 2>/dev/null | sed -n 's/^QD_IMAGE_[A-Z_]*=//p' | tail -1)
+        for b in ${STUB_BAD_REFS:-}; do [[ "$ref" == *"$b"* ]] && exit 1; done
+        exit 0 ;;
+      ps) { [[ "$*" == *postgres* || -e "$STUB_STATE/running" ]] && echo cid0123; } || true; exit 0 ;;   # a stopped service lists nothing
+      stop) [[ "${STUB_STOP_FAIL:-}" == 1 ]] || rm -f "$STUB_STATE/running"; exit 0 ;;   # STUB_STOP_FAIL: stop does nothing
       config) exit 0 ;;
+      pull)   # the base images: the same slow-pull doubles as `docker pull`
+        [[ -n "${STUB_ARM_ON_PULL:-}" ]] && touch "$STUB_ARM_ON_PULL"
+        [[ -n "${STUB_NOW_ON_PULL:-}" ]] && echo "$STUB_NOW_ON_PULL" > "$STUB_STATE/now"
+        [[ "${STUB_COMPOSE_PULL_FAIL:-}" == 1 ]] && exit 1
+        exit 0 ;;
     esac ;;
 esac
 exit 0

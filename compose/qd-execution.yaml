@@ -1,6 +1,6 @@
 # qd-execution: the order gateway, the ONLY holder of the live trading key. Its egress is the proxy, which lets
 # its source IP reach api.alpaca.markets:443, api.telegram.org and hc-ping.com, and nothing else. It serves GET /calendar
-# and GET /clock (a read-only relay of the trading API) on :8000 for market-data. Never deployed in session or while armed.
+# and GET /clock (a read-only relay of the trading API) on :8000 for market-data. Never deployed inside the deploy window or while armed.
 name: qd-execution
 
 x-hardening: &hardening
@@ -57,6 +57,7 @@ services:
     stop_grace_period: 60s
     mem_limit: 512m
     cpus: 1.0
+    cpu_shares: 2048   # twice the default weight: on a busy host the gateway's protective work runs before the feed's
     pids_limit: 200
     oom_score_adj: -500
     healthcheck: *health-timing
