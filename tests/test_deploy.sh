@@ -17,7 +17,8 @@ setup() {
          STUB_PAGES="$T/pages" STUB_GHCR="$T/ghcr" PATH="$HERE/stubs:$PATH" STUB_NOW="6 1000" QD_HEALTH_WAIT_S=1 QD_JOB_WAIT_S=0
   unset STUB_BAD_REFS STUB_PULL_FAIL STUB_DATE_FAIL STUB_LOCKED STUB_RUNNING_JOB STUB_PS_FAIL STUB_GHCR_FAIL STUB_TZ \
         STUB_TIMEOUT_EXPIRE STUB_CACHED STUB_IMAGE_DIGESTS STUB_HEADS STUB_DUMP_FAIL STUB_DUMP_EMPTY STUB_STEPDOWN_RC \
-        STUB_ARM_ON_READ STUB_STOP_FAIL STUB_JOB_ON_READ STUB_HUP_ON_STEPDOWN STUB_ARM_ON_PULL STUB_NOW_ON_PULL STUB_JOB_ON_PULL STUB_PULL_TIMEOUT STUB_DOCKER_INACTIVE STUB_ACTIVE_UNITS STUB_COMPOSE_PULL_FAIL STUB_HUP_ON_UP STUB_JOB_ON_UP
+        STUB_ARM_ON_READ STUB_STOP_FAIL STUB_JOB_ON_READ STUB_HUP_ON_STEPDOWN STUB_ARM_ON_PULL STUB_NOW_ON_PULL STUB_JOB_ON_PULL STUB_PULL_TIMEOUT STUB_DOCKER_INACTIVE STUB_ACTIVE_UNITS STUB_COMPOSE_PULL_FAIL STUB_HUP_ON_UP STUB_JOB_ON_UP \
+        STUB_GROUP_SIG_ON_UP STUB_GROUP_SIG_ON_DUMP
   mkdir -p "$QD_ROOT/execution" "$QD_ROOT/infra/compose" "$QD_RUN/secrets/host" "$STUB_GHCR"
   printf 'QD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\nQD_TELEGRAM_CHAT_ID=-1007\n' > "$QD_PAGING"
   printf 'ghcr-reader\n' > "$T/ghcr-user"                                   # next to the paging file
@@ -36,6 +37,10 @@ main_is() {
 dep() { main_is "$1" "$2"; "$BIN/qd-deploy" "$@"; }
 recorded() { local n; n=$(grep -c "\"action\":\"$1\"" "$QD_ROOT/deploy/deploys.jsonl" 2>/dev/null); echo "${n:-0}"; }
 run() { "$@" >"$T/out" 2>&1; echo $?; }
+# ingroup <cmd...>: run it in a process group of its own, as a terminal does, so a signal sent to that group (Ctrl-C)
+# cannot reach this script.
+# shellcheck disable=SC2317,SC2329  # called through run
+ingroup() { perl -e 'setpgrp(0, 0); exec @ARGV or die "exec: $!"' "$@"; }
 check() {   # name condition...
   local name="$1"; shift
   if "$@"; then echo "ok   $name"; else echo "FAIL $name"; sed 's/^/     | /' "$T/out"; fails=$((fails+1)); fi
@@ -587,15 +592,14 @@ check "api rollback, refused after the dump: that dump is removed and the five e
   bash -c "test \"\$(ls '$QD_ROOT'/backups/pre-step-down/api-*.dump | wc -l | tr -d ' ')\" = 5 && ! ls '$QD_ROOT'/backups/pre-step-down | grep -qv '^api-2026010'"
 unset STUB_HEADS STUB_ARM_ON_READ
 
-# The session drops during the step-down: a HUP arrives and the terminal is gone (stderr closed from the start).
+# The session drops during the step-down: a HUP arrives and the terminal is gone (stderr closed from the start). From
+# its first change the rollback finishes instead of undoing.
 setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_HUP_ON_STEPDOWN=1
 rc=0; "$BIN/qd-rollback" api >/dev/null 2>&- </dev/null || rc=$?
-check "api rollback, HUP during the step-down with no terminal: exit 1, recorded interrupted-restored" \
-  bash -c "test $rc = 1 && test '$(last_result)' = interrupted-restored"
-check "api rollback, HUP during the step-down: the current image started again, release files unchanged" unchanged api
-check "api rollback, HUP during the step-down: paged" grep -q "interrupted" "$STUB_PAGES"
-check "api rollback, HUP during the step-down: the handler wrote its log next to the dump" \
-  grep -q "interrupted during the step-down" "$QD_ROOT/backups/pre-step-down/interrupted.log"
+check "api rollback, HUP during the step-down with no terminal: it finishes (exit 0, ok, files swapped)" \
+  bash -c "test $rc = 0 && test '$(last_result)' = ok && test '$(rel api)' = '$REG/quantdesk-api@$A' && test '$(prev api)' = '$REG/quantdesk-api@$B'"
+check "api rollback, HUP during the step-down: no ALERT or URGENT page" bash -c "! grep -qi 'interrupted\|is down' '$STUB_PAGES'"
+check "api rollback, HUP during the step-down: the switch log has the run" grep -q "rolling api back to" "$QD_ROOT/deploy/switch.log"
 unset STUB_HEADS STUB_HUP_ON_STEPDOWN
 
 setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_JOB_ON_READ=1; rc=$(run "$BIN/qd-rollback" api)
@@ -709,7 +713,7 @@ rc=$(run dep api "$B")
 check "HUP during an api deploy across a migration: it finishes on the new image, with no step-down" \
   bash -c "test $rc = 0 && test '$(last_result)' = ok && ! grep -q 'job downgrade' '$STUB_LOG' && test '$(rel api)' = '$REG/quantdesk-api@$B'"
 check "...docker runs in a session of its own after the swap (setsid), not before it (the pull)" \
-  bash -c "p=\$(grep -n ' pull ' '$STUB_LOG' | tail -1 | cut -d: -f1); s=\$(grep -n '^setsid ' '$STUB_LOG' | head -1 | cut -d: -f1); test -n \"\$p\" -a -n \"\$s\" && test \"\$s\" -gt \"\$p\" && grep -q '^setsid docker$' '$STUB_LOG'"
+  bash -c "p=\$(grep -n ' pull ' '$STUB_LOG' | tail -1 | cut -d: -f1); s=\$(grep -n '^setsid ' '$STUB_LOG' | head -1 | cut -d: -f1); test -n \"\$p\" -a -n \"\$s\" && test \"\$s\" -gt \"\$p\" && grep -qE '^setsid (docker|timeout)$' '$STUB_LOG'"
 unset STUB_HEADS STUB_HUP_ON_UP
 setup; run dep execution "$A" >/dev/null; rm -f "$QD_ROOT/deploy/switch.log"; mkdir "$QD_ROOT/deploy/switch.log"; rc=$(run dep execution "$B")
 check "a switch log that cannot be written refuses before the swap (exit 2, the release unchanged)" \
@@ -740,5 +744,56 @@ check "failed api deploy whose migration plan cannot be read: recorded step-down
   bash -c "test $rc = 1 && grep -q '\"result\":\"step-down-skipped\".*\"note\":\"plan-unreadable\"' '$QD_ROOT/deploy/deploys.jsonl'"
 check "...and the failure's last line reaches the terminal" grep -q "deploy of api rolled back (exit 1" "$T/out"
 unset STUB_BAD_REFS
+
+# Finish-on-interrupt for qd-rollback and qd-deploy base (as for the qd-deploy switch).
+setup; two_releases execution; export STUB_HUP_ON_UP="$A"; rc=$(run "$BIN/qd-rollback" execution)
+check "rollback, HUP while the previous image starts: it finishes (exit 0, ok, swapped), no page" \
+  bash -c "test $rc = 0 && test '$(last_result)' = ok && test '$(rel execution)' = '$REG/quantdesk-execution@$A' && test ! -s '$STUB_PAGES'"
+check "rollback: the start line and the end line reach the terminal" \
+  bash -c "grep -q 'rolling execution back to .*finishes even if this session ends' '$T/out' && grep -q 'qd-rollback: execution now runs' '$T/out'"
+check "rollback: docker runs in a session of its own after the switch begins" grep -qE "^setsid (docker|timeout)" "$STUB_LOG"
+unset STUB_HUP_ON_UP
+setup; two_releases execution; export STUB_BAD_REFS="$A" STUB_HUP_ON_UP="$B"; rc=$(run "$BIN/qd-rollback" execution)
+check "rollback that fails, HUP during the restore: the restore finishes, failed-restored recorded once" \
+  bash -c "test $rc = 1 && test '$(last_result)' = failed-restored && test \"\$(grep -c failed-restored '$QD_ROOT/deploy/deploys.jsonl')\" = 1 && grep -q 'rollback of execution failed; .*(exit 1' '$T/out'"
+check "...and the release files name what ran before" unchanged execution
+unset STUB_BAD_REFS STUB_HUP_ON_UP
+setup; two_releases execution; rm -f "$QD_ROOT/deploy/switch.log"; mkdir -p "$QD_ROOT/deploy/switch.log"; rc=$(run "$BIN/qd-rollback" execution)
+check "rollback with an unwritable switch log: refused (2), nothing changed" bash -c "test $rc = 2 && ! grep -q 'compose.* up' '$STUB_LOG'"
+check "...release files unchanged" unchanged execution
+setup; export STUB_HUP_ON_UP=any; rc=$(run "$BIN/qd-deploy" base)
+check "base, HUP during the restart: it finishes (exit 0, ok), no page" bash -c "test $rc = 0 && test '$(last_result)' = ok && test ! -s '$STUB_PAGES'"
+check "base: up runs under a time limit, in a session of its own" \
+  bash -c "grep -q '^setsid timeout' '$STUB_LOG' && grep -qE '^timeout -k 10 [0-9]+$' '$STUB_LOG'"
+unset STUB_HUP_ON_UP
+setup; rm -f "$QD_ROOT/deploy/switch.log"; mkdir -p "$QD_ROOT/deploy/switch.log"; rc=$(run "$BIN/qd-deploy" base)
+check "base with an unwritable switch log: refused (2), nothing started" bash -c "test $rc = 2 && ! grep -q 'compose.* up' '$STUB_LOG'"
+
+# Round 2 (R15): signals to the whole process group (what Ctrl-C and a dropped terminal send), an unseen end, an
+# unexpected failure after the first change, and Ctrl-C before it.
+setup; two_releases execution; export STUB_GROUP_SIG_ON_UP=INT; rc=$(run ingroup "$BIN/qd-rollback" execution)
+check "rollback, Ctrl-C (INT to the group) while the previous image starts: it finishes (0, ok, swapped), no page" \
+  bash -c "test $rc = 0 && test -e '$T/sig-sent' && test '$(last_result)' = ok && test '$(rel execution)' = '$REG/quantdesk-execution@$A' && test ! -s '$STUB_PAGES'"
+unset STUB_GROUP_SIG_ON_UP
+setup; export STUB_GROUP_SIG_ON_UP=TERM; rc=$(run ingroup "$BIN/qd-deploy" base)
+check "base, TERM to the group during the restart: it finishes (0, ok)" bash -c "test $rc = 0 && test -e '$T/sig-sent' && test '$(last_result)' = ok"
+unset STUB_GROUP_SIG_ON_UP
+setup; run dep execution "$A" >/dev/null; main_is execution "$B"; export STUB_GROUP_SIG_ON_UP=QUIT; rc=$(run ingroup "$BIN/qd-deploy" execution "$B")
+check "deploy, QUIT to the group during the switch: it finishes (0, ok)" bash -c "test $rc = 0 && test -e '$T/sig-sent' && test '$(last_result)' = ok"
+unset STUB_GROUP_SIG_ON_UP
+setup; two_releases execution; rc=0; "$BIN/qd-rollback" execution 2>/dev/null | true; rc=${PIPESTATUS[0]}
+check "rollback whose terminal pipe is gone: it finishes (0, ok) and pages that it finished" \
+  bash -c "test $rc = 0 && test '$(last_result)' = ok && grep -q 'rollback of execution finished' '$STUB_PAGES'"
+setup; two_releases execution; mkdir "$QD_ROOT/releases/.execution.env.stash/"; rc=$(run "$BIN/qd-rollback" execution)
+check "rollback whose release file cannot be written after the first change: recorded aborted, paged URGENT, said" \
+  bash -c "test $rc != 0 && test '$(last_result)' = aborted && grep -q 'URGENT.*rollback stopped part-way' '$STUB_PAGES' && grep -q 'stopped part-way' '$T/out'"
+check "...the aborted record names both images" \
+  bash -c "tail -1 '$QD_ROOT/deploy/deploys.jsonl' | jq -e '.from != \"\" and .to != \"\"' >/dev/null"
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_GROUP_SIG_ON_DUMP=INT
+rc=$(run ingroup "$BIN/qd-rollback" api)
+check "api rollback, Ctrl-C during the dump (before any change): it stops, nothing stopped or stepped down" \
+  bash -c "test $rc != 0 && test -e '$T/dump-sig-sent' && ! grep -q -e ' stop ' -e ' downgrade ' '$STUB_LOG'"
+check "...release files unchanged" unchanged api
+unset STUB_HEADS STUB_GROUP_SIG_ON_DUMP
 
 exit "$fails"

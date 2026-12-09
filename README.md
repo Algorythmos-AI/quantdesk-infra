@@ -72,7 +72,7 @@ Python tools come from the shared venv `../.venv` (`uv pip install pyyaml pytest
    - **Checked again before the change:** the image pull has a time limit (`QD_PULL_S`); arming, the window and
      running jobs are checked again after it, right before the first change (`refused-after-pull`). From the switch
      on, a dropped session or Ctrl-C does not stop the deploy: it finishes (or rolls back by itself), its output goes
-     to `/srv/quantdesk/deploy/switch.log`, and a success that nobody saw may be paged (best effort). `qd-install-units` takes the
+     to `/srv/quantdesk/deploy/switch.log`; the same holds for `qd-rollback` from its first change and for `qd-deploy base`, and a success that nobody saw may be paged (best effort). `qd-install-units` takes the
      deploy lock and refuses while a job, the backup or the restore test runs.
    - **Health:** a service app must pass its health check; a jobs-only app must pass a start check (its `job`
      service run once on the new image with `--help`). On a failure `qd-deploy` rolls back by itself and pages.
