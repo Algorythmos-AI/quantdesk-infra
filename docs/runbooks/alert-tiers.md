@@ -45,7 +45,7 @@ others'). When an app adds, removes or re-prioritises a page, its row changes he
 | `base services unhealthy after deploy` | `qd-deploy base` | URGENT | `sudo qd-status`, section "base services" |
 | `<app>: deploy stopped part-way`, `<app>: rollback stopped part-way` | `qd-deploy`, `qd-rollback` (record `aborted`) | URGENT | `sudo qd-status`, then `/srv/quantdesk/deploy/switch.log`; [rollback-drill.md](rollback-drill.md) |
 | `<app> is down: rollback step-down failed` | `qd-rollback api` | URGENT | `sudo qd-up`; [rollback-drill.md](rollback-drill.md), api section |
-| any other `qd-… failed`: the rendered jobs (`qd-api-audit-anchor`, `qd-api-health-digest`, `qd-api-jwks-refresh`, `qd-market-data-entitlement-probe`, `qd-market-data-tape-archive`), `qd-backup`, `qd-restore-test`, `qd-secrets`, `qd-md-live`, `qd-stack-live`, `qd-disk-check`, `qd-deploy-notify` | `qd-alert@` | WARN | `journalctl -u <unit>` and `sudo qd-status`; the row for that page in [incident.md](incident.md) |
+| any other `qd-… failed`: the rendered jobs (`qd-api-audit-anchor`, `qd-api-health-digest`, `qd-api-jwks-refresh`, `qd-market-data-entitlement-probe`, `qd-market-data-tape-archive`, `qd-market-data-tape-prune`), `qd-backup`, `qd-restore-test`, `qd-secrets`, `qd-md-live`, `qd-stack-live`, `qd-disk-check`, `qd-deploy-notify` | `qd-alert@` | WARN | `journalctl -u <unit>` and `sudo qd-status`; the row for that page in [incident.md](incident.md) |
 | `qd-… stopped early` (only a job started again after a failure: today `qd-options-clone-session`, once rendered) | `qd-alert --stopped` | WARN | [incident.md](incident.md), "session started again" |
 | `deploy of <app> rolled back` | `qd-deploy` | WARN | nothing now: the previous image runs. Read the deploy record before trying again |
 | `first deploy of <app> failed` | `qd-deploy` | WARN | the app is stopped and has no release: read the container's log, deploy a fixed digest |
@@ -75,6 +75,7 @@ and job pings added with #57. A check added there gets its row here in the same 
 | `qd-disk` | WARN | [incident.md](incident.md), "disk low" |
 | `qd-market-data-probe` | WARN | before 09:00: market-data serves nothing until a probe passes; `journalctl -u qd-market-data-entitlement-probe` |
 | `qd-market-data-archive` | WARN | the next run uploads what is still due; `journalctl -u qd-market-data-tape-archive` |
+| `qd-market-data-prune` | WARN | sessions past retention stay on disk; nothing is lost. `journalctl -u qd-market-data-tape-prune` (the `tape prune` line: `deleted_sessions` and the reason codes), then `qd-disk` |
 | `qd-api-audit-anchor`, `qd-api-health-digest` | WARN | `journalctl -u qd-api-<job>`, then the console |
 | `qd-backup`, `qd-restore-test` | WARN | fix before the next session ([backup-restore.md](backup-restore.md)) |
 | `qd-options-clone-session`, `qd-execution-expiry-sweep`, `qd-execution-eod-reconcile` (created when their jobs leave `jobs/parked/`) | URGENT | the session or the sweep did not run: [incident.md](incident.md), the row for it |
@@ -154,6 +155,7 @@ Every code is sent as `market data` with the code, once per key while it keeps f
 | `TAPE_DISK_LOW`, `TAPE_WRITE_FAILED` | 5 (URGENT) | the tape cannot be written | [incident.md](incident.md), "disk low" |
 | `STREAM_INTERNAL_ERROR`, `STREAM_SYMBOL_LIMIT` | 4 (WARN) | a stream error the service recovers from, or too many symbols asked for | market-data's log before the next session |
 | `ARCHIVE_NOT_CONFIGURED`, `ARCHIVE_UPLOAD_FAILED` | 4 (WARN) | the day's tape did not reach R2 | `journalctl -u qd-market-data-tape-archive`; the next run uploads what is due |
+| `TAPE_LOCKED` (key `md-archive-locked`) | 4 (WARN) | the archive run found the tape lock held (a prune was running, the 20:30 job or one by hand) and did nothing; it is not retried before the next scheduled run, which resolves the page | `journalctl -u qd-market-data-tape-archive`; do not run a prune by hand around 17:00 |
 
 ### api
 

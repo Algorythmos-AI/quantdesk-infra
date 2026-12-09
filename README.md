@@ -80,6 +80,30 @@ Python tools come from the shared venv `../.venv` (`uv pip install pyyaml pytest
      the window for that one command. It is printed, recorded with its reason in `/srv/quantdesk/deploy/` and paged,
      right before the first change; an override that cannot be recorded is refused.
 
+### The tape prune job (market-data PR #17)
+
+`jobs/market-data.yaml` names `tape-prune` (`prune --delete`, Mon-Fri 20:30 New York, 1800 s, 256M). Nothing here
+checks which market-data image is deployed when `qd-install-units` renders it: a timer installed while market-data
+still runs an image without the `prune` command fires at 20:30, the job exits non-zero and the unit pages. So for the
+release that carries this file the order above is reversed, in this order, after 20:00 and disarmed:
+
+1. `sudo qd-deploy market-data sha256:<digest>` with the `:main` digest of the market-data release that carries PR #17.
+2. `git checkout` of this repository's release merge commit, then `sudo /srv/quantdesk/infra/bin/qd-install-units`.
+   Both steps must be done the same evening before 20:30, or step 2 on a later evening; never step 2 alone.
+3. On healthchecks.io create `qd-market-data-prune` as [monitoring/healthchecks.md](monitoring/healthchecks.md) gives it
+   (Cron `30 20 * * 1-5`, America/New_York, grace 35 min).
+4. Run one deleting pass by hand before relying on the timer, not between 20:30 and 21:00 (the timer's run) nor
+   17:00-17:30 (the archive): `sudo qd-job market-data prune-hand job prune --delete`. It pings `qd-market-data-prune`.
+   Read its log (`docker compose -p qd-market-data logs` does not hold a `run --rm` container's output: run it in the
+   foreground, or as p2-report is run in docs/runbooks/p2-record.md, into a file): the `tape prune` line's
+   `deleted_sessions`, and any `PRUNE_REMOTE_MISSING`, `PRUNE_REMOTE_SIZE_MISMATCH`, `PRUNE_REMOTE_CHECKSUM_MISMATCH`,
+   `PRUNE_REMOTE_UNREACHABLE`, `PRUNE_REMOTE_UNREADABLE` or `PRUNE_UNREADABLE` code. Its R2 check has not met the real
+   bucket before this run. A `PRUNE_REMOTE_*` code keeps the session (nothing is deleted); read it before the timer runs.
+
+Every job on market-data's `job` service shares one fixed address, so two at once fail to start: the evening
+`p2-report` by hand (about 10 minutes) and a hand prune are started before 20:15 or after 21:00. The retention is
+market-data's `QD_MD_TAPE_RETENTION_DAYS` on the `job` service; unset, it is 7 days.
+
 ## What it never does
 
 - It never holds a secret value, an account number or a host address. Secrets are names; values live in GCP

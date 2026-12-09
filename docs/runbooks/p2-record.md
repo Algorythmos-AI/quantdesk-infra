@@ -99,6 +99,9 @@ quantdesk-market-data (it removes only sessions whose upload is verified), which
 
 After 20:00 New York (the window has closed), on the host over IAP SSH, numbers and codes only:
 
+Once `qd-market-data-tape-prune.timer` is installed (README, "The tape prune job"), start `p2-report` before 20:15 or
+after 21:00: every market-data job shares one fixed address, so it and the 20:30 prune cannot run at once.
+
 ```bash
 # p2-report takes about 10 minutes (defect 5): start it in the background, read the file when the container is gone
 sudo setsid nohup qd-job market-data p2-report job p2-report --day <YYYY-MM-DD> > /tmp/p2-report-<YYYY-MM-DD>.txt 2>&1 < /dev/null &
