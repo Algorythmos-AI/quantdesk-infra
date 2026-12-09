@@ -141,11 +141,11 @@ fi
 
 # From the swap on, the deploy finishes whatever happens to the session that started it (a dropped SSH or Cloud Shell
 # session, Ctrl-C). An undo started by an interrupt would have to step the api schema down from inside a trap, and
-# would undo a deploy that was about to pass; finishing needs no recovery of its own. So: INT, TERM, HUP, QUIT and TSTP
-# are ignored
-# from here (only SIGKILL from another shell stops it: rollback-drill.md), and every command started below inherits that; docker and timeout, which listen for those signals again,
-# run in a session of their own (qd_detached), out of reach of the terminal's Ctrl-C and hangup; and the output goes to
-# a log, not to a terminal that may be gone. A log that cannot be written refuses here, with nothing changed.
+# would undo a deploy that was about to pass; finishing needs no recovery of its own. So INT, TERM, HUP, QUIT and TSTP
+# are ignored from here (only SIGKILL from another shell stops it: rollback-drill.md), and every command started below
+# inherits that; docker and timeout, which listen for those signals again, run in a session of their own
+# (qd_detached), out of reach of the terminal's Ctrl-C and hangup; and the output goes to a log, not to a terminal
+# that may be gone. A log that cannot be written refuses here, with nothing changed.
 switch_log="$QD_DEPLOY_LOG/switch.log"
 if ! { install -d -m 0755 "$QD_DEPLOY_LOG" && : >>"$switch_log"; } 2>/dev/null; then
   qd_die "cannot write $switch_log; nothing changed"
@@ -155,7 +155,7 @@ trap '' INT TERM HUP QUIT TSTP
 docker() { qd_detached docker "$@"; }
 # shellcheck disable=SC2329
 timeout() { qd_detached timeout "$@"; }
-exec 3>&1 2>/dev/null || exec 3>/dev/null   # a closed stdout must not end the deploy here (set -e)
+{ exec 3>&1; } 2>/dev/null || exec 3>/dev/null   # a closed stdout must not end the deploy here (set -e)
 echo "qd-deploy: switching $app to $digest; it finishes even if this session ends. Progress: $switch_log" || true
 exec >>"$switch_log" 2>&1
 # The end of the run, for whoever started it, if they can still read it (the details are in the log).
@@ -213,14 +213,15 @@ if [[ -n "$from" ]]; then
   fi
   qd_stop_service "$app"
   if [[ -n "$skipped" ]]; then
-    override_note=""
+    override_note="" plan_note=""
     [[ -n "${QD_OVERRIDE:-}" ]] && override_note=" (inside the deploy window, add --override-window $QD_OVERRIDE)"
+    [[ "$skipped" == plan-unreadable ]] && plan_note=" If it refuses with schema-unknown, the migrations still cannot be read: rollback-drill.md, api section."
     # The previous image most likely refuses the migrated schema. Only the new image can step it down, so its release
     # goes back in place (the previous one as .previous): qd-rollback api then steps down and starts the previous one.
     qd_write_release "$app" "$ref"
     qd_release_commit "$app"
     qd_record "$app" deploy rollback-failed "$from" "$ref" "release-on-new:$skipped" || qd_log "the failure could not be recorded"
-    qd_page "$app is down: deploy failed, schema not stepped down" "The new api image failed its $check and the schema was not stepped down ($skipped). The api is stopped and its release names the new image again: once no api job runs, sudo qd-rollback api$override_note steps the schema down and starts the previous image (rollback-drill.md). If anything is open at the broker, follow kill-and-flatten.md." 5
+    qd_page "$app is down: deploy failed, schema not stepped down" "The new api image failed its $check and the schema was not stepped down ($skipped). The api is stopped and its release names the new image again: once no api job runs, sudo qd-rollback api$override_note steps the schema down and starts the previous image (rollback-drill.md).$plan_note If anything is open at the broker, follow kill-and-flatten.md." 5
     say "$app is down: deploy failed, schema not stepped down (exit 1; details in $switch_log)"
     exit 1
   fi
