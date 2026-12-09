@@ -30,6 +30,10 @@ Started 2026-12-05 (Sydney). Follows [p1-record.md](p1-record.md) ("What P2 need
 | quantdesk-market-data | `aea8cf0` (release PR #13, squash-merged onto `main` with one parent, so not the merge commit the README asks for; the same tree as integration `9f33613`; carries #12, defect 4's fix: tape writes on a dedicated thread, the heartbeat tick on the minute boundary, a loop-lag monitor; tape bytes, wire format and the health body unchanged) | `sha256:a9327dfbea02d64011d1ac9ebb4ede0fcec4944bbb75873e9b65b4a90e76bc31` (the `:main` image, step 3g) | [47992163203](https://github.com/Algorythmos-AI/quantdesk-market-data/actions/runs/47992163203) |
 | quantdesk-console | `13f21440` (release PR #12, the merge commit on `main`; carries #9, #10 and #11: the Readiness page reads P2 in progress) | `sha256:f8d79373b51f1d5c119ff771a448b25e3cbef686a29d4b915203d27bd767e11b` (the `:main` image, step 3f) | [47927211753](https://github.com/Algorythmos-AI/quantdesk-console/actions/runs/47927211753) |
 | quantdesk-infra | `81c88cd8` (release PR #51, squash-merged onto `main` with one parent, the same tree as integration `1dc3b43b`; carries #42–#50, host-side only #48: the `job` service of the three compose files no longer inherits the image HEALTHCHECK, defect 6; the host's checkout since step 3h) | n/a | [47997811277](https://github.com/Algorythmos-AI/quantdesk-infra/actions/runs/47997811277) |
+| quantdesk-infra | `d6707cfe` (release PR #69, the merge commit on `main`; the same tree as integration `8cdc53e9`; carries #54–#67: disk space in `qd-status` and a page under 15 GiB, market-data `cpus` 1.5, the api schema step-down on rollback, one deploy window with the `:main` digest check; the host's checkout since step 3i) | n/a | [48243743753](https://github.com/Algorythmos-AI/quantdesk-infra/actions/runs/48243743753) |
+| quantdesk-console | `ffc25bd0` (release PR #21, the merge commit on `main`; the same tree as integration `b446155c`; carries #11, #13–#18, #20) | `sha256:2c7c271d5c77254b8f5ae0c84aa417ddaa57f58c330bc5ee1633e37bb69e2a77` (the `:main` image, step 3i) | [48243705509](https://github.com/Algorythmos-AI/quantdesk-console/actions/runs/48243705509) |
+| quantdesk-api | `26df5e7f` (release PR #20, the merge commit on `main`; the same tree as integration `68ed043e`; carries #10–#14, #17–#19, migration 0003 among them) | `sha256:5410bb87d180e30e4490d38d09ed3997e605969fd92cd16a50b818dc41808d44` (the `:main` image, step 3i) | [48243718868](https://github.com/Algorythmos-AI/quantdesk-api/actions/runs/48243718868) |
+| quantdesk-market-data | `bc0d4453` (release PR #22, the merge commit on `main`; the same tree as integration `a9babe87`; carries #15–#21: the event-loop CPU fixes for defect 4, the calendar retry, the tape prune command and its schedule) | `sha256:bf24d6619163a2235796ce29862c2d044f5e93478cf2a65e9317a977ad0e6948` (the `:main` image, step 3i) | [48243730382](https://github.com/Algorythmos-AI/quantdesk-market-data/actions/runs/48243730382) |
 
 P2 began on the `integration` digests, as P1 did; the host moved from market-data `5e82bc6` (digest `sha256:f848ee67…`,
 row 5e of the P1 record) to `ec1c2d2`. On 2026-12-06, before session 1, the first release of every quantdesk repository
@@ -38,7 +42,15 @@ went to `main` (merge commits, the same trees as the integration commits above) 
 2026-12-08 03:01 UTC) market-data moved to `4b6c33d9` (defect 3's fix: the core pin and the contracts bundle; the
 streams, tape, budget and ledger code are the same) and the console to `13f21440`. Still before session 2 (step 3g, 2026-12-08 05:21 UTC) market-data moved to
 `aea8cf0` (defect 4's fix: the tape writer thread, the heartbeat tick and the loop-lag monitor; the recorded bytes and
-the health body are the same); sessions 2–5 run on those.
+the health body are the same); session 2 ran on those. Before session 3 (step 3i, 2026-12-09) the release of
+2026-12-09 went to the host: market-data `bc0d4453` (the event-loop CPU fixes), api `26df5e7f`, console `ffc25bd0`
+and infra `d6707cfe`. The market-data image per session:
+
+| Session | market-data image |
+|---|---|
+| 1 (2026-12-07) | `a109c15b` (release `22ada03`), then `00d018b7` (release `4b6c33d9`, step 3f, between sessions 1 and 2) |
+| 2 (2026-12-08) | `aea8cf0` (digest `a9327dfb…`, step 3g) |
+| 3–5 (from 2026-12-09) | release `bc0d4453` (digest `bf24d661…`, step 3i) |
 
 ## What "degraded" means here (the premise, corrected)
 
@@ -190,6 +202,21 @@ Times in the Evidence column are UTC with New York in brackets; the Date column 
 | 3h | before session 2, outside the window: the host's infra checkout moved to release `81c88cd8` (#51; #48, defect 6's fix, is the only host-side change); no `qd-install-units` (nothing under `bin/` or `systemd/` changed; `qd-job` reads the compose file from the checkout at every run) | **done** | run 2026-12-08 05:54–05:57 UTC (Tuesday 00:54 New York), on the owner's decision in chat, typed into the owner's Cloud Shell as in 3f. `sudo git fetch origin main && sudo git checkout 81c88cd8` in `/srv/quantdesk/infra`: `git log -1` as root shows `81c88cd`, working tree clean; the three compose files each carry one `disable: true`. `qd-status` at 05:56:45 UTC: not armed, no failed units, api `c7081fcf`, console `f8d79373`, market-data `a9327dfbea02` all running/healthy; no container restarted. The first job on the new file is the 2026-12-08 evening `p2-report`. (A first attempt ended in git's "dubious ownership" error from an unprivileged `git log` after the sudo'd checkout; the checkout itself had succeeded.) | |
 | 4 | sessions 1–5 (rows above) | in progress | row 1 read 2026-12-08 03:14–03:22 UTC: not clean as written (defect 4); item 3 read 04:44 UTC: count criterion met, owner confirms; row 2 read 2026-12-09 01:10–01:50 UTC: not clean as written (defect 4 not fixed); rows 3–5 pending | |
 | 5 | closing: this record final, "What P5 needs" filled, parent session told | pending | | |
+
+### Step 3i: the release of 2026-12-09 (before session 3)
+
+Follows step 3h in the table above. **Done**, 2026-12-09, outside the window: the release of 2026-12-09, all merge
+commits on `main`: console #21 `ffc25bd0`, api #20 `26df5e7f`, market-data #22 `bc0d4453`, infra #69 `d6707cfe`.
+
+- Infra checkout `d6707cfe` and `sudo qd-install-units`: 07:13–07:15 UTC (Wednesday 02:13 New York).
+- `sudo qd-deploy console` 07:21 UTC: now `sha256:2c7c271d…`.
+- `sudo qd-deploy api` 07:28 UTC: now `sha256:5410bb87…`; alembic at 0003, index `ix_order_events_event_ts` present.
+- `sudo qd-deploy market-data` 07:40 UTC (last: the restart drops both streams): now `sha256:bf24d661…`; contracts lock
+  checked. Session 3 is the first on market-data `bc0d4453`.
+
+**Note:** the tape archive run of 2026-12-08 failed, so one session is not archived: it stays on disk with no upload
+receipt, and the prune (which removes only sessions with a verified receipt) cannot remove it. The fix is in
+quantdesk-market-data PR #23.
 
 ## Defects found in P2 (fixed in the P2 pull request unless said otherwise)
 
