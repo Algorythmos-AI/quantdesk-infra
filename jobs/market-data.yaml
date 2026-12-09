@@ -1,4 +1,4 @@
-# Vendored from quantdesk-market-data jobs.yaml at 76cf6c9 (PR #21's head, on PR #17's 3122f46; re-pinned to the merge commit
+# Vendored from quantdesk-market-data jobs.yaml at 4f50a23 (PR #21's head, on PR #17's 3122f46; re-pinned to the merge commit
 # once #21 is merged). Change it there, then copy here by pull request.
 # Not rendered here: its `liveness-ping` (`live`, Mon..Fri 04..19:00/5:00). Every market-data job runs as the one `job`
 # compose service with one fixed address, so a 5-minute job would collide with the 06:30 probe, the 17:00 archive and the

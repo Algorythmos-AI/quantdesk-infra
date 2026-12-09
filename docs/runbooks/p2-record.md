@@ -97,26 +97,36 @@ the prune frees anything. P2's own five sessions fit. The fix is the tape prune 
 removes only sessions whose upload is verified), which must be deployed before the canary.
 
 **Projection with the prune at its 7-day default (2026-12-09, from the numbers above; GiB throughout).** Space for the
-tape: 43 free + 8.7 tape - 2 guard = 49.7 GiB; session 2 = 5,311,056,094 bytes = 4.95 GiB. The 22:30 run deletes a
-session whose 17:00 close is more than 7 days old, and any 7 calendar days hold at most 5 weekday sessions, so after a
-run at most 5 sealed sessions are kept. The peak is just before the next run: those 5, the one sealed at 17:00 that day
-and the one recording (counted whole, so an upper bound), 7 x 4.95 = 34.6 GiB, leaving 49.7 - 34.6 = 15.1 GiB, about 3 sessions. A session is deleted only
-under a verified upload receipt, so each weekday the archive fails to upload adds a session: 17.1 - 3 x 4.95 = 2.25 GiB
-is still above the guard, so the guard trips during the fourth session of upload lag. Free space at the peak is 43 + 8.7 - 34.6 = 17.1 GiB (18.4 GB), just above
-`qd-disk`'s 15 GB floor, so `qd-disk` pages after about one session of lag, before the guard. This holds while a session
-stays near session 2's size: at 7 sessions on disk the guard is reached at about 7.1 GiB (7.6 GB) a session with no
-lag at all.
+tape: 43 free + 8.7 tape - 2 guard = 49.7 GiB; session 2 = 5,311,056,094 bytes = 4.95 GiB. The 22:30 run (weekdays only)
+deletes a session whose 17:00 close is more than 7 days old, and any 7 calendar days hold at most 5 weekday sessions,
+so after a run at most 5 sealed sessions are kept. The peak is just before the next run, the same on every weekday evening
+(a Monday's follows the Friday run): those 5, the one sealed at 17:00 that day and the one recording (counted whole, so an upper bound):
+7 x 4.95 = 34.6 GiB. Free space at the peak is 43 + 8.7 - 34.6 = 17.1 GiB.
+
+- **The 2 GiB guard** (the tape stops): 49.7 - 34.6 = 15.1 GiB of headroom, about 3 sessions. A session is deleted only
+  under a verified upload receipt, so each weekday the archive fails adds one: after 3 sessions of upload lag
+  17.1 - 3 x 4.95 = 2.25 GiB is still free, so the guard trips during the fourth. With no lag it trips once a session
+  reaches (51.7 - 2) / 7 = 7.1 GiB.
+- **`qd-disk`** (WARN): its floor is 15 GiB, not GB (`bin/qd-disk-check`: `free_kb < QD_DISK_MIN_GB * 1048576`). The
+  margin at the peak is 17.1 - 15 = 2.1 GiB, so it pages after one session of upload lag, and **with no lag and no fault
+  once a session passes (51.7 - 15) / 7 = 5.24 GiB, about 6 % above session 2.** A `qd-disk` page on a weekday evening
+  after a large session may be only this. Nothing here changes it; the owner's choices:
+  - a lower `QD_MD_TAPE_RETENTION_DAYS` on market-data's `job` service. 5 does not lower the Monday peak (the Friday
+    run still keeps Monday to Friday); 4 does, to 6 sessions (29.7 GiB, free 22.0 GiB, `qd-disk` quiet up to
+    6.1 GiB a session); 3 to 5 sessions;
+  - or a lower `QD_DISK_MIN_GB` (bin/qd-lib.sh): at 10, `qd-disk` stays quiet with no lag up to (51.7 - 10) / 7 =
+    5.96 GiB a session, still above the 2 GiB guard.
 
 ## The daily procedure
 
 After 20:00 New York (the window has closed), on the host over IAP SSH, numbers and codes only:
 
-Once `qd-market-data-tape-prune.timer` is installed (README, "The tape prune job"), run `p2-report` between 20:05 and
-22:15 and see it end (`docker ps`) before 22:30: every market-data job shares one fixed address, so it and the 22:30
+Once `qd-market-data-tape-prune.timer` is installed (README, "The tape prune job"), start `p2-report` by 21:30 and see it end
+(`docker ps`) before 22:30: every market-data job shares one fixed address, so it and the 22:30
 prune cannot run at once.
 
 ```bash
-# p2-report takes about 10 minutes (defect 5): start it in the background, read the file when the container is gone
+# p2-report takes 40 minutes or more (defect 5): start it in the background, read the file when the container is gone
 sudo setsid nohup qd-job market-data p2-report job p2-report --day <YYYY-MM-DD> > /tmp/p2-report-<YYYY-MM-DD>.txt 2>&1 < /dev/null &
 #  = docker compose -p qd-market-data run --rm job p2-report --day <YYYY-MM-DD>, on the current release
 sudo docker ps --filter name=p2-report; sudo cat /tmp/p2-report-<YYYY-MM-DD>.txt
@@ -168,6 +178,10 @@ wrong. One harmless write-once object.
 
 ## Session rows
 
+**Owner decision, 2026-12-09:** sessions 1 (2026-12-07) and 2 (2026-12-08) count toward the five, so session 5 is
+Fri 2026-12-11. This is about the count only: each row's own status below stands as written (rows 1 and 2 stay "not
+clean as written").
+
 ### A. QuantDesk's numbers (from `p2-report`, `/budget`, healthchecks.io)
 
 | # | Session (NY) | Entitlement job SIP / OPRA | Service probes (n, not 200) | Stream uptime SIP / OPRA (% of 960 min; ticks in window) | Tape SIP parts / bytes / rows | Tape OPRA parts / bytes / rows | Calendar stamp, sealed | 429s / halvings / rate | Heartbeat delivered / failed | Pings live / probe / archive | Status |
@@ -204,7 +218,7 @@ Times in the Evidence column are UTC with New York in brackets; the Date column 
 | 3f | between sessions 1 and 2, outside the window: `sudo qd-deploy market-data sha256:00d018b7…` (release `4b6c33d9`, defect 3's fix), then `sudo qd-deploy console sha256:f8d79373…` (release `13f21440`, the Readiness page); `qd-status`; the console's Operations and Readiness pages read afterwards; the session-1 reads | **done** | run 2026-12-08 03:00–03:03 UTC (Monday 22:00 New York), at the owner's request in chat, typed into the owner's Cloud Shell as `gcloud compute ssh … --command` lines (the D-030 deviation below; a fresh SSH-in-browser tab froze under automation, and lines over about 300 characters freeze Cloud Shell's renderer). `qd-deploy market-data` exit 0 at 03:01:06 UTC: now `sha256:00d018b7…` (previous `sha256:a109c15b…`), healthy. `qd-deploy console` exit 0 at 03:02:37 UTC: now `sha256:f8d79373…` (previous `sha256:b79fef3e…`), healthy. `qd-status`: api `sha256:c7081fcf…` unchanged; api, console, market-data `running/healthy`; postgres, egress-proxy, cloudflared healthy; 12 timers. Operations page afterwards: market-data `Degraded`, `CALENDAR_UNREACHABLE`, heard 39 s before (defect 3 closed); Readiness page: P2 in progress, session 1 of 5. The restart reset `/budget` (requests_sent 24, halvings 0, rate 1000 after it), so row 1's 429 evidence is the ledger's `rest_429 count=0`; `/entitlement` after: ok, SIP 200, OPRA 200, `page_lost` false. `p2-report --day 2026-12-07` ran after the deploy, on the new image, in the background (about 10 minutes of CPU: defect 5); row 1 is filled from it, from healthchecks.io and from the production 429 count | 2026-12-08 |
 | 3g | before session 2, outside the window: `sudo qd-deploy market-data sha256:a9327dfb…` (release `aea8cf0`, defect 4's fix); `qd-status`; the `/health` loop-lag headers; the console's Operations page | **done** | run 2026-12-08 05:20–05:23 UTC (Tuesday 00:20 New York), on the owner's decision in chat, typed into the owner's Cloud Shell as in 3f (the deviation below). `qd-deploy market-data` exit 0 at 05:21:32 UTC: now `sha256:a9327dfb…` (previous `sha256:00d018b7…`), container healthy. `qd-status`: market-data `a9327dfbea02` running/healthy; api `c7081fcf` and console `f8d79373` unchanged; base services healthy. `/health` 200 with `x-qd-loop-lag-max-ms: 49` and `x-qd-loop-lag-p99-ms: 50` (start-up); body `degraded` for the known calendar check and `FIXED_WINDOW_0400_2000` outside the window; contracts `8d836a10…`; entitlement, SIP, OPRA, halts and budget ok. Operations page at 05:23 UTC: market-data Degraded (`CALENDAR_UNREACHABLE`, as before), heard 14 s earlier, no contract mismatch. Session 2 is the first on the fix. | |
 | 3h | before session 2, outside the window: the host's infra checkout moved to release `81c88cd8` (#51; #48, defect 6's fix, is the only host-side change); no `qd-install-units` (nothing under `bin/` or `systemd/` changed; `qd-job` reads the compose file from the checkout at every run) | **done** | run 2026-12-08 05:54–05:57 UTC (Tuesday 00:54 New York), on the owner's decision in chat, typed into the owner's Cloud Shell as in 3f. `sudo git fetch origin main && sudo git checkout 81c88cd8` in `/srv/quantdesk/infra`: `git log -1` as root shows `81c88cd`, working tree clean; the three compose files each carry one `disable: true`. `qd-status` at 05:56:45 UTC: not armed, no failed units, api `c7081fcf`, console `f8d79373`, market-data `a9327dfbea02` all running/healthy; no container restarted. The first job on the new file is the 2026-12-08 evening `p2-report`. (A first attempt ended in git's "dubious ownership" error from an unprivileged `git log` after the sudo'd checkout; the checkout itself had succeeded.) | |
-| 4 | sessions 1–5 (rows above) | in progress | row 1 read 2026-12-08 03:14–03:22 UTC: not clean as written (defect 4); item 3 read 04:44 UTC: count criterion met, owner confirms; row 2 read 2026-12-09 01:10–01:50 UTC: not clean as written (defect 4 not fixed); rows 3–5 pending | |
+| 4 | sessions 1–5 (rows above) | in progress | row 1 read 2026-12-08 03:14–03:22 UTC: not clean as written (defect 4); item 3 read 04:44 UTC: count criterion met, owner confirms; row 2 read 2026-12-09 01:10–01:50 UTC: not clean as written (defect 4 not fixed); owner decision 2026-12-09: sessions 1 and 2 count toward the five, so session 5 is Fri 2026-12-11 (the count only; the rows' statuses stand); rows 3–5 pending | |
 | 5 | closing: this record final, "What P5 needs" filled, parent session told | pending | | |
 
 ## Defects found in P2 (fixed in the P2 pull request unless said otherwise)
