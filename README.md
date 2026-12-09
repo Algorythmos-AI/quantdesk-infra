@@ -109,7 +109,8 @@ Until step 5 nothing prunes the tape except step 3. The disk holds that long: on
 two sessions on it, and a session is about 4.95 GiB (session 2, 5,311,056,094 bytes). Five more sessions (12-09, 12-10,
 12-11, 12-14, 12-15) leave 43 - 5 x 4.95 = 18.25 GiB free at the 12-15 close. `qd-disk`'s floor is 15 GiB, so if step 3
 has not run by then it pages during the 12-16 session (WARN; nothing is lost), and market-data's 2 GiB guard stops the
-tape during the 12-18 session (43 - 2 = 41 GiB is 8.3 sessions). So run steps 3 to 5 on the evening of 12-15.
+tape during the ninth session, Mon 12-21, the canary date (43 - 2 = 41 GiB is 8.3 sessions from 12-09). So run steps
+3 to 5 on the evening of 12-15, and never let them slip past 12-18.
 
 Every job on market-data's `job` service shares one fixed address, so two at once fail to start: the evening
 `p2-report` by hand (40 minutes or more) is started by 21:30 so that it ends before 22:30, and a hand prune runs
