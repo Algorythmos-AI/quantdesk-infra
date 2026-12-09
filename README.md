@@ -78,7 +78,48 @@ Python tools come from the shared venv `../.venv` (`uv pip install pyyaml pytest
      service run once on the new image with `--help`). On a failure `qd-deploy` rolls back by itself and pages.
    - **Emergencies:** `--override-window <REASON_CODE>` on `qd-deploy`, `qd-rollback` and `qd-install-units` opens
      the window for that one command. It is printed, recorded with its reason in `/srv/quantdesk/deploy/` and paged,
-     right before the first change; an override that cannot be recorded is refused.
+     right before the first change; an override that cannot be recorded is refused. Never override the window for
+     market-data 17:00-19:05 New York on weekdays: its gate checks only the window, not a running job, and the tape
+     archive runs then (up to 7200 s).
+
+### The tape prune job (market-data PRs #17 and #21)
+
+`jobs/market-data.yaml` names `tape-prune` (`prune --delete`, Mon-Fri 22:30 New York, 1800 s, 256M). Nothing here
+checks which market-data image is deployed when `qd-install-units` renders it: a timer installed while market-data
+still runs an image without the `prune` command fires at 22:30, the job exits non-zero and the unit pages. And a prune
+asks R2 only about sessions past retention (7 days): the oldest P2 session is 2026-12-07, so before the 2026-12-14
+22:30 run there is nothing to delete and a hand pass never reaches R2. So for the release that carries this file the
+usual order is changed, disarmed and outside the deploy window:
+
+1. `sudo qd-deploy market-data sha256:<digest>` with the `:main` digest of the market-data release that carries PRs #17
+   and #21. Leave the infra checkout where it is: no `qd-install-units` yet.
+2. On healthchecks.io create `qd-market-data-prune` as [monitoring/healthchecks.md](monitoring/healthchecks.md) gives it
+   (Cron `30 22 * * 1-5`, America/New_York, grace 35 min).
+3. On or after 2026-12-15, while no session past retention has been deleted yet, run the first deleting pass by hand:
+   `sudo qd-job market-data prune-hand job prune --delete` (`qd-job` needs no timer). Not 17:00-19:00 (the archive, up
+   to 7200 s; a prune then is refused with `TAPE_LOCKED`),
+   not while `p2-report` runs, and not 22:30-23:00 once the timer exists. It pings `qd-market-data-prune`. Run it in
+   the foreground, or into a file as p2-report is run in docs/runbooks/p2-record.md (a `run --rm` container's output
+   is gone once it ends).
+4. Read the `tape prune` line: `deleted_sessions`, and any `PRUNE_REMOTE_MISSING`, `PRUNE_REMOTE_SIZE_MISMATCH`,
+   `PRUNE_REMOTE_CHECKSUM_MISMATCH`, `PRUNE_REMOTE_UNREACHABLE`, `PRUNE_REMOTE_UNREADABLE` or `PRUNE_UNREADABLE` code.
+   This is the first time the R2 check meets the real bucket. A `PRUNE_REMOTE_*` code keeps the session (nothing is
+   deleted): find out why before step 5.
+5. Only then `git checkout` of this repository's release merge commit and `sudo /srv/quantdesk/infra/bin/qd-install-units`,
+   which arms the 22:30 timer.
+
+Until step 5 nothing prunes the tape except step 3. The disk holds that long: on 2026-12-09 it had 43 GiB free with
+two sessions on it, and a session is about 4.95 GiB (session 2, 5,311,056,094 bytes). Five more sessions (12-09, 12-10,
+12-11, 12-14, 12-15) leave 43 - 5 x 4.95 = 18.25 GiB free at the 12-15 close. `qd-disk`'s floor is 15 GiB, so if step 3
+has not run by then it pages during the 12-16 session (WARN; nothing is lost), and market-data's 2 GiB guard stops the
+tape during the ninth session, Mon 12-21, the canary date (43 - 2 = 41 GiB is 8.3 sessions from 12-09). So run steps
+3 to 5 on the evening of 12-15, and never let them slip past 12-18.
+
+Every job on market-data's `job` service shares one fixed address, so two at once fail to start: the evening
+`p2-report` by hand (40 minutes or more) is started by 21:30 so that it ends before 22:30, and a hand prune runs
+outside 17:00-19:00 (the archive holds the address and the tape lock for up to 7200 s; a prune inside it is
+refused with `TAPE_LOCKED`) and 22:30-23:00 and never beside `p2-report`. The retention is market-data's
+`QD_MD_TAPE_RETENTION_DAYS` on the `job` service; unset, it is 7 days.
 
 ## What it never does
 

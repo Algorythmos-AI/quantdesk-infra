@@ -4,5 +4,6 @@ __pycache__/
 .ruff_cache/
 .venv/
 tests/stack/.secrets.*
+tests/fullstack/.work.*
 *.env
 !jobs/.gitkeep

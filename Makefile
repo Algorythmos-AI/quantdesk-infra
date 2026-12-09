@@ -8,7 +8,7 @@ PROJECTS := qd-platform qd-execution qd-market-data qd-gap-hunter qd-options-clo
 TRIVY_IMAGE := aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
 
 .PHONY: ci python-lint shellcheck yamllint actionlint compose-config hardening secrets-check prod-names test cloud-init-schema \
-        trivy-config proxy-test stack-test
+        trivy-config proxy-test stack-test fullstack-test
 
 ci: shellcheck python-lint yamllint actionlint compose-config hardening secrets-check prod-names test cloud-init-schema trivy-config
 	@echo "make ci: done (any SKIP line above is a check this machine could not run; CI runs it)"
@@ -17,7 +17,8 @@ shellcheck:
 	shellcheck -x $(SHELL_SCRIPTS)
 	@echo "shellcheck: $(words $(SHELL_SCRIPTS)) scripts clean"
 
-PY_FILES := bin/qd-render-units ci/check-compose-hardening.py ci/check-secrets-manifest.py ci/check-no-prod-secret-names.py tests/test_render_units.py tests/test_compose_hardening.py tests/test_host_commands.py tests/test_release_workflow.py
+PY_FILES := bin/qd-render-units ci/check-compose-hardening.py ci/check-secrets-manifest.py ci/check-no-prod-secret-names.py tests/test_render_units.py tests/test_compose_hardening.py tests/test_host_commands.py tests/test_release_workflow.py \
+            tests/fullstack/fullstack_driver.py tests/fullstack/test_fullstack_driver.py
 
 python-lint:
 	$(PY) -m ruff check $(PY_FILES)
@@ -72,3 +73,7 @@ proxy-test:
 
 stack-test:
 	tests/stack/run.sh
+
+# Needs a Docker daemon and QD_IMAGE_API (the api image, by digest); CI's fullstack workflow pulls it. Never on quantdesk-host.
+fullstack-test:
+	tests/fullstack/run.sh

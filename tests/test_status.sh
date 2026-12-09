@@ -42,13 +42,13 @@ check "two failed units: not none" bash -c "! grep -qx none '$T/failed'"
 rm -rf "$T"
 
 # ---- the disk section --------------------------------------------------------------------------------------------
-GB=1048576   # KiB
+GB=1048576   # KiB in a GiB
 # shellcheck disable=SC2317,SC2329  # called through check
 disk_line() { grep -c "^$1" "$T/out" | grep -qx 1 && grep "^$1" "$T/out" | grep -q -- "$2"; }
 
 setup; export STUB_DF="$((47 * GB)) $((58 * GB))"; status
 check "disk: a disk section" grep -q '^== disk$' "$T/out"
-check "disk: free and total space of the data disk" disk_line 'data disk: ' "47.0 GB free of 58.0 GB ($QD_ROOT)\$"
+check "disk: free and total space of the data disk" disk_line 'data disk: ' "47.0 GiB free of 58.0 GiB ($QD_ROOT)\$"
 check "disk: no tape folder yet says so" disk_line 'tape: ' 'none yet'
 rm -rf "$T"
 
@@ -56,8 +56,8 @@ setup; export STUB_DF="$((12 * GB + GB / 2)) $((58 * GB))"; mkdir -p "$QD_ROOT/m
 dd if=/dev/zero of="$QD_ROOT/market-data/tape/2026-12-07/part" bs=1024 count=2048 2>/dev/null
 status
 check "disk low: exit 0 (the screen never fails)" test "$rc" = 0
-check "disk low: the line says LOW and names the limit" disk_line 'data disk: ' '12.5 GB free of 58.0 GB .*LOW: under the 15 GB limit'
-check "tape: its size and its folder" disk_line 'tape: ' "0.0 GB in $QD_ROOT/market-data/tape\$"
+check "disk low: the line says LOW and names the limit" disk_line 'data disk: ' '12.5 GiB free of 58.0 GiB .*LOW: under the 15 GiB limit'
+check "tape: its size and its folder" disk_line 'tape: ' "0.0 GiB in $QD_ROOT/market-data/tape\$"
 rm -rf "$T"
 
 setup; export STUB_DF_FAIL=1; status
