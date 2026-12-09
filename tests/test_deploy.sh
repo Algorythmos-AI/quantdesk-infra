@@ -727,4 +727,18 @@ check "...and when the previous image cannot start either: the release names the
   bash -c "test $rc = 1 && test '$(rel api)' = '$REG/quantdesk-api@$B' && test \"\$(sed -n 's/^QD_IMAGE_API=//p' '$QD_ROOT/releases/api.env.previous')\" = '$REG/quantdesk-api@$A' && grep -q 'qd-rollback api' '$STUB_PAGES' && grep -q 'release-on-new:api-job-running' '$QD_ROOT/deploy/deploys.jsonl'"
 unset STUB_HEADS STUB_BAD_REFS STUB_JOB_ON_UP
 
+# Round 2 review R2-1: a step-down that fails (or meets an api job started after the wait) also leaves the release on
+# the new image when the previous one cannot start, and an unreadable migration plan is recorded too.
+setup; run dep api "$C" >/dev/null; run dep api "$A" >/dev/null; : > "$STUB_PAGES"
+export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_STEPDOWN_RC=1 STUB_BAD_REFS="$A $B"
+rc=$(run dep api "$B")
+check "failed step-down and the previous image cannot start: the release names the new image, for qd-rollback api" \
+  bash -c "test $rc = 1 && test '$(rel api)' = '$REG/quantdesk-api@$B' && test \"\$(sed -n 's/^QD_IMAGE_API=//p' '$QD_ROOT/releases/api.env.previous')\" = '$REG/quantdesk-api@$A' && grep -q 'release-on-new:step-down-failed' '$QD_ROOT/deploy/deploys.jsonl'"
+unset STUB_HEADS STUB_STEPDOWN_RC STUB_BAD_REFS
+setup; run dep api "$A" >/dev/null; export STUB_BAD_REFS="$B"; rc=$(run dep api "$B")
+check "failed api deploy whose migration plan cannot be read: recorded step-down-skipped plan-unreadable" \
+  bash -c "test $rc = 1 && grep -q '\"result\":\"step-down-skipped\".*\"note\":\"plan-unreadable\"' '$QD_ROOT/deploy/deploys.jsonl'"
+check "...and the failure's last line reaches the terminal" grep -q "deploy of api rolled back (exit 1" "$T/out"
+unset STUB_BAD_REFS
+
 exit "$fails"

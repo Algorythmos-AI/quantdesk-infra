@@ -279,7 +279,12 @@ qd_apply() {
     fi
     return 0
   fi
-  qd_compose "$project" up -d --no-deps --wait --wait-timeout "$QD_HEALTH_WAIT_S" "$service" || return 1
+  local -a up_args=()
+  local u
+  while IFS= read -r u; do up_args+=("$u"); done < <(qd_compose_args "$project")
+  # Bounded beyond compose's own health wait, so a stuck daemon cannot hold a deploy (which ignores Ctrl-C) for ever.
+  timeout -k 10 "$((QD_HEALTH_WAIT_S + 120))" docker "${up_args[@]}" up -d --no-deps --wait --wait-timeout "$QD_HEALTH_WAIT_S" \
+    "$service" </dev/null || return 1
   cid=$(qd_compose "$project" ps -q "$service" | head -1)
   [[ -n "$cid" ]] || return 1
   running=$(docker inspect --format '{{.Config.Image}}' "$cid") || return 1
@@ -290,7 +295,10 @@ qd_stop_service() {
   local app="$1" project service
   project=$(qd_app_field "$app" 2); service=$(qd_app_field "$app" 3)
   [[ "$service" == "-" ]] && return 0
-  qd_compose "$project" stop "$service" || true
+  local -a stop_args=()
+  local a
+  while IFS= read -r a; do stop_args+=("$a"); done < <(qd_compose_args "$project")
+  timeout -k 10 120 docker "${stop_args[@]}" stop "$service" </dev/null || true
 }
 
 # qd_record <app> <action> <result> <from> <to> [note]: one JSON file per event plus one line in deploys.jsonl. The
