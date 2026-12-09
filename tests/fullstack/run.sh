@@ -12,10 +12,14 @@ export QD_FULLSTACK_PROJECT=qd-fullstack-test
 W=$QD_FULLSTACK_WORK
 
 dc() { docker compose -p "$QD_FULLSTACK_PROJECT" -f ../../compose/qd-platform.yaml -f compose.yaml "$@"; }
+# The networks keep the names compose/qd-platform.yaml declares external (with its static addresses), so this run
+# removes only the networks it created itself, by the id `docker network create` returned: a qd-internal that was
+# already on this machine is never touched (creating ours then fails, and the run stops before anything starts).
+created_nets=()
 # shellcheck disable=SC2317,SC2329  # called by the EXIT trap
 cleanup() {
   dc down -v --remove-orphans >/dev/null 2>&1 || true
-  for n in qd-internal qd-engines qd-egress; do docker network rm "$n" >/dev/null 2>&1 || true; done
+  for id in ${created_nets[@]+"${created_nets[@]}"}; do docker network rm "$id" >/dev/null 2>&1 || true; done
   # the api writes as uid 10010 into the work folder
   if sudo -n true 2>/dev/null; then sudo -n rm -rf "$W"; else rm -rf "$W" 2>/dev/null || true; fi
 }
@@ -56,20 +60,21 @@ cat >"$W/api/config/api.json" <<JSON
   },
   "account_refs": ["fullstack-acct"],
   "engines": ["options_clone"],
-  "expected_services": {"market-data": {"stale_after_s": 60}}
+  "expected_services": {"market-data": {"stale_after_s": 5}}
 }
 JSON
 cat >"$W/api/config/scopes.json" <<'JSON'
-{"keys": {"fullstack-probe": {"ingest": ["health", "alerts"], "read": ["health"], "services": ["market-data"]}}}
+{"keys": {"fullstack-probe": {"ingest": ["health", "alerts"], "read": ["health", "control"], "services": ["market-data"]}}}
 JSON
 printf '{"keys": []}' >"$W/api/config/jwks.json"
 chmod 0644 "$W"/api/config/*
 chmod 0777 "$W/api" "$W/control"   # the api (uid 10010) writes its journals, spool and kill files here
 
 # ---- networks as the host has them, but every one --internal (no egress at all) ----------------------------------
-docker network create --internal --subnet 172.30.0.0/24 qd-internal >/dev/null
-docker network create --internal --subnet 172.30.1.0/24 qd-engines >/dev/null
-docker network create --internal --subnet 172.30.2.0/24 qd-egress >/dev/null
+for spec in qd-internal:172.30.0.0/24 qd-engines:172.30.1.0/24 qd-egress:172.30.2.0/24; do
+  id=$(docker network create --internal --subnet "${spec#*:}" "${spec%%:*}")
+  created_nets+=("$id")
+done
 
 echo "fullstack: starting postgres, api ($QD_IMAGE_API) and the probe client"
 if ! dc up -d --wait --wait-timeout 180 postgres api probe; then

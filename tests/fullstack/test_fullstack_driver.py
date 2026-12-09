@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import hmac
 import json
+from pathlib import Path
 from typing import Any
 
 import fullstack_driver as d
@@ -56,19 +57,58 @@ def test_one_failure_does_not_hide_the_next() -> None:
         seen.append("fine")
         return ["ok"]
 
-    results = d.run_all(_NoStack(), [("a", boom), ("b", None), ("c", fine)])  # type: ignore[arg-type]
+    results = d.run_all(_NoStack(), [("a", boom), ("b", d.NotBuilt("needs x")), ("c", fine)])  # type: ignore[arg-type]
     assert [(r.name, r.outcome) for r in results] == [("a", "FAIL"), ("b", "NOT BUILT"), ("c", "PASS")]
     assert seen == ["boom", "fine"]
     assert "broken on purpose" in results[0].detail[0]
+    assert results[1].detail == ["needs x"]
 
 
 def test_every_scenario_of_the_matrix_is_listed_once_in_order() -> None:
     names = [n for n, _ in d.SCENARIOS]
     assert names[0] == "s00_stack_baseline"
-    assert [n[:3] for n in names[1:]] == [f"s{i:02d}" for i in range(1, 11)]
+    assert [n[:3] for n in names[1:]] == [f"s{i:02d}" for i in range(1, len(names))]
     assert len(set(names)) == len(names)
 
 
-def test_summary_is_a_markdown_table() -> None:
-    text = d.summary([d.Result("x", "PASS", ["a|b"], 1.4)])
-    assert text.splitlines()[2] == "| x | PASS | 1 | a/b |"
+def test_the_pinned_built_count_is_the_matrix() -> None:
+    # Building a row means raising BUILT_EXPECTED with it; a row going back to NOT BUILT fails the job (and this).
+    assert d.built_count(d.SCENARIOS) == d.BUILT_EXPECTED
+    for _, fn in d.SCENARIOS:
+        assert isinstance(fn, d.NotBuilt) == (not callable(fn))
+        if isinstance(fn, d.NotBuilt):
+            assert fn.why.startswith("needs ")
+
+
+def test_fewer_built_rows_than_pinned_fail_even_when_all_pass() -> None:
+    ok = [d.Result("a", "PASS"), d.Result("b", "PASS"), d.Result("c", "NOT BUILT", ["needs x"])]
+    assert d.verdict(ok, expected=2) == 0
+    assert d.verdict(ok, expected=3) == 1
+    assert d.verdict([d.Result("a", "FAIL"), d.Result("b", "PASS")], expected=1) == 1
+    assert d.built_line(ok, 2) == "built 2 of 3 (pinned at 2); 2 passed, 0 failed"
+    assert "FAIL: fewer rows built than the pinned 3" in d.built_line(ok, 3)
+
+
+def test_summary_is_a_markdown_table_under_the_built_line() -> None:
+    text = d.summary([d.Result("x", "PASS", ["a|b"], 1.4)], expected=1)
+    lines = text.splitlines()
+    assert lines[0] == "**built 1 of 1 (pinned at 1); 1 passed, 0 failed**"
+    assert lines[4] == "| x | PASS | 1 | a/b |"
+
+
+def test_inspect_parses_state_health_and_restart_count() -> None:
+    assert d.Inspect.parse("running|healthy|0\n") == d.Inspect("running", "healthy", 0)
+    assert d.Inspect.parse("exited||2") == d.Inspect("exited", "", 2)
+    assert d.Inspect.parse("garbage").restart_count == -1
+
+
+def test_explicit_ts_signing_does_not_move_the_default_second(tmp_path: Path) -> None:
+    (tmp_path / "secrets").mkdir()
+    (tmp_path / "secrets" / "fullstack_probe_key").write_text("k" * 64)
+    st = d.Stack("p", tmp_path)
+    h = st.post_headers(b"{}", ts=1)
+    assert h["x-qd-timestamp"] == "1"
+    assert st._last_ts == 0
+    a = int(st.post_headers(b"{}")["x-qd-timestamp"])
+    b = int(st.post_headers(b"{}")["x-qd-timestamp"])
+    assert b == a + 1

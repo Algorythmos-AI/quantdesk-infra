@@ -7,7 +7,9 @@ speaks to the api only from inside the stack (`docker compose exec` into the pro
 published on the runner. Pages are read from the api's page spool: the stack has no egress, so every page the api
 raises is spooled, and the spool is the page sink.
 
-Stdlib only. Exit 0 when no built scenario failed; the summary also goes to $GITHUB_STEP_SUMMARY when set.
+Stdlib only. Exit 0 only when no built scenario failed AND at least `BUILT_EXPECTED` scenarios are built: a row that
+quietly goes back to NOT BUILT fails the job. Every run prints "built N of M" (and the table) to stdout and, when set,
+to $GITHUB_STEP_SUMMARY, so a green check is never read as the whole matrix.
 """
 
 from __future__ import annotations
@@ -28,6 +30,11 @@ from typing import Any
 API = "http://api:8000"
 PROBE_KEY_ID = "fullstack-probe"
 HERE = Path(__file__).resolve().parent
+REPLAY_WINDOW_S = (
+    300  # quantdesk-api security.REPLAY_WINDOW_S: a signature more than this far off the api's clock is refused
+)
+JOURNALS = ("control-fallback.jsonl", "audit-anchors.jsonl")  # what /readyz's `journals` check looks for
+API_BACK_WITHIN_S = 90  # an api that was stopped must answer /readyz 200 again within this many seconds of its start
 
 
 class ScenarioFailed(AssertionError):
@@ -76,6 +83,23 @@ def alert_doc(now: dt.datetime, key: str) -> bytes:
 
 # ---- the stack ----------------------------------------------------------------------------------------------------
 @dataclass(frozen=True)
+class Inspect:
+    """`docker inspect` of one container: state, health and how often Docker's restart policy restarted it."""
+
+    status: str
+    health: str
+    restart_count: int
+
+    @staticmethod
+    def parse(line: str) -> Inspect:
+        parts = line.strip().split("|")
+        if len(parts) != 3:
+            return Inspect(line.strip() or "unknown", "", -1)
+        count = parts[2].strip()
+        return Inspect(parts[0].strip(), parts[1].strip(), int(count) if count.isdigit() else -1)
+
+
+@dataclass(frozen=True)
 class Reply:
     status: int  # 0 when the request never got an answer
     body: str
@@ -122,28 +146,84 @@ class Stack:
         text, _, code = out.rpartition("\n")
         return Reply(int(code) if code.strip().isdigit() else 0, text)
 
-    def signed_post(self, path: str, body: bytes) -> Reply:
-        ts = max(int(time.time()), self._last_ts + 1)  # never the same second twice: the api refuses a replay
-        self._last_ts = ts
-        return self.http("POST", path, body, signed_headers(body, PROBE_KEY_ID, self.key, ts))
+    def post_headers(self, body: bytes, ts: int | None = None) -> dict[str, str]:
+        """Signed headers for a POST. With no `ts`: the clock, never the same second twice (the api refuses a replay).
+        An explicit `ts` (a skewed one) is used as given and does not move the next default second."""
+        if ts is None:
+            ts = max(int(time.time()), self._last_ts + 1)
+            self._last_ts = ts
+        return signed_headers(body, PROBE_KEY_ID, self.key, ts)
+
+    def signed_post(self, path: str, body: bytes, ts: int | None = None) -> Reply:
+        return self.http("POST", path, body, self.post_headers(body, ts))
+
+    def signed_get(self, path: str, ts: int | None = None) -> Reply:
+        """A machine-key read: the signature covers the request line `GET <path>` (the api's `signed_bytes`). A GET is
+        not replay-guarded, so the default second is simply the clock."""
+        ts = int(time.time()) if ts is None else ts
+        h = signed_headers(f"GET {path}".encode(), PROBE_KEY_ID, self.key, ts)
+        del h["content-type"]
+        return self.http("GET", path, None, h)
+
+    def service_health(self, service: str) -> dict[str, Any]:
+        """The entry for `service` in the api's GET /health (a signed read), or a ScenarioFailed."""
+        r = self.signed_get("/health")
+        doc = r.json() if r.status == 200 else None
+        if not isinstance(doc, dict):
+            raise ScenarioFailed(f"GET /health answered {r.status} {r.body[:200]}")
+        for entry in doc.get("services", []):
+            if isinstance(entry, dict) and entry.get("service") == service:
+                return entry
+        raise ScenarioFailed(f"GET /health lists no {service}")
+
+    def control_state(self) -> dict[str, Any]:
+        r = self.signed_get("/control/state")
+        doc = r.json() if r.status == 200 else None
+        if not isinstance(doc, dict):
+            raise ScenarioFailed(f"GET /control/state answered {r.status} {r.body[:200]}")
+        return doc
+
+    def api_python(self, code: str) -> str:
+        r = self.compose("exec", "-T", "api", "python", "-I", "-c", code, check=False)
+        return r.stdout.decode().strip()
 
     def spooled_pages(self) -> int:
-        code = "import pathlib; print(len(list(pathlib.Path('/data/alerts/spool').glob('*.json'))))"
-        r = self.compose("exec", "-T", "api", "python", "-I", "-c", code, check=False)
-        out = r.stdout.decode().strip()
+        out = self.api_python("import pathlib; print(len(list(pathlib.Path('/data/alerts/spool').glob('*.json'))))")
         return int(out) if out.isdigit() else -1
 
-    def health_of(self, service: str) -> str:
-        cid = self.compose("ps", "-q", service).stdout.decode().strip()
-        if not cid:
-            return "absent"
-        r = subprocess.run(
-            ["docker", "inspect", "-f", "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}", cid],
-            capture_output=True,
-            check=False,
-            timeout=30,
+    def newest_page(self) -> dict[str, Any]:
+        """The newest spooled page (core names spool files by time_ns, so the last in name order)."""
+        code = (
+            "import pathlib; f = sorted(pathlib.Path('/data/alerts/spool').glob('*.json'));"
+            " print(f[-1].read_text() if f else '{}')"
         )
-        return r.stdout.decode().strip()
+        try:
+            doc = json.loads(self.api_python(code) or "{}")
+        except ValueError:
+            return {}
+        return doc if isinstance(doc, dict) else {}
+
+    def journal_sizes(self) -> dict[str, int]:
+        """Bytes in the api's two journals, read from the work folder (the api's /data) on this side."""
+        out: dict[str, int] = {}
+        for name in JOURNALS:
+            try:
+                out[name] = (self.work / "api" / name).stat().st_size
+            except OSError:
+                out[name] = -1
+        return out
+
+    def inspect(self, service: str) -> Inspect:
+        cid = self.compose("ps", "-a", "-q", service).stdout.decode().strip()
+        if not cid:
+            return Inspect("absent", "", -1)
+        fmt = "{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.RestartCount}}"
+        r = subprocess.run(["docker", "inspect", "-f", fmt, cid], capture_output=True, check=False, timeout=30)
+        return Inspect.parse(r.stdout.decode())
+
+    def health_of(self, service: str) -> str:
+        i = self.inspect(service)
+        return f"{i.status} {i.health}".strip()
 
 
 def wait_for(what: str, probe: Callable[[], bool], timeout_s: float, every_s: float = 2.0) -> None:
@@ -193,6 +273,91 @@ def s00_stack_baseline(st: Stack) -> list[str]:
     return notes
 
 
+MD = "market-data"  # api.json registers it with stale_after_s 5 (the api's minimum), so silence turns STALE fast
+
+
+def s05_market_data_down(st: Stack) -> list[str]:
+    """market-data stops sending heartbeats: GET /health shows it down/STALE (never ok because nothing was heard), the
+    api's health digest job spools a priority-4 page that counts it as not ok, and one new heartbeat brings it back to
+    ok. (The api itself pages on STALE only through the digest job; market-data's own side is not built.)"""
+    notes: list[str] = []
+    r = st.signed_post("/ingest/health", health_doc(now(), MD))
+    check(200 <= r.status < 300, f"a signed heartbeat answered {r.status} {r.body[:200]}")
+    e = st.service_health(MD)
+    check(e.get("status") == "ok" and e.get("code") is None, f"{MD} right after a heartbeat: {e}")
+    notes.append(f"{MD} ok after a heartbeat")
+
+    def stale() -> bool:
+        e = st.service_health(MD)
+        return e.get("status") == "down" and e.get("code") == "STALE"
+
+    wait_for(f"{MD} STALE on /health", stale, 30)
+    notes.append(f"{MD} down/STALE once silent")
+
+    before = st.spooled_pages()
+    d = st.compose("exec", "-T", "api", "python", "-I", "-m", "quantdesk_api", "digest", check=False)
+    check(d.returncode == 0, f"the digest job exited {d.returncode}")
+    after = st.spooled_pages()
+    check(after == before + 1, f"the digest spooled {after - before} pages, expected 1 (spool {before} -> {after})")
+    page = st.newest_page()
+    check(page.get("priority") == 4, f"the digest page has priority {page.get('priority')}, not 4 (desk not ok)")
+    check("not ok" in str(page.get("message", "")), "the digest page does not count services that are not ok")
+    notes.append("digest job spooled one priority-4 page")
+
+    r = st.signed_post("/ingest/health", health_doc(now(), MD))
+    check(200 <= r.status < 300, f"the recovery heartbeat answered {r.status} {r.body[:200]}")
+    e = st.service_health(MD)
+    check(e.get("status") == "ok" and e.get("code") is None, f"{MD} after the recovery heartbeat: {e}")
+    notes.append(f"{MD} ok again after one heartbeat")
+    return notes
+
+
+def s08_api_down(st: Stack) -> list[str]:
+    """The api container stops mid-run and starts again: while it is down nothing answers; it is ready again within
+    API_BACK_WITHIN_S; the database state (a service's last heartbeat, the audit head, the replay guard), its journals
+    and its page spool are all as they were; and it takes new signed writes."""
+    notes: list[str] = []
+    body = health_doc(now(), MD)
+    headers = st.post_headers(body)
+    r = st.http("POST", "/ingest/health", body, headers)
+    check(200 <= r.status < 300, f"a signed heartbeat answered {r.status} {r.body[:200]}")
+    signed_at = int(headers["x-qd-timestamp"])
+    beat = st.service_health(MD).get("reported_at")
+    seq = st.control_state().get("audit_head", {}).get("seq")
+    spool = st.spooled_pages()
+    journals = st.journal_sizes()
+    check(spool >= 0 and all(n > 0 for n in journals.values()), f"before: spool {spool}, journals {journals}")
+
+    st.compose("stop", "api")
+    try:
+        r = st.http("GET", "/livez")
+        check(r.status == 0, f"a stopped api answered {r.status}")
+        api = st.inspect("api")
+        check(api.status == "exited", f"the api is {api.status} after stop, not exited")
+        notes.append("stopped: no answer")
+    finally:
+        st.compose("start", "api", check=False)
+    t0 = time.monotonic()
+    wait_for("/readyz 200 after the api started", lambda: st.http("GET", "/readyz").status == 200, API_BACK_WITHIN_S)
+    notes.append(f"ready again in {time.monotonic() - t0:.0f} s (bound {API_BACK_WITHIN_S} s)")
+
+    check(st.service_health(MD).get("reported_at") == beat, f"{MD}'s stored heartbeat changed across the restart")
+    check(st.control_state().get("audit_head", {}).get("seq") == seq, "the audit head moved across the restart")
+    check(st.spooled_pages() == spool, f"the page spool held {spool} pages before, {st.spooled_pages()} after")
+    check(st.journal_sizes() == journals, f"journals {journals} before, {st.journal_sizes()} after")
+    notes.append(f"DB heartbeat, audit head seq {seq}, spool {spool} and journals unchanged")
+
+    age = int(time.time()) - signed_at
+    check(age < REPLAY_WINDOW_S - 20, f"the restart took too long ({age} s) to tell the replay guard from the window")
+    r = st.http("POST", "/ingest/health", body, headers)
+    check(r.status == 401, f"a pre-restart signed request sent again answered {r.status}, not 401 (replay guard lost)")
+    r = st.signed_post("/ingest/health", health_doc(now(), MD))
+    check(200 <= r.status < 300, f"a new signed write after the restart answered {r.status} {r.body[:200]}")
+    notes.append(f"replay of a pre-restart request 401 ({age} s old), new signed write accepted")
+    notes.append(f"RestartCount {st.inspect('api').restart_count}")
+    return notes
+
+
 def s09_postgres_down(st: Stack) -> list[str]:
     """Postgres stops: the api fails closed (not live, not ready, refuses writes) without crashing, and recovers by
     itself when Postgres returns. (The execution half of this scenario is not built.)"""
@@ -207,8 +372,13 @@ def s09_postgres_down(st: Stack) -> list[str]:
         r = st.signed_post("/ingest/health", health_doc(now()))
         check(r.status >= 500, f"a signed write with Postgres down answered {r.status}, not a 5xx refusal")
         notes.append(f"signed write refused {r.status}")
-        check(st.health_of("api").startswith("running"), f"the api is not running: {st.health_of('api')}")
-        notes.append("api process still running")
+        api = st.inspect("api")
+        check(api.status == "running", f"the api is not running: {api}")
+        check(
+            api.restart_count == 0,
+            f"the api was restarted by Docker {api.restart_count} time(s): a crash, not a refusal",
+        )
+        notes.append("api process still running, RestartCount 0")
     finally:
         st.compose("start", "postgres", check=False)
     wait_for("postgres healthy again", lambda: st.health_of("postgres") == "running healthy", 120, 3)
@@ -219,22 +389,62 @@ def s09_postgres_down(st: Stack) -> list[str]:
     return notes
 
 
+def s11_signed_clock_skew(st: Stack) -> list[str]:
+    """A machine key whose clock is off: a signature stamped more than REPLAY_WINDOW_S from the api's clock either way
+    is refused with the uniform 401 UNAUTHORIZED, on a read and on a write; one inside the window is accepted. (The
+    api's half of s10's clock skew; execution's 2 s disarm is not built.)"""
+    notes: list[str] = []
+    t = int(time.time())
+    for off in (-(REPLAY_WINDOW_S + 100), REPLAY_WINDOW_S + 100):
+        r = st.signed_get("/health", ts=t + off)
+        check(r.status == 401 and (r.json() or {}).get("error") == "UNAUTHORIZED", f"GET at {off:+d} s: {r.status}")
+        r = st.signed_post("/ingest/health", health_doc(now(), MD), ts=t + off)
+        check(r.status == 401 and (r.json() or {}).get("error") == "UNAUTHORIZED", f"POST at {off:+d} s: {r.status}")
+    notes.append(f"read and write at +/-{REPLAY_WINDOW_S + 100} s: 401 UNAUTHORIZED")
+    t = int(time.time())
+    for off in (-(REPLAY_WINDOW_S - 100), REPLAY_WINDOW_S - 100):
+        r = st.signed_get("/health", ts=t + off)
+        check(r.status == 200, f"GET at {off:+d} s answered {r.status} {r.body[:200]}")
+        r = st.signed_post("/ingest/health", health_doc(now(), MD), ts=t + off)
+        check(200 <= r.status < 300, f"POST at {off:+d} s answered {r.status} {r.body[:200]}")
+    notes.append(f"read and write at +/-{REPLAY_WINDOW_S - 100} s: accepted")
+    return notes
+
+
 Scenario = Callable[[Stack], list[str]]
 
-# The matrix, in order. `None` is a scenario this job does not build yet.
-SCENARIOS: Sequence[tuple[str, Scenario | None]] = (
+
+@dataclass(frozen=True)
+class NotBuilt:
+    """A row of the matrix this job cannot exercise yet, and what it needs."""
+
+    why: str
+
+
+NEEDS_EXECUTION = "needs the execution service and a fake broker image"
+
+# The matrix, in order.
+SCENARIOS: Sequence[tuple[str, Scenario | NotBuilt]] = (
     ("s00_stack_baseline", s00_stack_baseline),
-    ("s01_scripted_trade", None),
-    ("s02_broker_429_burst", None),
-    ("s03_broker_timeout_on_send", None),
-    ("s04_trade_stream_down", None),
-    ("s05_market_data_down", None),
-    ("s06_market_data_403", None),
-    ("s07_calendar_unreachable_at_start", None),
-    ("s08_api_down", None),
+    ("s01_scripted_trade", NotBuilt(NEEDS_EXECUTION)),
+    ("s02_broker_429_burst", NotBuilt(NEEDS_EXECUTION)),
+    ("s03_broker_timeout_on_send", NotBuilt(NEEDS_EXECUTION)),
+    ("s04_trade_stream_down", NotBuilt(NEEDS_EXECUTION)),
+    ("s05_market_data_down", s05_market_data_down),
+    ("s06_market_data_403", NotBuilt("needs the market-data service and a fake data vendor")),
+    ("s07_calendar_unreachable_at_start", NotBuilt("needs the market-data service (the calendar) and execution")),
+    ("s08_api_down", s08_api_down),
     ("s09_postgres_down", s09_postgres_down),
-    ("s10_kill_restart_clock_skew", None),
+    ("s10_kill_restart_clock_skew", NotBuilt("needs execution: a kill held across its restart, its 2 s skew disarm")),
+    ("s11_signed_clock_skew", s11_signed_clock_skew),
 )
+
+# How many rows of SCENARIOS are built. The job fails when fewer are: raise it with every row you build, never lower it.
+BUILT_EXPECTED = 5
+
+
+def built_count(scenarios: Sequence[tuple[str, Scenario | NotBuilt]]) -> int:
+    return sum(not isinstance(fn, NotBuilt) for _, fn in scenarios)
 
 
 @dataclass
@@ -245,12 +455,12 @@ class Result:
     seconds: float = 0.0
 
 
-def run_all(st: Stack, scenarios: Sequence[tuple[str, Scenario | None]]) -> list[Result]:
+def run_all(st: Stack, scenarios: Sequence[tuple[str, Scenario | NotBuilt]]) -> list[Result]:
     results: list[Result] = []
     for name, fn in scenarios:
-        if fn is None:
-            results.append(Result(name, "NOT BUILT"))
-            print(f"NOT BUILT {name}", flush=True)
+        if isinstance(fn, NotBuilt):
+            results.append(Result(name, "NOT BUILT", [fn.why]))
+            print(f"NOT BUILT {name}: {fn.why}", flush=True)
             continue
         t0 = time.monotonic()
         try:
@@ -264,12 +474,33 @@ def run_all(st: Stack, scenarios: Sequence[tuple[str, Scenario | None]]) -> list
     return results
 
 
-def summary(results: Sequence[Result]) -> str:
-    lines = ["| scenario | result | seconds | detail |", "|---|---|---|---|"]
+def built_line(results: Sequence[Result], expected: int) -> str:
+    built = sum(r.outcome != "NOT BUILT" for r in results)
+    passed = sum(r.outcome == "PASS" for r in results)
+    line = f"built {built} of {len(results)} (pinned at {expected}); {passed} passed, {built - passed} failed"
+    if built < expected:
+        line += f"; FAIL: fewer rows built than the pinned {expected}"
+    return line
+
+
+def summary(results: Sequence[Result], expected: int = BUILT_EXPECTED) -> str:
+    lines = [
+        f"**{built_line(results, expected)}**",
+        "",
+        "| scenario | result | seconds | detail |",
+        "|---|---|---|---|",
+    ]
     for r in results:
         detail = "; ".join(r.detail).replace("|", "/")
         lines.append(f"| {r.name} | {r.outcome} | {r.seconds:.0f} | {detail} |")
     return "\n".join(lines) + "\n"
+
+
+def verdict(results: Sequence[Result], expected: int = BUILT_EXPECTED) -> int:
+    """0 only when nothing built failed and at least `expected` rows are built."""
+    failed = any(r.outcome == "FAIL" for r in results)
+    built = sum(r.outcome != "NOT BUILT" for r in results)
+    return 1 if failed or built < expected else 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -281,9 +512,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if out:
         with open(out, "a", encoding="utf-8") as f:
             f.write("### fullstack scenarios\n\n" + text)
-    failed = [r.name for r in results if r.outcome == "FAIL"]
-    print(f"fullstack: {len(failed)} failed, {sum(r.outcome == 'PASS' for r in results)} passed", flush=True)
-    return 1 if failed else 0
+    print(f"fullstack: {built_line(results, BUILT_EXPECTED)}", flush=True)
+    return verdict(results)
 
 
 if __name__ == "__main__":

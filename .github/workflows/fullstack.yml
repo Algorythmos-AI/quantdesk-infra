@@ -7,33 +7,47 @@ name: fullstack
 #
 # Pulling the images: QD_PACKAGES_READ_TOKEN (a read-only packages token) is used when it is set; when it is empty or
 # unset the job's own token is used, which works while each package grants this repository read access.
+#
+# Which api: `api_digest` (sha256:<64 hex>) pulls exactly that image; otherwise the `api_tag` tag (default integration)
+# is resolved and pinned by digest. The daily run tests whatever `integration` is then, so an api regression shows up
+# without an infra pull request. It runs at 06:30 UTC: 01:30 New York in winter (EST), 02:30 in summer (EDT), both
+# outside 04:00-20:00 New York.
 
 on:
   pull_request:
   push:
     branches: [integration]
+  schedule:
+    - cron: "30 6 * * *"
   workflow_dispatch:
     inputs:
       api_tag:
-        description: api image tag to test
+        description: api image tag to test (ignored when api_digest is set)
         required: false
         default: integration
+      api_digest:
+        description: api image digest to test exactly (sha256:<64 hex>); empty resolves api_tag
+        required: false
+        default: ""
 
 permissions:
   contents: read
   packages: read
 
 concurrency:
-  group: fullstack-${{ github.ref }}
+  group: fullstack-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   fullstack:
+    # A pull request from a fork gets no package read access and must not run with this repository's token.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       API_REPO: ghcr.io/algorythmos-ai/quantdesk-api
       API_TAG: ${{ inputs.api_tag || 'integration' }}
+      API_DIGEST: ${{ inputs.api_digest || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -50,10 +64,28 @@ jobs:
           fi
       - name: Pull the api image and pin it by digest
         run: |
-          docker pull -q "$API_REPO:$API_TAG"
-          ref=$(docker inspect -f '{{index .RepoDigests 0}}' "$API_REPO:$API_TAG")
+          if [ -n "$API_DIGEST" ]; then
+            if ! printf '%s' "$API_DIGEST" | grep -Eqx 'sha256:[0-9a-f]{64}'; then
+              echo "FAIL: api_digest must be sha256:<64 lower-case hex>"
+              exit 1
+            fi
+            want="$API_REPO@$API_DIGEST"
+            what="digest input"
+          else
+            want="$API_REPO:$API_TAG"
+            what="tag $API_TAG"
+          fi
+          docker pull -q "$want"
+          ref=$(docker inspect -f '{{index .RepoDigests 0}}' "$want")
+          if [ -n "$API_DIGEST" ] && [ "$ref" != "$want" ]; then
+            echo "FAIL: pulled $ref, not $want"
+            exit 1
+          fi
+          rev=$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$want" 2>/dev/null || true)
+          case "$rev" in ""|"<no value>") rev="(no org.opencontainers.image.revision label)" ;; esac
           echo "QD_IMAGE_API=$ref" >> "$GITHUB_ENV"
-          echo "api image: \`$ref\` (tag $API_TAG)" >> "$GITHUB_STEP_SUMMARY"
+          echo "api image: $ref ($what), revision $rev"
+          echo "api image: \`$ref\` ($what), revision \`$rev\`" >> "$GITHUB_STEP_SUMMARY"
       - name: make fullstack-test
         run: make fullstack-test
       - name: Log out
