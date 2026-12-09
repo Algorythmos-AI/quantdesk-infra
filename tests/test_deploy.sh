@@ -787,10 +787,12 @@ check "rollback whose terminal pipe is gone: it finishes (0, ok) and pages that 
 setup; two_releases execution; mkdir "$QD_ROOT/releases/.execution.env.stash/"; rc=$(run "$BIN/qd-rollback" execution)
 check "rollback whose release file cannot be written after the first change: recorded aborted, paged URGENT, said" \
   bash -c "test $rc != 0 && test '$(last_result)' = aborted && grep -q 'URGENT.*rollback stopped part-way' '$STUB_PAGES' && grep -q 'stopped part-way' '$T/out'"
+check "...the aborted record names both images" \
+  bash -c "tail -1 '$QD_ROOT/deploy/deploys.jsonl' | jq -e '.from != \"\" and .to != \"\"' >/dev/null"
 setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_GROUP_SIG_ON_DUMP=INT
 rc=$(run ingroup "$BIN/qd-rollback" api)
 check "api rollback, Ctrl-C during the dump (before any change): it stops, nothing stopped or stepped down" \
-  bash -c "test $rc != 0 && ! grep -q -e ' stop ' -e ' downgrade ' '$STUB_LOG'"
+  bash -c "test $rc != 0 && test -e '$T/dump-sig-sent' && ! grep -q -e ' stop ' -e ' downgrade ' '$STUB_LOG'"
 check "...release files unchanged" unchanged api
 unset STUB_HEADS STUB_GROUP_SIG_ON_DUMP
 

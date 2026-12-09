@@ -486,7 +486,7 @@ qd_api_dump() {
   local dir="$QD_ROOT/backups/pre-step-down" f pg
   f="$dir/api-$(qd_now_utc | tr -d ':').dump"
   install -d -m 0700 "$dir" || return 1
-  pg=$(qd_compose qd-platform ps -q postgres 2>/dev/null </dev/null | head -1 || true)
+  pg=$(qd_compose_quick qd-platform ps -q postgres 2>/dev/null | head -1 || true)
   [[ -n "$pg" ]] || { qd_log "postgres is not running: no dump"; return 1; }
   if ! (umask 077; timeout --foreground -k 10 "$QD_DUMP_S" docker exec "$pg" pg_dump -U qd_admin -d quantdesk -Fc >"$f.part" </dev/null) \
       || [[ ! -s "$f.part" ]]; then
@@ -525,11 +525,11 @@ qd_switch_log_ok() {
 # the switch log, the terminal staying on fd 3 for qd_say. A run that then ends other than through qd_done (an
 # unexpected failure under set -e: a full disk while a release file is written) is recorded `aborted` and paged
 # URGENT on its way out. Calling it again does nothing. Fails, with nothing changed, when the log cannot be written.
-#   qd_finish_from_here <app> <deploy|rollback> <first line>
+#   qd_finish_from_here <app> <deploy|rollback> <first line> [<from ref> <to ref>]
 qd_finish_from_here() {
   [[ -n "${_qd_finishing:-}" ]] && return 0
   qd_switch_log_ok || return 1
-  _qd_app="$1" _qd_action="$2"; shift 2
+  _qd_app="$1" _qd_action="$2" _qd_from="${4:-}" _qd_to="${5:-}"; shift 2
   # PIPE: a terminal line into a pipe whose reader is gone must not end the run; TTIN/TTOU: nor a background read or
   # write to the terminal.
   trap '' INT TERM HUP QUIT TSTP PIPE TTIN TTOU
@@ -560,8 +560,10 @@ _qd_on_exit() {
   [[ -n "${_qd_done:-}" ]] && return 0
   set +e
   qd_log "$(qd_now_utc) the $_qd_action of $_qd_app stopped part-way: an unexpected failure (exit $rc)"
-  qd_record "$_qd_app" "$_qd_action" aborted "" "" "exit $rc"
-  qd_page "$_qd_app: $_qd_action stopped part-way" "qd-$_qd_action stopped on an unexpected failure (exit $rc) after its first change: $_qd_app may be stopped, and its release files may name either image. Run sudo qd-status and read /srv/quantdesk/deploy/switch.log (rollback-drill.md). If anything is open at the broker, follow kill-and-flatten.md." 5
+  local schema=""
+  [[ "$_qd_app" == api ]] && schema=" The api schema may already be stepped down; a dump from just before is in /srv/quantdesk/backups/pre-step-down (rollback-drill.md, api section)."
+  qd_record "$_qd_app" "$_qd_action" aborted "$_qd_from" "$_qd_to" "exit $rc"
+  qd_page "$_qd_app: $_qd_action stopped part-way" "qd-$_qd_action stopped on an unexpected failure (exit $rc) after its first change: $_qd_app may be stopped, and its release files may name either image. Run sudo qd-status and read /srv/quantdesk/deploy/switch.log (rollback-drill.md).$schema If anything is open at the broker, follow kill-and-flatten.md." 5
   qd_say "the $_qd_action of $_qd_app stopped part-way: an unexpected failure (exit $rc; details in $QD_DEPLOY_LOG/switch.log)"
   return 0
 }
@@ -571,7 +573,7 @@ _qd_on_exit() {
 qd_wait_api_jobs() {
   local waited=0 running
   while :; do
-    running=$(docker ps -q --filter "name=^qd-api-" 2>/dev/null) || return 2
+    running=$(qd_docker_quick ps -q --filter "name=^qd-api-" 2>/dev/null) || return 2
     [[ -z "$running" ]] && return 0
     (( waited >= QD_JOB_WAIT_S )) && return 1
     sleep 5; waited=$((waited + 5))

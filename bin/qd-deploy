@@ -148,7 +148,7 @@ if ! qd_regate "$app"; then
 fi
 
 switch_log="$QD_DEPLOY_LOG/switch.log"
-qd_finish_from_here "$app" deploy "switching $app to $digest" || qd_die "cannot write $switch_log; nothing changed"
+qd_finish_from_here "$app" deploy "switching $app to $digest" "$from" "$ref" || qd_die "cannot write $switch_log; nothing changed"
 say() { qd_say "$@" || true; }
 qd_log "$(qd_now_utc) switching $app from ${from:-none} to $digest"
 

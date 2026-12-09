@@ -96,7 +96,7 @@ if [[ "$app" == api ]]; then
     jobs_now=$(docker ps -q --filter "name=^qd-api-" 2>/dev/null) || refuse "refused: cannot list running jobs; nothing changed"
     [[ -z "$jobs_now" ]] || refuse "refused: an api job started during the rollback; nothing changed (try again when it ends)"
     # From the stop to the swap the api is down: from here the run finishes (qd_finish_from_here).
-    qd_finish_from_here "$app" rollback "$target_msg (schema step-down to $head first)" \
+    qd_finish_from_here "$app" rollback "$target_msg (schema step-down to $head first)" "$cur" "$prev" \
       || refuse "cannot write $QD_DEPLOY_LOG/switch.log; nothing changed"
     if ! qd_api_step_down "$head"; then
       if qd_apply "$app" "$cur"; then
@@ -116,7 +116,7 @@ if [[ "$app" == api ]]; then
   fi
 fi
 
-qd_finish_from_here "$app" rollback "$target_msg" || qd_die "cannot write $QD_DEPLOY_LOG/switch.log; nothing changed"
+qd_finish_from_here "$app" rollback "$target_msg" "$cur" "$prev" || qd_die "cannot write $QD_DEPLOY_LOG/switch.log; nothing changed"
 qd_log "$(qd_now_utc) $target_msg (was ${cur##*@})"
 qd_write_release "$app" "$prev"      # the current file becomes .previous: the swap
 if qd_apply "$app" "$prev"; then

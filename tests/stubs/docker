@@ -21,6 +21,7 @@ case "$1" in
     # the terminal's Ctrl-C does (this stub dies of it too when it is in that group).
     if [[ -n "${STUB_GROUP_SIG_ON_DUMP:-}" ]]; then
       p=$PPID; while [[ "$p" -gt 1 ]] && ! ps -o command= -p "$p" | grep -qE 'qd-(deploy|rollback)'; do p=$(ps -o ppid= -p "$p" | tr -d ' '); done
+      touch "$STUB_STATE/dump-sig-sent"
       [[ "$p" -gt 1 ]] && kill -"$STUB_GROUP_SIG_ON_DUMP" -- "-$(ps -o pgid= -p "$p" | tr -d ' ')"
       sleep 1
     fi
