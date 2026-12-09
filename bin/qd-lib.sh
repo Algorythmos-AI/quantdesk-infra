@@ -155,6 +155,7 @@ qd_kb_as_gb() { awk -v k="$1" 'BEGIN {printf "%.1f", k / 1048576}'; }
 # symbol, price, account number or host name. The bot token and chat id go to curl on stdin (-K -), never on a
 # command line. Plain text; priority 5 URGENT, 4 ALERT, 3 NOTICE, 1-2 INFO and silent. At most 5 seconds; never
 # fails its caller.
+# qd_page never fails its caller; it sets QD_PAGE_SENT=yes|no for a caller that must know whether the page left.
 qd_page() {
   local title="$1" body="$2" prio="${3:-4}" token="" chat="" label silent=false out=""
   if [[ -r "$QD_PAGING" ]]; then
@@ -163,13 +164,15 @@ qd_page() {
   fi
   if [[ ! "$token" =~ ^[0-9]{1,20}:[A-Za-z0-9_-]{20,128}$ || ! "$chat" =~ ^-?[0-9]{1,20}$ ]]; then
     qd_log "no usable Telegram bot token and chat id configured; page not sent: $title"
+    QD_PAGE_SENT=no
     return 0
   fi
   case "$prio" in 5) label=URGENT ;; 4) label=ALERT ;; 3) label=NOTICE ;; *) label=INFO; silent=true ;; esac
   out=$(printf 'url = "https://api.telegram.org/bot%s/sendMessage"\ndata-urlencode = "chat_id=%s"\n' "$token" "$chat" \
     | curl -fsS --max-time 5 -K - --data-urlencode "text=QuantDesk $label: $title"$'\n'"$body" \
         --data-urlencode "disable_notification=$silent" 2>/dev/null) || out=""
-  [[ "$out" == *'"ok":true'* ]] || qd_log "Telegram unreachable or refused; page not sent: $title"
+  QD_PAGE_SENT=no
+  if [[ "$out" == *'"ok":true'* ]]; then QD_PAGE_SENT=yes; else qd_log "Telegram unreachable or refused; page not sent: $title"; fi
   return 0
 }
 

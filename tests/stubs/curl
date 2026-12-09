@@ -58,5 +58,7 @@ title="${text%%$'\n'*}"; body=""; [[ "$text" == *$'\n'* ]] && body="${text#*$'\n
 printf '%s | %s | %s silent=%s\n' "$title" "${body//$'\n'/ }" "${cfg//$'\n'/ }" "$silent" >> "$STUB_PAGES"
 answer="${STUB_CURL_ANSWER:-}"
 [[ -n "$answer" ]] || answer='{"ok":true,"result":{}}'
+# STUB_TG_ANSWER, when set, answers the Bot API alone (STUB_CURL_ANSWER then answers only the other urls).
+[[ "$url" == https://api.telegram.org/* && -n "${STUB_TG_ANSWER:-}" ]] && answer="$STUB_TG_ANSWER"
 printf '%s' "$answer"
 exit 0
