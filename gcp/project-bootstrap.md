@@ -16,7 +16,7 @@ before running, and fix this file by pull request if one has changed.
 | `<ORG_ID>` | the organisation's numeric id (`gcloud organizations list`), when the account has one; the project is created under it so it shows in the organisation's resource list |
 | `<BILLING_ACCOUNT_ID>` | from `gcloud billing accounts list` |
 | `<OWNER_EMAIL>` | the owner's Google account, the only principal in the project |
-| `<BUDGET>` | the monthly budget the owner chooses, **in the billing account's currency** (`gcloud billing accounts describe <BILLING_ACCOUNT_ID> --format='value(currencyCode)'`), e.g. `95AUD` or `60USD`; an e2-standard-2 with a 60 GB disk is in the tens of dollars |
+| `<BUDGET>` | the monthly budget the owner chooses, **in the billing account's currency** (`gcloud billing accounts describe <BILLING_ACCOUNT_ID> --format='value(currencyCode)'`), e.g. `95AUD` or `60USD`; an e2-standard-4 with a 60 GB disk is about US$100 a month on demand |
 
 ## 1. Project, billing, budget
 
@@ -123,7 +123,7 @@ done
 
 ```bash
 cp gcp/vm/cloud-init.yaml qd-cloud-init.yaml     # from a checkout of quantdesk-infra
-gcloud compute instances create quantdesk-host --zone=us-east1-b --machine-type=e2-standard-2 \
+gcloud compute instances create quantdesk-host --zone=us-east1-b --machine-type=e2-standard-4 \
   --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud \
   --boot-disk-size=60GB --boot-disk-type=pd-balanced \
   --service-account="${SA}" --scopes=cloud-platform \
