@@ -48,13 +48,13 @@ and bounded in cost (section 9). The gateway first meets a real broker with real
 | | |
 |---|---|
 | Name | `<VM_NAME>`, in a GCP project of its own that only the owner can reach ([../gcp/project-bootstrap.md](../gcp/project-bootstrap.md)) |
-| Machine | e2-standard-2 (2 vCPU, 8 GB) to start, resized on measurement (`sar` history from sysstat); `<ZONE>` |
+| Machine | e2-standard-4 (4 vCPU, 16 GB) since 2026-12-10, resized from the e2-standard-2 (2 vCPU, 8 GB) it started on, after the P2 sessions measured market-data at one full core and the host at load ~2; `<ZONE>` |
 | Disk | 60 GB pd-balanced boot disk, daily snapshot schedule `qd-daily` (14 days) |
 | OS | Ubuntu 24.04 LTS, shielded VM (secure boot, vTPM, integrity monitoring), `TZ=UTC` |
 | Inbound | none: SSH only through IAP (35.235.240.0/20), OS Login; the console only through the Cloudflare Tunnel (outbound) |
 | Cloud identity | one dedicated service account, `qd-host-secrets`, with `secretmanager.secretAccessor` on each named secret and nothing else; no default service account |
 | Time | chrony from the metadata server's NTP; `qd-clock-check` pages over 100 ms; execution disarms at 2 s |
-| Memory | zram swap (RAM only), so tmpfs secrets never reach the disk; `quantdesk.slice` caps every container at 6.5 GB in all |
+| Memory | zram swap (RAM only), so tmpfs secrets never reach the disk; `quantdesk.slice` caps every container and job at 13 GB in all (MemoryHigh 12 GB) |
 | Updates | security only, Saturdays, never an automatic reboot; Docker and cloudflared pinned and held |
 
 First boot is `gcp/vm/cloud-init.yaml`. It leaves **Docker stopped**: Docker starts only after the owner runs

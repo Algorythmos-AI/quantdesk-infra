@@ -3,8 +3,9 @@ Description=QuantDesk: every container (compose cgroup_parent) and every job uni
 Before=slices.target
 
 [Slice]
-# The e2-standard-2 has 8 GB: leave the system (dockerd, journald, sshd, the guest agent) at least 1.5 GB.
-MemoryHigh=6G
-MemoryMax=6500M
+# The e2-standard-4 has 16 GB (about 15.6 GiB usable; resized from the e2-standard-2 on 2026-12-10): leave the system
+# (dockerd, journald, sshd, the guest agent) at least 2.5 GB.
+MemoryHigh=12G
+MemoryMax=13G
 CPUWeight=100
 TasksMax=4096
