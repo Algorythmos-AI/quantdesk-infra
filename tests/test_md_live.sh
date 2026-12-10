@@ -28,4 +28,70 @@ rm -rf "$T"
 setup; STUB_CURL_ANSWER=000 "$HERE/../bin/qd-md-live" >/dev/null 2>&1; rc=$?
 check "no answer: exit 1 and a /fail ping" bash -c "test $rc = 1 && grep -q 'qd-market-data-live/fail\"' '$STUB_PAGES'"
 rm -rf "$T"
+
+# Dropped tape rows (2026-12-09): /health is 200 and the unit never fails for them; qd-md-live pages on its own,
+# once an hour, with its own words, and keeps the total on the data disk.
+drops() { mkdir -p "$QD_ROOT/market-data/tape/dropped"; printf '%s' "$2" > "$QD_ROOT/market-data/tape/dropped/$1.json"; }
+tg() { printf 'QD_HC_PING_KEY=fake-ping-key-for-tests\nQD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\nQD_TELEGRAM_CHAT_ID=-1007\n' > "$QD_PAGING"; }
+OKTG='{"ok":true,"result":{}}'
+run() { STUB_CURL_ANSWER=200 STUB_TG_ANSWER="${TG:-$OKTG}" "$HERE/../bin/qd-md-live" 2>>"$T/err" >/dev/null; }
+pages() { grep -c 'market-data is dropping tape rows' "$STUB_PAGES" || true; }
+state() { sed -n 1p "$QD_ROOT/monitor/md-live.dropped"; }
+
+setup; tg; drops 2026-12-09 '{"backlog": 100, "late": 0, "stop": 0, "write": 0}'
+run; rc=$?
+check "drops, first run: records the total on the data disk, exit 0, no page" bash -c "test $rc = 0 && test \"\$(sed -n 1p '$QD_ROOT/monitor/md-live.dropped')\" = 100 && ! grep -q 'dropping tape rows' '$STUB_PAGES'"
+run; check "drops, no new rows: no page" test "$(pages)" = 0
+drops 2026-12-09 '{"backlog": 150, "late": 0, "stop": 0, "write": 2}'
+run; rc=$?
+check "drops grew: exit 0 (the unit does not fail)" test "$rc" = 0
+check "drops grew: one drop page, in its own words" test "$(pages)" = 1
+check "drops grew: the live ping is still a success" \
+  bash -c "grep -q 'qd-market-data-live\"' '$STUB_PAGES' && ! grep -q '/fail' '$STUB_PAGES'"
+check "drops grew: the log names the new rows" grep -q "dropped 52 tape rows" "$T/err"
+check "drops grew: the total moves on" test "$(state)" = 152
+drops 2026-12-08 '{"late": 7}'
+run
+check "more drops within the hour: no second page" test "$(pages)" = 1
+check "more drops within the hour: the total is held for the next page" test "$(state)" = 152
+touch -t 202001010000 "$QD_RUN/alert/md-live-dropped"
+run
+check "after the hour: one page for everything since" bash -c "test \"\$(grep -c 'dropping tape rows' '$STUB_PAGES')\" = 2 && grep -q 'dropped 7 tape rows' '$T/err'"
+check "after the hour: the total moves on" test "$(state)" = 159
+rm -rf "$T"
+
+setup; tg; drops 2026-12-05 '{"late": 1000}'; drops 2026-12-09 '{"backlog": 10}'; run
+printf 'not json' > "$QD_ROOT/market-data/tape/dropped/2026-12-05.json"
+drops 2026-12-09 '{"backlog": 20}'
+run
+check "an unreadable file: logged by name, at its last good figure" grep -q "cannot read the dropped counts in 2026-12-05.json; it counts at its last good figure, 1000" "$T/err"
+check "an unreadable file: paged once" bash -c "test \"\$(grep -c 'dropped counts unreadable' '$STUB_PAGES')\" = 1"
+check "an unreadable file does not hide drops in the others" bash -c "test \"\$(grep -c 'dropping tape rows' '$STUB_PAGES')\" = 1 && grep -q 'dropped 10 tape rows' '$T/err'"
+touch -t 202001010000 "$QD_RUN/alert/md-live-dropped"; run
+check "the same unreadable file: not paged again" bash -c "test \"\$(grep -c 'dropped counts unreadable' '$STUB_PAGES')\" = 1"
+drops 2026-12-05 '{"late": 1000}'; touch -t 202001010000 "$QD_RUN/alert/md-live-dropped"; run
+check "the file reads again: no false burst" test "$(pages)" = 1
+check "the file reads again: total unchanged" test "$(state)" = 1020
+rm -rf "$T"
+
+setup; tg; drops 2026-12-09 '{"backlog": 10}'; run
+drops 2026-12-09 '{"backlog": 40}'
+TG=refused run; rc=$?
+check "Telegram refuses the drop page: the run fails (qd-alert@ tries)" test "$rc" = 1
+check "Telegram refuses the drop page: the paged total is held" test "$(state)" = 10
+TG='{"ok":true}' run; rc=$?
+check "Telegram back: the page goes out at once, for every row since" bash -c "test $rc = 0 && grep -q 'dropped 30 tape rows since the last page' '$T/err' && test \"\$(sed -n 1p '$QD_ROOT/monitor/md-live.dropped')\" = 40"
+rm -rf "$T"
+
+setup; tg; drops 2026-12-09 '{"backlog": 10}'; run
+rm -rf "$QD_RUN"; drops 2026-12-09 '{"backlog": 15, "stop": 3}'
+run
+check "after a reboot (QD_RUN empty): drops since the last run still page" test "$(pages)" = 1
+rm -rf "$T"
+setup; tg; drops 2026-12-09 '{"backlog": 10}'
+mkdir -p "$QD_ROOT/monitor/md-live.dropped.tmp"    # a folder where the temp file goes: the write fails
+run; rc=$?
+check "the state cannot be written: the run fails" test "$rc" = 1
+check "the state cannot be written: logged" grep -q "cannot write .*md-live.dropped" "$T/err"
+rm -rf "$T"
 exit "$fails"

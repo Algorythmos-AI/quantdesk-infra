@@ -1,7 +1,7 @@
 #cloud-config
 # Ported from trading-lab-research@96b66c09 deploy/gcp/cloud-init.yaml; changes: Docker host, pinned vendor packages, qd users, no clone.
 #
-# First boot of quantdesk-host (Ubuntu 24.04, e2-standard-2, us-east1), passed once as the instance's user-data
+# First boot of quantdesk-host (Ubuntu 24.04, e2-standard-4, us-east1), passed once as the instance's user-data
 # (gcp/project-bootstrap.md). Later changes ship through the infra checkout and `sudo qd-install-units`.
 # No secrets here and none on disk: the apps' secrets are rendered from Secret Manager into tmpfs.
 #
