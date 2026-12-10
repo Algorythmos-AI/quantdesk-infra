@@ -54,7 +54,7 @@ and bounded in cost (section 9). The gateway first meets a real broker with real
 | Inbound | none: SSH only through IAP (35.235.240.0/20), OS Login; the console only through the Cloudflare Tunnel (outbound) |
 | Cloud identity | one dedicated service account, `qd-host-secrets`, with `secretmanager.secretAccessor` on each named secret and nothing else; no default service account |
 | Time | chrony from the metadata server's NTP; `qd-clock-check` pages over 100 ms; execution disarms at 2 s |
-| Memory | zram swap (RAM only), so tmpfs secrets never reach the disk; `quantdesk.slice` caps every container at 6.5 GB in all |
+| Memory | zram swap (RAM only), so tmpfs secrets never reach the disk; `quantdesk.slice` caps every container and job at 13 GB in all (MemoryHigh 12 GB) |
 | Updates | security only, Saturdays, never an automatic reboot; Docker and cloudflared pinned and held |
 
 First boot is `gcp/vm/cloud-init.yaml`. It leaves **Docker stopped**: Docker starts only after the owner runs
