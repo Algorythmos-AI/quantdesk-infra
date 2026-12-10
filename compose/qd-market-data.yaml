@@ -56,9 +56,9 @@ services:
       - /srv/quantdesk/control:/control:ro
     stop_grace_period: 30s
     mem_limit: 1g
-    # The streams' peaks at the open and close need more than one CPU: the event loop and the tape encoder
-    # processes each use up to about one core. 2.5 of the e2-standard-4's 4 vCPUs (resized 2026-12-10). A cap, not
-    # a reservation: execution still outranks it under contention (cpu_shares in qd-execution.yaml).
+    # The streams' peaks at the open and close need more than one CPU (the event loop and the tape writer). 2.5 of
+    # the e2-standard-4's 4 vCPUs (resized 2026-12-10). A cap, not a reservation: under contention execution is
+    # weighted 2:1 ahead of it (cpu_shares in qd-execution.yaml).
     cpus: 2.5
     pids_limit: 200
     healthcheck: *health-timing
