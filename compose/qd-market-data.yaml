@@ -56,7 +56,7 @@ services:
       - /srv/quantdesk/control:/control:ro
     stop_grace_period: 30s
     # 2g: the tape buffer is bounded at 256 MiB, but with two encoder processes (QD_MD_TAPE_ENCODERS, default 2) the
-    # anonymous memory reaches ~600 MiB at saturation, and the day's part files keep ~450 MiB of reclaimable slab and
+    # anonymous memory reaches ~600 MiB at saturation, and the day's part files keep ~590 MiB of reclaimable slab and
     # page cache in this cgroup. At 1g the cgroup sat at its limit reclaiming all session (2026-12-10).
     mem_limit: 2g
     # The streams' peaks at the open and close need more than one CPU (the event loop and the tape writer). 2.5 of
