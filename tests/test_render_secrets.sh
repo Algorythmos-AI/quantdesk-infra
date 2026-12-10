@@ -70,7 +70,7 @@ answers OK test-data-2; rc=$(run)
 answers OK test-data-2c; sed 's/^qd-market-data-alpaca-key-id OK .*/qd-market-data-alpaca-key-id ERROR/' "$STUB_ANSWERS" > "$STUB_ANSWERS.err"
 : > "$STUB_LOG"; rm -f "$STUB_LOG.reads"; export STUB_ERROR_TIMES=1; rc=$(run)
 check "one secret timed out once: tried again, rendered (exit 0)" test "$rc" = 0 -a "$(cat "$S/market-data/qd_data_key_id")" = test-data-2c -a "$(grep '^sleep' "$STUB_LOG" | paste -sd, -)" = "sleep 5"
-check "the retry names the secret, not its value" grep -q 'qd-market-data-alpaca-key-id' "$T/out"
+check "the retry names the secret, not its value" bash -c "grep -q 'qd-market-data-alpaca-key-id' '$T/out' && ! grep -q 'test-data-2c\\|fake-token\\|test-ping' '$T/out'"
 unset STUB_ERROR_TIMES
 answers OK test-data-2; rc=$(run)
 
