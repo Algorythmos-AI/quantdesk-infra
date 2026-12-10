@@ -8,4 +8,10 @@ if [[ -n "${STUB_READER_FAIL_TIMES:-}" ]]; then
   echo read >> "$STUB_LOG.reads"
   (( $(wc -l < "$STUB_LOG.reads") <= STUB_READER_FAIL_TIMES )) && exit 1
 fi
+# STUB_ERROR_TIMES=<n>: the first n reads answer from $STUB_ANSWERS.err (one secret ERROR: a call that timed out),
+# the next ones from $STUB_ANSWERS. Counted in $STUB_LOG.reads too.
+if [[ -n "${STUB_ERROR_TIMES:-}" ]]; then
+  echo read >> "$STUB_LOG.reads"
+  if (( $(wc -l < "$STUB_LOG.reads") <= STUB_ERROR_TIMES )); then cat "$STUB_ANSWERS.err"; exit 0; fi
+fi
 cat "$STUB_ANSWERS"
