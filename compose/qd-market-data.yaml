@@ -55,10 +55,14 @@ services:
       - /srv/quantdesk/market-data:/data
       - /srv/quantdesk/control:/control:ro
     stop_grace_period: 30s
-    mem_limit: 1g
-    # The streams' peaks at the open and close need more than one CPU (the writer thread and gzip run beside the
-    # event loop). Execution outranks it under contention (cpu_shares in qd-execution.yaml).
-    cpus: 1.5
+    # 2g: the tape buffer is bounded at 256 MiB, but with two encoder processes (QD_MD_TAPE_ENCODERS, default 2) the
+    # anonymous memory reaches ~600 MiB at saturation, and the day's part files keep ~590 MiB of reclaimable slab and
+    # page cache in this cgroup. At 1g the cgroup sat at its limit reclaiming all session (2026-12-10).
+    mem_limit: 2g
+    # The streams' peaks at the open and close need more than one CPU (the event loop and the tape writer). 2.5 of
+    # the e2-standard-4's 4 vCPUs (resized 2026-12-10). A cap, not a reservation: under contention execution is
+    # weighted about 1.7:1 ahead of it (cpu_shares 2048 in qd-execution.yaml; cpu.weight 173 vs 100 on cgroup v2).
+    cpus: 2.5
     pids_limit: 200
     healthcheck: *health-timing
     networks:

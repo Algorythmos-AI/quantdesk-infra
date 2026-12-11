@@ -384,16 +384,15 @@ def s05_market_data_down(st: Stack) -> list[str]:
     check(after == before + 1, f"the digest spooled {after - before} pages, expected 1 (spool {before} -> {after})")
     page = st.newest_page()
     check(page.get("priority") == 4, f"the digest page has priority {page.get('priority')}, not 4 (desk not ok)")
-    # quantdesk-api jobs.run_digest: "Health digest <NY date>: <status>; <n> services, <k> not ok (<names>)", then
-    # core's scrubber. The scrubber takes "data" out of "(market-data)" as a ticker-shaped word (pinned core
-    # 91eab81b sanitise._LOWER_TICKER), so the page reads "(market-(sym))": what survives of the name is "market-".
-    # The page carries no STALE code (the digest lists names only); STALE is asserted exactly on /health above.
+    # quantdesk-api jobs.run_digest (api #23): "Health digest <NY date>: <status>; <n> services, <k> not ok: <name>
+    # <code>, ...", then core's scrubber. Since #23 the name and the lower-case code survive the scrubber whole (before
+    # it, the page read "(market-(sym))"), so the page names market-data and says why: stale.
     msg = str(page.get("message", ""))
     check(
-        re.search(r": down; 1 services, 1 not ok \(market-", msg) is not None,
-        f"the digest page does not name {MD} as the one service not ok: {msg[:200]}",
+        re.search(r": down; 1 services, 1 not ok: market-data stale\b", msg) is not None and "(sym)" not in msg,
+        f"the digest page does not name {MD} as the one service not ok, with its code: {msg[:200]}",
     )
-    notes.append("digest job spooled one priority-4 page: down, 1 of 1 services not ok, names market-")
+    notes.append("digest job spooled one priority-4 page: down, 1 of 1 services not ok: market-data stale")
 
     r = st.signed_post("/ingest/health", health_doc(now(), MD))
     check(200 <= r.status < 300, f"the recovery heartbeat answered {r.status} {r.body[:200]}")
