@@ -2,7 +2,10 @@
 # OWNER ONLY, the host fallback when the console cannot be reached. Writes the ROOT kill file in core's format
 # (quantdesk-core src/quantdesk_core/kill.py: a `quantdesk/control@1` record of `type: kill`, scope root), which
 # execution and every engine read from /control/ROOT. State 1 no entries; 2 cancel all working orders; 3 flatten.
-# The higher of ROOT and an engine's own file wins, so this can raise a kill, never lower another one.
+# The higher of ROOT and an engine's own file wins, and ROOT itself is never lowered here: a state below the one in
+# force is refused (exit 2), as core's KillFiles.set refuses it. To go down, clear, then set the new state.
+# Every write and the clear hold core's lock (<control>/.lock, flock), the one the api's kill and kill_clear hold,
+# so a console write landing at the same moment can never undo this one, or this one undo it.
 #
 #   sudo qd-kill 1|2|3            write /srv/quantdesk/control/ROOT (atomic; 0644, owned by api's uid)
 #   sudo qd-kill clear            move ROOT to /srv/quantdesk/control-audit/ROOT.cleared-<UTC time> (kept as
@@ -18,8 +21,22 @@ dir="$QD_ROOT/control"
 [[ -d "$dir" ]] || qd_die "$dir is missing (engines already count that as state 1)"
 ts=$(date -u '+%Y-%m-%dT%H:%M:%S+00:00')
 
+# core's kill lock: created as core creates it (0664, api's uid) when no writer has made it yet; wait up to 10 s
+lock="$dir/.lock"
+if [[ ! -e "$lock" ]]; then
+  install -m 0664 /dev/null "$lock"; chown 10010:10010 "$lock"
+fi
+exec 8<"$lock"
+flock -w 10 8 || qd_die "the kill lock is held by another writer (the api); nothing was changed, try again"
+
 case "$1" in
   1|2|3)
+    # the state in force; an unreadable ROOT is read by everyone as state 1, so it never stands in the way
+    cur=$(jq -er '.state | select(type == "number")' "$dir/ROOT" 2>/dev/null || echo 0)
+    if (( $1 < cur )); then
+      echo "qd-kill: ROOT is at kill state $cur; refusing to lower it to $1. To go down: sudo qd-kill clear, then set it" >&2
+      exit 2
+    fi
     # The temp file is written outside the kill folder (core would read a stray one as a kill), same filesystem.
     install -d -m 0750 "$QD_ROOT/control-audit"
     tmp=$(mktemp "$QD_ROOT/control-audit/.ROOT.XXXXXX")
