@@ -41,6 +41,7 @@ services:
       https_proxy: http://172.30.0.2:3128
       NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
       no_proxy: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
+      QD_MD_TAPE_ENCODERS: "3"   # encoder processes (1-4). 2 still dropped rows to backlog at the 2026-12-11 open
     secrets:
       - {source: qd_data_key_id, target: qd_data_key_id}
       - {source: qd_data_secret_key, target: qd_data_secret_key}
@@ -55,14 +56,15 @@ services:
       - /srv/quantdesk/market-data:/data
       - /srv/quantdesk/control:/control:ro
     stop_grace_period: 30s
-    # 2g: the tape buffer is bounded at 256 MiB, but with two encoder processes (QD_MD_TAPE_ENCODERS, default 2) the
-    # anonymous memory reaches ~600 MiB at saturation, and the day's part files keep ~590 MiB of reclaimable slab and
-    # page cache in this cgroup. At 1g the cgroup sat at its limit reclaiming all session (2026-12-10).
+    # 2g: the tape buffer is bounded at 256 MiB. Two encoder processes put the anonymous memory at ~600 MiB at
+    # saturation (about +150 MiB a process), and the day's part files keep ~590 MiB of reclaimable slab and page
+    # cache in this cgroup. At 1g the cgroup sat at its limit reclaiming all session (2026-12-10).
     mem_limit: 2g
-    # The streams' peaks at the open and close need more than one CPU (the event loop and the tape writer). 2.5 of
-    # the e2-standard-4's 4 vCPUs (resized 2026-12-10). A cap, not a reservation: under contention execution is
-    # weighted about 1.7:1 ahead of it (cpu_shares 2048 in qd-execution.yaml; cpu.weight 173 vs 100 on cgroup v2).
-    cpus: 2.5
+    # The streams' peaks at the open and close need more than one CPU (the event loop and the encoder processes).
+    # 3.5 of the e2-standard-4's 4 vCPUs: at 2.5 the cgroup was throttled through the 2026-12-11 open and rows were
+    # dropped to backlog. A cap, not a reservation: under contention execution is weighted about 1.7:1 ahead of it
+    # (cpu_shares 2048 in qd-execution.yaml; cpu.weight 173 vs 100 on cgroup v2).
+    cpus: 3.5
     pids_limit: 200
     healthcheck: *health-timing
     networks:
@@ -90,6 +92,7 @@ services:
       NO_PROXY: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
       no_proxy: localhost,127.0.0.1,api,postgres,execution,market-data,172.30.0.0/16
       QD_JOB_TIMEOUT_S: ${QD_JOB_TIMEOUT_S:-}   # the unit's timeout_s (qd-render-units); the archive's deadline sits inside it
+      QD_MD_ARCHIVE_WORKERS: "32"   # parallel uploads (max 32); 16 moved ~50 objects/s, too slow for a 245k-part day plus a backlog
     volumes:
       - /srv/quantdesk/market-data:/data
       - /srv/quantdesk/control:/control:ro
