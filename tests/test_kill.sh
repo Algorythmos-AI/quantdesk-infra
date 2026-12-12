@@ -16,7 +16,7 @@ only_kill_files() {   # every entry in the kill folder is ROOT or an engine name
   for f in "$QD_ROOT/control"/* "$QD_ROOT/control"/.[!.]*; do
     [[ -e "$f" ]] || continue
     n=$(basename "$f")
-    [[ "$n" == ROOT || "$n" =~ ^[a-z][a-z0-9_]{1,23}$ ]] || return 1
+    [[ "$n" == ROOT || "$n" == .lock || "$n" =~ ^[a-z][a-z0-9_]{1,23}$ ]] || return 1
   done
 }
 
@@ -36,5 +36,28 @@ check "the cleared record is kept in control-audit" bash -c "ls '$QD_ROOT/contro
 check "a second clear with nothing in force is refused" test "$rc" = 2
 "$HERE/../bin/qd-kill" 4 >/dev/null 2>&1; rc=$?
 check "state 4 is refused" test "$rc" = 2 -a ! -e "$QD_ROOT/control/ROOT"
+# never lower: the host can raise ROOT, never take a flatten down to "no entries" (core's KillFiles.set refuses the
+# same; lowering is a clear, then a new kill)
+state() { jq -r .state "$QD_ROOT/control/ROOT"; }
+"$HERE/../bin/qd-kill" 3 >/dev/null 2>&1
+"$HERE/../bin/qd-kill" 1 >/dev/null 2>&1; rc=$?
+check "qd-kill 1 over a kill 3 is refused" test "$rc" = 2
+check "the kill 3 stays in force" test "$(state)" = 3
+"$HERE/../bin/qd-kill" 3 >/dev/null 2>&1; rc=$?
+check "the same state again is accepted" test "$rc" = 0 -a "$(state)" = 3
+"$HERE/../bin/qd-kill" clear >/dev/null 2>&1
+"$HERE/../bin/qd-kill" 1 >/dev/null 2>&1 && "$HERE/../bin/qd-kill" 2 >/dev/null 2>&1; rc=$?
+check "a kill 1 can be raised to 2" test "$rc" = 0 -a "$(state)" = 2
+echo 'not json' > "$QD_ROOT/control/ROOT"
+"$HERE/../bin/qd-kill" 1 >/dev/null 2>&1; rc=$?
+check "an unreadable ROOT (read as state 1) can be replaced" test "$rc" = 0 -a "$(state)" = 1
+# the lock core's writers hold (the api's kill and kill_clear): a held lock refuses, and nothing is written
+"$HERE/../bin/qd-kill" 3 >/dev/null 2>&1
+STUB_LOCKED=1 "$HERE/../bin/qd-kill" clear >/dev/null 2>&1; rc=$?
+check "clear with the kill lock held is refused" test "$rc" != 0 -a "$(state)" = 3
+"$HERE/../bin/qd-kill" clear >/dev/null 2>&1
+STUB_LOCKED=1 "$HERE/../bin/qd-kill" 3 >/dev/null 2>&1; rc=$?
+check "a kill with the kill lock held is refused, nothing written" test "$rc" != 0 -a ! -e "$QD_ROOT/control/ROOT"
+check "the kill folder holds only kill files and core's lock" only_kill_files
 rm -rf "$T"
 exit "$fails"
