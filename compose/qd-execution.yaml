@@ -36,6 +36,7 @@ services:
       QD_DB_HOST: postgres
       QD_DB_NAME: quantdesk
       QD_DB_USER: qd_execution
+      QD_ENGINES: options_clone   # this phase's only engine; must match the api's api.json `engines` (Gap Hunter is parked)
       QD_PROXY_URL: http://egress-proxy:3128   # core: a host name (it refuses numeric hosts)
       HTTPS_PROXY: http://172.30.0.2:3128      # other libraries
       https_proxy: http://172.30.0.2:3128
@@ -80,6 +81,7 @@ services:
       QD_DB_HOST: postgres
       QD_DB_NAME: quantdesk
       QD_DB_USER: qd_execution
+      QD_ENGINES: options_clone   # this phase's only engine; must match the api's api.json `engines` (Gap Hunter is parked)
       QD_PROXY_URL: http://egress-proxy:3128   # core: a host name (it refuses numeric hosts)
       HTTPS_PROXY: http://172.30.0.2:3128      # other libraries
       https_proxy: http://172.30.0.2:3128
