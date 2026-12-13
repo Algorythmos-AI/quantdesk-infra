@@ -245,6 +245,24 @@ commits on `main`: console #21 `ffc25bd0`, api #20 `26df5e7f`, market-data #22 `
 - `sudo qd-deploy market-data` 07:40 UTC (last: the restart drops both streams): now `sha256:bf24d661…`; contracts lock
   checked. Session 3 is the first on market-data `bc0d4453`.
 
+### Step 3j: the release of 2026-12-13 (after the independent review)
+
+**Done**, 2026-12-13 05:26–05:31 UTC (Sunday 00:26 New York), outside the window, not armed, typed by the owner on the
+host. Releases on `main`: infra #92 `0f53035`, api #27 `1e8c3ef`, console #28 `504bfaf`, execution #31 `52d466f`,
+options-clone #16 `d1176b0`, market-data #38 `4434aeb`. Digests checked against each release's `ci` push before the
+run; `qd-deploy` checks them against `:main` again.
+
+- Infra checkout `4570376` → `0f53035`, working tree clean; `sudo qd-install-units` exit 0 (12 units rendered, three
+  networks ok, 15 timers); Docker restarted, every container back healthy. `/usr/local/sbin/qd-kill` holds core's
+  kill lock (the #91 change is installed).
+- `sudo qd-deploy`, each `ok` and healthy, in this order: api `sha256:9f1ad464…` (previous `sha256:d38ed71b…`),
+  console `sha256:e803d11b…` (previous `sha256:4a37d814…`), execution `sha256:c07bdf3a…` (previous
+  `sha256:77ed71af…`), options-clone `sha256:42a4eb0b…` (first deploy), market-data `sha256:5363e880…` (previous
+  `sha256:79924450…`; last, as its restart drops both streams).
+- `qd-status` 05:30:56 UTC: armed no, no failed units, every app and base service `running/healthy`.
+- The next session is the first on market-data #35/#37 (the ledger off the event loop, defect 4): its `p2-report`
+  `loop_lag`, `enc_failures` and `ledger_drops` decide whether defect 4 is closed.
+
 **Note:** the tape archive run of 2026-12-08 failed, so one session is not archived: it stays on disk with no upload
 receipt, and the prune (which removes only sessions with a verified receipt) cannot remove it. The fix is in
 quantdesk-market-data PR #23.
