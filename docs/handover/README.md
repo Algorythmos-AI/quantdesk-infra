@@ -1,6 +1,6 @@
 # QuantDesk P0 handover — 2026-11-29 (final: foundation merged)
 
-**As of 2026-12-13 the current state is [state-2026-12-13.md](state-2026-12-13.md)**; start there. This page is a
+**As of 2026-12-15 the current state is [state-2026-12-15.md](state-2026-12-15.md)**; start there. This page is a
 historical record of P0, and [readiness-audit-2026-12-05.md](readiness-audit-2026-12-05.md) is the state it replaced.
 Superseded below: P1 is done (2026-12-05, [../runbooks/p1-record.md](../runbooks/p1-record.md)); options Level 2 is
 granted on the live account ([../runbooks/go-live-checklist.md](../runbooks/go-live-checklist.md)); the console's
