@@ -267,6 +267,29 @@ run; `qd-deploy` checks them against `:main` again.
 receipt, and the prune (which removes only sessions with a verified receipt) cannot remove it. The fix is in
 quantdesk-market-data PR #23.
 
+### Step 3k: the market-data releases of 2026-12-14 and 12-15
+
+**Done**, 2026-12-15, outside the window, not armed, typed by the owner on the host. Each release is a merge commit on
+`main`, and its image was pushed by `main`'s `ci`. Only market-data changed.
+
+- 01:41:20 UTC: `sudo qd-deploy market-data` to `sha256:1fc75a4d…` (#40 `c0a08ca`, from #39: defect 7's fix; previous
+  `sha256:5363e880…`). Healthy, 0 restarts, every `/health` check ok, entitlement probed ok. `/budget` read 22 requests
+  sent, which is 2 entitlement probes and P2's 20 reads (a quote and a chain read for each of 10 roots).
+- 05:53:18 UTC: to `sha256:c60713a0…` (#42 `ec06f9e`, from #41: `GET /streams`). At 05:54, `/streams` showed the stock
+  stream live with 10 quotes and 10 trades acknowledged, the option stream live with 400 quotes and 400 trades
+  acknowledged, and P2 at 40 contracts on each of 10 roots, 0 failed roots. The pass ran after midnight New York, so it
+  picked from that day's expiries.
+- 06:37:55 UTC: to `sha256:1aaa3c23…` (#44 `1f78c81`, from #43: defect 8's fix). At 06:38: healthy, 0 restarts, no
+  warnings; `/streams` unchanged (400 and 400 acknowledged, 40 a root, 0 failed). `qd-job` runs the tape prune on the
+  app's deployed image, so the 2026-12-16 03:30 UTC run is the first on the fix.
+- Free disk 64.1 GiB of 115.2 GiB, and the tape uses 42.9 GiB.
+
+**Session 2026-12-14: not countable.** It ran on `sha256:5363e880…`, with no P2 load (defect 7). The 2026-12-15 session
+is the first with P2's load on the stall fix (#35, #37).
+
+**Earlier sessions' tape drops**, from each manifest's `dropped_rows.backlog`: 2026-12-10 dropped 6.9% of its rows to the
+tape backlog and 2026-12-11 dropped 4.7%. Both ran on builds before 2026-12-13. Rows 3–5 must count them.
+
 ## Defects found in P2 (fixed in the P2 pull request unless said otherwise)
 
 1. **Job units carried a start-rate limit that counts timer starts.** `qd-render-units` wrote `StartLimitIntervalSec=6h`
@@ -359,6 +382,19 @@ quantdesk-market-data PR #23.
    `job` service in `compose/qd-market-data.yaml`, with the compose test updated. Fixed by #48, which disables it on the
    `job` service of `qd-market-data.yaml`, `qd-execution.yaml` and `qd-platform.yaml` (the other three images'
    healthcheck tests only the image itself).
+
+7. **A real calendar switched the P2 subscriptions off (quantdesk-market-data).** `_p2_loop` subscribed the P2 roots only
+   while the calendar was degraded. Execution's calendar relay (deployed 2026-12-13) gave market-data a real calendar, so
+   on 2026-12-14 nothing subscribed them and no engine ran. For 14:30–15:20 UTC the tape held 218 parts (0.9 MB), against
+   28,541 parts (2.5 GB) for the same window on 2026-12-11. **Fixed by market-data #39** (released as #40, step 3k): P2
+   subscribes whenever the entitlement gate is ok, and a refresh releases the contracts it no longer picks.
+8. **The tape prune outlasted its 30-minute limit (quantdesk-market-data).** Before deleting a session, the prune asked
+   the bucket about each file one HEAD at a time. On 2026-12-15, 03:30–04:00 UTC, it pruned 2026-12-05 and 12-06 (8
+   files each), then was stopped part-way through 2026-12-07 (68,785 files) and paged. It failed closed: 12-07 is
+   untouched, `pruning/` is empty and there is no 12-07 record. Each later run would stop at the same session. The cause
+   is inferred from the timing; no request was timed. **Fixed by market-data #43** (released as #44, step 3k): up to 32
+   HEADs in flight, at most 128 queued, stopping at the first failure; any failure still keeps the session. Proven by the
+   first run after the deploy (2026-12-16 03:30 UTC) if 2026-12-07 logs `"action":"deleted"` well inside 30 minutes.
 
 ## Deviation from D-030, recorded
 
