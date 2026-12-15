@@ -284,8 +284,11 @@ quantdesk-market-data PR #23.
   app's deployed image, so the 2026-12-16 03:30 UTC run is the first on the fix.
 - Free disk 64.1 GiB of 115.2 GiB, and the tape uses 42.9 GiB.
 
-**Session 2026-12-14: not countable.** It ran on `sha256:5363e880…`, with no P2 load (defect 7). The 2026-12-15 session
-is the first with P2's load on the stall fix (#35, #37).
+**Sessions from 2026-12-14 run with a real calendar** (execution's relay, deployed 2026-12-13). They are outside P2 as
+written: five sessions with the calendar degraded, fixed by the owner as 2026-12-07 to 12-11, and acceptance item 7
+expects the console to show market-data `degraded`. None gets a row here unless the owner revises P2's acceptance.
+2026-12-14 ran on `sha256:5363e880…` with no P2 load (defect 7). 2026-12-15 is the first session with P2's load on the
+stall fix (#35, #37), which is evidence for P5's criterion 3, not a P2 row.
 
 **Earlier sessions' tape drops**, from each manifest's `dropped_rows.backlog`: 2026-12-10 dropped 6.9% of its rows to the
 tape backlog and 2026-12-11 dropped 4.7%. Both ran on builds before 2026-12-13. Rows 3–5 must count them.
