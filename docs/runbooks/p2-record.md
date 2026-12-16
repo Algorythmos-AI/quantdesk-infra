@@ -6,7 +6,8 @@ sessions"): quantdesk-market-data runs on the host for **five clean sessions** w
 public, so the record holds **dates, statuses, commits, digests, counts, percentages and reason codes only**: never a
 symbol, a price, a headline, an address, an account number or a host name. The owner keeps the raw pastes.
 
-Started 2026-12-05 (Sydney). Follows [p1-record.md](p1-record.md) ("What P2 needs"). Status: **in progress**.
+Started 2026-12-05 (Sydney). Follows [p1-record.md](p1-record.md) ("What P2 needs"). Status: **closed** on the five
+sessions as written, confirmed by the owner on 2026-12-16 ("Closing" below).
 
 ## Inputs fixed for P2
 
@@ -34,6 +35,14 @@ Started 2026-12-05 (Sydney). Follows [p1-record.md](p1-record.md) ("What P2 need
 | quantdesk-console | `ffc25bd0` (release PR #21, the merge commit on `main`; the same tree as integration `b446155c`; contents: [#21](https://github.com/Algorythmos-AI/quantdesk-console/pull/21)) | `sha256:2c7c271d5c77254b8f5ae0c84aa417ddaa57f58c330bc5ee1633e37bb69e2a77` (the `:main` image, step 3i) | [48243705509](https://github.com/Algorythmos-AI/quantdesk-console/actions/runs/48243705509) |
 | quantdesk-api | `26df5e7f` (release PR #20, the merge commit on `main`; the same tree as integration `68ed043e`; contents: [#20](https://github.com/Algorythmos-AI/quantdesk-api/pull/20); migration 0003) | `sha256:5410bb87d180e30e4490d38d09ed3997e605969fd92cd16a50b818dc41808d44` (the `:main` image, step 3i) | [48243718868](https://github.com/Algorythmos-AI/quantdesk-api/actions/runs/48243718868) |
 | quantdesk-market-data | `bc0d4453` (release PR #22, the merge commit on `main`; the same tree as integration `a9babe87`; contents: [#22](https://github.com/Algorythmos-AI/quantdesk-market-data/pull/22)) | `sha256:bf24d6619163a2235796ce29862c2d044f5e93478cf2a65e9317a977ad0e6948` (the `:main` image, step 3i) | [48243730382](https://github.com/Algorythmos-AI/quantdesk-market-data/actions/runs/48243730382) |
+| quantdesk-market-data | `30b3337c` (release PR #25, the merge commit on `main`; carries #23: the archive retries each object, resumes by HEAD and logs the cause; step 3i-2) | `sha256:08bc4a3a65a7caa24acb7e796f686dfaf28c95431b603d214cf34883448caef9` | [48405769222](https://github.com/Algorythmos-AI/quantdesk-market-data/actions/runs/48405769222) |
+| quantdesk-market-data | `7fda282f` (release PR #28, the merge commit on `main`; carries #26: `p2-report`'s loop lag from per-tick figures; session 4 ran on it, step 3i-2) | `sha256:f4d2404eaeededd8529a89cdeb0d85c8862fc5183a1079c1d17c6c162882da7b` | [48476636384](https://github.com/Algorythmos-AI/quantdesk-market-data/actions/runs/48476636384) |
+| quantdesk-market-data | `a900cd4a` (release PR #31, the merge commit on `main`; carries #29 and #30: tape parts encoded and compressed in separate processes; step 3i-2) | `sha256:7749c0ad882ad1593736a711c3efeb40d7bf3579530df556912b50e35734c91c` | [48684157915](https://github.com/Algorythmos-AI/quantdesk-market-data/actions/runs/48684157915) |
+| quantdesk-market-data | `883d92d1` (release PR #33, the merge commit on `main`; carries #32: the archive uploads through a bounded pool with one shared retry budget; session 5 ran on it, step 3i-2) | `sha256:7992445002877f133078df8a5531b9c6e4545638427f8ea37b1ae94c2299b566` | [48708940090](https://github.com/Algorythmos-AI/quantdesk-market-data/actions/runs/48708940090) |
+
+The four rows above were added on 2026-12-16, at the close. The deploys were made between sessions 3 and 5 and were not
+recorded at the time. Step 3i-2 records them from the host's deploy records (`/srv/quantdesk/deploy/`). Each digest
+matches the image that the release's own `main` push built.
 
 P2 began on the `integration` digests, as P1 did; the host moved from market-data `5e82bc6` (digest `sha256:f848ee67…`,
 row 5e of the P1 record) to `ec1c2d2`. On 2026-12-06, before session 1, the first release of every quantdesk repository
@@ -50,7 +59,12 @@ and infra `d6707cfe`. The market-data image per session:
 |---|---|
 | 1 (2026-12-07) | `a109c15b` (release `22ada03`), then `00d018b7` (release `4b6c33d9`, step 3f, between sessions 1 and 2) |
 | 2 (2026-12-08) | `aea8cf0` (digest `a9327dfb…`, step 3g) |
-| 3–5 (from 2026-12-09) | release `bc0d4453` (digest `bf24d661…`, step 3i) |
+| 3 (2026-12-09) | release `bc0d4453` (digest `bf24d661…`, step 3i) |
+| 4 (2026-12-10) | release `7fda282f` (digest `f4d2404e…`, deployed 2026-12-10 05:52 UTC, step 3i-2) |
+| 5 (2026-12-11) | release `883d92d1` (digest `79924450…`, deployed 2026-12-11 03:54 UTC, step 3i-2); the tape encoders in separate processes (#29, #30) arrived on 2026-12-11 01:01 UTC |
+
+Until the close, this table said sessions 3–5 all ran `bc0d4453`, and that was wrong. Sessions 4 and 5 each ran on a
+later release, deployed outside the window the night before (step 3i-2).
 
 ## What "degraded" means here (the premise, corrected)
 
@@ -201,9 +215,9 @@ clean as written").
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 1 | 2026-12-07 | 200 / 200 (job exit 0, probe pinged 06:30) | 132, 0 (last 200 / 200) | 95.7 / 95.1 of 960; 919 ticks in the window, SIP up on 919, OPRA up on 913 (41 minutes have no tick: defect 4, so these are lower bounds) | 34,818 / 614,002,482 / 41,619,857 | 33,965 / 2,927,045,646 / 165,667,427 | `degraded`, sealed=yes, 207,287,284 rows; the 17:00–20:00 part is in `2026-12-08` (759 SIP parts, 1,336,627 rows), unsealed until that day's archive | 0 / 0 / 1000 (`rest_429 count=0` in the ledger; `/budget` read after the step 3f restart) | 1101 / 182 (`network_ConnectTimeout`; defect 4) | 192 (3 of them `/fail`: 09:40, 11:00, 15:00 New York; the check went down three times) / 1 / 1 | **not clean as written**: items 2, 6 and 7 not met (defect 4); item 3's count criterion met (Table B; owner confirms); item 5 met (the 2026-12-08 report: that folder, which holds this session's 17:00–20:00 part, is `sealed=yes`); whether the row counts is the owner's decision |
 | 2 | 2026-12-08 | 200 / 200 (job `code=None` both; the 06:30 probe ping not read here) | 123, 0 (last 200 / 200) | 100.0 / 99.9 of 960; 960 ticks in the window, SIP up on 960, OPRA up on 959 | 52,944 / 490,336,247 / 32,563,724 | 51,827 / 4,820,719,847 / 271,722,688 | `degraded` (1,222 degraded ticks, 0 ok), sealed=yes, 304,286,412 rows; the 17:00–20:00 part is in `2026-12-09` (387 SIP parts, 434,692 rows), unsealed until that day's archive | 0 / not read / not read (`rest_429 count=0` in the ledger; `/budget` not read) | 1199 / 23 (`network_ConnectTimeout`, `timeout_SendDeadline`; defect 4, not fixed) | not read yet | **not clean as written**: item 7 not met (23 failed sends) and defect 4 not fixed (`loop_lag` in the defects below); items 1 and 2 met; item 4 met on both sides (Table B); item 5 not met: the 2026-12-08 tape archive run failed (1 session not archived; it stays on disk with no upload receipt, so nothing can be pruned; the fix is in quantdesk-market-data #23); items 3 and 6 not yet read; whether the row counts is the owner's decision |
-| 3 | | | | | | | | | | | pending |
-| 4 | | | | | | | | | | | pending |
-| 5 | | | | | | | | | | | pending |
+| 3 | 2026-12-09 | 200 / 200 (job `code=None` both; the probe job ran once and exited 0) | 145, 0 (last 200 / 200) | 100.0 / 100.0 of 960; 960 ticks in the window, both feeds up on every tick | 59,852 / 548,518,883 / 36,979,982 | 137,568 / 10,759,631,441 / 612,429,481 | `degraded` (1,439 degraded ticks, 0 ok), sealed=yes, 649,409,463 rows, all inside the folder's 04:00–20:00 window; **88,171,931 rows dropped to the backlog**, `complete=no` (defect 9) | 0 / not read / not read (`rest_429 count=0` in the ledger; `/budget` not read for the session) | 1436 / 3 (`network_ConnectTimeout` at 16:45 UTC inside the window; two `network_ConnectError` at 01:36 and 01:54 UTC on 12-10, after the window, around the 01:42 UTC deploy of step 3i-2) | not read on healthchecks.io. On the host: `qd-md-live` ran 192 times, each exited 0 (a 200 ping); the probe job exited 0; **the 17:00 archive exited 1** (`sessions=2 failed=2`) and paged | **not clean as written**. Item 1 met. Item 2 met. Item 3 not read. Item 4 met on QuantDesk's side (ledger 0; `/budget` not read); production's count not read. Item 5 not met on the day (defect 10); the session's receipt was verified later (2026-12-11 22:28 UTC, 197,421 objects, 0 problems). Item 6 not met: the archive paged (and a `qd-secrets` page, not a P2 check); ping counts not read. Item 7 not met: 3 failed sends (defect 4; lag max 6,664 ms); the console not read. The tape is incomplete (defect 9). No tape-drop page (infra #75 reached the host on 12-10). |
+| 4 | 2026-12-10 | 200 / 200 (job `code=None` both; the probe job exited 0) | 146, **1** (SIP status 0, no answer, at 20:32 UTC; the next re-check 200; last 200 / 200) | 100.0 / 100.0 of 960; 960 ticks in the window, both feeds up on every tick | 91,757 / 660,346,819 / 43,976,271 | 152,918 / 12,004,418,393 / 680,537,009 | `degraded` (1,442 degraded ticks, 0 ok), sealed=yes, 724,513,280 rows; **53,989,401 rows dropped to the backlog**, `complete=no` (defect 9) | 0 / not read / not read (`rest_429 count=0` in the ledger) | 1442 / 0 | not read on healthchecks.io. On the host: `qd-md-live` ran 192 times, each exited 0; it also logged dropped-row lines (infra #75), which page at most once an hour; the pages sent were not counted; the probe job exited 0; **the 17:00 archive ended on `deadline` at 18:50 New York** (exit 1, paged), and so did a hand run at 22:55 | **not clean as written**. Item 1 not met (one service re-check without an answer). Item 2 met. Item 3 not read. Item 4 met on QuantDesk's side; production's count not read. Item 5 not met on the day (defect 10); the receipt was verified later (2026-12-11 23:31 UTC, 244,676 objects, 0 problems). Item 6 not met: the archive paged, and dropped-row pages went out (count not read); ping counts not read. Item 7: heartbeat half met (1442 / 0); the console not read. Lag max 1,218 ms (defect 4). The tape is incomplete (defect 9). |
+| 5 | 2026-12-11 | 200 / 200 (job `code=None` both; the probe job exited 0) | 144, 0 (last 200 / 200) | 100.0 / 100.0 of 960; 960 ticks in the window, both feeds up on every tick | 80,894 / 593,843,936 / 39,424,998 | 136,292 / 10,662,037,621 / 604,786,583 | `degraded` (1,440 degraded ticks, 0 ok), sealed=yes, 644,211,581 rows; **31,932,641 rows dropped to the backlog**, `complete=no` (defect 9) | 0 / not read / not read (`rest_429 count=0` in the ledger) | 1440 / 0 | not read on healthchecks.io. On the host: `qd-md-live` ran 192 times, each exited 0; it also logged dropped-row lines, which page at most once an hour; the probe job exited 0; the 17:00 archive exited 0 at 18:31: it uploaded 282,133 objects, resuming the earlier partial uploads, and finished 12-09 and 12-10 | **not shown clean**: no item read is unmet, but items 3, 4 (production's side), 6 and 7 (the console) are not read. Item 1 met. Item 2 met. Item 3 not read. Item 4 met on QuantDesk's side; production's count not read. Item 5 met: the session's receipt was verified (the next weekday's archive, 2026-12-14 22:32 UTC, 217,187 objects, 0 problems). Item 6 not read on healthchecks.io: the host's three jobs exited 0, and dropped-row lines were logged (pages gated hourly, not counted; a `qd-anchor` page, not a P2 check). Item 7: heartbeat half met (1440 / 0); the console not read. Lag max 857 ms. The tape is incomplete (defect 9). |
 
 ### B. The owner's read-only checks on the production host
 
@@ -211,9 +225,9 @@ clean as written").
 |---|---|---|---|---|---|---|
 | 1 | 2026-12-07 | 0 (`p2_429.sh 2026-12-07` after the close: 20 logs read, runner journals included; other tokens 0, fetch errors 0, exit-12 ends 0, `options-select` exit 0) | 3,579,526 (the lab tape's `rows.option` for the session: every option-quote row of its four focus names, tiers 1 and 2; all four are in QuantDesk's P2 roots, so the compared roots are the four) | 121,651,873 (OPRA quote rows, `T=q`, for the same four roots in the sealed 2026-12-07 tape: the whole of production's 09:30–16:00 lies inside it; 164,710,079 over all ten P2 roots) | **count criterion met; owner confirms**: QuantDesk holds more rows than production on every compared root (34× in total; the smallest ratio 24.8×). Rows, not contract coverage: QuantDesk streams 40 contracts per root, production sampled 429 tier-1 and 4,535 tier-2 contracts across the four names | 2026-12-08 03:19 UTC (429s), 04:44 UTC (counts; read by the agent at the owner's request, see the deviation note) |
 | 2 | 2026-12-08 | 0 (`p2_429.sh 2026-12-08` after the close, the script on `integration`: 26 logs read, runner journals included; other tokens 0, fetch errors 0, exit-12 ends 0, `options-select` exit 0) | not read | not counted | not read for this session | 2026-12-09 01:10 UTC (429s; read by the agent at the owner's request, see the deviation note) |
-| 3 | | | | | | |
-| 4 | | | | | | |
-| 5 | | | | | | |
+| 3 | 2026-12-09 | not read (the owner's check on the production host) | not read | not counted | not read for this session | — |
+| 4 | 2026-12-10 | not read (the owner's check on the production host) | not read | not counted | not read for this session | — |
+| 5 | 2026-12-11 | not read (the owner's check on the production host) | not read | not counted | not read for this session | — |
 
 ## Steps
 
@@ -231,8 +245,8 @@ Times in the Evidence column are UTC with New York in brackets; the Date column 
 | 3f | between sessions 1 and 2, outside the window: `sudo qd-deploy market-data sha256:00d018b7…` (release `4b6c33d9`, defect 3's fix), then `sudo qd-deploy console sha256:f8d79373…` (release `13f21440`, the Readiness page); `qd-status`; the console's Operations and Readiness pages read afterwards; the session-1 reads | **done** | run 2026-12-08 03:00–03:03 UTC (Monday 22:00 New York), at the owner's request in chat, typed into the owner's Cloud Shell as `gcloud compute ssh … --command` lines (the D-030 deviation below; a fresh SSH-in-browser tab froze under automation, and lines over about 300 characters freeze Cloud Shell's renderer). `qd-deploy market-data` exit 0 at 03:01:06 UTC: now `sha256:00d018b7…` (previous `sha256:a109c15b…`), healthy. `qd-deploy console` exit 0 at 03:02:37 UTC: now `sha256:f8d79373…` (previous `sha256:b79fef3e…`), healthy. `qd-status`: api `sha256:c7081fcf…` unchanged; api, console, market-data `running/healthy`; postgres, egress-proxy, cloudflared healthy; 12 timers. Operations page afterwards: market-data `Degraded`, `CALENDAR_UNREACHABLE`, heard 39 s before (defect 3 closed); Readiness page: P2 in progress, session 1 of 5. The restart reset `/budget` (requests_sent 24, halvings 0, rate 1000 after it), so row 1's 429 evidence is the ledger's `rest_429 count=0`; `/entitlement` after: ok, SIP 200, OPRA 200, `page_lost` false. `p2-report --day 2026-12-07` ran after the deploy, on the new image, in the background (about 10 minutes of CPU: defect 5); row 1 is filled from it, from healthchecks.io and from the production 429 count | 2026-12-08 |
 | 3g | before session 2, outside the window: `sudo qd-deploy market-data sha256:a9327dfb…` (release `aea8cf0`, defect 4's fix); `qd-status`; the `/health` loop-lag headers; the console's Operations page | **done** | run 2026-12-08 05:20–05:23 UTC (Tuesday 00:20 New York), on the owner's decision in chat, typed into the owner's Cloud Shell as in 3f (the deviation below). `qd-deploy market-data` exit 0 at 05:21:32 UTC: now `sha256:a9327dfb…` (previous `sha256:00d018b7…`), container healthy. `qd-status`: market-data `a9327dfbea02` running/healthy; api `c7081fcf` and console `f8d79373` unchanged; base services healthy. `/health` 200 with `x-qd-loop-lag-max-ms: 49` and `x-qd-loop-lag-p99-ms: 50` (start-up); body `degraded` for the known calendar check and `FIXED_WINDOW_0400_2000` outside the window; contracts `8d836a10…`; entitlement, SIP, OPRA, halts and budget ok. Operations page at 05:23 UTC: market-data Degraded (`CALENDAR_UNREACHABLE`, as before), heard 14 s earlier, no contract mismatch. Session 2 is the first on the fix. | |
 | 3h | before session 2, outside the window: the host's infra checkout moved to release `81c88cd8` (#51; #48, defect 6's fix, is the only host-side change); no `qd-install-units` (nothing under `bin/` or `systemd/` changed; `qd-job` reads the compose file from the checkout at every run) | **done** | run 2026-12-08 05:54–05:57 UTC (Tuesday 00:54 New York), on the owner's decision in chat, typed into the owner's Cloud Shell as in 3f. `sudo git fetch origin main && sudo git checkout 81c88cd8` in `/srv/quantdesk/infra`: `git log -1` as root shows `81c88cd`, working tree clean; the three compose files each carry one `disable: true`. `qd-status` at 05:56:45 UTC: not armed, no failed units, api `c7081fcf`, console `f8d79373`, market-data `a9327dfbea02` all running/healthy; no container restarted. The first job on the new file is the 2026-12-08 evening `p2-report`. (A first attempt ended in git's "dubious ownership" error from an unprivileged `git log` after the sudo'd checkout; the checkout itself had succeeded.) | |
-| 4 | sessions 1–5 (rows above) | in progress | row 1 read 2026-12-08 03:14–03:22 UTC: not clean as written (defect 4); item 3 read 04:44 UTC: count criterion met, owner confirms; row 2 read 2026-12-09 01:10–01:50 UTC: not clean as written (defect 4 not fixed); owner decision 2026-12-09: sessions 1 and 2 count toward the five, so session 5 is Fri 2026-12-11 (the count only; the rows' statuses stand); rows 3–5 pending | |
-| 5 | closing: this record final, "What P5 needs" filled, parent session told | pending | | |
+| 4 | sessions 1–5 (rows above) | **done** | row 1 read 2026-12-08 03:14–03:22 UTC: not clean as written (defect 4); item 3 read 04:44 UTC: count criterion met, owner confirms; row 2 read 2026-12-09 01:10–01:50 UTC: not clean as written (defect 4 not fixed); owner decision 2026-12-09: sessions 1 and 2 count toward the five, so session 5 is Fri 2026-12-11 (the count only; the rows' statuses stand); rows 3–5 read at the close, 2026-12-16 06:53–07:30 UTC, read-only. The ledger figures come from `p2-report`'s own code (`p2_report.py` at market-data `1f78c81`), run against the ledger, manifests and receipts without its tape scan. Per-feed parts, bytes and rows come from each sealed manifest's per-part `rows`. That sum equalled a full gunzip count on 2026-12-12 and 12-14, and the session total on 12-09, 12-10, 12-11 and 12-15. The rest comes from the job journals and deploy records. With the owner's word in chat, the full `p2-report --day 2026-12-09` was started at 06:55 UTC. The agent stopped it at 07:09 UTC on a wrong estimate of its length. It had half of the OPRA parts left in string order, not 97 %. It was started again at 07:19 UTC and ended by 08:07 UTC, about 46 minutes, because it also reads the next day's folder. No page and no `/fail` ping came of the stop. Its every line equals row 3 as written, and its gunzip row counts equal the manifest sums for both folders it reads: 12-09 (SIP 36,979,982, OPRA 612,429,481) and 12-10 (SIP 43,976,271, OPRA 680,537,009). So rows 3 and 4's per-feed counts are confirmed by a full count. Row 5's per-feed counts rest on the manifest sum alone, which equalled a full count on four folders. Each row is not clean as written | 2026-12-16 |
+| 5 | closing: this record final, "What P5 needs" filled, parent session told | **done**: closed on the five sessions as written, owner confirmed 2026-12-16 | "Closing" and "What P5 needs" below; state page [state-2026-12-16.md](../handover/state-2026-12-16.md) | 2026-12-16 |
 
 ### Step 3i: the release of 2026-12-09 (before session 3)
 
@@ -244,6 +258,31 @@ commits on `main`: console #21 `ffc25bd0`, api #20 `26df5e7f`, market-data #22 `
 - `sudo qd-deploy api` 07:28 UTC: now `sha256:5410bb87…`; alembic at 0003, index `ix_order_events_event_ts` present.
 - `sudo qd-deploy market-data` 07:40 UTC (last: the restart drops both streams): now `sha256:bf24d661…`; contracts lock
   checked. Session 3 is the first on market-data `bc0d4453`.
+
+### Step 3i-2: host changes between sessions 3 and 5 (recorded at the close)
+
+**Done, recorded late.** These changes were made between sessions 3 and 5 and not written down at the time. They are
+written here on 2026-12-16 from the host's own records: the deploy records under `/srv/quantdesk/deploy/` (each
+`result: ok`, its `by` the owner's login) and the reflog of the infra checkout. The log of every agent call to the
+host (`qd-host`) holds none of them, so none was made through an agent's wrapper. Times are UTC, with New York in brackets.
+Every change was outside 04:00–20:00 New York.
+
+| Time | Change | Release |
+|---|---|---|
+| 2026-12-10 01:29 (12-09 20:29) | infra checkout `d6707cfe` → `b037ab3` | infra #74 (carries #59, #68, #71, #72, #73) |
+| 2026-12-10 01:42 (12-09 20:42) | market-data `bf24d661…` → `08bc4a3a…` | market-data #25 `30b3337c` (#23) |
+| 2026-12-10 01:53 (12-09 20:53) | the host restarted (a new boot in `journalctl --list-boots`); the host has 4 vCPUs today | not recorded at the time |
+| 2026-12-10 05:15 (12-10 00:15) | infra checkout → `cd03c27` | infra #79 (carries #75: `qd-md-live` pages when market-data drops tape rows; and #76, #77) |
+| 2026-12-10 05:52 (12-10 00:52) | market-data → `f4d2404e…` | market-data #28 `7fda282f` (#26) |
+| 2026-12-11 01:00 (12-10 20:00) | infra checkout → `8be69f2` | infra #82 (carries #80, #81, #83) |
+| 2026-12-11 01:01 (12-10 20:01) | market-data → `7749c0ad…` | market-data #31 `a900cd4a` (#29, #30) |
+| 2026-12-11 03:54 (12-10 22:54) | market-data → `79924450…` | market-data #33 `883d92d1` (#32) |
+| 2026-12-12 01:13 (12-11 20:13) | infra checkout → `4592e6c` | infra #86 (carries #85) |
+| 2026-12-12 06:02 (12-12 01:02) | infra checkout → `4570376` | infra #89 (carries #88) |
+
+**Not read:** whether `qd-install-units` ran after each checkout. These records do not show it. After step 3j
+(2026-12-13) every unit was rendered again from `0f53035`, so the units the host runs today do not depend on it.
+Because session 3 ran before #75 reached the host, it had no tape-drop page. Sessions 4 and 5 had one.
 
 ### Step 3j: the release of 2026-12-13 (after the independent review)
 
@@ -373,6 +412,51 @@ tape backlog and 2026-12-11 dropped 4.7%. Both ran on builds before 2026-12-13. 
    the loop is CPU-bound rather than blocked on I/O. The next suspects are the per-event JSON encoding of tape rows and
    the budget bookkeeping, both on the loop. **Open**; sessions 3–5 are expected to show the same until a further fix is
    deployed, and whether they count is the owner's decision.
+   **Sessions 3–5 and after (read at the close, 2026-12-16, from each day's ledger):**
+
+   | Session (build) | `loop_lag` max_ms | wakes over 500 ms | ticks with a wake over 500 ms | heartbeat failed |
+   |---|---|---|---|---|
+   | 3, 12-09 (`bc0d4453`) | 6,664 | 330 | 154 | 3 |
+   | 4, 12-10 (`7fda282f`) | 1,218 | 59 | 25 | 0 |
+   | 5, 12-11 (`883d92d1`, encoders in their own processes) | 857 | 2 | 2 | 0 |
+   | 12-15, full P2 load, not a P2 row (`1f78c81`; the ledger off the loop, #35 and #37) | 606 | 6 | 6 | 0 |
+
+   p99 was 10 ms on each day. **Closed by** market-data #18 and #20 (event-loop CPU, release #22), #29 and #30 (tape
+   encoding in separate processes, release #31) and #35 and #37 (the ledger off the loop, releases #36 and #38). Under
+   full P2 load on 2026-12-15, every heartbeat was delivered and no wake reached 1 s. The change that removed each part
+   of the stall is not isolated. The figures above fall at each release, and that is all they show.
+9. **Tape rows dropped to the writer's backlog under load (quantdesk-market-data).** When the writer could not keep up,
+   the recorder dropped rows at its memory bound and counted them in the manifest's `dropped_rows.backlog`. Counting
+   began with #18 in release #22 (`bc0d4453`, session 3's build), so rows 1 and 2 carry no figure. Each figure below is the dropped rows as a
+   share of the rows offered (rows written plus dropped):
+
+   | Session | Dropped | Share |
+   |---|---|---|
+   | 3, 12-09 | 88,171,931 | 12.0 % |
+   | 4, 12-10 | 53,989,401 | 6.9 % |
+   | 5, 12-11 | 31,932,641 | 4.7 % |
+   | 12-15 | none | 0 |
+
+   On 12-15 the manifest's `dropped_rows` is `{}`, which means none: `tape.py` documents `{}` as "nothing dropped" and
+   `test_loop_cpu.py` pins it. That session sealed 557,055,637 rows, with up to 835,528 rows held and 1,116,851
+   pending at the peak.
+   - The report's `complete` flag is `no` for sessions 3–5. Each of them is missing rows, and item 3's counts are
+     compared on what was kept.
+   - **Fixed by** the same releases as defect 4. The writer keeps up once the encoders run in their own processes and
+     the ledger is off the loop.
+   - **Proven** for one full-load session (2026-12-15). The headroom left at the memory bound on a busier day is not
+     measured.
+10. **The tape archive missed its deadline on full sessions (quantdesk-market-data).**
+   - The 17:00 archive failed on 2026-12-09: it exited 1 at 17:23 New York, with `sessions=2 failed=2`, and paged.
+   - It failed again on 2026-12-10 at 18:50, code `deadline`, while still uploading 2026-12-07, and paged.
+   - A hand run that evening (22:55 New York) also ended on `deadline`, at 00:45 New York on 12-11.
+   - **Fixed by** market-data #23 (retry per object and resume by HEAD, release #25) and #32 (uploads through a bounded
+     pool, release #33).
+   - The 2026-12-11 17:00 run exited 0 at 18:31, with 282,133 objects. The runs of 2026-12-14 and 12-15 also exited 0.
+   - Every P2 session from 2026-12-09 to 12-11 has a verified receipt with 0 problems:
+     - 12-09: 197,421 objects, uploaded 2026-12-11 22:28 UTC;
+     - 12-10: 244,676 objects, uploaded 2026-12-11 23:31 UTC;
+     - 12-11: 217,187 objects, uploaded 2026-12-14 22:32 UTC.
 5. **`p2-report` reads the whole tape (not fixed here).** Its tape section gunzips every part of the session (34,818
    SIP and 33,965 OPRA parts, 3.5 GB) and counts rows line by line: about 10 minutes of CPU on the host. The first two
    runs on 2026-12-08 were cut off at 120 s (exit 124) and read as a hang; `docker top` showed the process on CPU.
@@ -413,12 +497,81 @@ lab's standing read-only method (counts only; the roots stay in the owner's note
 one-off count over the sealed 2026-12-07 tape on the host (OPRA quote rows per root from the parts, at idle priority,
 after the window). Later sessions follow the record as written unless the owner says otherwise.
 
+## Closing (step 5, 2026-12-16)
+
+**What P2 proved, on the five sessions as written (2026-12-07 to 12-11, calendar degraded):**
+
+- **Entitlement held.** The 06:30 probe job answered SIP 200 and OPRA 200 on every session. The service's own
+  re-checks had one non-200 in five sessions: SIP status 0, no answer, at 2026-12-10 20:32 UTC. The next re-check
+  answered 200.
+- **The streams stayed up.** On sessions 3–5 both feeds were up on every one of the 960 window minutes. Session 2 was
+  100.0 % and 99.9 % (OPRA down on one tick). Session 1's 95.7 % and 95.1 % are lower bounds, because 41 minutes had
+  no tick (defect 4).
+- **No 429 on QuantDesk's side.** The ledger's `rest_429 count=0` holds on every session, at a budget of 1,000 a minute.
+  - `/budget` read `halvings=0` whenever it was read.
+  - Production's own 429 count was read for sessions 1 and 2 (0 each) and **not read** for sessions 3–5.
+- **Every session is archived and verified.** Each has an upload receipt with 0 problems, although the 17:00 runs of
+  2026-12-09 and 12-10 failed first (defect 10). The prune deletes a session only under such a receipt, and on
+  2026-12-16 it did so for 2026-12-07 and 12-08.
+- **Item 3's count criterion is met for session 1 only.** QuantDesk holds 34 times production's option-quote rows on the
+  compared roots. Sessions 2–5 were **not read**.
+
+**What P2 did not prove:**
+
+- **No session is shown clean.** Rows 1–4 each fail at least one item: rows 1–2 on defect 4, row 3 on items 5, 6 and 7
+  (defects 10 and 4), and row 4 on items 1, 5 and 6 (defect 10). Row 5 fails none of the items read, but items 3, 4
+  (production's side), 6 and 7 (the console) are not read. Defect 9's dropped rows are not an acceptance item, but
+  they leave the tape of sessions 3–5 incomplete.
+- **The tape is not complete on sessions 3–5** (defect 9): 12.0 %, 6.9 % and 4.7 % of rows were dropped. Sessions 1–2
+  were not counted.
+- **The console's showing of `degraded`** (item 7, second half) was read on sessions 1 and 2 only.
+- **The healthchecks.io ping counts** (item 6) were read for session 1 only. The host's own job journals stand in for
+  sessions 3–5. They show what was sent, not what was received.
+- **The four option routes under a real calendar** (below).
+
+**Defects and where each was fixed:**
+
+| # | Defect | Fixed by | State |
+|---|---|---|---|
+| 1 | job units' start-rate limit | infra #29 | closed |
+| 2 | one fixed address for every market-data job | infra `qd-md-live` (decision (b)) | worked around; (a), a job service of its own, is **open** (market-data) |
+| 3 | contracts bundle mismatch | market-data #10, release #11 | closed |
+| 4 | event-loop stalls under load | market-data #12 (#13), #18 and #20 (#22), #29 and #30 (#31), #35 and #37 (#36, #38) | closed under one full-load session (2026-12-15) |
+| 5 | `p2-report` reads the whole tape | none; the sealed manifest's per-part `rows` gives the same counts (checked at the close) | **open** (market-data): about an hour for a full P2 day, reading two days' folders |
+| 6 | job containers ran the image healthcheck | infra #48 | closed |
+| 7 | a real calendar switched P2 off | market-data #39, release #40 | closed |
+| 8 | the prune outlasted its 30 minutes | market-data #43, release #44 | closed: 2026-12-16 run, 19.5 min, 12-07 and 12-08 deleted |
+| 9 | tape rows dropped to the backlog | the releases of defect 4 | closed under one full-load session (2026-12-15: none dropped) |
+| 10 | archive deadline on full sessions | market-data #23 (#25), #32 (#33) | closed: every run since 2026-12-11 17:00 exited 0 |
+
+**The 2026-12-15 session is not a P2 row.** It ran with a real calendar, and it is evidence for P5 criterion 3 only:
+- full P2 load: 400 option contracts on 10 roots, and all 10 stock roots;
+- 557,055,637 rows sealed, 0 dropped;
+- loop lag max 606 ms, p99 10 ms, 6 wakes over 500 ms;
+- heartbeat 1,441 delivered and 0 failed;
+- `rest_429 count=0`.
+
+**Owner decision (2026-12-16, in chat): P2 closed on the five sessions as written.** The alternative, not taken: revise
+acceptance item 7 (the console shows market-data `degraded`) to count sessions with a real calendar, and add 2026-12-15
+as a row. That row would still lack item 3 (production's counts) and item 6 (healthchecks.io), unless the owner reads
+them.
+
 ## What P5 needs from P2's evidence
 
-Filled at the close of P2. Known already:
-
-1. **The routes.** With a calendar loaded (execution's relay, P5), prove `/calendar`, `/option/chain/{root}`,
-   `/option/quote/{occ}` and `/option/contracts/{root}` answer 200 with `quality.ok` on the live key's entitlement,
-   before the clone's first session: P2 cannot (every one answers 503 while degraded).
-2. **The budget step.** P2's `used_last_min` peaks and production's measured peak set the first written budget step
-   (`shared-login.md`, rule 2); the budget stays at 1,000 a minute until then.
+1. **The routes.** With a real calendar (execution's relay, deployed 2026-12-13), `/calendar` answers 200 (read
+   2026-12-16 07:01 UTC). Its body has no `quality` field, so "200 with `quality.ok`" cannot be read on that route as
+   written.
+   - P2's pass read a chain and a quote for each of 10 roots inside the service: 0 failed roots, 22 requests on
+     2026-12-15.
+   - `/option/chain/{root}`, `/option/quote/{occ}` and `/option/contracts/{root}` were **not read** over HTTP at the
+     close.
+   - Before the clone's first session, read all four on the live key's entitlement, and fix the quality check to the
+     body each route really serves.
+2. **The budget step.** P2's `used_last_min` peaks were **not read** per session (`/budget` resets on each restart).
+   The budget stays at 1,000 a minute, with 0 429s and 0 halvings throughout. The first written budget step
+   (`shared-login.md`, rule 2) still needs a measured peak.
+3. **Criterion 3 under load.** One full-load session (2026-12-15) with no dropped rows and no stall. Each later
+   session's manifest `dropped_rows` and `loop_lag` add to it. A session with backlog drops reopens defect 9.
+4. **Open follow-ups**, none blocking P5 by itself:
+   - defect 2 (a), a job service of its own, and defect 5 (a row count without gunzip), both owned by market-data;
+   - production's 429 count and item 3's counts for sessions 3–5, which are the owner's to read or to waive.
