@@ -5,10 +5,11 @@ key, and they never fill in a dollar figure here.
 
 It never holds a symbol, a price, an account number, a key or a host detail.
 
-**Open owner decision: where the filled-in record is kept.** This repository is public, and its rule is dates, counts,
-digests and reason codes only: no dollar figures and no account details. Two parts of this template ask for exactly
-those: the dollar limits, and the canary's six account fields (canary runbook, step 8, says to write them here). Until
-the owner decides, the template is not filled in here.
+**The filled copy is kept privately (owner decision, 2026-12-16).** This repository is public: dates, counts, digests
+and reason codes only. The owner fills in a private copy of this template, which holds the dollar limits and the
+account fields, and it is never committed here. This repository records only the date of each part, its outcome
+(passed / failed, stop / continue) and the reason codes. The blanks below are the template's, and they stay blank
+here.
 
 **Scope.** P5 is a **plumbing test, not a strategy test**:
 - one engine (the Options Clone) and **one contract**;
@@ -39,7 +40,7 @@ It runs in two parts, on different days:
 ## Dollar limits (the owner's; blanks only)
 
 These are the figures typed into the console's arm form (Live page, **Arm…**), which has no defaults. They are
-entered with the owner's step-up code. Every blank stays empty until the owner fills it in.
+filled in on the private copy only and entered with the owner's step-up code. Every blank here stays empty.
 
 | Field | Part A (canary) | Part B (day one) |
 |---|---|---|
@@ -68,7 +69,7 @@ the command or page named beside it.
 | [ ] | Execution is running and healthy before market-data | `sudo qd-status` |
 | [ ] | Execution's calendar relay answers | go-live-checklist "Start order", step 2: the `curl … /calendar?start=…&end=…` line prints `200` |
 | [ ] | market-data reads `ok`, not `degraded` | `curl -s --max-time 5 http://172.30.0.21:8081/health`, or the console's Operations page |
-| [ ] | The four routes answer on the live key's entitlement | `/calendar`, `/option/chain/{root}`, `/option/quote/{occ}` and `/option/contracts/{root}` on market-data. What each must show is item 1 of [p2-record.md](p2-record.md), "What P5 needs" (the wording of that check is an open owner decision) |
+| [ ] | The four routes answer on the live key's entitlement | `/calendar`, `/option/chain/{root}`, `/option/quote/{occ}` and `/option/contracts/{root}` on market-data. `/calendar` answers 200, today's session is in its `sessions`, and its `fetched_at` is no older than 24 hours: any one failing means do not arm. The other three answer 200 |
 | [ ] | The 06:30 entitlement probe passed | `journalctl -u qd-market-data-entitlement-probe --since today`: exit 0 |
 | [ ] | The 09:20 arming-window check passed | `journalctl -u qd-execution-arm-window-check --since today`: exit 0 |
 | [ ] | No kill file in force, every app running | `sudo qd-status` |
@@ -98,7 +99,7 @@ Filled from the canary runbook's step 8.
 | Kill 3: time | ______ |
 | Flat: time; seconds from kill; collared sells it took | ______ |
 | End-of-day reconcile exit code, now and at 16:45 | ______ |
-| The six step-1 fields read, none `null` (the values are account figures: see the open decision at the top) | ______ (yes / no) |
+| The six step-1 fields read, none `null` (the values are account figures: private copy only) | ______ (yes / no) |
 | Disarm: time, audit entry | ______ |
 | Refusal codes seen | ______ |
 | Pages received | ______ |
