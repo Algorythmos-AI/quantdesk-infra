@@ -541,7 +541,7 @@ after the window). Later sessions follow the record as written unless the owner 
 | 6 | job containers ran the image healthcheck | infra #48 | closed |
 | 7 | a real calendar switched P2 off | market-data #39, release #40 | closed |
 | 8 | the prune outlasted its 30 minutes | market-data #43, release #44 | closed: 2026-12-16 run, 19.5 min, 12-07 and 12-08 deleted |
-| 9 | tape rows dropped to the backlog | the releases of defect 4 | closed under one full-load session (2026-12-15: none dropped) |
+| 9 | tape rows dropped to the backlog | the releases of defect 4 | **reopened 2026-12-16**: 345,819 rows dropped at the open, in an OPRA burst about 2.2 times 2026-12-15's largest (below) |
 | 10 | archive deadline on full sessions | market-data #23 (#25), #32 (#33) | closed: every run since 2026-12-11 17:00 exited 0 |
 
 **The 2026-12-15 session is not a P2 row.** It ran with a real calendar, and it is evidence for P5 criterion 3 only:
@@ -550,6 +550,30 @@ after the window). Later sessions follow the record as written unless the owner 
 - loop lag max 606 ms, p99 10 ms, 6 wakes over 500 ms;
 - heartbeat 1,441 delivered and 0 failed;
 - `rest_429 count=0`.
+
+**The 2026-12-16 session reopens defect 9.** A real calendar; the subscription size was not read. Read after the seal (22:35 UTC):
+- 542,492,365 rows sealed, 345,819 dropped to the backlog (0.064 %); late, write, stop and disk drops 0. The manifest
+  says `complete=no`.
+- All the drops came in one minute at the open. The service's heartbeats show the writer's pending rows go from 418
+  (14:32:50 UTC) to 571,873 (14:33:50), with 290,373 held; by 14:34:50 `backlog_dropped` is 345,819, and it does not
+  rise again. The service's status and its `tape` check read `degraded` from 14:34:50; both streams (SIP and OPRA)
+  stayed `ok`.
+- The event loop did not stall in that minute: the largest tick in it was 89 ms.
+- Peak held rows were 439,694, about half of 2026-12-15's 835,528 with none dropped. Row counts do not set the bound:
+  the writer drops once its buffer reaches 256 MiB (`MAX_BUFFER_BYTES`), counted in bytes.
+- **Cause: an OPRA burst faster than the writer drains.** The tape itself, counted per 10 s, shows recorded OPRA rows
+  rising from about 29,000 a second (14:32:30 UTC) to 117,097 a second (14:33:50–14:34:00): about 4.6 million rows in
+  50 s. 2026-12-15's largest burst (14:43:30–14:45:00) peaked at 52,502 a second. On 2026-12-16 SIP stayed between
+  1,100 and 3,550 a second. The dropped rows are not in the tape, so the real peak was higher.
+- Nothing else on the host ran in that minute that did not also run on 2026-12-15: the journal shows the usual
+  one-minute checks, and Ubuntu's `apt-news`, `esm-cache` and `packagekit` starting at 14:33:48–14:34:21, as they did
+  at 14:33:48–14:33:50 on 2026-12-15 with nothing dropped. The encoders did not fail (`enc_failures` 0), and
+  sysstat's 10-minute average shows iowait under 1.1 % on both days.
+  The container runs 3 encoders (`QD_MD_TAPE_ENCODERS=3`) under a 3.5-CPU and 2 GiB limit on a 4-CPU host. Whether
+  the drain was limited by CPU or by the encoder count is not measured at one-second resolution.
+- Loop lag on 2026-12-16, as read at 22:35 UTC: max 994 ms, p99 10 ms, 8 wakes over 500 ms. The 994 ms tick was at
+  14:54:50 UTC, 20 minutes after the drop, and the 8 wakes came between 14:54:50 and 16:49:50 UTC, none in the minute
+  of the drop. Heartbeat 1,055 delivered and 0 failed (17:35 New York, the day not over); `rest_429 count=0`.
 
 **Owner decision (2026-12-16, in chat): P2 closed on the five sessions as written.** The alternative, not taken: revise
 acceptance item 7 (the console shows market-data `degraded`) to count sessions with a real calendar, and add 2026-12-15
@@ -570,7 +594,8 @@ them.
 2. **The budget step.** P2's `used_last_min` peaks were **not read** per session (`/budget` resets on each restart).
    The budget stays at 1,000 a minute, with 0 429s and 0 halvings throughout. The first written budget step
    (`shared-login.md`, rule 2) still needs a measured peak.
-3. **Criterion 3 under load.** One full-load session (2026-12-15) with no dropped rows and no stall. Each later
+3. **Criterion 3 under load.** One full-load session (2026-12-15) with no dropped rows and no stall; the next one
+   (2026-12-16) dropped rows at the open and reopened defect 9. Each later
    session's manifest `dropped_rows` and `loop_lag` add to it. A session with backlog drops reopens defect 9.
 4. **Open follow-ups**, none blocking P5 by itself:
    - defect 2 (a), a job service of its own, and defect 5 (a row count without gunzip), both owned by market-data;
