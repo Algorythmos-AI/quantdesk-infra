@@ -3,8 +3,12 @@
 **Template, not yet filled.** The owner fills it in. Agents never arm, kill, clear or place an order. They never see a
 key, and they never fill in a dollar figure here.
 
-This repository is public, so the record holds dates, times, statuses, counts, reason codes, audit entry numbers and
-the owner's own dollar limits only. It never holds a symbol, a price, an account number, a key or a host detail.
+It never holds a symbol, a price, an account number, a key or a host detail.
+
+**Open owner decision: where the filled-in record is kept.** This repository is public, and its rule is dates, counts,
+digests and reason codes only: no dollar figures and no account details. Two parts of this template ask for exactly
+those: the dollar limits, and the canary's six account fields (canary runbook, step 8, says to write them here). Until
+the owner decides, the template is not filled in here.
 
 **Scope.** P5 is a **plumbing test, not a strategy test**:
 - one engine (the Options Clone) and **one contract**;
@@ -64,7 +68,7 @@ the command or page named beside it.
 | [ ] | Execution is running and healthy before market-data | `sudo qd-status` |
 | [ ] | Execution's calendar relay answers | go-live-checklist "Start order", step 2: the `curl … /calendar?start=…&end=…` line prints `200` |
 | [ ] | market-data reads `ok`, not `degraded` | `curl -s --max-time 5 http://172.30.0.21:8081/health`, or the console's Operations page |
-| [ ] | The four option routes answer on the live key's entitlement | `/calendar`, `/option/chain/{root}`, `/option/quote/{occ}` and `/option/contracts/{root}` on market-data: status and the route's own freshness fields ([p2-record.md](p2-record.md), "What P5 needs", item 1) |
+| [ ] | The four routes answer on the live key's entitlement | `/calendar`, `/option/chain/{root}`, `/option/quote/{occ}` and `/option/contracts/{root}` on market-data. What each must show is item 1 of [p2-record.md](p2-record.md), "What P5 needs" (the wording of that check is an open owner decision) |
 | [ ] | The 06:30 entitlement probe passed | `journalctl -u qd-market-data-entitlement-probe --since today`: exit 0 |
 | [ ] | The 09:20 arming-window check passed | `journalctl -u qd-execution-arm-window-check --since today`: exit 0 |
 | [ ] | No kill file in force, every app running | `sudo qd-status` |
@@ -94,7 +98,7 @@ Filled from the canary runbook's step 8.
 | Kill 3: time | ______ |
 | Flat: time; seconds from kill; collared sells it took | ______ |
 | End-of-day reconcile exit code, now and at 16:45 | ______ |
-| The six step-1 fields (numbers only) | ______ |
+| The six step-1 fields read, none `null` (the values are account figures: see the open decision at the top) | ______ (yes / no) |
 | Disarm: time, audit entry | ______ |
 | Refusal codes seen | ______ |
 | Pages received | ______ |
@@ -132,5 +136,6 @@ The first normal session, armed with the owner's limits above. Its rules:
 **Stop or continue:** ______ (stop: the reason and the incident record / continue: the next session armed on the same
 limits, counting toward P6's 10 sessions). Owner, date: ______
 
-P6 asks for 10 sessions with no unexplained reconcile mismatch, every position protected at the broker and no latch
-breach before any change of size. Its gate is pre-registered in `quantdesk-research`. It is not decided here.
+P6, as the go-live checklist's "Day one" paragraph puts it: 10 sessions with no unexplained reconcile mismatch, every
+position protected at the broker and no latch breach, before any change of size, by a pre-registered evidence gate. It
+is not decided here.
