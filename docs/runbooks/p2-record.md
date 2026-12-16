@@ -556,20 +556,24 @@ after the window). Later sessions follow the record as written unless the owner 
   says `complete=no`.
 - All the drops came in one minute at the open. The service's heartbeats show the writer's pending rows go from 418
   (14:32:50 UTC) to 571,873 (14:33:50), with 290,373 held; by 14:34:50 `backlog_dropped` is 345,819, and it does not
-  rise again. The stream status is `degraded` from 14:34:50.
+  rise again. The service's status and its `tape` check read `degraded` from 14:34:50; both streams (SIP and OPRA)
+  stayed `ok`.
 - The event loop did not stall in that minute: the largest tick in it was 89 ms.
 - Peak held rows were 439,694, about half of 2026-12-15's 835,528 with none dropped. Row counts do not set the bound:
   the writer drops once its buffer reaches 256 MiB (`MAX_BUFFER_BYTES`), counted in bytes.
 - **Cause: an OPRA burst faster than the writer drains.** The tape itself, counted per 10 s, shows recorded OPRA rows
   rising from about 29,000 a second (14:32:30 UTC) to 117,097 a second (14:33:50–14:34:00): about 4.6 million rows in
-  50 s. 2026-12-15's largest burst (14:43:30–14:45:00) peaked at 52,502 a second. SIP stayed between 1,100 and 3,550
-  a second. The dropped rows are not in the tape, so the real peak was higher.
-- Nothing else on the host ran in that minute (the journal shows only the usual one-minute checks and `apt-news`), the
-  encoders did not fail (`enc_failures` 0), and sysstat's 10-minute average shows iowait under 1.1 % on both days.
+  50 s. 2026-12-15's largest burst (14:43:30–14:45:00) peaked at 52,502 a second. On 2026-12-16 SIP stayed between
+  1,100 and 3,550 a second. The dropped rows are not in the tape, so the real peak was higher.
+- Nothing else on the host ran in that minute that did not also run on 2026-12-15: the journal shows the usual
+  one-minute checks, and Ubuntu's `apt-news`, `esm-cache` and `packagekit` starting at 14:33:48–14:34:21, as they did
+  at 14:33:48–14:33:50 on 2026-12-15 with nothing dropped. The encoders did not fail (`enc_failures` 0), and
+  sysstat's 10-minute average shows iowait under 1.1 % on both days.
   The container runs 3 encoders (`QD_MD_TAPE_ENCODERS=3`) under a 3.5-CPU and 2 GiB limit on a 4-CPU host. Whether
   the drain was limited by CPU or by the encoder count is not measured at one-second resolution.
-- Loop lag as read at 22:35 UTC: max 994 ms, p99 10 ms, 8 wakes over 500 ms. Heartbeat 1,055 delivered and 0 failed
-  (17:35 New York, the day not over); `rest_429 count=0`.
+- Loop lag on 2026-12-16, as read at 22:35 UTC: max 994 ms, p99 10 ms, 8 wakes over 500 ms. The 994 ms tick was at
+  14:54:50 UTC, 20 minutes after the drop, and the 8 wakes came between 14:54:50 and 16:49:50 UTC, none in the minute
+  of the drop. Heartbeat 1,055 delivered and 0 failed (17:35 New York, the day not over); `rest_429 count=0`.
 
 **Owner decision (2026-12-16, in chat): P2 closed on the five sessions as written.** The alternative, not taken: revise
 acceptance item 7 (the console shows market-data `degraded`) to count sessions with a real calendar, and add 2026-12-15
