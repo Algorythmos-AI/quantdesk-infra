@@ -19,8 +19,9 @@ the higher of the two. A file that cannot be read counts as state 1. Caps never 
 Console → Live page → kill controls (behind Cloudflare Access plus a step-up). Choose 1, 2 or 3, confirm, and watch
 the Live page: working orders go to zero (2, 3), and the positions execution's own trades hold go to zero (3), each
 with its "protected at broker" badge until the end. Execution never sells a position it does not know: a stray one
-(`UNKNOWN_POSITION`, paged, and it disarms) stays open through kill 3 and is closed by hand at the broker. Every
-action is in the audit log.
+(`UNKNOWN_POSITION`, paged, and it disarms) stays open through kill 3 and is closed by hand at the broker. Stock
+delivered by an option exercise or assignment also stays open through kill 3 and is closed with `close_delivery`.
+Every action is in the audit log.
 
 A kill only goes **up** through those buttons: Kill 1 or Kill 2 over a kill 3 is refused (`KILL_WOULD_LOWER`). The
 way down is **Clear kill…** on the same bar: choose the scope (every engine, or one), give a reason code

@@ -94,6 +94,7 @@ done
 } | sort | xargs sha256sum > /etc/quantdesk/installed.sha256
 chmod 0644 /etc/quantdesk/installed.sha256
 systemctl list-timers 'qd-*' --no-pager
+# ---- the timers check: tests/test_host_commands.py runs from this line to the end alone, with a systemctl double ----
 # Every timer enabled above must be active now: one that is not never starts its job, and nothing else says so. The
 # install is done and recorded either way; exit 1 (not 2, a refusal that changed nothing) so the owner sees it.
 if ! inactive=$(qd_units_inactive "${static_timers[@]##*/}" ${rendered_timers[@]+"${rendered_timers[@]}"}); then

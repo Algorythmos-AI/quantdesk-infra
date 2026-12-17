@@ -3,7 +3,7 @@
 #   1. restic check, reading a random 5% of the data.
 #   2. Restore the latest files snapshot into a temp dir. Every restored *.jsonl journal must be a byte-for-byte
 #      prefix of the live file (journals are append-only; anything else means one of them was rewritten).
-#   3. Stream the latest database dump into pg_restore --list inside the running postgres container.
+#   3. Dump the latest database snapshot to a file and list it with pg_restore --list in the running postgres container.
 # No journal restored, or a dump that lists no table, fails the run as well: nothing was proven.
 # Pings qd-restore-test on healthchecks.io: success, or /fail.
 set -euo pipefail
@@ -17,7 +17,8 @@ qd_restic_env
 restic check --quiet --read-data-subset=5%
 
 tmp=$(mktemp -d /var/tmp/qd-restore.XXXXXX)
-trap 'rm -rf "$tmp"' EXIT
+dump="$tmp.pg"   # the database dump, beside the restore (not in it); both are removed at exit
+trap 'rm -rf "$tmp" "$dump"' EXIT
 restic restore latest --quiet --host quantdesk-host --tag files --target "$tmp"
 
 checked=0
@@ -33,9 +34,12 @@ done < <(find "$tmp" -type f -name '*.jsonl' -print0)
 
 cid=$(qd_compose qd-platform ps -q postgres | head -1)
 [[ -n "$cid" ]] || { qd_log "postgres is not running: cannot check the dump"; false; }
-# The listing is read whole first, so a dump or a pg_restore that fails fails the run; only the count may be 0.
-listing=$(restic dump --quiet --host quantdesk-host --tag pg latest postgres/quantdesk.dump \
-  | docker exec -i "$cid" pg_restore --list)
+# The dump goes to a file first and pg_restore reads the file: never a pipe, since pg_restore --list stops reading once
+# it has the table of contents and restic dump would then die of SIGPIPE on a healthy dump. Each step is checked.
+restic dump --quiet --host quantdesk-host --tag pg latest postgres/quantdesk.dump > "$dump" \
+  || { qd_log "restic could not dump the latest database snapshot"; false; }
+listing=$(docker exec -i "$cid" pg_restore --list < "$dump") \
+  || { qd_log "pg_restore cannot list the latest database dump"; false; }
 tables=$(grep -c ' TABLE ' <<<"$listing" || true)
 (( tables > 0 )) || { qd_log "the dump lists no table: the database backup cannot be restored"; false; }
 

@@ -19,11 +19,12 @@ DOCKER_DOUBLE = """#!/usr/bin/env bash
 # Records every call to $STUB_DOCKER_LOG. `compose ... ps -q <service>` prints cid-<service> unless the service is in
 # STUB_ABSENT; `inspect ... cid-<service>` prints the state STUB_STATES names for it ("api=running/healthy
 # console=running/unhealthy"); `compose ... up ... <service>` fails for a service in STUB_UP_FAIL; `exec ... pg_restore`
-# reads the dump on stdin and prints STUB_PG_LIST ("\\n" separated), or fails with STUB_PG_FAIL=1.
+# reads the head of the dump on stdin only (as pg_restore --list does: it stops once it has the table of contents) and
+# prints STUB_PG_LIST ("\\n" separated), or fails with STUB_PG_FAIL=1.
 echo "docker $*" >> "${STUB_DOCKER_LOG:-/dev/null}"
 svc="${@: -1}"
 case " $* " in
-  *" pg_restore "*) cat >/dev/null; [[ "${STUB_PG_FAIL:-}" == 1 ]] && exit 1; printf '%b' "${STUB_PG_LIST:-}" ;;
+  *" pg_restore "*) head -c 100 >/dev/null; [[ "${STUB_PG_FAIL:-}" == 1 ]] && exit 1; printf '%b' "${STUB_PG_LIST:-}" ;;
   *" ps -q "*) [[ " ${STUB_ABSENT:-} " == *" $svc "* ]] || echo "cid-$svc" ;;
   *" inspect "*) for kv in ${STUB_STATES:-}; do [[ "cid-${kv%%=*}" == "$svc" ]] && echo "${kv#*=}"; done ;;
   *" up "*) [[ " ${STUB_UP_FAIL:-} " == *" $svc "* ]] && exit 1 ;;
@@ -340,14 +341,15 @@ def test_install_units_enables_the_timers_of_systemd_by_glob() -> None:
 
 RESTIC_DOUBLE = """#!/usr/bin/env bash
 # restic for qd-restore-test: `restore ... --target <dir>` copies each file STUB_RESTORE names (absolute paths) to
-# <dir><path>, as a restore of the host's paths does; `dump` prints a few bytes; every other call succeeds.
+# <dir><path>, as a restore of the host's paths does; `dump` writes 2 MB and, like the real one, dies of SIGPIPE (141)
+# when its reader stops early; STUB_DUMP_FAIL=1 makes it fail. Every other call succeeds.
 set -uo pipefail
 case "$1" in
   restore)
     target=""; prev=""
     for a in "$@"; do [[ "$prev" == --target ]] && target="$a"; prev="$a"; done
     for f in ${STUB_RESTORE:-}; do mkdir -p "$target$(dirname "$f")"; cp "$f" "$target$f"; done ;;
-  dump) echo PGDMP-fake ;;
+  dump) [[ "${STUB_DUMP_FAIL:-}" == 1 ]] && exit 1; head -c 2000000 /dev/zero; exit $? ;;
 esac
 exit 0
 """
@@ -392,9 +394,10 @@ def test_restore_test_passes_when_journals_are_prefixes_and_the_dump_lists_table
         (False, {}, "no journal was restored"),
         (True, {"STUB_PG_LIST": "; 3 INDEX public i owner\\n"}, "the dump lists no table"),
         (True, {"STUB_PG_LIST": ""}, "the dump lists no table"),
-        (True, {"STUB_PG_FAIL": "1"}, ""),
+        (True, {"STUB_PG_FAIL": "1"}, "pg_restore cannot list the latest database dump"),
+        (True, {"STUB_DUMP_FAIL": "1"}, "restic could not dump the latest database snapshot"),
     ],
-    ids=["no-journal", "no-table", "empty-listing", "listing-failed"],
+    ids=["no-journal", "no-table", "empty-listing", "listing-failed", "dump-failed"],
 )
 def test_restore_test_fails_and_pings_fail_when_nothing_was_checked(
     tmp_path: Path, journals: bool, env: dict[str, str], said: str
@@ -405,6 +408,36 @@ def test_restore_test_fails_and_pings_fail_when_nothing_was_checked(
     assert rc != 0, out
     assert said in out
     assert "qd-restore-test/fail" in pings and 'qd-restore-test"' not in pings
+
+
+def test_restore_test_never_pipes_the_dump_into_pg_restore(tmp_path: Path) -> None:
+    """pg_restore --list stops reading after the table of contents: piped, a healthy dump's restic dies of SIGPIPE
+    under pipefail. The doubles show it (the old form exits 141), the form the helper uses passes, and the helper
+    holds no such pipe."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for name, text in (("restic", RESTIC_DOUBLE), ("docker", DOCKER_DOUBLE)):
+        (bindir / name).write_text(text)
+        (bindir / name).chmod(0o755)
+    dump = "restic dump --quiet --host quantdesk-host --tag pg latest postgres/quantdesk.dump"
+    forms = {
+        "pipe": f"{dump} | docker exec -i cid pg_restore --list",
+        "file": f'{dump} > "$1/dump" && docker exec -i cid pg_restore --list < "$1/dump"',
+    }
+    rcs = {}
+    for form, cmd in forms.items():
+        r = subprocess.run(
+            ["bash", "-c", f'set -o pipefail; PATH="$2:$PATH"; {cmd}', "_", str(tmp_path), str(bindir)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env={"PATH": "/usr/bin:/bin", "STUB_PG_LIST": TWO_TABLES},
+        )
+        rcs[form] = r.returncode
+    assert rcs == {"pipe": 141, "file": 0}
+    text = (ROOT / "bin" / "qd-restore-test").read_text()
+    assert '> "$dump"' in text and 'pg_restore --list < "$dump"' in text
+    assert not re.search(r"\|\s*docker exec[^\n]*pg_restore", text)
 
 
 def units_inactive(*units: str, active: str) -> tuple[int, str]:
@@ -441,13 +474,53 @@ def test_units_inactive_is_silent_when_every_timer_is_active() -> None:
     assert rc == 0 and out == ""
 
 
-def test_install_units_fails_when_a_timer_it_enabled_is_not_active() -> None:
-    """The install itself needs root and the host's paths, so its wiring is read: every static and rendered timer is
-    checked once all are enabled, after the fingerprint is kept, and a timer that is not active exits 1 (not 2, which
-    is a refusal that changed nothing)."""
+TIMERS_CHECK = "# ---- the timers check:"
+
+
+def install_units_timers_check(rendered: list[str], active: str) -> tuple[int, str]:
+    """Run qd-install-units' own timers check (from its marker line to the end) with qd-lib.sh and the systemctl
+    double: the rest of the script needs root and the host's paths, so it does not run here."""
     text = (ROOT / "bin" / "qd-install-units").read_text()
-    check = text.index('qd_units_inactive "${static_timers[@]##*/}" ${rendered_timers[@]+"${rendered_timers[@]}"}')
-    assert text.index("/etc/quantdesk/installed.sha256") < check
-    assert text.index("systemctl list-timers") < check
-    assert 'rendered_timers+=("$t")' in text
-    assert "exit 1" in text[check:]
+    section = text[text.index(TIMERS_CHECK) :]
+    script = (
+        'set -euo pipefail; PATH="$1:$PATH"; . "$2"; QD_PROG=qd-install-units; cd "$3"\n'
+        "static_timers=(systemd/*.timer)\n"
+        'rendered_timers=(); for t in "${@:4}"; do rendered_timers+=("$t"); done\n' + section
+    )
+    r = subprocess.run(
+        ["bash", "-c", script, "_", str(STUBS), str(ROOT / "bin" / "qd-lib.sh"), str(ROOT), *rendered],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={"PATH": "/usr/bin:/bin", "STUB_ACTIVE_UNITS": active},
+    )
+    return r.returncode, r.stdout + r.stderr
+
+
+STATIC_TIMERS = " ".join(sorted(t.name for t in (ROOT / "systemd").glob("*.timer")))
+
+
+def test_install_units_names_a_timer_that_is_not_active_and_exits_1() -> None:
+    rendered = ["qd-api-jwks-refresh.timer", "qd-market-data-tape-prune.timer"]
+    rc, out = install_units_timers_check(rendered, active=f"{STATIC_TIMERS} qd-api-jwks-refresh.timer")
+    assert rc == 1, out
+    assert "these timers are not active (systemctl status <timer>): qd-market-data-tape-prune.timer" in out
+    rc, out = install_units_timers_check([], active=STATIC_TIMERS.replace("qd-backup.timer", ""))
+    assert rc == 1 and "not active (systemctl status <timer>): qd-backup.timer" in out, "a static timer too"
+
+
+def test_install_units_timers_check_passes_when_every_timer_is_active() -> None:
+    rendered = ["qd-api-jwks-refresh.timer"]
+    rc, out = install_units_timers_check(rendered, active=f"{STATIC_TIMERS} qd-api-jwks-refresh.timer")
+    assert rc == 0 and out == ""
+    rc, out = install_units_timers_check([], active=STATIC_TIMERS)
+    assert rc == 0 and out == "", "no rendered timer"
+
+
+def test_install_units_checks_the_timers_last_with_every_one_it_enabled() -> None:
+    """Where the check sits is read: after the fingerprint and list-timers, over the static and rendered timers."""
+    text = (ROOT / "bin" / "qd-install-units").read_text()
+    check = text.index(TIMERS_CHECK)
+    assert text.index("/etc/quantdesk/installed.sha256") < check and text.index("systemctl list-timers") < check
+    assert 'rendered_timers+=("$t")' in text[:check]
+    assert 'qd_units_inactive "${static_timers[@]##*/}" ${rendered_timers[@]+"${rendered_timers[@]}"}' in text[check:]
