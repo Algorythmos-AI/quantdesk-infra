@@ -23,7 +23,7 @@ ticks it, arms, and sets limits.
 | Dead-man page | the `qd-drill` page received on the phone, and `qd-execution` left without a ping (execution stopped outside the session) until its page arrives |
 | Alpaca-app runbook | [kill-and-flatten.md](kill-and-flatten.md), section "Manual fallback", saved on the phone and walked through once with the app open (no order placed) |
 | Evidence gate | the pre-registered record in `quantdesk-research` |
-| Dollar limits | the arming record's budgets and limits, set by the owner |
+| Dollar limits | the arming record's budgets and limits, set by the owner ([p5-record.md](p5-record.md), "Dollar limits") |
 | Alpaca support | the open questions of the plan (section 1), less options approval, which the dashboard answered on 2026-12-05: the "US residents" heading in the Terms, AUD funding costs, whether an OTO parent can be a stop-limit, DNE on the live account and its cut-off, the per-account rate limit, OTO legs after a partial fill |
 | Tax and legal | the owner's own advisers |
 
@@ -49,6 +49,15 @@ first time (P5), and after any restart of both:
 4. Confirm: market-data's `/health` reads `ok`, not `degraded` for the calendar
    (`curl -s --max-time 5 http://172.30.0.21:8081/health`, or the console), and the 06:30 `entitlement-probe` of
    the next session passes.
+5. On the day of an arming, read market-data's `/calendar` for today. It must answer 200, list today's session in
+   `sessions`, and carry a `fetched_at` no older than 24 hours. Any one failing means **do not arm**: market-data keeps
+   a loaded calendar while its daily refresh fails, and its `/health` does not show that (quantdesk-market-data
+   issue #46, after P5).
+   ```bash
+   d=$(TZ=America/New_York date +%F); curl -s --max-time 5 "http://172.30.0.21:8081/calendar?start=$d&end=$d" \
+     | python3 -c 'import json,sys,datetime as t; d=json.load(sys.stdin); a=t.datetime.now(t.timezone.utc)-t.datetime.fromisoformat(d["fetched_at"]); print("sessions", len(d["sessions"]), "fetched_h", round(a.total_seconds()/3600, 1))'
+   ```
+   `sessions 1` and `fetched_h` at most 24: go on. A 503, `sessions 0` or more than 24 hours: do not arm.
 
 **2. Drills, each recorded with its date in the phase record.**
 
@@ -80,7 +89,8 @@ respect, written down before any arming.
 | Options Level 2 on the live account | **granted**: read by the owner in the Alpaca dashboard (account page, options trading level 2). Algo Trader Plus (SIP and OPRA) active on the login, plan Commission-Free, no positions or orders | 2026-12-05 |
 | Short selling on the live account | **off** (account configuration, saved by the owner) | 2026-12-05 |
 | Maximum margin multiplier on the live account | **1x** (account configuration, saved by the owner): buying power is cash only, whatever the equity | 2026-12-05 |
-| Live account funding | **funded: no** (US$500 deposit pending) | 2026-12-05 |
+| Live account funding | **funded: yes, US$428.66** (read by the owner in the Alpaca dashboard; no positions) | 2026-12-16 |
+| Starting capital as funded | the owner chose to start below the planned US$500, with the US$428.66 funded | 2026-12-16 |
 
 What US$500 means for the arming step (to act on at P5, not before):
 
