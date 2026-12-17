@@ -89,7 +89,8 @@ respect, written down before any arming.
 | Options Level 2 on the live account | **granted**: read by the owner in the Alpaca dashboard (account page, options trading level 2). Algo Trader Plus (SIP and OPRA) active on the login, plan Commission-Free, no positions or orders | 2026-12-05 |
 | Short selling on the live account | **off** (account configuration, saved by the owner) | 2026-12-05 |
 | Maximum margin multiplier on the live account | **1x** (account configuration, saved by the owner): buying power is cash only, whatever the equity | 2026-12-05 |
-| Live account funding | **funded: no** (US$500 deposit pending) | 2026-12-05 |
+| Live account funding | **funded: yes, US$428.66** (read by the owner in the Alpaca dashboard; no positions) | 2026-12-16 |
+| Starting capital as funded | the owner chose to start below the planned US$500, with the US$428.66 funded | 2026-12-16 |
 
 What US$500 means for the arming step (to act on at P5, not before):
 
