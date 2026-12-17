@@ -583,14 +583,18 @@ them.
 ## What P5 needs from P2's evidence
 
 1. **The routes.** With a real calendar (execution's relay, deployed 2026-12-13), `/calendar` answers 200 (read
-   2026-12-16 07:01 UTC). Its body has no `quality` field, so "200 with `quality.ok`" cannot be read on that route as
-   written.
+   2026-12-16 07:01 UTC).
    - P2's pass read a chain and a quote for each of 10 roots inside the service: 0 failed roots, 22 requests on
      2026-12-15.
-   - `/option/chain/{root}`, `/option/quote/{occ}` and `/option/contracts/{root}` were **not read** over HTTP at the
-     close.
-   - Before the clone's first session, read all four on the live key's entitlement, and fix the quality check to the
-     body each route really serves.
+   - All four routes answered 200 over HTTP on 2026-12-16 at 09:21 UTC, with the market closed. The chain and quote
+     answers were stale as they should be (`QUOTE_STALE`), so a live answer was not read.
+   - **The pre-flight check (owner decision, 2026-12-16).** `/calendar` answers 200, today's session is in its
+     `sessions`, and its `fetched_at` is no older than 24 hours. Any one failing means do not arm. The other three routes
+     answer 200. The 200 itself shows a real calendar is loaded: the route refuses with 503 `CALENDAR_UNAVAILABLE`
+     without one. `fetched_at` covers what the 200 does not: a loaded calendar is kept while its daily refresh fails, and
+     `/health` still reads `ok`. A limit inside market-data, in `/health` and on `/calendar`, is
+     quantdesk-market-data issue #46, after P5. The check is in the
+     [go-live checklist](go-live-checklist.md), start order, step 5.
 2. **The budget step.** P2's `used_last_min` peaks were **not read** per session (`/budget` resets on each restart).
    The budget stays at 1,000 a minute, with 0 429s and 0 halvings throughout. The first written budget step
    (`shared-login.md`, rule 2) still needs a measured peak.

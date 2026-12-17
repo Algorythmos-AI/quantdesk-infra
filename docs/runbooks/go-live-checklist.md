@@ -49,6 +49,15 @@ first time (P5), and after any restart of both:
 4. Confirm: market-data's `/health` reads `ok`, not `degraded` for the calendar
    (`curl -s --max-time 5 http://172.30.0.21:8081/health`, or the console), and the 06:30 `entitlement-probe` of
    the next session passes.
+5. On the day of an arming, read market-data's `/calendar` for today. It must answer 200, list today's session in
+   `sessions`, and carry a `fetched_at` no older than 24 hours. Any one failing means **do not arm**: market-data keeps
+   a loaded calendar while its daily refresh fails, and its `/health` does not show that (quantdesk-market-data
+   issue #46, after P5).
+   ```bash
+   d=$(TZ=America/New_York date +%F); curl -s --max-time 5 "http://172.30.0.21:8081/calendar?start=$d&end=$d" \
+     | python3 -c 'import json,sys,datetime as t; d=json.load(sys.stdin); a=t.datetime.now(t.timezone.utc)-t.datetime.fromisoformat(d["fetched_at"]); print("sessions", len(d["sessions"]), "fetched_h", round(a.total_seconds()/3600, 1))'
+   ```
+   `sessions 1` and `fetched_h` at most 24: go on. A 503, `sessions 0` or more than 24 hours: do not arm.
 
 **2. Drills, each recorded with its date in the phase record.**
 
