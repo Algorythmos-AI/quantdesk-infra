@@ -26,7 +26,9 @@ way down is **Clear kill…** on the same bar: choose the scope (every engine, o
 `POST /control/kill_clear` (with `lower_to` when lowering) and the row is in the audit log. Host fallback when the
 console or the tunnel is down: `sudo qd-kill 1|2|3` only **raises** ROOT (a lower state over a higher one is refused,
 exit 2); to go down, `sudo qd-kill clear && sudo qd-kill <lower state>` on one line, since no kill is in force between
-the two (section 2 and "After any kill"). Neither writes an api audit row.
+the two (section 2 and "After any kill"). Disarm first if the desk is armed, so that no entry can be sent in that
+moment. `clear` only removes a ROOT kill: a kill set from the console is lowered from the console. Neither writes an
+api audit row.
 
 ## 2. From the host (console or tunnel down)
 
