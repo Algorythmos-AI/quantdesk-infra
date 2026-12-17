@@ -431,6 +431,16 @@ qd_compose_pull() {
   return "$rc"
 }
 
+# qd_units_inactive <unit>...: prints each unit that is not active, one a line, and fails if it printed any. One
+# `systemctl is-active` per unit: given several, systemctl answers 0 when any one of them is active.
+qd_units_inactive() {
+  local u rc=0
+  for u in "$@"; do
+    systemctl is-active --quiet "$u" || { printf '%s\n' "$u"; rc=1; }
+  done
+  return "$rc"
+}
+
 # Take the host-wide deploy lock on fd 9; fails if another deploy holds it.
 qd_lock() {
   install -d -m 0755 "$QD_RUN"
