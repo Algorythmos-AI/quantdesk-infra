@@ -31,7 +31,7 @@ notice() {
   { . "$lib"; } >/dev/null 2>&1 || { say "qd-lib.sh not loaded; no notice sent"; return 0; }
   declare -F qd_page >/dev/null || { say "qd_page missing; no notice sent"; return 0; }
   qd_page "arm-window-check skipped: market closed today" \
-    "$1: market-data's calendar has no session today and sessions on both sides ($2). The 09:20 arming-window check did not run. Nothing to do; it runs again on the next session." 2 >/dev/null || true
+    "$1: market-data's calendar has no session today and sessions on both sides ($2). The 09:20 arming-window check did not run. If the market is open today after all, the check was skipped in error: do not arm today." 2 >/dev/null || true
   return 0
 }
 
