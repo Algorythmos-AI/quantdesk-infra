@@ -59,6 +59,7 @@ others'). When an app adds, removes or re-prioritises a page, its row changes he
 | `root kill state <n> set on the host` | `qd-kill` | WARN | confirm it was you; [kill-and-flatten.md](kill-and-flatten.md), "After any kill" |
 | `root kill cleared on the host` | `qd-kill` | WARN | confirm it was you; name it in the incident (no api audit row is written) |
 | `deploy of <app> finished`, `rollback of <app> finished`, `deploy of base finished` | `qd-deploy`, `qd-rollback` | NOTICE | nothing: the session that started it ended and the run finished (best effort; a failure pages its own row) |
+| `arm-window-check skipped: market closed today` | `qd-session-today` (the ExecCondition of `qd-execution-arm-window-check`), once per skip | INFO | nothing: market-data's calendar has no session today and sessions on both sides; `journalctl -u qd-execution-arm-window-check` has the covers, fetched_at and row counts. A skip on a day that should trade is an incident: the check did not run |
 | `release ready` | `qd-deploy-notify` | INFO | run the `qd-deploy` lines it names, outside the window and disarmed, when you choose to |
 
 ## Dead-man checks (healthchecks.io)

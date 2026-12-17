@@ -1,50 +1,90 @@
 #!/usr/bin/env bash
-# ExecCondition of qd-execution-arm-window-check (bin/qd-render-units, CONDITIONS): does today, in New York, have a
-# session? Asks market-data's /calendar for today alone. Audit C3: on a full market holiday the 09:20 check finds
-# NO_SESSION_TODAY, exits 3 and pages URGENT twice (execution's ARM_WINDOW_NOT_READY and qd-alert@); a half day has a
-# session and is checked as any other day.
-#   exit 1: skip the job. systemd skips a unit whose ExecCondition exits 1 to 254 and does not mark it failed, so
-#           OnFailure does not page. Only on a positive answer: HTTP 200, `covers` reaches today, and `sessions` (rows
-#           with a `date`) holds no row for today.
-#   exit 0: run the job as before. Every other answer: no answer or a timeout, a status other than 200, a body that
-#           does not parse, a field missing or of the wrong type, today outside `covers`, or a session today.
-# A broken calendar must never silence the check, so there is no `set -e` or `set -u` and qd-lib.sh is not sourced:
-# an error here falls through to exit 0 instead of leaving with a code of its own (which systemd would read as skip).
+# Is today, in New York, a day with no session? Run by the ExecCondition of qd-execution-arm-window-check
+# (bin/qd-render-units, CONDITIONS):
+#   ExecCondition=/bin/sh -c 'test "$$(/usr/local/sbin/qd-session-today)" != closed'
+# Audit C3: on a full market holiday the 09:20 check finds NO_SESSION_TODAY, exits 3 and pages URGENT twice
+# (execution's ARM_WINDOW_NOT_READY and qd-alert@). A half day has a session and is checked as any other day.
+#
+# Contract: this prints exactly `closed` on stdout on a positive answer, and nothing on stdout otherwise; everything
+# else goes to stderr (the journal). The exit status means nothing. systemd skips a unit whose ExecCondition exits
+# 1 to 254, so the decision is the word, not the status: a missing helper (203), one that is not executable (126),
+# a syntax error (2) or any crash prints no `closed`, and the check runs. A skip is never the result of an error.
+#
+# Positive answer, every part required. market-data's /calendar for today-7 .. today+7 answered HTTP 200 within 5 s;
+# jq read the body and exited 0; the body echoes the asked `start` and `end`; `covers` reaches today; `sessions` is
+# a list of rows with a `date`; at least one row is before today and one after; and no row is today. `covers` is the
+# asked range, not the span the rows reach (market-data calendar_source.py, _build), so a calendar whose rows stop
+# short of today would show no row today: the rows on both sides are what tell a closed day from a truncated one.
+#
+# Each skip is logged with the calendar's covers, fetched_at and row counts, and sent as one silent INFO notice.
 URL=http://172.30.0.21:8081/calendar     # market-data's fixed address (compose/qd-market-data.yaml), as in qd-md-live
+QD_PROG=qd-session-today
 
-say() { echo "qd-session-today: $*" 2>/dev/null || true; }
+say() { echo "qd-session-today: $*" >&2 2>/dev/null || true; }
 
-skip=no
-day=$(TZ=America/New_York date +%F 2>/dev/null)
-if [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
-  out=$(curl -s --max-time 5 -w '\n%{http_code}' "$URL?start=$day&end=$day" 2>/dev/null </dev/null)
+# One silent INFO page through qd_page (bin/qd-lib.sh, priority 2), best effort: a notice that cannot be sent never
+# changes the decision. Fixed words and the date only. Nothing of it reaches stdout.
+notice() {
+  local lib
+  lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+  # shellcheck source=bin/qd-lib.sh
+  { . "$lib"; } >/dev/null 2>&1 || { say "qd-lib.sh not loaded; no notice sent"; return 0; }
+  declare -F qd_page >/dev/null || { say "qd_page missing; no notice sent"; return 0; }
+  qd_page "arm-window-check skipped: market closed today" \
+    "$1: market-data's calendar has no session today and sessions on both sides ($2). The 09:20 arming-window check did not run. Nothing to do; it runs again on the next session." 2 >/dev/null || true
+  return 0
+}
+
+decide() {
+  local day range from to out rc code body verdict
+  day=$(TZ=America/New_York date +%F 2>/dev/null)
+  if [[ ! "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+    say "today's New York date could not be read; the check runs"; return
+  fi
+  range=$(jq -nr --arg d "$day" '$d | strptime("%Y-%m-%d") | mktime | (. - 604800, . + 604800)
+                                 | strftime("%Y-%m-%d")' 2>/dev/null)
+  rc=$?
+  from=$(sed -n 1p <<<"$range"); to=$(sed -n 2p <<<"$range")
+  if [[ "$rc" != 0 || ! "$from" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ || ! "$to" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+    say "$day: the range around today could not be worked out; the check runs"; return
+  fi
+  out=$(curl -s --max-time 5 -w '\n%{http_code}' "$URL?start=$from&end=$to" 2>/dev/null </dev/null)
   rc=$?
   code="${out##*$'\n'}"
   body="${out%$'\n'*}"
   if [[ "$rc" != 0 ]]; then
-    say "$day: market-data's calendar did not answer (curl exit $rc); the check runs"
-  elif [[ "$code" != 200 ]]; then
-    say "$day: market-data's calendar answered '$code'; the check runs"
-  else
-    verdict=$(printf '%s' "$body" | jq -r --arg d "$day" '
-      def isdate: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
-      if type == "object" and (.covers | type) == "object" and (.covers.start | isdate) and (.covers.end | isdate)
-         and .covers.start <= $d and $d <= .covers.end
-         and (.sessions | type) == "array" and all(.sessions[]; type == "object" and (.date | isdate))
-      then (if any(.sessions[]; .date == $d) then "session" else "no-session" end)
-      else "unreadable" end' 2>/dev/null)
-    case "$verdict" in
-      no-session) skip=yes ;;
-      session) say "$day: a session today; the check runs" ;;
-      *) say "$day: market-data's calendar answer could not be read; the check runs" ;;
-    esac
+    say "$day: market-data's calendar did not answer (curl exit $rc); the check runs"; return
   fi
-else
-  say "today's New York date could not be read; the check runs"
-fi
+  if [[ "$code" != 200 ]]; then
+    say "$day: market-data's calendar answered '$code'; the check runs"; return
+  fi
+  verdict=$(printf '%s' "$body" | jq -r --arg d "$day" --arg s "$from" --arg e "$to" '
+    def isdate: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+    if type == "object" and .start == $s and .end == $e
+       and (.covers | type) == "object" and (.covers.start | isdate) and (.covers.end | isdate)
+       and .covers.start <= $d and $d <= .covers.end
+       and (.sessions | type) == "array" and all(.sessions[]; type == "object" and (.date | isdate))
+    then
+      ([.sessions[] | select(.date < $d)] | length) as $before
+      | ([.sessions[] | select(.date == $d)] | length) as $today
+      | ([.sessions[] | select(.date > $d)] | length) as $after
+      | (if $today == 0 and $before > 0 and $after > 0 then "closed" else "open" end)
+        + " covers=\(.covers.start)..\(.covers.end) fetched_at=\(.fetched_at // "none")"
+        + " rows_before=\($before) rows_today=\($today) rows_after=\($after)"
+    else "unreadable" end' 2>/dev/null)
+  rc=$?
+  if [[ "$rc" != 0 || "$verdict" == *$'\n'* ]]; then
+    say "$day: market-data's calendar answer could not be read (jq exit $rc); the check runs"; return
+  fi
+  case "$verdict" in
+    "closed "*)
+      say "$day: no session today (${verdict#closed }); arm-window-check skipped"
+      notice "$day" "${verdict#closed }"
+      echo closed ;;
+    "open "*) say "$day: not a confirmed closed day (${verdict#open }); the check runs" ;;
+    *) say "$day: market-data's calendar answer could not be read; the check runs" ;;
+  esac
+}
 
-if [[ "$skip" == yes ]]; then
-  say "$day: no session (the market is closed all day); arm-window-check skipped"
-  exit 1
-fi
+decide
 exit 0

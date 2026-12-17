@@ -269,16 +269,16 @@ def test_the_vendored_market_data_tape_prune_renders_at_2230_new_york_and_pings_
 
 def test_only_the_arm_window_check_is_skipped_on_a_day_with_no_session(tmp_path: Path) -> None:
     """Audit C3: on a full market holiday the 09:20 arm-window-check finds NO_SESSION_TODAY, exits 3 and pages twice
-    (execution's ARM_WINDOW_NOT_READY and qd-alert@). qd-session-today, its ExecCondition, skips it on that day only;
-    a skipped unit is not failed, so OnFailure does not page. No other job gets the condition."""
+    (execution's ARM_WINDOW_NOT_READY and qd-alert@). Its ExecCondition skips it only when qd-session-today prints
+    `closed`; a skipped unit is not failed, so OnFailure does not page. No other job gets the condition. In a unit
+    file `$$` is a literal `$`."""
     files = sorted((ROOT / "jobs").glob("*.yaml")) + sorted((ROOT / "jobs" / "parked").glob("*.yaml"))
     assert ru.main(["--out", str(tmp_path), *map(str, files)]) == 0
     with_condition = sorted(p.name for p in tmp_path.glob("*.service") if "ExecCondition=" in p.read_text())
     assert with_condition == ["qd-execution-arm-window-check.service"]
     lines = (tmp_path / "qd-execution-arm-window-check.service").read_text().splitlines()
-    assert lines.count("ExecCondition=/usr/local/sbin/qd-session-today") == 1
-    assert lines.index("ExecCondition=/usr/local/sbin/qd-session-today") < lines.index(
-        "ExecStartPre=-/usr/bin/docker rm -f qd-execution-arm-window-check"
-    )
+    cond = "ExecCondition=/bin/sh -c 'test \"$$(/usr/local/sbin/qd-session-today)\" != closed'"
+    assert lines.count(cond) == 1, "skip only when the helper says `closed`; any error or crash runs the check"
+    assert lines.index(cond) < lines.index("ExecStartPre=-/usr/bin/docker rm -f qd-execution-arm-window-check")
     assert "OnFailure=qd-alert@%n.service" in lines, "a failure that is not a skip still pages"
     assert (ROOT / "bin" / "qd-session-today").is_file()
