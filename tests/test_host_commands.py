@@ -18,10 +18,12 @@ STUBS = ROOT / "tests" / "stubs"
 DOCKER_DOUBLE = """#!/usr/bin/env bash
 # Records every call to $STUB_DOCKER_LOG. `compose ... ps -q <service>` prints cid-<service> unless the service is in
 # STUB_ABSENT; `inspect ... cid-<service>` prints the state STUB_STATES names for it ("api=running/healthy
-# console=running/unhealthy"); `compose ... up ... <service>` fails for a service in STUB_UP_FAIL.
+# console=running/unhealthy"); `compose ... up ... <service>` fails for a service in STUB_UP_FAIL; `exec ... pg_restore`
+# reads the dump on stdin and prints STUB_PG_LIST ("\\n" separated), or fails with STUB_PG_FAIL=1.
 echo "docker $*" >> "${STUB_DOCKER_LOG:-/dev/null}"
 svc="${@: -1}"
 case " $* " in
+  *" pg_restore "*) cat >/dev/null; [[ "${STUB_PG_FAIL:-}" == 1 ]] && exit 1; printf '%b' "${STUB_PG_LIST:-}" ;;
   *" ps -q "*) [[ " ${STUB_ABSENT:-} " == *" $svc "* ]] || echo "cid-$svc" ;;
   *" inspect "*) for kv in ${STUB_STATES:-}; do [[ "cid-${kv%%=*}" == "$svc" ]] && echo "${kv#*=}"; done ;;
   *" up "*) [[ " ${STUB_UP_FAIL:-} " == *" $svc "* ]] && exit 1 ;;
@@ -37,7 +39,8 @@ LIVE = {
 
 
 def run_host(tmp_path: Path, cmd: list[str], **env: str) -> tuple[int, str, str]:
-    """Run a host helper against the curl double (tests/stubs) and a docker double; return (exit, pings, argv)."""
+    """Run a host helper against the curl double (tests/stubs) and a docker double; return (exit, pings, argv).
+    Other doubles a test put in tmp_path/bin come first on PATH too. The helper's output is kept in tmp_path/out."""
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     (bindir / "docker").write_text(DOCKER_DOUBLE)
@@ -68,6 +71,7 @@ def run_host(tmp_path: Path, cmd: list[str], **env: str) -> tuple[int, str, str]
         *cmd[1:],
     ]
     r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    (tmp_path / "out").write_text(r.stdout + r.stderr)
     return r.returncode, pages.read_text(), Path(f"{pages}.argv").read_text()
 
 
@@ -332,3 +336,118 @@ def test_install_units_enables_the_timers_of_systemd_by_glob() -> None:
     text = (ROOT / "bin" / "qd-install-units").read_text()
     assert "static_timers=(systemd/*.timer)" in text
     assert 'systemctl enable --now "${static_timers[@]##*/}"' in text
+
+
+RESTIC_DOUBLE = """#!/usr/bin/env bash
+# restic for qd-restore-test: `restore ... --target <dir>` copies each file STUB_RESTORE names (absolute paths) to
+# <dir><path>, as a restore of the host's paths does; `dump` prints a few bytes; every other call succeeds.
+set -uo pipefail
+case "$1" in
+  restore)
+    target=""; prev=""
+    for a in "$@"; do [[ "$prev" == --target ]] && target="$a"; prev="$a"; done
+    for f in ${STUB_RESTORE:-}; do mkdir -p "$target$(dirname "$f")"; cp "$f" "$target$f"; done ;;
+  dump) echo PGDMP-fake ;;
+esac
+exit 0
+"""
+STAT_DOUBLE = """#!/usr/bin/env bash
+# GNU `stat -c %s <file>` where the system stat lacks it (macOS); otherwise the system stat.
+if [[ "$1 $2" == "-c %s" ]] && ! /usr/bin/stat -c %s / >/dev/null 2>&1; then wc -c < "$3" | tr -d ' '; exit; fi
+exec /usr/bin/stat "$@"
+"""
+TWO_TABLES = "; 1 TABLE public trades owner\\n; 2 TABLE public audit owner\\n; 3 INDEX public i owner\\n"
+
+
+def restore_test(tmp_path: Path, journals: bool = True, **env: str) -> tuple[int, str, str]:
+    """qd-restore-test against restic, stat and docker doubles: one live journal, restored as a prefix of itself when
+    `journals`; return (exit, pings, the helper's output)."""
+    secrets = tmp_path / "run" / "secrets" / "host"
+    secrets.mkdir(parents=True)
+    for name in ("restic_repository", "restic_password", "r2_backup_key_id", "r2_backup_secret"):
+        (secrets / name).write_text("x\n")
+    live = tmp_path / "srv" / "execution" / "journal" / "trades.jsonl"
+    live.parent.mkdir(parents=True)
+    live.write_text('{"n":1}\n')
+    settings = {"STUB_PG_LIST": TWO_TABLES, **({"STUB_RESTORE": str(live)} if journals else {}), **env}
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for name, text in (("restic", RESTIC_DOUBLE), ("stat", STAT_DOUBLE)):
+        (bindir / name).write_text(text)
+        (bindir / name).chmod(0o755)
+    rc, pings, _ = run_host(tmp_path, ["qd-restore-test"], **settings)
+    return rc, pings, (tmp_path / "out").read_text()
+
+
+def test_restore_test_passes_when_journals_are_prefixes_and_the_dump_lists_tables(tmp_path: Path) -> None:
+    rc, pings, out = restore_test(tmp_path)
+    assert rc == 0, out
+    assert "1 journal(s) are prefixes of the live files; dump lists 2 table(s)" in out
+    assert 'qd-restore-test"' in pings and "/fail" not in pings
+
+
+@pytest.mark.parametrize(
+    ("journals", "env", "said"),
+    [
+        (False, {}, "no journal was restored"),
+        (True, {"STUB_PG_LIST": "; 3 INDEX public i owner\\n"}, "the dump lists no table"),
+        (True, {"STUB_PG_LIST": ""}, "the dump lists no table"),
+        (True, {"STUB_PG_FAIL": "1"}, ""),
+    ],
+    ids=["no-journal", "no-table", "empty-listing", "listing-failed"],
+)
+def test_restore_test_fails_and_pings_fail_when_nothing_was_checked(
+    tmp_path: Path, journals: bool, env: dict[str, str], said: str
+) -> None:
+    """A restore that checked no journal, or a dump that lists no table (or cannot be listed), proved nothing: the
+    run fails (the unit's OnFailure pages) and pings /fail, never success."""
+    rc, pings, out = restore_test(tmp_path, journals=journals, **env)
+    assert rc != 0, out
+    assert said in out
+    assert "qd-restore-test/fail" in pings and 'qd-restore-test"' not in pings
+
+
+def units_inactive(*units: str, active: str) -> tuple[int, str]:
+    """qd_units_inactive from qd-lib.sh against the systemctl double (STUB_ACTIVE_UNITS)."""
+    r = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'PATH="$1:$PATH"; . "$2"; shift 2; qd_units_inactive "$@"',
+            "_",
+            str(STUBS),
+            str(ROOT / "bin" / "qd-lib.sh"),
+            *units,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={"PATH": "/usr/bin:/bin", "STUB_ACTIVE_UNITS": active},
+    )
+    return r.returncode, r.stdout
+
+
+def test_units_inactive_names_each_timer_that_is_not_active() -> None:
+    rc, out = units_inactive("qd-backup.timer", "qd-api-jwks-refresh.timer", active="qd-backup.timer")
+    assert rc == 1 and out.split() == ["qd-api-jwks-refresh.timer"]
+    rc, out = units_inactive("qd-a.timer", "qd-b.timer", "qd-c.timer", active="qd-b.timer")
+    assert rc == 1 and out.split() == ["qd-a.timer", "qd-c.timer"], "one unit per is-active: any active one is 0"
+
+
+def test_units_inactive_is_silent_when_every_timer_is_active() -> None:
+    rc, out = units_inactive(
+        "qd-backup.timer", "qd-api-jwks-refresh.timer", active="qd-api-jwks-refresh.timer qd-backup.timer"
+    )
+    assert rc == 0 and out == ""
+
+
+def test_install_units_fails_when_a_timer_it_enabled_is_not_active() -> None:
+    """The install itself needs root and the host's paths, so its wiring is read: every static and rendered timer is
+    checked once all are enabled, after the fingerprint is kept, and a timer that is not active exits 1 (not 2, which
+    is a refusal that changed nothing)."""
+    text = (ROOT / "bin" / "qd-install-units").read_text()
+    check = text.index('qd_units_inactive "${static_timers[@]##*/}" ${rendered_timers[@]+"${rendered_timers[@]}"}')
+    assert text.index("/etc/quantdesk/installed.sha256") < check
+    assert text.index("systemctl list-timers") < check
+    assert 'rendered_timers+=("$t")' in text
+    assert "exit 1" in text[check:]

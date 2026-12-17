@@ -4,6 +4,7 @@
 #   2. Restore the latest files snapshot into a temp dir. Every restored *.jsonl journal must be a byte-for-byte
 #      prefix of the live file (journals are append-only; anything else means one of them was rewritten).
 #   3. Stream the latest database dump into pg_restore --list inside the running postgres container.
+# No journal restored, or a dump that lists no table, fails the run as well: nothing was proven.
 # Pings qd-restore-test on healthchecks.io: success, or /fail.
 set -euo pipefail
 QD_PROG=qd-restore-test
@@ -27,11 +28,16 @@ while IFS= read -r -d '' f; do
   cmp -s -n "$size" "$f" "$live" || { qd_log "a restored journal is not a prefix of the live file: $live"; false; }
   checked=$((checked + 1))
 done < <(find "$tmp" -type f -name '*.jsonl' -print0)
+# A snapshot with no journal in it proved nothing about the journals.
+(( checked > 0 )) || { qd_log "no journal was restored from the latest files snapshot: nothing was checked"; false; }
 
 cid=$(qd_compose qd-platform ps -q postgres | head -1)
 [[ -n "$cid" ]] || { qd_log "postgres is not running: cannot check the dump"; false; }
-tables=$(restic dump --quiet --host quantdesk-host --tag pg latest postgres/quantdesk.dump \
-  | docker exec -i "$cid" pg_restore --list | grep -c ' TABLE ' || true)
+# The listing is read whole first, so a dump or a pg_restore that fails fails the run; only the count may be 0.
+listing=$(restic dump --quiet --host quantdesk-host --tag pg latest postgres/quantdesk.dump \
+  | docker exec -i "$cid" pg_restore --list)
+tables=$(grep -c ' TABLE ' <<<"$listing" || true)
+(( tables > 0 )) || { qd_log "the dump lists no table: the database backup cannot be restored"; false; }
 
 qd_hc qd-restore-test
 echo "qd-restore-test: repository checked; $checked journal(s) are prefixes of the live files; dump lists $tables table(s)"

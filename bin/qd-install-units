@@ -8,7 +8,8 @@
 #   * the static units (systemd/) -> /etc/systemd/system, and docker.service's drop-in;
 #   * the job units rendered from jobs/*.yaml (qd-render-units); job units no file names any more are stopped,
 #     disabled and removed (the list of what was installed is /etc/quantdesk/installed-job-units);
-#   * /etc/quantdesk/installed.sha256: a fingerprint of all of it, kept as a record.
+#   * /etc/quantdesk/installed.sha256: a fingerprint of all of it, kept as a record;
+#   * last, every timer it enabled (systemd/ and rendered) must be active: if one is not, it names it and exits 1.
 #   sudo qd-install-units [--override-window <REASON_CODE>]
 # --override-window is for emergencies only: it opens the window, is recorded with its reason in the deploy record and
 # paged, and never overrides the armed marker.
@@ -81,8 +82,9 @@ systemctl enable qd-secrets.service
 # Every static timer of systemd/ (a new timer file needs no line here).
 static_timers=(systemd/*.timer)
 systemctl enable --now "${static_timers[@]##*/}"
+rendered_timers=()
 for t in "${new[@]}"; do
-  if [[ "$t" == *.timer ]]; then systemctl enable --now "$t"; fi
+  if [[ "$t" == *.timer ]]; then systemctl enable --now "$t"; rendered_timers+=("$t"); fi
 done
 
 {
@@ -92,3 +94,9 @@ done
 } | sort | xargs sha256sum > /etc/quantdesk/installed.sha256
 chmod 0644 /etc/quantdesk/installed.sha256
 systemctl list-timers 'qd-*' --no-pager
+# Every timer enabled above must be active now: one that is not never starts its job, and nothing else says so. The
+# install is done and recorded either way; exit 1 (not 2, a refusal that changed nothing) so the owner sees it.
+if ! inactive=$(qd_units_inactive "${static_timers[@]##*/}" ${rendered_timers[@]+"${rendered_timers[@]}"}); then
+  qd_log "installed, but these timers are not active (systemctl status <timer>): ${inactive//$'\n'/ }"
+  exit 1
+fi
