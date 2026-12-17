@@ -4,6 +4,7 @@ file of systemd/ by name, so each timer must be installable and start a service 
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -349,7 +350,20 @@ case "$1" in
     target=""; prev=""
     for a in "$@"; do [[ "$prev" == --target ]] && target="$a"; prev="$a"; done
     for f in ${STUB_RESTORE:-}; do mkdir -p "$target$(dirname "$f")"; cp "$f" "$target$f"; done ;;
-  dump) [[ "${STUB_DUMP_FAIL:-}" == 1 ]] && exit 1; head -c 2000000 /dev/zero; exit $? ;;
+  dump)
+    [[ "${STUB_DUMP_FAIL:-}" == 1 ]] && exit 1
+    # STUB_DUMP_MODES: the mode of the file the dump goes to and of its folder (Linux /proc, macOS F_GETPATH).
+    [[ -n "${STUB_DUMP_MODES:-}" && ! -t 1 ]] && python3 -c '
+import fcntl, os, stat, sys
+try:
+    path = os.readlink("/proc/self/fd/1")
+except OSError:
+    path = fcntl.fcntl(1, 50, bytes(1024)).split(b"\\0", 1)[0].decode()
+mode = stat.S_IMODE(os.fstat(1).st_mode)
+folder = stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode)
+open(sys.argv[1], "w").write(f"{mode:o} {folder:o} {path}\\n")
+' "$STUB_DUMP_MODES"
+    head -c 2000000 /dev/zero; exit $? ;;
 esac
 exit 0
 """
@@ -408,6 +422,23 @@ def test_restore_test_fails_and_pings_fail_when_nothing_was_checked(
     assert rc != 0, out
     assert said in out
     assert "qd-restore-test/fail" in pings and 'qd-restore-test"' not in pings
+
+
+def test_restore_test_keeps_the_dump_private_inside_its_own_folder(tmp_path: Path) -> None:
+    """The dump is the whole database: written 0600 or tighter, in the restore's own 0700 folder, never beside it in
+    the shared /var/tmp, whatever the umask the unit runs under (systemd's default is 0022)."""
+    modes = tmp_path / "dump-modes"
+    umask = os.umask(0o022)
+    try:
+        rc, _, out = restore_test(tmp_path, STUB_DUMP_MODES=str(modes))
+    finally:
+        os.umask(umask)
+    assert rc == 0, out
+    mode, folder, path = modes.read_text().split()
+    assert int(mode, 8) & 0o077 == 0, f"the dump is {mode}: others can read the database"
+    assert int(folder, 8) & 0o077 == 0, f"the dump's folder is {folder}: a shared folder"
+    assert Path(path).name == "quantdesk.dump" and Path(path).parent.name.startswith("qd-restore.")
+    assert not Path(path).exists(), "removed at exit"
 
 
 def test_restore_test_never_pipes_the_dump_into_pg_restore(tmp_path: Path) -> None:

@@ -17,8 +17,7 @@ qd_restic_env
 restic check --quiet --read-data-subset=5%
 
 tmp=$(mktemp -d /var/tmp/qd-restore.XXXXXX)
-dump="$tmp.pg"   # the database dump, beside the restore (not in it); both are removed at exit
-trap 'rm -rf "$tmp" "$dump"' EXIT
+trap 'rm -rf "$tmp"' EXIT
 restic restore latest --quiet --host quantdesk-host --tag files --target "$tmp"
 
 checked=0
@@ -36,7 +35,10 @@ cid=$(qd_compose qd-platform ps -q postgres | head -1)
 [[ -n "$cid" ]] || { qd_log "postgres is not running: cannot check the dump"; false; }
 # The dump goes to a file first and pg_restore reads the file: never a pipe, since pg_restore --list stops reading once
 # it has the table of contents and restic dump would then die of SIGPIPE on a healthy dump. Each step is checked.
-restic dump --quiet --host quantdesk-host --tag pg latest postgres/quantdesk.dump > "$dump" \
+# The dump is the whole database: it is written 0600 inside the 0700 restore folder (never beside it in the shared
+# /var/tmp) and removed with it at exit. Not a *.jsonl, so the journal check above never sees it.
+dump="$tmp/quantdesk.dump"
+(umask 077; restic dump --quiet --host quantdesk-host --tag pg latest postgres/quantdesk.dump > "$dump") \
   || { qd_log "restic could not dump the latest database snapshot"; false; }
 listing=$(docker exec -i "$cid" pg_restore --list < "$dump") \
   || { qd_log "pg_restore cannot list the latest database dump"; false; }
