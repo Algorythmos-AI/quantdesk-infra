@@ -6,8 +6,8 @@ Who: the owner. Agents never arm, kill or place an order. Keep this page on the 
 
 | State | What execution does | Use when |
 |---|---|---|
-| **1** | No new entries. Working orders stay; protective stops stay; exits keep being managed. | anything looks wrong and positions are protected |
-| **2** | Cancel all working orders. (Whether the resting protective stops of open positions count as working orders is execution's definition: read its README before relying on state 2 with positions open.) | a burst of bad orders, or before stopping an engine |
+| **1** | No new entries; working entry orders are cancelled. Protective stops stay; exits keep being managed. | anything looks wrong and positions are protected |
+| **2** | Cancel all working orders except the protective stops of open positions, which stay (execution `kill/controller.py`). | a burst of bad orders, or before stopping an engine |
 | **3** | Flatten: cancel, wait for the confirmation, then close with collared marketable limits. A market order only as a last resort, never into a halt. | you want to be flat now |
 
 Kill files are core's (`quantdesk_core.kill`): `/srv/quantdesk/control/ROOT` covers every engine and
@@ -24,8 +24,11 @@ A kill only goes **up** through those buttons: Kill 1 or Kill 2 over a kill 3 is
 way down is **Clear kill…** on the same bar: choose the scope (every engine, or one), give a reason code
 (`[A-Z0-9_]{2,32}`, why it is safe), and either clear it completely or **lower it to kill 1 or 2**. It calls
 `POST /control/kill_clear` (with `lower_to` when lowering) and the row is in the audit log. Host fallback when the
-console or the tunnel is down: `sudo qd-kill 1|2` overwrites ROOT, `sudo qd-kill clear` removes it (section 2 and
-"After any kill"); neither writes an api audit row.
+console or the tunnel is down: `sudo qd-kill 1|2|3` only **raises** ROOT (a lower state over a higher one is refused,
+exit 2); to go down, `sudo qd-kill clear && sudo qd-kill <lower state>` on one line, since no kill is in force between
+the two (section 2 and "After any kill"). Disarm first if the desk is armed, so that no entry can be sent in that
+moment. `clear` only removes a ROOT kill: a kill set from the console is lowered from the console. Neither writes an
+api audit row.
 
 ## 2. From the host (console or tunnel down)
 
