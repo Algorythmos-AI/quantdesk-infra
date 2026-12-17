@@ -23,7 +23,7 @@ ticks it, arms, and sets limits.
 | Dead-man page | the `qd-drill` page received on the phone, and `qd-execution` left without a ping (execution stopped outside the session) until its page arrives |
 | Alpaca-app runbook | [kill-and-flatten.md](kill-and-flatten.md), section "Manual fallback", saved on the phone and walked through once with the app open (no order placed) |
 | Evidence gate | the pre-registered record in `quantdesk-research` |
-| Dollar limits | the arming record's budgets and limits, set by the owner |
+| Dollar limits | the arming record's budgets and limits, set by the owner ([p5-record.md](p5-record.md), "Dollar limits") |
 | Alpaca support | the open questions of the plan (section 1), less options approval, which the dashboard answered on 2026-12-05: the "US residents" heading in the Terms, AUD funding costs, whether an OTO parent can be a stop-limit, DNE on the live account and its cut-off, the per-account rate limit, OTO legs after a partial fill |
 | Tax and legal | the owner's own advisers |
 
