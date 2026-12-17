@@ -4,12 +4,18 @@ file of systemd/ by name, so each timer must be installable and start a service 
 
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
+import json
 import os
 import re
+import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCED = {"bin/qd-lib.sh", "secrets/manifest"}
@@ -73,6 +79,7 @@ def run_host(tmp_path: Path, cmd: list[str], **env: str) -> tuple[int, str, str]
         *cmd[1:],
     ]
     r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    (tmp_path / "stdout").write_text(r.stdout)
     (tmp_path / "out").write_text(r.stdout + r.stderr)
     return r.returncode, pages.read_text(), Path(f"{pages}.argv").read_text()
 
@@ -338,6 +345,164 @@ def test_install_units_enables_the_timers_of_systemd_by_glob() -> None:
     text = (ROOT / "bin" / "qd-install-units").read_text()
     assert "static_timers=(systemd/*.timer)" in text
     assert 'systemctl enable --now "${static_timers[@]##*/}"' in text
+
+
+# bin/qd-session-today and the ExecCondition of qd-execution-arm-window-check. systemd skips a unit whose ExecCondition
+# exits 1 to 254 and does not mark it failed (OnFailure does not page); it runs the unit on 0. So the condition must
+# skip only on a positive "closed all day" answer, and every error (a calendar fault, a missing or broken helper) must
+# end in "run". Each case below goes through the condition exactly as the renderer writes it.
+_rl = importlib.machinery.SourceFileLoader("qd_render_units_h", str(ROOT / "bin" / "qd-render-units"))
+_rs = importlib.util.spec_from_loader("qd_render_units_h", _rl)
+assert _rs is not None
+_ru = importlib.util.module_from_spec(_rs)
+_rl.exec_module(_ru)
+
+HELPER = "/usr/local/sbin/qd-session-today"
+TODAY, ASK_START, ASK_END = "2026-12-25", "2026-12-18", "2027-01-01"  # today-7 .. today+7
+BEFORE = ["2026-12-18", "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"]
+AFTER = ["2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31"]
+TG = (
+    "QD_HC_PING_KEY=fake-ping-key-for-tests\n"
+    "QD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\n"
+    "QD_TELEGRAM_CHAT_ID=-1007\n"
+)
+
+
+def condition_argv(helper: str) -> list[str]:
+    """The rendered ExecCondition= of arm-window-check, as systemd runs it: `$$` is a literal `$`, then the words."""
+    job = next(
+        j
+        for j in yaml.safe_load((ROOT / "jobs" / "parked" / "execution.yaml").read_text())["jobs"]
+        if j["name"] == "arm-window-check"
+    )
+    line = next(
+        x for x in _ru.service(_ru.validate({"jobs": [job]}, "t")[0]).splitlines() if x.startswith("ExecCondition=")
+    )
+    return [w.replace(HELPER, helper) for w in shlex.split(line.removeprefix("ExecCondition=").replace("$$", "$"))]
+
+
+HALF_DAYS = {"2026-12-24"}
+
+
+def row(day: str) -> dict[str, object]:
+    half = day in HALF_DAYS
+    close = "13:00" if half else "16:00"
+    return {"date": day, "open": f"{day}T09:30:00-05:00", "close": f"{day}T{close}:00-05:00", "half_day": half}
+
+
+def answer(days: list[str], code: int = 200, start: str = ASK_START, end: str = ASK_END, covers: object = None) -> str:
+    """market-data's /calendar body (calendar_source.py view(), service.py calendar_view()) plus curl's -w code."""
+    body = {
+        "covers": {"start": start, "end": end} if covers is None else covers,
+        "fetched_at": "2026-12-25T09:00:00+00:00",
+        "sessions": [row(d) for d in days],
+        "days": [{"date": d, "open": "09:30", "close": "16:00"} for d in days],
+        "start": start,
+        "end": end,
+        "as_of": "2026-12-25T14:20:00+00:00",
+    }
+    return f"{json.dumps(body)}\n{code}"
+
+
+def decide(tmp_path: Path, helper: str = str(ROOT / "bin" / "qd-session-today"), **env: str) -> tuple[str, str, str]:
+    """Run the unit's condition against the doubles: ("run" | "skip" | "fail", the pages, curl's argv)."""
+    rc, pages, argv = run_host(tmp_path, condition_argv(helper), **{"STUB_TODAY": TODAY, **env})
+    return ("run" if rc == 0 else "skip" if 1 <= rc <= 254 else "fail"), pages, argv
+
+
+HOLIDAY = answer(BEFORE + AFTER)
+
+
+def test_a_genuine_holiday_skips_the_check_and_says_so(tmp_path: Path) -> None:
+    paging = tmp_path / "tg"
+    paging.write_text(TG)
+    verdict, pages, argv = decide(
+        tmp_path, STUB_CURL_ANSWER=HOLIDAY, QD_PAGING=str(paging), STUB_TG_ANSWER='{"ok":true,"result":{}}'
+    )
+    assert verdict == "skip"
+    assert f"http://172.30.0.21:8081/calendar?start={ASK_START}&end={ASK_END}" in argv
+    assert "--max-time 5" in argv
+    notices = [p for p in pages.splitlines() if "arm-window-check skipped" in p]
+    assert len(notices) == 1 and notices[0].endswith("silent=true"), "one silent INFO notice per skip"
+
+
+@pytest.mark.parametrize("half_day", [False, True], ids=["normal-day", "half-day"])
+def test_a_day_with_a_session_runs_the_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, half_day: bool) -> None:
+    if half_day:
+        monkeypatch.setattr(sys.modules[__name__], "HALF_DAYS", HALF_DAYS | {TODAY})
+    verdict, pages, _ = decide(tmp_path, STUB_CURL_ANSWER=answer([*BEFORE, TODAY, *AFTER]))
+    assert ('"half_day": true' in answer([TODAY])) == half_day
+    assert verdict == "run" and "arm-window-check skipped" not in pages
+
+
+RUNS = {
+    "truncated-rows-end-before-today": answer(BEFORE[:3]),  # covers is the asked range, not what the rows reach
+    "no-row-before-today": answer(AFTER),
+    "no-row-after-today": answer(BEFORE),
+    "no-rows-at-all": answer([]),
+    "trailing-garbage": HOLIDAY.replace("\n200", " xyz\n200"),
+    "two-documents": HOLIDAY.replace("\n200", " {}\n200"),
+    "start-not-echoed": answer(BEFORE + AFTER, start=TODAY),
+    "end-not-echoed": answer(BEFORE + AFTER, end=TODAY),
+    "today-outside-covers": answer(BEFORE + AFTER, covers={"start": ASK_START, "end": "2026-12-24"}),
+    "covers-not-dates": answer(BEFORE + AFTER, covers={"start": 1, "end": 2}),
+    "status-503": answer(BEFORE + AFTER, code=503),
+    "status-404": answer(BEFORE + AFTER, code=404),
+    "status-204": answer(BEFORE + AFTER, code=204),
+    "empty": "\n200",
+    "not-json": "<html>closed</html>\n200",
+    "a-list": "[]\n200",
+    "a-row-without-a-date": HOLIDAY.replace('{"date": "2026-12-21", ', "{"),
+}
+
+
+@pytest.mark.parametrize("body", list(RUNS.values()), ids=list(RUNS))
+def test_any_answer_but_a_confirmed_closed_day_runs_the_check(tmp_path: Path, body: str) -> None:
+    assert decide(tmp_path, STUB_CURL_ANSWER=body)[0] == "run"
+
+
+@pytest.mark.parametrize("curl_exit", ["28", "7", "6"], ids=["timed-out", "refused", "no-host"])
+def test_an_unreachable_calendar_runs_the_check(tmp_path: Path, curl_exit: str) -> None:
+    assert decide(tmp_path, STUB_CURL_ANSWER=HOLIDAY, STUB_CURL_EXIT=curl_exit)[0] == "run"
+
+
+def test_a_failing_date_or_jq_runs_the_check(tmp_path: Path) -> None:
+    assert decide(tmp_path, STUB_CURL_ANSWER=HOLIDAY, STUB_DATE_FAIL="1")[0] == "run"
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    (bindir / "jq").write_text("#!/usr/bin/env bash\nexit 5\n")
+    (bindir / "jq").chmod(0o755)
+    assert decide(tmp_path, STUB_CURL_ANSWER=HOLIDAY)[0] == "run"
+
+
+BROKEN: dict[str, tuple[str, int] | None] = {
+    "missing": None,  # systemd alone: 203
+    "not-executable": ("#!/usr/bin/env bash\necho closed\n", 0o644),  # 126
+    "syntax-error": ("#!/usr/bin/env bash\nif then fi\necho closed\n", 0o755),  # 2
+    "crashes-with-1": ("#!/usr/bin/env bash\nexit 1\n", 0o755),
+    "says-more-than-closed": ("#!/usr/bin/env bash\necho closed; echo closed\n", 0o755),
+}
+
+
+@pytest.mark.parametrize("broken", list(BROKEN.values()), ids=list(BROKEN))
+def test_a_missing_or_broken_helper_runs_the_check(tmp_path: Path, broken: tuple[str, int] | None) -> None:
+    helper = tmp_path / "qd-session-today"
+    if broken is not None:
+        helper.write_text(broken[0])
+        helper.chmod(broken[1])
+    assert decide(tmp_path, helper=str(helper), STUB_CURL_ANSWER=HOLIDAY)[0] == "run"
+
+
+def test_a_helper_that_says_closed_skips(tmp_path: Path) -> None:
+    helper = tmp_path / "qd-session-today"
+    helper.write_text("#!/usr/bin/env bash\necho 'noise to the journal' >&2\necho closed\n")
+    helper.chmod(0o755)
+    assert decide(tmp_path, helper=str(helper))[0] == "skip"
+
+
+def test_session_today_is_installed_with_the_other_helpers() -> None:
+    assert os.access(ROOT / "bin" / "qd-session-today", os.X_OK)
+    assert "install -m 0755 bin/qd-* " in (ROOT / "bin" / "qd-install-units").read_text()
 
 
 RESTIC_DOUBLE = """#!/usr/bin/env bash

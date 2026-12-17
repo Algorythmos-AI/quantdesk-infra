@@ -28,6 +28,7 @@ bin/                     qd-deploy, qd-rollback, qd-status, qd-render-units, qd-
                          qd-secrets-after, qd-up, qd-install-units,
                          qd-firewall, qd-networks, qd-backup, qd-restore-test, qd-anchor, qd-alert,
                          qd-clock-check, qd-disk-check, qd-md-live, qd-deploy-notify, qd-proxy-check, qd-kill,
+                         qd-session-today,
                          qd-lib.sh
 jobs.schema.json         the jobs.yaml schema; jobs/<app>.yaml are the vendored copies the host renders
 monitoring/              healthchecks.io checks and the ping contract; SLO definitions
