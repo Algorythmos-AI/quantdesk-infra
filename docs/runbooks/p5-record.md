@@ -73,7 +73,7 @@ the command or page named beside it.
 | [ ] | The 06:30 entitlement probe passed | `journalctl -u qd-market-data-entitlement-probe --since today`: exit 0 |
 | [ ] | The 09:20 arming-window check passed | `journalctl -u qd-execution-arm-window-check --since today`: exit 0 |
 | [ ] | No kill file in force, every app running | `sudo qd-status` |
-| [ ] | No standing `ORDER_EVENTS_CONFLICT` page | the phone's pages, and the api's feed state on the console |
+| [ ] | No standing `ORDER_EVENTS_CONFLICT` page | the phone's pages (the console does not show the order-event feed's state) |
 | [ ] | `accounts.json` allows the live account and denies every other | the owner's file on the host |
 | [ ] | The six margin fields are read and none is `null` | canary step 1: `sudo qd-job execution account-fields job account-fields` (numbers only; the line goes into Part A) |
 | [ ] | The Alpaca app is on the phone, signed in, with the live account selected and open on Orders | the owner |
