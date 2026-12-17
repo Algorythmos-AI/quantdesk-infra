@@ -36,12 +36,24 @@ if [[ -n "$(find "$stamp" -mmin -60 2>/dev/null)" ]]; then
   qd_log "$unit failed again; paged within the hour"
   exit 0
 fi
-touch "$stamp" 2>/dev/null || true
+
+# The stamp is written only once a page is sent: a page Telegram did not take is tried twice more (3 s, then 10 s
+# later), and if it still failed, the next failure of the unit pages again instead of being held back for an hour.
+# A once-a-day unit (the expiry sweep, the end-of-day reconcile) fails once: its page must not be lost to a blip.
+send() {
+  local i
+  for i in 0 3 10; do
+    (( i > 0 )) && sleep "$i"
+    qd_page "$@"
+    if [[ "${QD_PAGE_SENT:-no}" == yes ]]; then touch "$stamp" 2>/dev/null || true; return 0; fi
+  done
+  qd_log "page for $unit not sent after 3 tries; it is not counted as sent"
+}
 
 prio=4
 case "$unit" in qd-execution*|qd-anchor*|qd-firewall*|qd-clock*) prio=5 ;; esac
 if [[ "$stopped" == yes ]]; then
-  qd_page "${unit%.service} stopped early" \
+  send "${unit%.service} stopped early" \
     "systemd reports a run of ${unit} ended with a failure. If the owner stopped it (systemctl stop), nothing more happens. Otherwise systemd starts it again, at most 3 starts a session, and a second page follows if it gives up. Check: journalctl -u ${unit} and sudo qd-status." "$prio"
   exit 0
 fi
@@ -50,5 +62,5 @@ if [[ "$unit" == "a unit" ]]; then
 else
   body="systemd reports ${unit} failed. Check: journalctl -u ${unit} and sudo qd-status."
 fi
-qd_page "${unit%.service} failed" "$body" "$prio"
+send "${unit%.service} failed" "$body" "$prio"
 exit 0

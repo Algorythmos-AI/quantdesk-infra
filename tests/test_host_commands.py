@@ -185,6 +185,17 @@ def test_alert_pages_a_failed_run_that_is_started_again(tmp_path: Path) -> None:
     assert "qd-options-clone-session failed" in alert(tmp_path, unit)
 
 
+def test_alert_a_page_telegram_did_not_take_is_tried_again_and_not_counted_as_sent(tmp_path: Path) -> None:
+    """A lost page must not hold back the next one for an hour: a once-a-day unit fails once."""
+    unit = "qd-execution-expiry-sweep.service"
+    refused = alert(tmp_path, unit, STUB_TG_ANSWER='{"ok":false}')
+    assert refused.count("qd-execution-expiry-sweep failed") == 3, "three tries"
+    assert not (tmp_path / "run" / "alert" / unit).exists(), "no stamp for a page that was not sent"
+    # Telegram is back: the next failure pages at once, then the hour's hold applies.
+    assert "qd-execution-expiry-sweep failed" in alert(tmp_path, unit)
+    assert alert(tmp_path, unit) == ""
+
+
 @pytest.mark.parametrize(
     "env",
     [
