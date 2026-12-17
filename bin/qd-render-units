@@ -33,6 +33,11 @@ Design (from the production renderer, adapted to containers):
     "stopped early" page is read with docs/runbooks/incident.md, "session started again".
   * PINGS: the dead-man ping the unit sends for a job that cannot send its own (monitoring/healthchecks.md):
     "start" once the job's command was started, "result" when the unit stops, by systemd's result.
+  * CONDITIONS: a helper run as the job's ExecCondition. On its exit 1 to 254 systemd skips the job and does not mark
+    the unit failed, so OnFailure does not page (ExecStopPost still runs: only the container removal, for these).
+    Today only execution's arm-window-check: qd-session-today skips it on a day market-data's calendar positively
+    has no session (a full market holiday), and runs it on any other answer (audit C3). Not a jobs.yaml field: the
+    jobs files are vendored from the apps.
   * Every field is checked here with strict patterns as well as by jobs.schema.json: this text becomes root's
     ExecStart. A bad file renders nothing.
 
@@ -73,6 +78,8 @@ PINGS = {
     ("execution", "expiry-sweep"): ("qd-execution-expiry-sweep", "result"),
     ("execution", "eod-reconcile"): ("qd-execution-eod-reconcile", "result"),
 }
+# (project, job) -> the ExecCondition helper (see CONDITIONS above).
+CONDITIONS = {("execution", "arm-window-check"): "/usr/local/sbin/qd-session-today"}
 # (project, job) -> the exit codes that are never restarted (the job refused to run).
 RESTART_WINDOW_S = 28800  # 8 h: longer than any session, so at most 3 starts a session
 RESTART = {("options-clone", "session"): (2, 3)}
@@ -140,6 +147,7 @@ def service(job: dict[str, Any]) -> str:
     what = job["description"] or f"{job['project']} job {job['name']}"
     argv = " ".join([JOB_RUNNER, job["project"], job["name"], job["service"], *job["args"]])
     slug, when = PINGS.get(key, ("", ""))
+    condition = CONDITIONS.get(key)
     no_restart: tuple[int, ...] | None = RESTART.get(key)
     runtime = job["timeout_s"]
     if no_restart:
@@ -169,6 +177,7 @@ def service(job: dict[str, Any]) -> str:
             "Environment=TZ=UTC",
             f"Environment=QD_JOB_MEMORY_MAX={job['memory_max']}",
             f"Environment=QD_JOB_TIMEOUT_S={job['timeout_s']}",
+            *([f"ExecCondition={condition}"] if condition else []),
             f"ExecStartPre=-/usr/bin/docker rm -f {base}",
             f"ExecStart={argv}",
             *([f"ExecStartPost=-{HC_PING} {slug}"] if when == "start" else []),

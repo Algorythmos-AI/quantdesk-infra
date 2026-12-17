@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# ExecCondition of qd-execution-arm-window-check (bin/qd-render-units, CONDITIONS): does today, in New York, have a
+# session? Asks market-data's /calendar for today alone. Audit C3: on a full market holiday the 09:20 check finds
+# NO_SESSION_TODAY, exits 3 and pages URGENT twice (execution's ARM_WINDOW_NOT_READY and qd-alert@); a half day has a
+# session and is checked as any other day.
+#   exit 1: skip the job. systemd skips a unit whose ExecCondition exits 1 to 254 and does not mark it failed, so
+#           OnFailure does not page. Only on a positive answer: HTTP 200, `covers` reaches today, and `sessions` (rows
+#           with a `date`) holds no row for today.
+#   exit 0: run the job as before. Every other answer: no answer or a timeout, a status other than 200, a body that
+#           does not parse, a field missing or of the wrong type, today outside `covers`, or a session today.
+# A broken calendar must never silence the check, so there is no `set -e` or `set -u` and qd-lib.sh is not sourced:
+# an error here falls through to exit 0 instead of leaving with a code of its own (which systemd would read as skip).
+URL=http://172.30.0.21:8081/calendar     # market-data's fixed address (compose/qd-market-data.yaml), as in qd-md-live
+
+say() { echo "qd-session-today: $*" 2>/dev/null || true; }
+
+skip=no
+day=$(TZ=America/New_York date +%F 2>/dev/null)
+if [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+  out=$(curl -s --max-time 5 -w '\n%{http_code}' "$URL?start=$day&end=$day" 2>/dev/null </dev/null)
+  rc=$?
+  code="${out##*$'\n'}"
+  body="${out%$'\n'*}"
+  if [[ "$rc" != 0 ]]; then
+    say "$day: market-data's calendar did not answer (curl exit $rc); the check runs"
+  elif [[ "$code" != 200 ]]; then
+    say "$day: market-data's calendar answered '$code'; the check runs"
+  else
+    verdict=$(printf '%s' "$body" | jq -r --arg d "$day" '
+      def isdate: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+      if type == "object" and (.covers | type) == "object" and (.covers.start | isdate) and (.covers.end | isdate)
+         and .covers.start <= $d and $d <= .covers.end
+         and (.sessions | type) == "array" and all(.sessions[]; type == "object" and (.date | isdate))
+      then (if any(.sessions[]; .date == $d) then "session" else "no-session" end)
+      else "unreadable" end' 2>/dev/null)
+    case "$verdict" in
+      no-session) skip=yes ;;
+      session) say "$day: a session today; the check runs" ;;
+      *) say "$day: market-data's calendar answer could not be read; the check runs" ;;
+    esac
+  fi
+else
+  say "today's New York date could not be read; the check runs"
+fi
+
+if [[ "$skip" == yes ]]; then
+  say "$day: no session (the market is closed all day); arm-window-check skipped"
+  exit 1
+fi
+exit 0

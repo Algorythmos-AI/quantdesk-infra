@@ -4,6 +4,8 @@ file of systemd/ by name, so each timer must be installable and start a service 
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -332,3 +334,95 @@ def test_install_units_enables_the_timers_of_systemd_by_glob() -> None:
     text = (ROOT / "bin" / "qd-install-units").read_text()
     assert "static_timers=(systemd/*.timer)" in text
     assert 'systemctl enable --now "${static_timers[@]##*/}"' in text
+
+
+# bin/qd-session-today: the ExecCondition of qd-execution-arm-window-check. systemd skips the job (not a failure, so
+# OnFailure does not page) on exit 1 to 254, and runs it on 0. Only a positive "no session today" may skip it; any
+# other answer runs the check as before, so a broken calendar never silences it.
+TODAY = "2026-12-25"
+COVERS = {"start": "2026-12-01", "end": "2027-02-26"}
+
+
+def calendar_answer(sessions: list[dict[str, object]], code: int = 200, covers: object = None) -> str:
+    """market-data's /calendar body (calendar_source.py view(), service.py calendar_view()) plus curl's -w code."""
+    body = {
+        "covers": COVERS if covers is None else covers,
+        "fetched_at": "2026-12-25T09:00:00+00:00",
+        "sessions": sessions,
+        "days": [{"date": s.get("date"), "open": "09:30", "close": "16:00"} for s in sessions],
+        "start": TODAY,
+        "end": TODAY,
+        "as_of": "2026-12-25T14:20:00+00:00",
+    }
+    return f"{json.dumps(body)}\n{code}"
+
+
+def session_row(day: str, half_day: bool = False) -> dict[str, object]:
+    close = "13:00" if half_day else "16:00"
+    return {"date": day, "open": f"{day}T09:30:00-05:00", "close": f"{day}T{close}:00-05:00", "half_day": half_day}
+
+
+def session_today(tmp_path: Path, **env: str) -> tuple[int, str]:
+    rc, _, argv = run_host(tmp_path, ["qd-session-today"], **{"STUB_TODAY": TODAY, **env})
+    return rc, argv
+
+
+def test_session_today_skips_the_check_on_a_full_holiday(tmp_path: Path) -> None:
+    rc, argv = session_today(tmp_path, STUB_CURL_ANSWER=calendar_answer([]))
+    assert rc == 1, "200, covered, no session row for today: skip"
+    assert f"http://172.30.0.21:8081/calendar?start={TODAY}&end={TODAY}" in argv, "today in New York, both ends"
+    assert "--max-time 5" in argv
+
+
+@pytest.mark.parametrize("half_day", [False, True], ids=["normal-day", "half-day"])
+def test_session_today_runs_the_check_on_a_day_with_a_session(tmp_path: Path, half_day: bool) -> None:
+    rc, _ = session_today(tmp_path, STUB_CURL_ANSWER=calendar_answer([session_row(TODAY, half_day)]))
+    assert rc == 0
+
+
+@pytest.mark.parametrize("curl_exit", ["28", "7", "6"], ids=["timed-out", "refused", "no-host"])
+def test_session_today_runs_the_check_when_the_calendar_cannot_be_reached(tmp_path: Path, curl_exit: str) -> None:
+    rc, _ = session_today(tmp_path, STUB_CURL_ANSWER="\n000", STUB_CURL_EXIT=curl_exit)
+    assert rc == 0
+
+
+@pytest.mark.parametrize("code", [503, 400, 404, 500, 204])
+def test_session_today_runs_the_check_on_any_answer_but_200(tmp_path: Path, code: int) -> None:
+    rc, _ = session_today(tmp_path, STUB_CURL_ANSWER=calendar_answer([], code=code))
+    assert rc == 0
+
+
+MALFORMED = {
+    "empty": "\n200",
+    "not-json": "<html>closed</html>\n200",
+    "truncated": calendar_answer([])[:40] + "\n200",
+    "a-list": "[]\n200",
+    "no-sessions": json.dumps({"covers": COVERS}) + "\n200",
+    "sessions-not-a-list": json.dumps({"covers": COVERS, "sessions": {}}) + "\n200",
+    "a-session-row-without-a-date": calendar_answer([{"open": "x"}]),
+    "no-covers": json.dumps({"sessions": []}) + "\n200",
+    "covers-without-end": calendar_answer([], covers={"start": "2026-12-01"}),
+    "covers-not-dates": calendar_answer([], covers={"start": 1, "end": 2}),
+    "covers-ends-before-today": calendar_answer([], covers={"start": "2026-12-01", "end": "2026-12-24"}),
+    "covers-starts-after-today": calendar_answer([], covers={"start": "2026-12-26", "end": "2027-02-26"}),
+}
+
+
+@pytest.mark.parametrize("answer", list(MALFORMED.values()), ids=list(MALFORMED))
+def test_session_today_runs_the_check_on_a_body_it_cannot_read(tmp_path: Path, answer: str) -> None:
+    rc, _ = session_today(tmp_path, STUB_CURL_ANSWER=answer)
+    assert rc == 0
+
+
+def test_session_today_runs_the_check_when_the_date_or_jq_fails(tmp_path: Path) -> None:
+    assert session_today(tmp_path, STUB_CURL_ANSWER=calendar_answer([]), STUB_DATE_FAIL="1")[0] == 0
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    (bindir / "jq").write_text("#!/usr/bin/env bash\nexit 5\n")
+    (bindir / "jq").chmod(0o755)
+    assert session_today(tmp_path, STUB_CURL_ANSWER=calendar_answer([]))[0] == 0
+
+
+def test_session_today_is_installed_with_the_other_helpers() -> None:
+    assert os.access(ROOT / "bin" / "qd-session-today", os.X_OK)
+    assert "install -m 0755 bin/qd-* " in (ROOT / "bin" / "qd-install-units").read_text()

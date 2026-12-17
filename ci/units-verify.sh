@@ -19,6 +19,9 @@ trap unlink_helpers EXIT
 cp systemd/*.slice systemd/*.service systemd/*.timer "$work"/
 # The test jobs file, and options-clone's vendored one: its session unit is the one with a restart rule and a ping.
 "$PY" bin/qd-render-units --out "$work" tests/fixtures/jobs-valid.yaml jobs/parked/options-clone.yaml >/dev/null
+# Execution's vendored file, on its own (its eod-reconcile shares a name with the test file's): arm-window-check is
+# the unit with an ExecCondition (qd-session-today).
+"$PY" bin/qd-render-units --out "$work" jobs/parked/execution.yaml >/dev/null
 for b in "${helpers[@]}"; do sudo ln -sf "$PWD/$b" /usr/local/sbin/; done
 out=$(cd "$work" && { systemd-analyze verify --man=no ./*.service ./*.timer ./*.slice 2>&1 || true; } | { grep -v 'docker.service' || true; })
 if [[ -n "$out" ]]; then echo "$out"; exit 1; fi
