@@ -182,7 +182,7 @@ def test_only_the_listed_session_job_is_started_again_after_a_failure() -> None:
 def test_the_unit_pings_for_the_jobs_that_cannot() -> None:
     text = named_job("options-clone", "session")
     assert "ExecStartPost=-/usr/local/sbin/qd-hc-ping qd-options-clone-session" in text.splitlines()
-    for name in ("expiry-sweep", "eod-reconcile"):
+    for name in ("expiry-sweep", "eod-reconcile", "pager-check"):
         lines = named_job("execution", name).splitlines()
         assert f"ExecStopPost=-/usr/local/sbin/qd-hc-ping qd-execution-{name} result" in lines
         assert not [ln for ln in lines if ln.startswith("ExecStartPost=")]
@@ -282,3 +282,21 @@ def test_only_the_arm_window_check_is_skipped_on_a_day_with_no_session(tmp_path:
     assert lines.index(cond) < lines.index("ExecStartPre=-/usr/bin/docker rm -f qd-execution-arm-window-check")
     assert "OnFailure=qd-alert@%n.service" in lines, "a failure that is not a skip still pages"
     assert (ROOT / "bin" / "qd-session-today").is_file()
+
+
+def test_the_pager_check_runs_at_09_05_new_york_every_weekday_and_pings_its_result(tmp_path: Path) -> None:
+    """A9b: execution's 09:05 pager check, parked with the arm-window check. Its unit pings
+    `qd-execution-pager-check` by systemd's result (`/fail` on exit 3: a channel did not accept). It has no
+    ExecCondition: healthchecks.io expects the ping every weekday (`5 9 * * 1-5`), holidays included."""
+    parked = ROOT / "jobs" / "parked" / "execution.yaml"
+    assert ru.main(["--out", str(tmp_path), str(parked)]) == 0
+    timer = (tmp_path / "qd-execution-pager-check.timer").read_text()
+    assert "OnCalendar=Mon..Fri 09:05 America/New_York\n" in timer
+    lines = (tmp_path / "qd-execution-pager-check.service").read_text().splitlines()
+    assert any(x.startswith("ExecStart=") and x.endswith(" execution pager-check job pager-check") for x in lines)
+    assert "ExecStopPost=-/usr/local/sbin/qd-hc-ping qd-execution-pager-check result" in lines
+    assert not [x for x in lines if x.startswith("ExecCondition=")]
+    assert ru.PINGS[("execution", "pager-check")] == ("qd-execution-pager-check", "result")
+    assert not (ROOT / "jobs" / "execution.yaml").exists()  # parked with the arm-window check, unparked together
+    names = [j["name"] for j in yaml.safe_load(parked.read_text())["jobs"]]
+    assert {"pager-check", "arm-window-check"} <= set(names)

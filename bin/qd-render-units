@@ -80,6 +80,7 @@ PINGS = {
     ("options-clone", "session"): ("qd-options-clone-session", "start"),
     ("execution", "expiry-sweep"): ("qd-execution-expiry-sweep", "result"),
     ("execution", "eod-reconcile"): ("qd-execution-eod-reconcile", "result"),
+    ("execution", "pager-check"): ("qd-execution-pager-check", "result"),
 }
 # (project, job) -> the ExecCondition helper (see CONDITIONS above).
 CONDITIONS = {("execution", "arm-window-check"): "/usr/local/sbin/qd-session-today"}

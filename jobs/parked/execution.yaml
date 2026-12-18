@@ -1,9 +1,18 @@
-# Vendored from quantdesk-execution jobs.yaml at 62d565f (feat/foundation). Change it there, then copy here by pull request.
+# Vendored from quantdesk-execution jobs.yaml at 62d565f (feat/foundation); pager-check from execution's A9
+# (feat/pushover-pager-check). Change it there, then copy here by pull request.
 # Scheduled work of quantdesk-execution, in quantdesk-infra's jobs.schema.json shape. qd-render-units turns each job
 # into qd-execution-<name>.timer/.service running `docker compose -p qd-execution run --rm job <args>`. Calendars are
 # New York time (no zone suffix: infra always reads them in America/New_York). Exit codes: 0 ok, 3 refused (pages),
 # 1 failed (pages).
 jobs:
+  - name: pager-check
+    calendar: "Mon..Fri 09:05"
+    project: execution
+    service: job
+    args: ["pager-check"]
+    timeout_s: 120
+    memory_max: 256M
+    description: "One quiet test per paging channel; arming needs both accepted today (PAGER_UNVERIFIED)"
   - name: arm-window-check
     calendar: "Mon..Fri 09:20"
     project: execution
