@@ -36,7 +36,7 @@ others'). When an app adds, removes or re-prioritises a page, its row changes he
 
 | Page (title) | Sent by | Tier | The one first action |
 |---|---|---|---|
-| `qd-execution… failed` (any execution job or unit) | `qd-alert@` | URGENT | Alpaca app: positions and their stops; then [incident.md](incident.md) |
+| `qd-execution… failed` (any execution job or unit; `qd-execution-arm-window-check` is skipped, and pages nothing, on a day market-data's calendar confirms has no session: `qd-session-today`, its ExecCondition) | `qd-alert@` | URGENT | Alpaca app: positions and their stops; then [incident.md](incident.md) |
 | `qd-firewall failed` | `qd-alert@` | URGENT | Docker does not start without it: `journalctl -u qd-firewall`, then [reboot.md](reboot.md), section 5 |
 | `qd-clock-check failed` | `qd-alert@` | URGENT | `chronyc tracking` and `chronyc sources`; do not arm until the offset is under 100 ms |
 | `qd-anchor failed` | `qd-alert@` | URGENT | `journalctl -u qd-anchor`; fix before the next session ([backup-restore.md](backup-restore.md)) |
@@ -59,6 +59,7 @@ others'). When an app adds, removes or re-prioritises a page, its row changes he
 | `root kill state <n> set on the host` | `qd-kill` | WARN | confirm it was you; [kill-and-flatten.md](kill-and-flatten.md), "After any kill" |
 | `root kill cleared on the host` | `qd-kill` | WARN | confirm it was you; name it in the incident (no api audit row is written) |
 | `deploy of <app> finished`, `rollback of <app> finished`, `deploy of base finished` | `qd-deploy`, `qd-rollback` | NOTICE | nothing: the session that started it ended and the run finished (best effort; a failure pages its own row) |
+| `arm-window-check skipped: market closed today` | `qd-session-today` (the ExecCondition of `qd-execution-arm-window-check`), once per skip | INFO | nothing: market-data's calendar has no session today and sessions on both sides; `journalctl -u qd-execution-arm-window-check` has the covers, fetched_at and row counts. A skip on a day that should trade is an incident: the check did not run |
 | `release ready` | `qd-deploy-notify` | INFO | run the `qd-deploy` lines it names, outside the window and disarmed, when you choose to |
 
 ## Dead-man checks (healthchecks.io)
@@ -121,7 +122,7 @@ says so, and it stays URGENT until the owner decides (the last section).
 | `BROKER_ACK_TERMS_DIFFER`, `DUPLICATE_TERMS_DIFFER` | the broker answered an order with terms other than those sent; the leg is unknown | Alpaca app: the open orders; [incident.md](incident.md) section 1 | |
 | `BROKER_REJECTED_ENTRY_<class>` | the broker refused an entry (buying power, a 422, ...) | nothing now; entries go on; read the class in the log before the next session | WARN |
 | `ARM_REFUSED`, `ARM_SOURCE_UNREACHABLE` | an arming was refused or could not be read | execution's log: the refused checks | WARN |
-| `ARM_WINDOW_NOT_READY` | 09:20: an arming now would be refused | the job's log names each reason; fix before arming, or do not arm today | WARN |
+| `ARM_WINDOW_NOT_READY` | 09:20: an arming now would be refused (exit 3, so `qd-alert@` pages too); not sent on a day market-data's calendar confirms has no session, when the host skips the job (`qd-session-today`); a half day is checked | the job's log names each reason; fix before arming, or do not arm today | WARN |
 | `ARMED_MARKER_UNWRITABLE` | the armed marker that the host's deploy gate reads could not be written or removed, so the gate may not match the arming | `df -h /srv`; deploy nothing until `sudo qd-status` and the console agree on armed | |
 | `DISARM_FILE_UNWRITABLE`, `DISARM_REPORT_FAILED` | a disarm happened but could not be written to disk, or the api was not told | the console may still say armed: trust the page, then `sudo qd-status` | |
 | `ENTITLEMENT_LOST` | market-data cannot prove its data entitlement; entries off until it can | market-data's page of the same name, below | |

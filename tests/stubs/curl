@@ -6,7 +6,8 @@
 #     and nothing printed; a HEAD (-I) prints the status and, with -w, the code. STUB_GHCR_FAIL=1 makes every
 #     v2 answer a 500 (the token still comes). The config each registry call read on stdin is kept in $STUB_PAGES.ghcr.
 #   * anything else is a page or a ping: recorded as "<first line of the text> | <rest of the text> | <config from
-#     stdin> silent=<flag>" in $STUB_PAGES, answered as the Bot API does ($STUB_CURL_ANSWER overrides the answer).
+#     stdin> silent=<flag>" in $STUB_PAGES, answered as the Bot API does ($STUB_CURL_ANSWER overrides the answer;
+#     STUB_CURL_EXIT, when set, is curl's exit status after it, e.g. 28 for a timeout).
 printf '%s\n' "$*" >> "$STUB_PAGES.argv"
 cfg=$(cat)
 url=$(printf '%s\n' "$cfg" | sed -n 's/^url = "\(.*\)"$/\1/p' | head -1)
@@ -61,4 +62,4 @@ answer="${STUB_CURL_ANSWER:-}"
 # STUB_TG_ANSWER, when set, answers the Bot API alone (STUB_CURL_ANSWER then answers only the other urls).
 [[ "$url" == https://api.telegram.org/* && -n "${STUB_TG_ANSWER:-}" ]] && answer="$STUB_TG_ANSWER"
 printf '%s' "$answer"
-exit 0
+exit "${STUB_CURL_EXIT:-0}"
