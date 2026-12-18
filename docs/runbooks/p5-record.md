@@ -69,7 +69,7 @@ the command or page named beside it.
 | [ ] | Execution is running and healthy before market-data | `sudo qd-status` |
 | [ ] | Execution's calendar relay answers | go-live-checklist "Start order", step 2: the `curl … /calendar?start=…&end=…` line prints `200` |
 | [ ] | market-data reads `ok`, not `degraded` | `curl -s --max-time 5 http://172.30.0.21:8081/health`, or the console's Operations page |
-| [ ] | The four routes answer on the live key's entitlement | `/calendar`, `/option/chain/{root}`, `/option/quote/{occ}` and `/option/contracts/{root}` on market-data. `/calendar` answers 200, today's session is in its `sessions`, and its `fetched_at` is no older than 24 hours: any one failing means do not arm. The other three answer 200 |
+| [ ] | The four routes answer on the live key's entitlement | `/calendar`, `/option/chain/{root}`, `/option/quote/{occ}` and `/option/contracts/{root}` on market-data. `/calendar` answers 200, today's session is in its `sessions`, and its `fetched_at` is no older than 24 hours (once market-data #48 is released, also `quality.ok` true and `age_s` under 86,400): any one failing means do not arm. Read by hand (go-live-checklist "Start order", step 5): the 09:20 arm-window check does not cover the calendar's age until execution's stale-calendar refusal and the unparked job are released; then this reads "the 09:20 arm-window check exits 0". The other three answer 200 |
 | [ ] | The 06:30 entitlement probe passed | `journalctl -u qd-market-data-entitlement-probe --since today`: exit 0 |
 | [ ] | The 09:20 arming-window check passed | `journalctl -u qd-execution-arm-window-check --since today`: exit 0 |
 | [ ] | No kill file in force, every app running | `sudo qd-status` |

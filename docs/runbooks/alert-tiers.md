@@ -171,6 +171,11 @@ Every code is sent as `market data` with the code, once per key while it keeps f
 | `STREAM_INTERNAL_ERROR`, `STREAM_SYMBOL_LIMIT` | 4 (WARN) | a stream error the service recovers from, or too many symbols asked for | market-data's log before the next session |
 | `ARCHIVE_NOT_CONFIGURED`, `ARCHIVE_UPLOAD_FAILED` | 4 (WARN) | the day's tape did not reach R2 | `journalctl -u qd-market-data-tape-archive`; the next run uploads what is due |
 | `TAPE_LOCKED` (key `md-archive-locked`) | 4 (WARN) | the archive run found the tape lock held (a prune run by hand was running) and did nothing; it is not retried before the next scheduled run, which resolves the page | `journalctl -u qd-market-data-tape-archive`; do not run a prune by hand between 17:00 and 19:00 |
+| `CALENDAR_STALE`, `CALENDAR_NOT_COVERED` (keys `md-calendar-stale`, `md-calendar-uncovered`; once [market-data #48](https://github.com/Algorythmos-AI/quantdesk-market-data/pull/48) is released) | 4 (WARN) | the held calendar is over 24 h old, or does not reach today and the next three sessions; sent once when it goes bad, and once more if it worsens from stale to not covered. market-data keeps serving | `/calendar`: `age_s` and `quality.codes` (with the last refresh failure); then market-data's log. Do not arm until `quality.ok` is true ([go-live-checklist.md](go-live-checklist.md), "Start order", step 5) |
+| the same codes, key `md-calendar-0900` (once #48 is released) | 5 (URGENT) from 09:00 to 09:30 New York; 4 (WARN) if first checked later, up to 16:00 | the calendar is still not sound on the morning of a session day (a weekend, or a holiday the calendar holds, is not one; an uncovered weekday is); once per New York day | the same; do not arm today until `quality.ok` is true |
+
+Once market-data #48 is released, the calendar pages above are resolved (a silent "recovered") when a refresh
+succeeds. None is sent while no calendar is held at all: that is `calendar: degraded`, and nothing is served.
 
 ### api
 
