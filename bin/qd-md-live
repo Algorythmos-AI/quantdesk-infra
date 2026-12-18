@@ -49,12 +49,14 @@ drop_check() {
     else
       qd_page "market-data is dropping tape rows" \
         "$((total - last)) rows dropped since the last check. market-data is up, but the session's tape is not complete. Check: journalctl -u qd-md-live, market-data's /health tape check, and docker stats for its CPU." 4
+      qd_page_name_failed "market-data is dropping tape rows"
       if [[ "$QD_PAGE_SENT" == yes ]]; then touch "$DROPPED_STAMP" 2>/dev/null || true; else paged="$last"; rc=1; fi
     fi
   fi
   if (( newbad > 0 )); then
     qd_page "market-data dropped counts unreadable" \
       "qd-md-live cannot read $newbad file(s) in market-data's tape/dropped folder; each counts at its last good figure until it reads again. Check: journalctl -u qd-md-live." 4
+    qd_page_name_failed "market-data dropped counts unreadable"
     if [[ "$QD_PAGE_SENT" != yes ]]; then files=$(printf '%s' "$files" | sed 's/ bad$//'); rc=1; fi   # not paged: try again next run
   fi
   install -d -m 0700 "$(dirname "$DROPPED_STATE")" 2>/dev/null || true

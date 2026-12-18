@@ -77,7 +77,7 @@ if [[ "$app" == base ]]; then
     qd_done 0
   fi
   qd_record base deploy failed "" "" || qd_log "the failure could not be recorded"
-  qd_page "base services unhealthy after deploy" "postgres, egress-proxy or cloudflared failed its health check after qd-deploy base. Run qd-status on the host." 5
+  qd_page_sure "base services unhealthy after deploy" "postgres, egress-proxy or cloudflared failed its health check after qd-deploy base. Run qd-status on the host." 5
   qd_say "base services unhealthy after deploy (exit 1; details in $QD_DEPLOY_LOG/switch.log)" || true
   qd_done 1
 fi
@@ -131,7 +131,7 @@ if $allow_non_main; then
     || { qd_log "refused: --allow-non-main could not be written to the deploy record; nothing changed"; exit 2; }
   qd_log "--allow-non-main: recorded"
   if qd_window_app "$app"; then
-    qd_page "deploy of a build that is not the release" "The owner ran qd-deploy for $app with --allow-non-main: the image is not compared with the app's :main image. The digest is in the deploy record on the host." 4
+    qd_page_sure "deploy of a build that is not the release" "The owner ran qd-deploy for $app with --allow-non-main: the image is not compared with the app's :main image. The digest is in the deploy record on the host." 4
   fi
 fi
 
@@ -197,7 +197,7 @@ if [[ -n "$from" ]]; then
     # The release file is back to what it was before; the failed digest lives only in the deploy record, so no
     # later qd-rollback can put it back by accident.
     qd_record "$app" deploy rolled-back "$from" "$ref" || qd_log "the rollback could not be recorded"
-    qd_page "deploy of $app rolled back" "The new $app image failed its $check; the previous image is running again. Nothing to do now; see the deploy record on the host." 4
+    qd_page_sure "deploy of $app rolled back" "The new $app image failed its $check; the previous image is running again. Nothing to do now; see the deploy record on the host." 4
     say "deploy of $app rolled back (exit 1; details in $switch_log)"
     qd_done 1
   fi
@@ -211,12 +211,12 @@ if [[ -n "$from" ]]; then
     qd_write_release "$app" "$ref"
     qd_release_commit "$app"
     qd_record "$app" deploy rollback-failed "$from" "$ref" "release-on-new:$skipped" || qd_log "the failure could not be recorded"
-    qd_page "$app is down: deploy failed, schema not stepped down" "The new api image failed its $check and the schema was not stepped down ($skipped). The api is stopped and its release names the new image again: once no api job runs, sudo qd-rollback api$override_note steps the schema down and starts the previous image (rollback-drill.md).$plan_note If anything is open at the broker, follow kill-and-flatten.md." 5
+    qd_page_sure "$app is down: deploy failed, schema not stepped down" "The new api image failed its $check and the schema was not stepped down ($skipped). The api is stopped and its release names the new image again: once no api job runs, sudo qd-rollback api$override_note steps the schema down and starts the previous image (rollback-drill.md).$plan_note If anything is open at the broker, follow kill-and-flatten.md." 5
     say "$app is down: deploy failed, schema not stepped down (exit 1; details in $switch_log)"
     qd_done 1
   fi
   qd_record "$app" deploy rollback-failed "$from" "$ref" || qd_log "the failure could not be recorded"
-  qd_page "$app is down: deploy and rollback both failed" "Neither the new nor the previous $app image passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
+  qd_page_sure "$app is down: deploy and rollback both failed" "Neither the new nor the previous $app image passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
   say "$app is down: deploy and rollback both failed (exit 1; details in $switch_log)"
   qd_done 1
 fi
@@ -224,6 +224,6 @@ fi
 qd_stop_service "$app"
 qd_restore_release "$app"
 qd_record "$app" deploy failed-no-previous "" "$ref" || qd_log "the failure could not be recorded"
-qd_page "first deploy of $app failed" "The $app image failed its $check and there is no previous image to return to; $none." 4
+qd_page_sure "first deploy of $app failed" "The $app image failed its $check and there is no previous image to return to; $none." 4
 say "first deploy of $app failed (exit 1; details in $switch_log)"
 qd_done 1

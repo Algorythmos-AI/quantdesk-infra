@@ -152,7 +152,7 @@ qd_kb_as_gb() { awk -v k="$1" 'BEGIN {printf "%.1f", k / 1048576}'; }
 
 # qd_page <title> <body> [priority] [channels]. Pages the owner (docs/runbooks/telegram-paging.md): Telegram for every
 # priority, and Pushover too for 5 (emergency: it rings until acknowledged, every 60 s for 50 minutes) and 4 (high).
-# 3 and below go to Telegram only. [channels] is "telegram pushover" (the default) or one of the two: qd-alert sends a
+# 3 and below go to Telegram only. [channels] is "telegram pushover" (the default) or one of the two: qd_page_sure sends a
 # retry only on the channel that did not take the page.
 # Fixed words only: a page leaves the host (both services keep it and show it on a locked phone), so it never carries a
 # symbol, price, account number or host name. Credentials go to curl in a config on stdin (-K -), never on a command
@@ -209,15 +209,12 @@ _qd_page_telegram() {
 _qd_page_pushover() {
   local title="$1" body="$2" prio="$3" label="$4" app="" user="" out="" ptitle message
   local -a extra=()
-  if [[ -r "$QD_PAGING" ]]; then
-    app=$(sed -n 's/^QD_PUSHOVER_APP_TOKEN=//p' "$QD_PAGING" 2>/dev/null | head -1) || app=""
-    user=$(sed -n 's/^QD_PUSHOVER_USER_KEY=//p' "$QD_PAGING" 2>/dev/null | head -1) || user=""
-  fi
-  if [[ "$app" == "$QD_ABSENT" || "$user" == "$QD_ABSENT" || ! "$app" =~ ^[A-Za-z0-9]{30}$ || ! "$user" =~ ^[A-Za-z0-9]{30}$ ]]; then
+  if [[ "$(qd_pushover_state)" != ok ]]; then
     qd_log "Pushover not configured; page not sent on Pushover: $title"
     QD_PAGE_SENT_PUSHOVER=off
     return 0
   fi
+  app=$(_qd_paging_value QD_PUSHOVER_APP_TOKEN); user=$(_qd_paging_value QD_PUSHOVER_USER_KEY)
   ptitle="QuantDesk $label: $title"; ptitle="${ptitle:0:250}"
   message="$body"; [[ -n "$message" ]] || message="$title"; message="${message:0:1024}"
   if [[ "$prio" == 5 ]]; then extra=(--data-urlencode "priority=2" --data-urlencode "retry=60" --data-urlencode "expire=3000")
@@ -231,6 +228,92 @@ _qd_page_pushover() {
     QD_PAGE_SENT_PUSHOVER=no
     qd_log "Pushover unreachable or refused; page not sent on Pushover: $title"
   fi
+  return 0
+}
+
+# _qd_paging_value <NAME>: the first value of NAME= in the paging file, or nothing. For the helpers here only: a value
+# is never printed by a command a person runs.
+_qd_paging_value() {
+  [[ -r "$QD_PAGING" ]] || return 0
+  sed -n "s/^$1=//p" "$QD_PAGING" 2>/dev/null | head -1 || true
+}
+
+# qd_pushover_state: prints ok (both values hold 30 letters and digits), absent (the render's absent marker in either:
+# the secret has no version), missing (a value or the paging file is not there) or malformed (anything else, such as a
+# wrong length or a trailing carriage return). Only ok pages on Pushover. Prints no value. Never fails.
+qd_pushover_state() {
+  local app user
+  app=$(_qd_paging_value QD_PUSHOVER_APP_TOKEN); user=$(_qd_paging_value QD_PUSHOVER_USER_KEY)
+  if [[ "$app" =~ ^[A-Za-z0-9]{30}$ && "$user" =~ ^[A-Za-z0-9]{30}$ ]]; then echo ok
+  elif [[ "$app" == "$QD_ABSENT" || "$user" == "$QD_ABSENT" ]]; then echo absent
+  elif [[ -z "$app" || -z "$user" ]]; then echo missing
+  else echo malformed; fi
+  return 0
+}
+
+# qd_page_sure <title> <body> <priority> [channels]: qd_page with a retry on each channel apart (D-031 rule 3), for a
+# page with nothing behind it to send it again (qd-deploy, qd-rollback; qd-alert, which keeps its own hourly stamps).
+# A channel that did not take the page is tried twice more on that channel alone, 3 s and then 10 s later; a channel
+# that took it is not paged again, and one that is off is not tried again. Then D-031 rule 4: qd_page_name_failed.
+# Sets the three QD_PAGE_SENT variables for the whole, as qd_page does. At most 2 x 5 s a try, 13 s of waits and one
+# 5 s notice: 48 s. Never fails its caller.
+qd_page_sure() {
+  local title="$1" body="$2" prio="${3:-4}" left="${4:-telegram pushover}" i ch r next tg=off po=off
+  for i in 0 3 10; do
+    [[ -n "${left// /}" ]] || break
+    if (( i > 0 )); then sleep "$i"; fi
+    qd_page "$title" "$body" "$prio" "${left# }"
+    next=""
+    for ch in $left; do
+      case "$ch" in
+        telegram) r="${QD_PAGE_SENT_TELEGRAM:-off}"; tg="$r" ;;
+        pushover) r="${QD_PAGE_SENT_PUSHOVER:-off}"; po="$r" ;;
+        *) r=off ;;
+      esac
+      if [[ "$r" == no ]]; then next="$next $ch"; fi
+    done
+    left="$next"
+  done
+  QD_PAGE_SENT_TELEGRAM="$tg"; QD_PAGE_SENT_PUSHOVER="$po"; QD_PAGE_SENT=no
+  if [[ "$tg" == yes || "$po" == yes ]]; then QD_PAGE_SENT=yes; fi
+  if [[ -n "${left// /}" ]]; then
+    qd_log "page not sent on${left} after 3 tries; it is not counted as sent there: $title"
+  fi
+  qd_page_name_failed "$title"
+  return 0
+}
+
+# qd_page_name_failed <title>: D-031 rule 4. After a page that one channel took and the other did not (yes and no in
+# QD_PAGE_SENT_TELEGRAM and QD_PAGE_SENT_PUSHOVER; off, not configured, is not a failure: qd-status shows it), an ALERT
+# on the channel that took it names the one that did not, at most once a New York day per failed channel. The day's
+# stamp ($QD_RUN/alert/channel-failed.<channel>.<date>) is written only once the notice was accepted. The notice
+# carries the failed page's title, fixed words like every page. Leaves the three QD_PAGE_SENT variables as they were.
+# At most 5 s. Never fails its caller.
+qd_page_name_failed() {
+  local title="$1" tg="${QD_PAGE_SENT_TELEGRAM:-off}" po="${QD_PAGE_SENT_PUSHOVER:-off}" sent="${QD_PAGE_SENT:-no}"
+  local failed name working day stamp ok=no
+  if [[ "$tg" == yes && "$po" == no ]]; then failed=Pushover; name=pushover; working=telegram
+  elif [[ "$po" == yes && "$tg" == no ]]; then failed=Telegram; name=telegram; working=pushover
+  else return 0; fi
+  day=$(TZ=America/New_York date +%F 2>/dev/null) || day=""
+  [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || day=unknown-day
+  stamp="$QD_RUN/alert/channel-failed.$name.$day"
+  if [[ -e "$stamp" ]]; then
+    qd_log "$failed did not accept a page; already named today: $title"
+    return 0
+  fi
+  qd_page "$failed did not accept a page" \
+    "$failed did not take the page \"$title\" after its retries; this channel did. Until $failed works again, pages may reach the owner on this channel only. Check the $failed service, then sudo qd-status on the host." \
+    4 "$working"
+  case "$working" in telegram) ok="${QD_PAGE_SENT_TELEGRAM:-no}" ;; pushover) ok="${QD_PAGE_SENT_PUSHOVER:-no}" ;; esac
+  if [[ "$ok" == yes ]]; then
+    install -d -m 0700 "$QD_RUN/alert" 2>/dev/null || true
+    rm -f "$QD_RUN/alert/channel-failed.$name."* 2>/dev/null || true
+    touch "$stamp" 2>/dev/null || true
+  else
+    qd_log "$failed did not accept a page, and the notice naming it was not sent either: $title"
+  fi
+  QD_PAGE_SENT_TELEGRAM="$tg"; QD_PAGE_SENT_PUSHOVER="$po"; QD_PAGE_SENT="$sent"
   return 0
 }
 
