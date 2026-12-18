@@ -195,6 +195,8 @@ Each of these can reach the phone and has no row above. Until it has one, treat 
 
 1. **Routing.** Whether URGENT gets a channel that passes Do Not Disturb (a phone call or a second app), and whether
    INFO pages are folded into the 07:00 digest instead of being sent one by one. Both are changes in core's pager and
-   the host's `qd_page`, not here.
+   the host's `qd_page`, not here. **The first half is decided: [D-031](../decisions/D-031-second-pager.md)
+   (2026-12-18)**, Pushover beside Telegram for URGENT (emergency priority) and ALERT (high priority). That change is in
+   progress; until it is released the table above describes what happens. The INFO digest stays open.
 2. **Execution's tiers.** Execution sends every code at priority 5. The codes with a lower "standard tier" above would
    then be heard as WARN or INFO. That is a change in quantdesk-execution's `runtime.py`.

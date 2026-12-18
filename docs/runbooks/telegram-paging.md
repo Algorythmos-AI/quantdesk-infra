@@ -1,5 +1,8 @@
 # Paging through Telegram (owner runbook)
 
+> **Decided 2026-12-18, in progress: [D-031](../decisions/D-031-second-pager.md).** Pushover joins Telegram for URGENT
+> and ALERT pages. Until its pull requests are released, every page still goes to Telegram only, as below.
+
 Since 2026-12-05 every QuantDesk page goes to the owner's Telegram, from a bot the owner creates (owner decision:
 Telegram replaces ntfy, no ntfy fallback). Two secrets carry it:
 
