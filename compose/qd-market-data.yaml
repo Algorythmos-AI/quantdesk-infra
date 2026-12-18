@@ -1,6 +1,6 @@
 # qd-market-data: the only holder of the data credentials (the data-only key pair) and of the login's one SIP and
 # one OPRA stream. Its egress is the proxy, which lets its source IP reach data.alpaca.markets and
-# stream.data.alpaca.markets, R2 (the tape), api.telegram.org and hc-ping.com, on 443 only; the trading host is denied
+# stream.data.alpaca.markets, R2 (the tape), api.telegram.org, api.pushover.net and hc-ping.com, on 443 only; the trading host is denied
 # (make proxy-test proves it). The calendar and clock come from execution over qd-internal.
 name: qd-market-data
 

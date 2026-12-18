@@ -12,8 +12,9 @@ Telegram replaces ntfy, no ntfy fallback). Two secrets carry it:
 | `qd-telegram-chat-id` | the id of your private chat with the bot, a number | api, execution, market-data, host |
 
 Who sends: api (its own pages and the engines' relayed ones), execution and market-data through the egress proxy
-(`api.telegram.org` is on their allowlist and nobody else's), and the host's `qd-alert@`, `qd-deploy`,
-`qd-deploy-notify`, `qd-kill` and `qd-rollback` directly. The engines have no egress and page through the api.
+(`api.telegram.org` is on their allowlist and nobody else's; so is `api.pushover.net`, for D-031's second channel,
+which nothing uses yet), and the host's `qd-alert@`, `qd-deploy`, `qd-deploy-notify`, `qd-kill` and `qd-rollback`
+directly. The engines have no egress and page through the api.
 healthchecks.io's dead-man alerts reach Telegram through healthchecks.io's own Telegram integration, set up in its web
 UI ([../../monitoring/healthchecks.md](../../monitoring/healthchecks.md)); that is not this bot.
 
