@@ -72,7 +72,9 @@ and job pings added with #57. A check added there gets its row here in the same 
 
 | Check | Tier | The one first action |
 |---|---|---|
-| `qd-execution` | URGENT | Alpaca app: positions and their stops (the broker-side stops are the backstop); then the host |
+| `qd-execution` | URGENT | Alpaca app: positions and their stops (the broker-side stops are the backstop); then the host. Once [execution #41](https://github.com/Algorythmos-AI/quantdesk-execution/pull/41) is released, read the reason word in healthchecks.io, the body of the check's last `/fail` ping: the first failing condition of the fit rule (`JOURNAL_FAILURE`, `LEASE_NOT_HELD`, `BROKER_VIEW_STALE`, `RECONCILE_MISMATCH`, `BROKER_CLOCK_STALE`, `CALENDAR_NOT_COVERED`, `TRADE_STREAM_DOWN`, `UNPROTECTED_LATCH`, `POSITION_UNPROTECTED`, `ENTITLEMENT_LOST`, `PAGE_LOST`, `PAGER_UNAVAILABLE`, or `FIT_UNREADABLE`): [../../monitoring/healthchecks.md](../../monitoring/healthchecks.md), "the fit rule" |
+| `qd-api-desk-watch` (created for [api #30](https://github.com/Algorythmos-AI/quantdesk-api/pull/30)) | URGENT | the word is the body of the check's last `/fail` ping, in healthchecks.io. `SNAPSHOT_STALE`: execution's snapshots stopped reaching the api, so treat it as `qd-execution` above; `POSITION_UNPROTECTED`: Alpaca app, is the position protected? If not, [kill-and-flatten.md](kill-and-flatten.md) state 1 at least; `DB_UNREADABLE`: `sudo qd-status`, Postgres |
+| `qd-api-clone-heartbeat` (created for api #30) | URGENT | the word as above. `HEARTBEAT_STALE`: the clone's session may have stopped; Alpaca app: positions and their stops, then `journalctl -u qd-options-clone-session`; `DB_UNREADABLE`: as above |
 | `qd-market-data-live` (04:00-19:55 New York) | URGENT | no data means no entries: `sudo qd-status`, then market-data's log |
 | `qd-anchor` | URGENT | as `qd-anchor failed` above |
 | `qd-postgres-live` | URGENT | the api and execution cannot write: `sudo qd-status`, section "base services" |
@@ -138,6 +140,13 @@ says so, and it stays URGENT until the owner decides (the last section).
 | `OPTION_DELIVERY`, `SHORT_DELIVERY` | an exercise or assignment left shares in the account | Alpaca app: the delivered position; it is closed only by the owner (`close_delivery`) | |
 | `DELIVERY_PROTECTED` | a delivered position now has a plain stop | close it with the console's `close_delivery` when you choose | WARN |
 | `DELIVERIES_NO_CALENDAR`, `DELIVERIES_UNREADABLE` | the deliveries job could not read the calendar or the broker | `journalctl -u qd-execution-*`; before the next session | WARN |
+
+**Once [execution #41](https://github.com/Algorythmos-AI/quantdesk-execution/pull/41) is released**, one execution page
+is sent at priority 4 (WARN), not 5: `OVERNIGHT_HOLD`, once per New York day, when a position is still held after
+today's close (a restart the same day sends it again). First action: Alpaca app, the position and its stop (the
+desk is intraday, and a day stop lapses at the close); then [kill-and-flatten.md](kill-and-flatten.md). The fit rule's reason
+words are not pages: each is the body of a `/fail` ping to the `qd-execution` dead-man check (above), read in
+healthchecks.io, even where a word is also an execution page code.
 
 **The cause's own code.** `TRADE_SYNC_FAILED` and `FLATTEN_FAILED` page the code the failure carried when it has one.
 Those read today: `LEASE_NOT_HELD` (as `LEASE_LOST`), `JOURNAL_FAILURE` (as `DISARMED_JOURNAL_FAILURE`),
