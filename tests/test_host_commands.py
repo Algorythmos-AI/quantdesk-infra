@@ -547,13 +547,18 @@ def test_page_sure_names_nothing_unless_one_channel_took_it_and_the_other_failed
 
 
 def test_one_shot_pages_at_4_and_5_are_retried_per_channel() -> None:
-    """qd-deploy and qd-rollback page once, with no timer to send again: every priority-4 and -5 page there goes
-    through qd_page_sure. Priority 3 and below stay on qd_page (Telegram only, best effort)."""
-    for name in ("qd-deploy", "qd-rollback"):
-        for line in (ROOT / "bin" / name).read_text().splitlines():
-            m = re.search(r"\bqd_page(_sure)? .* ([0-9])$", line)
+    """qd-deploy, qd-rollback, qd-kill and qd-secrets-after page once, with no timer to send again: every priority-4
+    and -5 page there goes through qd_page_sure. Priority 3 and below stay on qd_page (Telegram only, best effort).
+    A page continued over several lines is read as one."""
+    for name in ("qd-deploy", "qd-rollback", "qd-kill", "qd-secrets-after"):
+        text = (ROOT / "bin" / name).read_text().replace("\\\n", " ")
+        found = 0
+        for line in text.splitlines():
+            m = re.search(r"\bqd_page(_sure)? .* ([0-9])( ;;)?$", line)
             if m:
+                found += 1
                 assert (m.group(1) == "_sure") == (m.group(2) in "45"), f"{name}: {line.strip()[:80]}"
+        assert found, f"{name}: no page found; the pattern no longer matches the script"
 
 
 @pytest.mark.parametrize(
@@ -607,6 +612,30 @@ def test_alert_stopped_does_not_promise_a_restart(tmp_path: Path) -> None:
     page = alert(tmp_path, "--stopped", "qd-options-clone-session.service", "2", "3", **crashed)
     assert "If the owner stopped it (systemctl stop), nothing more happens" in page
     assert "at most 3 starts a session" in page and "10 minutes" not in page
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 0000 file")
+def test_status_without_sudo_does_not_call_paging_off(tmp_path: Path) -> None:
+    """The paging file is root's (0600). Read without sudo, qd-status cannot know what it holds: it says so and
+    neither calls Telegram not configured nor Pushover off."""
+    paging = tmp_path / "paging-st"
+    paging.write_text(TELEGRAM + PUSHOVER)
+    paging.chmod(0)
+    try:
+        run_host(tmp_path, ["qd-status"], QD_PAGING=str(paging))
+    finally:
+        paging.chmod(0o600)
+    text = (tmp_path / "out").read_text()
+    section = text[text.index("== paging") :].split("\n\n")[0]
+    assert "telegram   NOT KNOWN" in section and "pushover   NOT KNOWN" in section and "run sudo qd-status" in section
+    assert "NOT CONFIGURED" not in section and "OFF" not in section
+
+
+def test_status_with_no_paging_file_still_says_not_configured(tmp_path: Path) -> None:
+    run_host(tmp_path, ["qd-status"], QD_PAGING=str(tmp_path / "no-such-paging"))
+    text = (tmp_path / "out").read_text()
+    section = text[text.index("== paging") :].split("\n\n")[0]
+    assert "telegram   NOT CONFIGURED" in section and "pushover   OFF" in section
 
 
 def secrets_after(tmp_path: Path, result: str) -> str:

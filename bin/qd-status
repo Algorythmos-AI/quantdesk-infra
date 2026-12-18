@@ -103,13 +103,17 @@ fi
 echo
 echo "== paging (state only, never a value)"
 tg_token=$(_qd_paging_value QD_TELEGRAM_BOT_TOKEN); tg_chat=$(_qd_paging_value QD_TELEGRAM_CHAT_ID)
-if [[ "$tg_token" =~ ^[0-9]{1,20}:[A-Za-z0-9_-]{20,128}$ && "$tg_chat" =~ ^-?[0-9]{1,20}$ ]]; then
+if [[ -e "$QD_PAGING" && ! -r "$QD_PAGING" ]]; then
+  # Root-only file read without sudo: what it holds is not known here, so neither channel is called off or on.
+  echo "telegram   NOT KNOWN: $QD_PAGING cannot be read; run sudo qd-status"
+  echo "pushover   NOT KNOWN: $QD_PAGING cannot be read; run sudo qd-status"
+elif [[ "$tg_token" =~ ^[0-9]{1,20}:[A-Za-z0-9_-]{20,128}$ && "$tg_chat" =~ ^-?[0-9]{1,20}$ ]]; then
   echo "telegram   configured"
 else
   echo "telegram   NOT CONFIGURED: no page reaches the owner on Telegram ($QD_PAGING)"
 fi
 unset tg_token tg_chat
-case "$(qd_pushover_state)" in
+[[ -e "$QD_PAGING" && ! -r "$QD_PAGING" ]] || case "$(qd_pushover_state)" in
   ok)        echo "pushover   configured (priority 5 and 4)" ;;
   absent)    echo "pushover   OFF: a Pushover secret has no version (docs/secrets.md, \"The Pushover pair\"); Telegram pages alone" ;;
   missing)   echo "pushover   OFF: no Pushover pair in $QD_PAGING (render secrets after this release); Telegram pages alone" ;;
