@@ -172,6 +172,25 @@ def test_hc_ping_sends_the_units_result(tmp_path: Path, args: list[str], result:
     assert "fake-ping-key" not in argv
 
 
+@pytest.mark.parametrize(
+    ("env", "want"),
+    [
+        ({"SERVICE_RESULT": "success", "EXIT_CODE": "exited", "EXIT_STATUS": "0"}, 'qd-some-job"'),
+        # exit 3 is the unit's SuccessExitStatus: systemd says "success", the ping still says /fail
+        ({"SERVICE_RESULT": "success", "EXIT_CODE": "exited", "EXIT_STATUS": "3"}, 'qd-some-job/fail"'),
+        ({"SERVICE_RESULT": "exit-code", "EXIT_CODE": "exited", "EXIT_STATUS": "1"}, 'qd-some-job/fail"'),
+        ({"SERVICE_RESULT": "signal", "EXIT_CODE": "killed", "EXIT_STATUS": "KILL"}, 'qd-some-job/fail"'),
+        ({"SERVICE_RESULT": "success"}, 'qd-some-job/fail"'),  # no exit status: never a success
+        ({}, 'qd-some-job/fail"'),
+    ],
+)
+def test_hc_ping_exit_mode_is_a_success_only_for_exit_0(tmp_path: Path, env: dict[str, str], want: str) -> None:
+    rc, pings, argv = run_host(tmp_path, ["qd-hc-ping", "qd-some-job", "exit"], **env)
+    assert rc == 0
+    assert pings.count("hc-ping.com") == 1 and want in pings
+    assert "fake-ping-key" not in argv
+
+
 @pytest.mark.parametrize("args", [[], ["not-a-qd-slug"], ["qd-UPPER"], ["qd-x/../y"], ["qd-some-job", "other"]])
 def test_hc_ping_never_fails_its_unit_and_pings_nothing_it_does_not_know(tmp_path: Path, args: list[str]) -> None:
     rc, pings, _ = run_host(tmp_path, ["qd-hc-ping", *args])
