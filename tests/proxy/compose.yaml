@@ -1,5 +1,6 @@
 # make proxy-test: the shipped egress-proxy/squid.conf, the same image and hardening as compose/qd-platform.yaml,
-# and curl clients standing at the real source IPs of execution, market-data and an unknown container.
+# and curl clients standing at the real source IPs of execution, market-data, the api, their job containers and an
+# unknown container.
 # Test-only networks with the host's subnets: never run this on quantdesk-host itself.
 name: qd-proxy-test
 
@@ -42,6 +43,22 @@ services:
     <<: *client
     networks:
       internal: {ipv4_address: 172.30.0.21}
+  as-api:
+    <<: *client
+    networks:
+      internal: {ipv4_address: 172.30.0.11}
+  as-api-job:
+    <<: *client
+    networks:
+      internal: {ipv4_address: 172.30.0.14}
+  as-execution-job:
+    <<: *client
+    networks:
+      internal: {ipv4_address: 172.30.0.32}
+  as-market-data-job:
+    <<: *client
+    networks:
+      internal: {ipv4_address: 172.30.0.31}
   as-unknown:
     <<: *client
     networks:

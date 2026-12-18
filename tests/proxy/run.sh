@@ -56,6 +56,26 @@ expect_denied  "execution -> example.com:443"                     "$(connect_cod
 expect_denied  "unknown container -> api.alpaca.markets:443"      "$(connect_code as-unknown https://api.alpaca.markets/)"
 expect_denied  "unknown container -> data.alpaca.markets:443"     "$(connect_code as-unknown https://data.alpaca.markets/)"
 
+# Paging (D-031): every source that pages, services and job containers alike, reaches the three paging hosts
+# (Telegram's Bot API, Pushover's API, the dead-man pings) and no other Pushover host; an unknown container none of them.
+for client in as-api as-api-job as-execution as-execution-job as-market-data as-market-data-job; do
+  expect_allowed "${client#as-} -> api.pushover.net:443"   "$(connect_code "$client" https://api.pushover.net/)"
+  expect_allowed "${client#as-} -> api.telegram.org:443"   "$(connect_code "$client" https://api.telegram.org/)"
+  expect_allowed "${client#as-} -> hc-ping.com:443"        "$(connect_code "$client" https://hc-ping.com/)"
+  expect_denied  "${client#as-} -> pushover.net:443 (only the API host)" "$(connect_code "$client" https://pushover.net/)"
+done
+expect_denied  "unknown container -> api.pushover.net:443"        "$(connect_code as-unknown https://api.pushover.net/)"
+expect_denied  "unknown container -> hc-ping.com:443"             "$(connect_code as-unknown https://hc-ping.com/)"
+expect_denied  "execution -> client.pushover.net:443"             "$(connect_code as-execution https://client.pushover.net/)"
+expect_denied  "execution -> api.pushover.net:80 (plain http)"    "$(http_code as-execution http://api.pushover.net/)"
+# The new clients are no wider than their service: no trading host for the api, its job or the market-data job, no
+# data host and no Access JWKS for the execution job.
+expect_denied  "api -> api.alpaca.markets:443"                    "$(connect_code as-api https://api.alpaca.markets/v2/account)"
+expect_denied  "api job -> api.alpaca.markets:443"                "$(connect_code as-api-job https://api.alpaca.markets/v2/account)"
+expect_denied  "market-data job -> api.alpaca.markets:443"        "$(connect_code as-market-data-job https://api.alpaca.markets/v2/account)"
+expect_denied  "execution job -> data.alpaca.markets:443"         "$(connect_code as-execution-job https://data.alpaca.markets/v2/stocks/bars)"
+expect_denied  "execution job -> <team>.cloudflareaccess.com:443" "$(connect_code as-execution-job https://team.cloudflareaccess.com/cdn-cgi/access/certs)"
+
 # No way round the proxy: the internal network has no route out.
 if dc exec -T as-market-data curl -s -o /dev/null --max-time 5 --noproxy '*' https://1.1.1.1/ 2>/dev/null; then
   echo "FAIL direct:   market-data reached the internet without the proxy"; fail=1
