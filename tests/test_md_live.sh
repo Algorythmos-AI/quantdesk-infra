@@ -94,4 +94,21 @@ run; rc=$?
 check "the state cannot be written: the run fails" test "$rc" = 1
 check "the state cannot be written: logged" grep -q "cannot write .*md-live.dropped" "$T/err"
 rm -rf "$T"
+
+# D-031 rule 4: Pushover is configured and refuses; Telegram takes both pages of a run. One notice names Pushover on
+# Telegram, after both pages (at most one notice a run keeps the run under TimeoutStartSec=45), and none the next run
+# the same New York day.
+po() { tg; printf 'QD_PUSHOVER_APP_TOKEN=%s\nQD_PUSHOVER_USER_KEY=%s\n' "$(printf 'a%.0s' {1..30})" "$(printf 'u%.0s' {1..30})" >> "$QD_PAGING"; }
+setup; po; drops 2026-12-05 '{"late": 1}'; drops 2026-12-09 '{"backlog": 10}'; run
+printf 'not json' > "$QD_ROOT/market-data/tape/dropped/2026-12-05.json"; drops 2026-12-09 '{"backlog": 20}'
+STUB_PO_ANSWER='{"status":0}' run; rc=$?
+check "Pushover refuses both pages: the run still passes (Telegram took them)" test "$rc" = 0
+check "Pushover refuses both pages: both went to Telegram" bash -c "grep -q 'dropping tape rows' '$STUB_PAGES' && grep -q 'dropped counts unreadable' '$STUB_PAGES'"
+check "Pushover refuses both pages: one notice names it, after both pages" \
+  bash -c "test \"\$(grep -c 'Pushover did not accept a page' '$STUB_PAGES')\" = 1 && tail -1 '$STUB_PAGES' | grep -q 'did not accept a page'"
+check "Pushover refuses both pages: the notice names the first page" bash -c "tail -1 '$STUB_PAGES' | grep -q 'market-data is dropping tape rows'"
+drops 2026-12-09 '{"backlog": 30}'; touch -t 202001010000 "$QD_RUN/alert/md-live-dropped"
+STUB_PO_ANSWER='{"status":0}' run
+check "the same day: no second notice" bash -c "test \"\$(grep -c 'Pushover did not accept a page' '$STUB_PAGES')\" = 1"
+rm -rf "$T"
 exit "$fails"

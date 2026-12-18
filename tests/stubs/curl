@@ -88,5 +88,7 @@ answer="${STUB_CURL_ANSWER:-}"
 [[ -n "$answer" ]] || answer='{"ok":true,"result":{}}'
 # STUB_TG_ANSWER, when set, answers the Bot API alone (STUB_CURL_ANSWER then answers only the other urls).
 [[ "$url" == https://api.telegram.org/* && -n "${STUB_TG_ANSWER:-}" ]] && answer="$STUB_TG_ANSWER"
+# STUB_TG_REFUSE_TEXT, when set, refuses ({"ok":false}) a Bot API message whose text holds it, and only that one.
+[[ "$url" == https://api.telegram.org/* && -n "${STUB_TG_REFUSE_TEXT:-}" && "$text" == *"$STUB_TG_REFUSE_TEXT"* ]] && answer='{"ok":false}'
 printf '%s' "$answer"
 exit "${STUB_CURL_EXIT:-0}"

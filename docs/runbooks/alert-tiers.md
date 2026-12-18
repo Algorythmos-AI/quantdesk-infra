@@ -58,6 +58,7 @@ others'). When an app adds, removes or re-prioritises a page, its row changes he
 | `rollback of <app> refused` | `qd-rollback api` | WARN | the schema step-down failed and the current image runs again; [rollback-drill.md](rollback-drill.md), api section |
 | `deploy window overridden` | `qd-deploy`, `qd-rollback`, `qd-install-units` | WARN | confirm it was you; name the reason code in the write-up ([incident-writeup.md](incident-writeup.md)) |
 | `deploy of a build that is not the release` | `qd-deploy --allow-non-main` (execution, market-data, api) | WARN | confirm it was you; return to the `:main` digest at the next release |
+| `Pushover did not accept a page`, `Telegram did not accept a page` (D-031 rule 4) | `qd_page_sure` (`qd-alert@`, `qd-deploy`, `qd-rollback`) and `qd-md-live`, on the channel that took the page, at most once a New York day per failed channel | WARN | until it is fixed, pages may reach you on one channel only. Check the provider (Pushover: app token and user key still valid; Telegram: the bot not blocked), then `sudo qd-status`, section "paging" |
 | `secrets rendered after a failed try` | `qd-secrets-after` | WARN | `sudo qd-status`, then `sudo qd-up` ([reboot.md](reboot.md), section 5) |
 | `root kill state <n> set on the host` | `qd-kill` | WARN | confirm it was you; [kill-and-flatten.md](kill-and-flatten.md), "After any kill" |
 | `root kill cleared on the host` | `qd-kill` | WARN | confirm it was you; name it in the incident (no api audit row is written) |
