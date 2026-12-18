@@ -101,6 +101,27 @@ else
 fi
 
 echo
+echo "== paging (state only, never a value)"
+tg_token=$(_qd_paging_value QD_TELEGRAM_BOT_TOKEN); tg_chat=$(_qd_paging_value QD_TELEGRAM_CHAT_ID)
+if [[ "$tg_token" =~ ^[0-9]{1,20}:[A-Za-z0-9_-]{20,128}$ && "$tg_chat" =~ ^-?[0-9]{1,20}$ ]]; then
+  echo "telegram   configured"
+else
+  echo "telegram   NOT CONFIGURED: no page reaches the owner on Telegram ($QD_PAGING)"
+fi
+unset tg_token tg_chat
+case "$(qd_pushover_state)" in
+  ok)        echo "pushover   configured (priority 5 and 4)" ;;
+  absent)    echo "pushover   OFF: a Pushover secret has no version (docs/secrets.md, \"The Pushover pair\"); Telegram pages alone" ;;
+  missing)   echo "pushover   OFF: no Pushover pair in $QD_PAGING (render secrets after this release); Telegram pages alone" ;;
+  *)         echo "pushover   OFF: MALFORMED value (not 30 letters and digits; a stray character?); Telegram pages alone" ;;
+esac
+for f in "$QD_RUN"/alert/channel-failed.*; do
+  [[ -e "$f" ]] || continue
+  n="${f##*/channel-failed.}"
+  echo "named      ${n%%.*} did not accept a page on ${n#*.} (New York day)"
+done
+
+echo
 echo "== secrets (names and age only)"
 if [[ -d "$QD_RUN/secrets" ]]; then
   for d in "$QD_RUN"/secrets/*/; do

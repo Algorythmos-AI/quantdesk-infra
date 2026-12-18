@@ -88,7 +88,9 @@ container at the next boot, execution's exits included; an `optional` one would 
 it. A Pushover problem must never do either. With the marker the mount always has its file; the apps (core) and the
 host's `qd_page` read the marker, an empty value or a malformed one as "Pushover not configured" and keep paging on
 Telegram alone. The cost: a missing Pushover secret is silent at the render (the render's output names the files it
-wrote as absent); it is caught where paging is checked.
+wrote as absent). `sudo qd-status` shows it in its paging section: Pushover `configured`, or `OFF` with the reason
+(absent, missing or malformed), never a value. The apps' morning pager check (D-031 rule 5) is not shipped yet: until
+it is, `qd-status` is the only place a Pushover that is off shows.
 
 `ci/check-secrets-manifest.py` allows `absent-ok` only on the Pushover files, keeps the live key `optional` and
 Telegram `required`.
@@ -96,14 +98,17 @@ Telegram `required`.
 What `absent-ok` does **not** cover:
 - **A read that fails** (403, 5xx, timeout) refuses the whole render, as for any secret. The VM's account is bound
   secret by secret, so for a secret that does not exist at all Secret Manager answers 403, not 404. **Create both
-  secrets before this manifest reaches the host**, empty if there is no value yet, with the binding, exactly as for
-  the live key ([../gcp/project-bootstrap.md](../gcp/project-bootstrap.md), section 4). An empty secret answers 404
-  and is rendered as the marker.
+  secrets before this manifest reaches the host**, with no version if there is no value yet, and the binding,
+  exactly as for the live key ([../gcp/project-bootstrap.md](../gcp/project-bootstrap.md), section 4). A secret with
+  no version answers 404 and is rendered as the marker. A version whose value is empty is not the marker: the reader
+  takes an empty payload as an error, which refuses the whole render.
 - **Order on the host.** The compose files mount the two files, which exist only after a render with this manifest,
   and the helpers in `/usr/local/sbin` are copies: until `qd-install-units` has copied the new `qd-render-secrets`,
   the old one refuses the new manifest (`absent-ok` is a bad line to it) and changes nothing. Outside a session, and
   before any job timer fires (each job run creates a container): update the checkout, `sudo qd-install-units`, then
-  `sudo systemctl start qd-secrets.service` and check that the render succeeded and named the absent files.
+  `sudo systemctl start qd-secrets.service` and check that the render succeeded and named the absent files. Run
+  the three steps together: the installed render reads the manifest from the checkout, so between the checkout and
+  `qd-install-units` every 15-minute render refuses, and a reboot in that gap leaves `/run` with no secrets.
 - **A new value replaces the marker in the file, not in a running container** (a bind mount): restart api,
   execution and market-data after adding the first version, as for any rotation
   ([runbooks/secret-rotation.md](runbooks/secret-rotation.md)).

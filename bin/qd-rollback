@@ -100,12 +100,12 @@ if [[ "$app" == api ]]; then
       || refuse "cannot write $QD_DEPLOY_LOG/switch.log; nothing changed"
     if ! qd_api_step_down "$head"; then
       if qd_apply "$app" "$cur"; then
-        qd_page "rollback of $app refused" "The schema step-down to the previous image's migration failed; nothing was swapped and the current image is running again." 4
+        qd_page_sure "rollback of $app refused" "The schema step-down to the previous image's migration failed; nothing was swapped and the current image is running again." 4
         qd_record "$app" rollback step-down-failed-restored "$cur" "$prev" "$dump" || true
         qd_say "rollback of $app refused: the step-down failed; the current image runs again (exit 1; details in $QD_DEPLOY_LOG/switch.log)" || true
       else
         qd_stop_service "$app"
-        qd_page "$app is down: rollback step-down failed" "The schema step-down failed and the current image did not come back healthy (sudo qd-up starts it again). A dump from just before is on the host. If anything is open at the broker, follow kill-and-flatten.md." 5
+        qd_page_sure "$app is down: rollback step-down failed" "The schema step-down failed and the current image did not come back healthy (sudo qd-up starts it again). A dump from just before is on the host. If anything is open at the broker, follow kill-and-flatten.md." 5
         qd_record "$app" rollback step-down-failed-stopped "$cur" "$prev" "$dump" || true
         qd_say "$app is down: rollback step-down failed (exit 1; details in $QD_DEPLOY_LOG/switch.log)" || true
       fi
@@ -132,12 +132,12 @@ fi
 qd_restore_release "$app"            # back to what ran before this command
 if [[ -n "$cur" ]] && qd_apply "$app" "$cur"; then
   qd_record "$app" rollback failed-restored "$cur" "$prev" || qd_log "the failure could not be recorded"
-  qd_page "rollback of $app failed" "The previous $app image failed its $check; the image it ran before the rollback is running again." 4
+  qd_page_sure "rollback of $app failed" "The previous $app image failed its $check; the image it ran before the rollback is running again." 4
   qd_say "rollback of $app failed; it runs the image from before again (exit 1; details in $QD_DEPLOY_LOG/switch.log)" || true
   qd_done 1
 fi
 qd_stop_service "$app"
 qd_record "$app" rollback failed-stopped "$cur" "$prev" || qd_log "the failure could not be recorded"
-qd_page "$app is down: rollback failed" "Neither image of $app passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
+qd_page_sure "$app is down: rollback failed" "Neither image of $app passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
 qd_say "$app is down: rollback failed (exit 1; details in $QD_DEPLOY_LOG/switch.log)" || true
 qd_done 1
