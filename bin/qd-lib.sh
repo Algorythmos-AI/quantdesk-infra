@@ -303,7 +303,7 @@ qd_page_name_failed() {
     return 0
   fi
   qd_page "$failed did not accept a page" \
-    "$failed did not take the page \"$title\" after its retries; this channel did. Until $failed works again, pages may reach the owner on this channel only. Check the $failed service, then sudo qd-status on the host." \
+    "$failed did not take the page \"$title\"; this channel did. Until $failed works again, pages may reach the owner on this channel only. Check the $failed service, then sudo qd-status on the host." \
     4 "$working"
   case "$working" in telegram) ok="${QD_PAGE_SENT_TELEGRAM:-no}" ;; pushover) ok="${QD_PAGE_SENT_PUSHOVER:-no}" ;; esac
   if [[ "$ok" == yes ]]; then

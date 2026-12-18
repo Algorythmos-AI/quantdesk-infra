@@ -21,8 +21,18 @@ DROPPED_DIR="$QD_ROOT/market-data/tape/dropped"
 DROPPED_STATE="$QD_ROOT/monitor/md-live.dropped"     # line 1: the total last paged; then "<file> <count> [bad]"
 DROPPED_STAMP="$QD_RUN/alert/md-live-dropped"          # the hour of the last drop page
 
+# remember_for_naming <title>: called right after a qd_page in drop_check; keeps the first page of the run that one
+# channel took and the other did not (drop_check's named, named_tg and named_po), for the one notice at its end.
+remember_for_naming() {
+  local r="${QD_PAGE_SENT_TELEGRAM:-off}/${QD_PAGE_SENT_PUSHOVER:-off}"
+  if [[ -z "$named" && ( "$r" == yes/no || "$r" == no/yes ) ]]; then
+    named="$1"; named_tg="$QD_PAGE_SENT_TELEGRAM"; named_po="$QD_PAGE_SENT_PUSHOVER"
+  fi
+  return 0
+}
+
 drop_check() {
-  local f name n prev total=0 last="" files="" newbad=0 rc=0 paged
+  local f name n prev total=0 last="" files="" newbad=0 rc=0 paged named="" named_tg="" named_po=""
   [[ -r "$DROPPED_STATE" ]] && last=$(sed -n 1p "$DROPPED_STATE")
   for f in "$DROPPED_DIR"/*.json; do
     [[ -e "$f" ]] || continue
@@ -49,15 +59,21 @@ drop_check() {
     else
       qd_page "market-data is dropping tape rows" \
         "$((total - last)) rows dropped since the last check. market-data is up, but the session's tape is not complete. Check: journalctl -u qd-md-live, market-data's /health tape check, and docker stats for its CPU." 4
-      qd_page_name_failed "market-data is dropping tape rows"
+      remember_for_naming "market-data is dropping tape rows"
       if [[ "$QD_PAGE_SENT" == yes ]]; then touch "$DROPPED_STAMP" 2>/dev/null || true; else paged="$last"; rc=1; fi
     fi
   fi
   if (( newbad > 0 )); then
     qd_page "market-data dropped counts unreadable" \
       "qd-md-live cannot read $newbad file(s) in market-data's tape/dropped folder; each counts at its last good figure until it reads again. Check: journalctl -u qd-md-live." 4
-    qd_page_name_failed "market-data dropped counts unreadable"
+    remember_for_naming "market-data dropped counts unreadable"
     if [[ "$QD_PAGE_SENT" != yes ]]; then files=$(printf '%s' "$files" | sed 's/ bad$//'); rc=1; fi   # not paged: try again next run
+  fi
+  # D-031 rule 4, at most one notice a run (TimeoutStartSec=45: health 10 s, ping 5 s, two pages 2 x 10 s, one notice
+  # 5 s = 40 s): the first page that one channel took and the other did not names the failed channel, after both pages.
+  if [[ -n "$named" ]]; then
+    QD_PAGE_SENT_TELEGRAM="$named_tg"; QD_PAGE_SENT_PUSHOVER="$named_po"; QD_PAGE_SENT=yes
+    qd_page_name_failed "$named"
   fi
   install -d -m 0700 "$(dirname "$DROPPED_STATE")" 2>/dev/null || true
   if ! { { printf '%s\n' "$paged"; printf '%s' "$files"; } > "$DROPPED_STATE.tmp" 2>/dev/null \

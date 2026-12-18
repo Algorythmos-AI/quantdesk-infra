@@ -476,6 +476,19 @@ def test_page_sure_retries_pushover_alone_and_names_it_once_a_day(tmp_path: Path
     assert "already named today" in (tmp_path / "out").read_text()
 
 
+def test_page_sure_a_notice_that_did_not_leave_is_not_stamped(tmp_path: Path) -> None:
+    """The day's stamp means the owner was told: a notice Telegram refused leaves none, so the next page names it."""
+    refuse = {"STUB_PO_ANSWER": PO_DOWN, "STUB_TG_REFUSE_TEXT": "did not accept a page"}
+    rc, out = page_sure(tmp_path, TELEGRAM + PUSHOVER, "api is down", "b", "5", **refuse)
+    assert rc == 0 and out.strip() == "sent=yes telegram=yes pushover=no", "the page's own result, not the notice's"
+    assert not list((tmp_path / "run").glob("alert/channel-failed.*"))
+    assert "the notice naming it was not sent either" in (tmp_path / "out").read_text()
+    rc, out = page_sure(tmp_path, TELEGRAM + PUSHOVER, "api is down", "b", "5", STUB_PO_ANSWER=PO_DOWN)
+    tg = (tmp_path / "pages").read_text().splitlines()
+    assert len(tg) == 2 and "Pushover did not accept a page" in tg[1]
+    assert len(list((tmp_path / "run").glob("alert/channel-failed.pushover.*"))) == 1
+
+
 def test_page_sure_telegram_down_is_named_on_pushover(tmp_path: Path) -> None:
     rc, out = page_sure(tmp_path, TELEGRAM + PUSHOVER, "t", "b", "4", STUB_TG_ANSWER='{"ok":false}')
     assert rc == 0 and out.strip() == "sent=yes telegram=no pushover=yes"
