@@ -36,8 +36,9 @@ So the drain fell exactly when the input rose. Measured on a developer Mac (one 
 from about 90,000 rows/s with the loop idle to about 27,000 with the loop 90% busy, and to about 1,000 with the loop
 saturated. Once input outran the drain, the 256 MiB buffer filled and rows were dropped. A shorter switch interval
 alone did not help the old writer (0.01 of its idle drain at 5 ms, 0.04 at 0.2 ms, loop saturated); with the per-row
-work fixed it does (0.08 at 5 ms, 0.77 at 0.2 ms). These are drain rates and thread CPU time, not GIL-held time
-measured directly.
+work fixed it does (0.08 at 5 ms, 0.77 at 0.2 ms). A 1 ms interval was tried and not kept: through the `target` burst
+it raised the event loop's own lag (p99 120 ms against 20 ms), and the fixed writer meets the target at 5 ms. These
+are drain rates and thread CPU time, not GIL-held time measured directly.
 
 It was **not** a lack of CPU. The service used about one core of its 3.5, and the encoder processes sat between a
 third and half busy.
@@ -123,9 +124,7 @@ quantdesk-market-data, pull requests into `integration`, in order:
 
 1. **`test/tape-capacity-bench`.** The capacity benchmark: measured bursts through the stream path and the real
    recorder, in a container with the service's limits.
-2. **`fix/tape-writer-handoffs`.** Six changes, each pinned by a named test that fails on the old recorder:
-   - the writer runs with a 1 ms switch interval (`SWITCH_INTERVAL_S`; at 1 ms it drained over 90,000 rows/s under a
-     saturated loop against about 30,000 at 5 ms, and the loop kept 93-97% of its own rate);
+2. **`fix/tape-writer-handoffs`.** Five changes, each pinned by a named test that fails on the old recorder:
    - a part goes to its encoder process as one buffer;
    - parts are written as they are encoded;
    - the file-system checks are made once per session and stream;
@@ -178,7 +177,7 @@ Two more runs:
 
 | Check | Catches |
 |---|---|
-| CI: `test_tape_capacity_gate` (the drain with the loop saturated must stay at least 0.2 of the idle drain: 0.01 before the fix, 0.47 after on a Mac, 0.80-0.95 in a 2-CPU Linux container) and `test_tape_handoffs` | Any change that brings per-frame or per-part GIL work back, or the 5 ms switch interval |
+| CI: `test_tape_capacity_gate` (the drain with the loop 90% busy must stay at least 0.45 of the idle drain: 0.30-0.31 before the fix, 0.60-0.64 after, on a Mac) and `test_tape_handoffs` | Any change that brings per-frame or per-part GIL work back |
 | Before each release that touches the tape or the stream path: the `target` benchmark with `--require-no-drops` (it also fails a run whose loop fed under 99% of the burst). A release checklist step: nothing enforces it yet | A capacity loss the ratio misses |
 | `TAPE_HEADROOM_LOW` page and `/health` `tape_headroom` | Half the bound reached, while no row is lost yet |
 | `p2-report` `tape_headroom` line | A session that used more than a quarter of the bound, or ran above 120 k rows/s: rerun the benchmark at that rate |
