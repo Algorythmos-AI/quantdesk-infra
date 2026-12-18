@@ -182,13 +182,13 @@ def test_only_the_listed_session_job_is_started_again_after_a_failure() -> None:
 def test_the_unit_pings_for_the_jobs_that_cannot() -> None:
     text = named_job("options-clone", "session")
     assert "ExecStartPost=-/usr/local/sbin/qd-hc-ping qd-options-clone-session" in text.splitlines()
-    for name in ("expiry-sweep", "eod-reconcile", "pager-check"):
+    for name, mode in (("expiry-sweep", "result"), ("eod-reconcile", "result"), ("pager-check", "exit")):
         lines = named_job("execution", name).splitlines()
-        assert f"ExecStopPost=-/usr/local/sbin/qd-hc-ping qd-execution-{name} result" in lines
+        assert f"ExecStopPost=-/usr/local/sbin/qd-hc-ping qd-execution-{name} {mode}" in lines
         assert not [ln for ln in lines if ln.startswith("ExecStartPost=")]
         # the container is removed before the ping, so a slow ping never leaves it running
         assert lines.index(f"ExecStopPost=-/usr/bin/docker rm -f qd-execution-{name}") < lines.index(
-            f"ExecStopPost=-/usr/local/sbin/qd-hc-ping qd-execution-{name} result"
+            f"ExecStopPost=-/usr/local/sbin/qd-hc-ping qd-execution-{name} {mode}"
         )
     doc = (ROOT / "monitoring" / "healthchecks.md").read_text()
     for slug, _ in ru.PINGS.values():
@@ -286,7 +286,7 @@ def test_only_the_arm_window_check_is_skipped_on_a_day_with_no_session(tmp_path:
 
 def test_the_pager_check_runs_at_09_05_new_york_every_weekday_and_pings_its_result(tmp_path: Path) -> None:
     """A9b: execution's 09:05 pager check, parked with the arm-window check. Its unit pings
-    `qd-execution-pager-check` by systemd's result (`/fail` on exit 3: a channel did not accept). It has no
+    `qd-execution-pager-check` by exit status (`/fail` on exit 3: a channel did not accept). It has no
     ExecCondition: healthchecks.io expects the ping every weekday (`5 9 * * 1-5`), holidays included."""
     parked = ROOT / "jobs" / "parked" / "execution.yaml"
     assert ru.main(["--out", str(tmp_path), str(parked)]) == 0
@@ -294,9 +294,22 @@ def test_the_pager_check_runs_at_09_05_new_york_every_weekday_and_pings_its_resu
     assert "OnCalendar=Mon..Fri 09:05 America/New_York\n" in timer
     lines = (tmp_path / "qd-execution-pager-check.service").read_text().splitlines()
     assert any(x.startswith("ExecStart=") and x.endswith(" execution pager-check job pager-check") for x in lines)
-    assert "ExecStopPost=-/usr/local/sbin/qd-hc-ping qd-execution-pager-check result" in lines
+    assert "ExecStopPost=-/usr/local/sbin/qd-hc-ping qd-execution-pager-check exit" in lines
     assert not [x for x in lines if x.startswith("ExecCondition=")]
-    assert ru.PINGS[("execution", "pager-check")] == ("qd-execution-pager-check", "result")
+    assert ru.PINGS[("execution", "pager-check")] == ("qd-execution-pager-check", "exit")
     assert not (ROOT / "jobs" / "execution.yaml").exists()  # parked with the arm-window check, unparked together
     names = [j["name"] for j in yaml.safe_load(parked.read_text())["jobs"]]
     assert {"pager-check", "arm-window-check"} <= set(names)
+
+
+def test_a_failed_pager_check_is_a_warn_ping_never_an_urgent_unit_page() -> None:
+    """Decision 4 of the safety plan: the 09:05 pager check never rings the owner (01:05 Sydney). Exit 3 ("ran, a
+    channel did not accept") is a SuccessExitStatus, so the unit does not fail and OnFailure (qd-alert@, URGENT) does
+    not fire; the "exit" ping still sends /fail (WARN), and execution refuses arming with PAGER_UNVERIFIED. Any other
+    failure (exit 1: the verdict could not be written; a crash; a timeout) still fails the unit and pages."""
+    lines = named_job("execution", "pager-check").splitlines()
+    assert "SuccessExitStatus=3" in lines
+    assert "OnFailure=qd-alert@%n.service" in lines  # a real fault still pages
+    assert ru.CHECK_FAILED == {("execution", "pager-check"): (3,)}
+    for name in ("expiry-sweep", "eod-reconcile", "arm-window-check"):  # nothing else gains a quiet failure
+        assert not [x for x in named_job("execution", name).splitlines() if x.startswith("SuccessExitStatus=")]

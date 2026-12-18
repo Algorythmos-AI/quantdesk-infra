@@ -75,13 +75,18 @@ ALERT = "/usr/local/sbin/qd-alert"
 TIMEOUT = "/usr/bin/timeout"
 TIMEOUT_KILL_S = 60  # after timeout's TERM, the KILL
 TIMEOUT_BACKSTOP_S = 300  # RuntimeMaxSec of a restartable job: its time limit plus this
-# (project, job) -> (healthchecks.io slug, "start" or "result"). The slugs are in monitoring/healthchecks.md.
+# (project, job) -> (healthchecks.io slug, "start", "result" or "exit"). The slugs are in monitoring/healthchecks.md.
 PINGS = {
     ("options-clone", "session"): ("qd-options-clone-session", "start"),
     ("execution", "expiry-sweep"): ("qd-execution-expiry-sweep", "result"),
     ("execution", "eod-reconcile"): ("qd-execution-eod-reconcile", "result"),
-    ("execution", "pager-check"): ("qd-execution-pager-check", "result"),
+    ("execution", "pager-check"): ("qd-execution-pager-check", "exit"),
 }
+# (project, job) -> exit codes that mean "the job ran and its check failed": the unit does not fail on them, so
+# OnFailure (qd-alert@, URGENT) does not page; the "exit" ping still sends /fail. Decision 4 of the safety plan: the
+# 09:05 pager check never rings the owner (01:05 Sydney); it is a WARN, and arming refuses PAGER_UNVERIFIED. A job
+# that cannot run or write its verdict (any other code) still fails the unit and pages.
+CHECK_FAILED = {("execution", "pager-check"): (3,)}
 # (project, job) -> the ExecCondition helper (see CONDITIONS above).
 CONDITIONS = {("execution", "arm-window-check"): "/usr/local/sbin/qd-session-today"}
 # (project, job) -> the exit codes that are never restarted (the job refused to run).
@@ -186,8 +191,9 @@ def service(job: dict[str, Any]) -> str:
             f"ExecStart={argv}",
             *([f"ExecStartPost=-{HC_PING} {slug}"] if when == "start" else []),
             f"ExecStopPost=-/usr/bin/docker rm -f {base}",
-            *([f"ExecStopPost=-{HC_PING} {slug} result"] if when == "result" else []),
+            *([f"ExecStopPost=-{HC_PING} {slug} {when}"] if when in ("result", "exit") else []),
             *([f"ExecStopPost=-{ALERT} --stopped %n {codes}"] if no_restart else []),
+            *([f"SuccessExitStatus={' '.join(str(c) for c in CHECK_FAILED[key])}"] if key in CHECK_FAILED else []),
             f"RuntimeMaxSec={runtime}",
             "KillMode=mixed",
             "TimeoutStopSec=60",
