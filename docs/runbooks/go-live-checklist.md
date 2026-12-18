@@ -48,16 +48,27 @@ first time (P5), and after any restart of both:
    ```
 4. Confirm: market-data's `/health` reads `ok`, not `degraded` for the calendar
    (`curl -s --max-time 5 http://172.30.0.21:8081/health`, or the console), and the 06:30 `entitlement-probe` of
-   the next session passes.
+   the next session passes; and, once [market-data #48](https://github.com/Algorythmos-AI/quantdesk-market-data/pull/48)
+   is released, its `/calendar` `quality.ok` is true and `age_s` under 86,400 (step 5's command prints both).
 5. On the day of an arming, read market-data's `/calendar` for today. It must answer 200, list today's session in
-   `sessions`, and carry a `fetched_at` no older than 24 hours. Any one failing means **do not arm**: market-data keeps
-   a loaded calendar while its daily refresh fails, and its `/health` does not show that (quantdesk-market-data
-   issue #46, after P5).
+   `sessions`, and carry a `fetched_at` no older than 24 hours; once market-data #48 is released, also `quality.ok`
+   true and `age_s` under 86,400. Any one failing means **do not arm**. Until #48 is released, market-data keeps a
+   loaded calendar while its refresh fails and its `/health` does not show that (quantdesk-market-data issue #46).
+   With #48, `/health` shows it (`calendar` `degraded` `CALENDAR_STALE` past 24 h, `down` `CALENDAR_NOT_COVERED`
+   without today and the next three sessions) and market-data pages it ([alert-tiers.md](alert-tiers.md),
+   market-data), but it still serves, and nothing refuses an arming over it.
    ```bash
    d=$(TZ=America/New_York date +%F); curl -s --max-time 5 "http://172.30.0.21:8081/calendar?start=$d&end=$d" \
-     | python3 -c 'import json,sys,datetime as t; d=json.load(sys.stdin); a=t.datetime.now(t.timezone.utc)-t.datetime.fromisoformat(d["fetched_at"]); print("sessions", len(d["sessions"]), "fetched_h", round(a.total_seconds()/3600, 1))'
+     | python3 -c 'import json,sys,datetime as t; d=json.load(sys.stdin); a=t.datetime.now(t.timezone.utc)-t.datetime.fromisoformat(d["fetched_at"]); q=d.get("quality") or {}; print("sessions", len(d["sessions"]), "fetched_h", round(a.total_seconds()/3600, 1), "age_s", d.get("age_s"), "quality_ok", q.get("ok"))'
    ```
-   `sessions 1` and `fetched_h` at most 24: go on. A 503, `sessions 0` or more than 24 hours: do not arm.
+   `sessions 1` and `fetched_h` at most 24 (and, once #48 is released, `quality_ok True` and `age_s` under 86400):
+   go on. Anything else, an error included (a 503, `sessions 0`, more than 24 hours, or after #48 `quality_ok False`
+   or `age_s None`): do not arm. Before #48 the last two print `None`.
+
+   **This step stays a reading by hand.** The calendar's age is not yet checked by the 09:20 arm-window check:
+   execution's refusal of a stale calendar (at arming and at 09:20) is planned and not built, and the arm-window job
+   is still parked (`jobs/parked/execution.yaml`). Once both that refusal and the unparked job are released, this step
+   becomes "the 09:20 arm-window check exits 0" (`journalctl -u qd-execution-arm-window-check --since today`).
 
 **2. Drills, each recorded with its date in the phase record.**
 
