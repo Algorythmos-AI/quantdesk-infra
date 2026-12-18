@@ -5,7 +5,10 @@
 * the market-data key pair (qd_data_*) is rendered for market-data only;
 * every compose secret file /run/quantdesk/secrets/<app>/<file> has a manifest line, and every manifest line
   (except host ones) is used by a compose file;
-* the uid a file is rendered for is the uid the consuming container runs as.
+* the uid a file is rendered for is the uid the consuming container runs as;
+* the last column is required, optional or absent-ok. absent-ok (rendered as a fixed marker while Secret Manager has
+  no value) is for the Pushover pair only, whose readers take the marker as "not configured"; the live trading key
+  stays optional (its missing file is what keeps execution from starting before go-live) and Telegram stays required.
 """
 
 from __future__ import annotations
@@ -18,16 +21,26 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 PATH = re.compile(r"^/run/quantdesk/secrets/([a-z-]+)/([a-z0-9_]+)$")
+REQUIREDNESS = ("required", "optional", "absent-ok")
+PUSHOVER_FILES = ("qd_pushover_app_token", "qd_pushover_user_key", "pushover_app_token", "pushover_user_key")
 
 
-def main() -> int:
+def main(root: Path = ROOT) -> int:
     errs: list[str] = []
     rows: dict[tuple[str, str], int] = {}
-    for line in (ROOT / "secrets" / "manifest").read_text().splitlines():
+    for line in (root / "secrets" / "manifest").read_text().splitlines():
         if not line.strip() or line.startswith("#"):
             continue
-        app, file, sm, uid, _req = line.split()
+        app, file, sm, uid, req = line.split()
         rows[(app, file)] = int(uid)
+        if req not in REQUIREDNESS:
+            errs.append(f"{app}/{file}: '{req}' is not one of {', '.join(REQUIREDNESS)}")
+        if req == "absent-ok" and (file not in PUSHOVER_FILES or not sm.startswith("qd-pushover-")):
+            errs.append(f"{app}/{file}: absent-ok is for the Pushover pair only (its readers take the marker as off)")
+        if ("alpaca_live" in file or "alpaca-live" in sm) and req != "optional":
+            errs.append(f"{app}/{file}: the live trading key must stay optional, not {req}")
+        if "telegram" in file and req != "required":
+            errs.append(f"{app}/{file}: Telegram must stay required, not {req}")
         if "alpaca_live" in file or "alpaca-live" in sm:
             if app != "execution":
                 errs.append(f"the live trading key is rendered for {app}: only execution may have it")
@@ -35,7 +48,7 @@ def main() -> int:
             if app != "market-data":
                 errs.append(f"the market-data key pair is rendered for {app}: only market-data may have it")
     used: set[tuple[str, str]] = set()
-    for f in sorted((ROOT / "compose").glob("qd-*.yaml")):
+    for f in sorted((root / "compose").glob("qd-*.yaml")):
         doc = yaml.safe_load(f.read_text())
         files = {k: v["file"] for k, v in (doc.get("secrets") or {}).items()}
         for key, p in files.items():

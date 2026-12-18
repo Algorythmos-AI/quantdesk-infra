@@ -28,6 +28,8 @@ secrets:
   api_db_password: {file: "${QD_FULLSTACK_WORK:?}/secrets/qd_api_db_password"}
   api_telegram_bot_token: {file: "${QD_FULLSTACK_WORK:?}/secrets/qd_telegram_bot_token"}
   api_telegram_chat_id: {file: "${QD_FULLSTACK_WORK:?}/secrets/qd_telegram_chat_id"}
+  api_pushover_app_token: {file: "${QD_FULLSTACK_WORK:?}/secrets/qd_pushover_app_token"}   # absent-ok: the marker
+  api_pushover_user_key: {file: "${QD_FULLSTACK_WORK:?}/secrets/qd_pushover_user_key"}
   api_hc_ping_key: {file: "${QD_FULLSTACK_WORK:?}/secrets/qd_hc_ping_key"}
   api_ingest_keys: {file: "${QD_FULLSTACK_WORK:?}/secrets/qd_ingest_keys"}
   api_totp_secret: {file: "${QD_FULLSTACK_WORK:?}/secrets/qd_totp_secret"}

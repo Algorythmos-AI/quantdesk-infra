@@ -50,6 +50,8 @@ services:
       - {source: qd_publish_key, target: qd_publish_key}
       - {source: qd_telegram_bot_token, target: qd_telegram_bot_token}
       - {source: qd_telegram_chat_id, target: qd_telegram_chat_id}
+      - {source: qd_pushover_app_token, target: qd_pushover_app_token}   # absent-ok: a value or the absent marker
+      - {source: qd_pushover_user_key, target: qd_pushover_user_key}
       - {source: qd_hc_ping_key, target: qd_hc_ping_key}
     volumes:
       - /srv/quantdesk/execution:/data          # outbox and journal (fsynced); /data/armed is the armed marker
@@ -95,6 +97,8 @@ services:
       - {source: qd_publish_key, target: qd_publish_key}
       - {source: qd_telegram_bot_token, target: qd_telegram_bot_token}
       - {source: qd_telegram_chat_id, target: qd_telegram_chat_id}
+      - {source: qd_pushover_app_token, target: qd_pushover_app_token}   # absent-ok: a value or the absent marker
+      - {source: qd_pushover_user_key, target: qd_pushover_user_key}
       - {source: qd_hc_ping_key, target: qd_hc_ping_key}
     volumes:
       - /srv/quantdesk/execution:/data          # outbox and journal (fsynced); /data/armed is the armed marker
@@ -120,4 +124,6 @@ secrets:
   qd_publish_key: {file: /run/quantdesk/secrets/execution/qd_publish_key}
   qd_telegram_bot_token: {file: /run/quantdesk/secrets/execution/qd_telegram_bot_token}
   qd_telegram_chat_id: {file: /run/quantdesk/secrets/execution/qd_telegram_chat_id}
+  qd_pushover_app_token: {file: /run/quantdesk/secrets/execution/qd_pushover_app_token}
+  qd_pushover_user_key: {file: /run/quantdesk/secrets/execution/qd_pushover_user_key}
   qd_hc_ping_key: {file: /run/quantdesk/secrets/execution/qd_hc_ping_key}
