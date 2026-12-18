@@ -50,6 +50,8 @@ services:
       - {source: qd_r2_secret_key, target: qd_r2_secret_key}
       - {source: qd_telegram_bot_token, target: qd_telegram_bot_token}
       - {source: qd_telegram_chat_id, target: qd_telegram_chat_id}
+      - {source: qd_pushover_app_token, target: qd_pushover_app_token}   # absent-ok: a value or the absent marker
+      - {source: qd_pushover_user_key, target: qd_pushover_user_key}
       - {source: qd_hc_ping_key, target: qd_hc_ping_key}
       - {source: qd_publish_key, target: qd_publish_key}   # signs its health publishes to api
     volumes:
@@ -104,6 +106,8 @@ services:
       - {source: qd_r2_secret_key, target: qd_r2_secret_key}
       - {source: qd_telegram_bot_token, target: qd_telegram_bot_token}
       - {source: qd_telegram_chat_id, target: qd_telegram_chat_id}
+      - {source: qd_pushover_app_token, target: qd_pushover_app_token}   # absent-ok: a value or the absent marker
+      - {source: qd_pushover_user_key, target: qd_pushover_user_key}
       - {source: qd_hc_ping_key, target: qd_hc_ping_key}
       - {source: qd_publish_key, target: qd_publish_key}   # signs its health publishes to api
     mem_limit: ${QD_JOB_MEMORY_MAX:-512m}
@@ -125,5 +129,7 @@ secrets:
   qd_r2_secret_key: {file: /run/quantdesk/secrets/market-data/qd_r2_secret_key}
   qd_telegram_bot_token: {file: /run/quantdesk/secrets/market-data/qd_telegram_bot_token}
   qd_telegram_chat_id: {file: /run/quantdesk/secrets/market-data/qd_telegram_chat_id}
+  qd_pushover_app_token: {file: /run/quantdesk/secrets/market-data/qd_pushover_app_token}
+  qd_pushover_user_key: {file: /run/quantdesk/secrets/market-data/qd_pushover_user_key}
   qd_hc_ping_key: {file: /run/quantdesk/secrets/market-data/qd_hc_ping_key}
   qd_publish_key: {file: /run/quantdesk/secrets/market-data/qd_publish_key}

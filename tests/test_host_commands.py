@@ -56,7 +56,7 @@ def run_host(tmp_path: Path, cmd: list[str], **env: str) -> tuple[int, str, str]
     paging = tmp_path / "paging"
     paging.write_text("QD_HC_PING_KEY=fake-ping-key-for-tests\n")
     pages = tmp_path / "pages"
-    for f in (pages, Path(f"{pages}.argv")):
+    for f in (pages, Path(f"{pages}.argv"), Path(f"{pages}.pushover"), Path(f"{pages}.hosts")):
         f.write_text("")
     # The doubles go in front of PATH and the variables in through env(1), so the caller's environment is kept.
     settings = {
@@ -203,10 +203,213 @@ def test_alert_a_page_telegram_did_not_take_is_tried_again_and_not_counted_as_se
     unit = "qd-execution-expiry-sweep.service"
     refused = alert(tmp_path, unit, STUB_TG_ANSWER='{"ok":false}')
     assert refused.count("qd-execution-expiry-sweep failed") == 3, "three tries"
-    assert not (tmp_path / "run" / "alert" / unit).exists(), "no stamp for a page that was not sent"
+    # The hourly stamp is per channel now (<unit>.telegram, <unit>.pushover): a channel that failed keeps its retries.
+    assert not (tmp_path / "run" / "alert" / f"{unit}.telegram").exists(), "no stamp for a page that was not sent"
     # Telegram is back: the next failure pages at once, then the hour's hold applies.
     assert "qd-execution-expiry-sweep failed" in alert(tmp_path, unit)
     assert alert(tmp_path, unit) == ""
+
+
+# ---- Pushover beside Telegram (priority 5 and 4) ---------------------------------------------------------------------
+# Test values only, built at run time: 30 letters each, the shape qd_page accepts.
+PO_APP = "a" * 30
+PO_USER = "u" * 30
+PUSHOVER = f"QD_PUSHOVER_APP_TOKEN={PO_APP}\nQD_PUSHOVER_USER_KEY={PO_USER}\n"
+ABSENT = "__qd_absent__"
+NO_SLEEP = '#!/usr/bin/env bash\necho "sleep $*" >> "$STUB_PAGES.sleeps"\n'
+PO_DOWN = '{"status":0,"errors":["application token is invalid"]}'
+
+
+def records(tmp_path: Path, kind: str) -> list[str]:
+    f = tmp_path / f"pages.{kind}"
+    return f.read_text().splitlines() if f.exists() else []
+
+
+def alert2(tmp_path: Path, *args: str, paging: str = TELEGRAM + PUSHOVER, **env: str) -> tuple[list[str], list[str]]:
+    """qd-alert with both channels in the paging file; sleep is a double. Returns (Telegram pages, Pushover pages)."""
+    (tmp_path / "bin").mkdir(exist_ok=True)
+    (tmp_path / "bin" / "sleep").write_text(NO_SLEEP)
+    (tmp_path / "bin" / "sleep").chmod(0o755)
+    (tmp_path / "paging-2").write_text(paging)
+    rc, pages, _ = run_host(tmp_path, ["qd-alert", *args], QD_PAGING=str(tmp_path / "paging-2"), **env)
+    assert rc == 0, "qd-alert never fails its caller"
+    return pages.splitlines(), records(tmp_path, "pushover")
+
+
+def no_credential_anywhere(tmp_path: Path) -> None:
+    for name in ("pages.argv", "pages.pushover", "pages.hosts", "out"):
+        text = (tmp_path / name).read_text() if (tmp_path / name).exists() else ""
+        assert PO_APP not in text and PO_USER not in text, f"a Pushover credential in {name}"
+
+
+def test_alert_telegram_down_pushover_up_is_sent_and_telegram_keeps_its_retries(tmp_path: Path) -> None:
+    unit = "qd-execution-gateway.service"
+    stamps = tmp_path / "run" / "alert"
+    tg, po = alert2(tmp_path, unit, STUB_TG_ANSWER='{"ok":false}')
+    assert len(tg) == 3, "Telegram tried three times"
+    assert len(po) == 1, "Pushover took it at once and is not paged again"
+    assert po[0].startswith("QuantDesk URGENT: qd-execution-gateway failed | systemd reports")
+    assert po[0].endswith("priority=2 retry=60 expire=3000")
+    assert (stamps / f"{unit}.pushover").exists() and not (stamps / f"{unit}.telegram").exists()
+    no_credential_anywhere(tmp_path)
+    # The unit fails again within the hour and Telegram is back: Telegram is paged, Pushover is held for the hour.
+    tg, po = alert2(tmp_path, unit)
+    assert len(tg) == 1 and po == []
+    assert (stamps / f"{unit}.telegram").exists()
+    tg, po = alert2(tmp_path, unit)
+    assert tg == [] and po == [], "both channels paged within the hour"
+
+
+def test_alert_pushover_down_telegram_up_keeps_retrying_pushover(tmp_path: Path) -> None:
+    unit = "qd-execution-gateway.service"
+    tg, po = alert2(tmp_path, unit, STUB_PO_ANSWER=PO_DOWN)
+    assert len(tg) == 1 and len(po) == 3
+    assert "not sent on pushover after 3 tries" in (tmp_path / "out").read_text()
+    tg, po = alert2(tmp_path, unit)
+    assert tg == [] and len(po) == 1, "the failed channel is paged on the next failure, the other one is held"
+
+
+def test_alert_both_channels_down_are_each_retried_and_neither_stamped(tmp_path: Path) -> None:
+    unit = "qd-anchor.service"
+    tg, po = alert2(tmp_path, unit, STUB_TG_ANSWER='{"ok":false}', STUB_PO_ANSWER=PO_DOWN)
+    assert len(tg) == 3 and len(po) == 3
+    assert records(tmp_path, "sleeps") == ["sleep 3", "sleep 10"]
+    assert not list((tmp_path / "run" / "alert").iterdir()), "nothing counted as sent"
+    assert "not sent on telegram pushover after 3 tries" in (tmp_path / "out").read_text()
+    no_credential_anywhere(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "pushover",
+    [
+        f"QD_PUSHOVER_APP_TOKEN={ABSENT}\nQD_PUSHOVER_USER_KEY={ABSENT}\n",
+        f"QD_PUSHOVER_APP_TOKEN={PO_APP}\nQD_PUSHOVER_USER_KEY={ABSENT}\n",
+        f"QD_PUSHOVER_APP_TOKEN={PO_APP}\nQD_PUSHOVER_USER_KEY=\n",
+        f"QD_PUSHOVER_APP_TOKEN={PO_APP[:29]}\nQD_PUSHOVER_USER_KEY={PO_USER}\n",
+        "",
+    ],
+    ids=["both-absent", "one-absent", "one-empty", "malformed", "no-lines"],
+)
+def test_alert_pushover_not_configured_pages_telegram_alone_as_before(tmp_path: Path, pushover: str) -> None:
+    unit = "qd-execution-gateway.service"
+    tg, po = alert2(tmp_path, unit, paging=TELEGRAM + pushover)
+    assert len(tg) == 1 and po == []
+    assert records(tmp_path, "hosts") == ["api.telegram.org"], "no call to Pushover at all"
+    assert records(tmp_path, "sleeps") == [], "an unconfigured channel is not tried again"
+    assert (tmp_path / "run" / "alert" / f"{unit}.telegram").exists()
+    assert "Pushover not configured" in (tmp_path / "out").read_text()
+
+
+def page_lib(tmp_path: Path, paging: str | None, *args: str, **env: str) -> tuple[int, str]:
+    """qd_page from qd-lib.sh in a `set -euo pipefail` caller; prints the three result variables after it."""
+    p = tmp_path / "paging-lib"
+    if paging is None:
+        p.unlink(missing_ok=True)
+    else:
+        p.write_text(paging)
+    pages = tmp_path / "pages"
+    for f in (pages, Path(f"{pages}.argv"), Path(f"{pages}.pushover"), Path(f"{pages}.hosts")):
+        f.write_text("")
+    r = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'set -euo pipefail; PATH="$1:$PATH"; . "$2"; shift 2; qd_page "$@"; '
+            'echo "sent=$QD_PAGE_SENT telegram=$QD_PAGE_SENT_TELEGRAM pushover=$QD_PAGE_SENT_PUSHOVER"',
+            "_",
+            str(STUBS),
+            str(ROOT / "bin" / "qd-lib.sh"),
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "QD_TEST_PATHS": "1",
+            "QD_RUN": str(tmp_path / "run"),
+            "QD_PAGING": str(p),
+            "STUB_PAGES": str(pages),
+            **env,
+        },
+    )
+    (tmp_path / "out").write_text(r.stdout + r.stderr)
+    return r.returncode, r.stdout
+
+
+@pytest.mark.parametrize(
+    ("prio", "want"),
+    [("5", "priority=2 retry=60 expire=3000"), ("4", "priority=1 retry= expire="), ("3", None), ("2", None)],
+)
+def test_page_goes_to_pushover_for_5_and_4_only(tmp_path: Path, prio: str, want: str | None) -> None:
+    rc, out = page_lib(tmp_path, TELEGRAM + PUSHOVER, "t", "b", prio)
+    po = records(tmp_path, "pushover")
+    assert rc == 0 and len((tmp_path / "pages").read_text().splitlines()) == 1, "Telegram at every priority"
+    if want is None:
+        assert po == [] and "api.pushover.net" not in records(tmp_path, "hosts")
+        assert out.strip() == "sent=yes telegram=yes pushover=off"
+    else:
+        assert po == [f"QuantDesk {'URGENT' if prio == '5' else 'ALERT'}: t | b | {want}"]
+        assert out.strip() == "sent=yes telegram=yes pushover=yes"
+    no_credential_anywhere(tmp_path)
+
+
+def test_page_sent_means_at_least_one_channel(tmp_path: Path) -> None:
+    rc, out = page_lib(tmp_path, TELEGRAM + PUSHOVER, "t", "b", "5", STUB_TG_ANSWER='{"ok":false}')
+    assert rc == 0 and out.strip() == "sent=yes telegram=no pushover=yes"
+    rc, out = page_lib(
+        tmp_path, TELEGRAM + PUSHOVER, "t", "b", "5", STUB_TG_ANSWER='{"ok":false}', STUB_PO_ANSWER=PO_DOWN
+    )
+    assert rc == 0 and out.strip() == "sent=no telegram=no pushover=no"
+    # Pushover alone (no usable Telegram pair): the page still leaves.
+    rc, out = page_lib(tmp_path, PUSHOVER, "t", "b", "4")
+    assert rc == 0 and out.strip() == "sent=yes telegram=off pushover=yes"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ['{"status":0}', '{"status":10,"request":"x"}', '{"errors":["status":1]}', '<html>"status":1</html>'],
+)
+def test_page_pushover_is_accepted_only_on_status_1(tmp_path: Path, answer: str) -> None:
+    rc, out = page_lib(tmp_path, TELEGRAM + PUSHOVER, "t", "b", "5", STUB_PO_ANSWER=answer)
+    assert rc == 0 and out.strip() == "sent=yes telegram=yes pushover=no"
+
+
+@pytest.mark.parametrize(
+    ("paging", "env"),
+    [
+        (TELEGRAM + PUSHOVER, {"STUB_PO_EXIT": "28"}),
+        (TELEGRAM + PUSHOVER, {"STUB_CURL_EXIT": "7", "STUB_PO_EXIT": "7"}),
+        (TELEGRAM + f"QD_PUSHOVER_APP_TOKEN={ABSENT}\nQD_PUSHOVER_USER_KEY={ABSENT}\n", {}),
+        (TELEGRAM + f"QD_PUSHOVER_APP_TOKEN={PO_APP}\n", {}),
+        (None, {}),
+    ],
+    ids=["pushover-timeout", "both-unreachable", "absent", "half-present", "no-paging-file"],
+)
+def test_page_never_fails_a_strict_caller(tmp_path: Path, paging: str | None, env: dict[str, str]) -> None:
+    for prio in ("5", "4", "3"):
+        rc, out = page_lib(tmp_path, paging, "t", "b", prio, **env)
+        assert rc == 0 and out.startswith("sent="), f"priority {prio}: {out}"
+        no_credential_anywhere(tmp_path)
+
+
+def test_page_keeps_to_pushovers_limits_and_never_sends_an_empty_message(tmp_path: Path) -> None:
+    rc, _ = page_lib(tmp_path, TELEGRAM + PUSHOVER, "T" * 400, "B" * 2000, "4")
+    title, message, _ = records(tmp_path, "pushover")[0].split(" | ")
+    assert rc == 0 and len(title) == 250 and len(message) == 1024
+    rc, _ = page_lib(tmp_path, TELEGRAM + PUSHOVER, "only a title", "", "4")
+    assert records(tmp_path, "pushover")[0].startswith("QuantDesk ALERT: only a title | only a title | ")
+
+
+def test_page_credentials_reach_curl_only_on_stdin(tmp_path: Path) -> None:
+    """The stub keeps every command line whole: neither Pushover value is on one, nor in the helper's output."""
+    rc, _ = page_lib(
+        tmp_path, TELEGRAM + PUSHOVER, "t", "b", "5", STUB_TG_ANSWER='{"ok":false}', STUB_PO_ANSWER=PO_DOWN
+    )
+    assert rc == 0 and "api.pushover.net" in records(tmp_path, "hosts")
+    no_credential_anywhere(tmp_path)
+    lib = (ROOT / "bin" / "qd-lib.sh").read_text()
+    assert 'data-urlencode = "token=%s"' in lib and 'data-urlencode = "user=%s"' in lib
 
 
 @pytest.mark.parametrize(

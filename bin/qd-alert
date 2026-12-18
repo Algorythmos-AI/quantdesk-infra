@@ -2,7 +2,7 @@
 # Ported from trading-lab-research@96b66c09 deploy/oci/bin/wt-alert; changes: QuantDesk paging file and names, one page per unit per hour, no test override.
 # Page the owner that a unit failed (qd-alert@<unit>.service, OnFailure=). Reads only /etc/quantdesk/paging, so it
 # works when the secrets render is what failed. Never fails its caller.
-# The page leaves the host (Telegram): it carries the unit's name and fixed words only, never the host's name, a
+# The page leaves the host (Telegram, and Pushover for 5 and 4): it carries the unit's name and fixed words only, never the host's name, a
 # symbol, a price or an account number. A unit name outside [A-Za-z0-9@._-] (at most 80 characters) becomes "a unit".
 set -uo pipefail
 QD_PROG=qd-alert
@@ -26,28 +26,48 @@ fi
 raw="${1:-}"
 if [[ "$raw" =~ ^[A-Za-z0-9@._-]{1,80}$ ]]; then unit="$raw"; else unit="a unit"; fi
 
-# One page per unit per hour: a timer that fails every 15 minutes pages once, then hourly while it stays broken.
-# (A failed run that is restarted has its own hour, so the page for the final failure still goes out.)
+# One page per unit per hour, per channel (Telegram, Pushover): a timer that fails every 15 minutes pages once, then
+# hourly while it stays broken. Each channel has its own stamp, so a channel that did not take the last page is tried
+# again on the next failure even when the other one took it. (A failed run that is restarted has its own hour, so the
+# page for the final failure still goes out.)
 state="$QD_RUN/alert"
 install -d -m 0700 "$state" 2>/dev/null || true
 stamp="$state/${unit//[^A-Za-z0-9._-]/_}"
 [[ "$stopped" == yes ]] && stamp="$stamp.stopped"
-if [[ -n "$(find "$stamp" -mmin -60 2>/dev/null)" ]]; then
-  qd_log "$unit failed again; paged within the hour"
-  exit 0
-fi
+due=""
+for ch in telegram pushover; do
+  if [[ -n "$(find "$stamp.$ch" -mmin -60 2>/dev/null)" ]]; then
+    qd_log "$unit failed again; paged on $ch within the hour"
+  else
+    due="$due $ch"
+  fi
+done
+[[ -n "$due" ]] || exit 0
 
-# The stamp is written only once a page is sent: a page Telegram did not take is tried twice more (3 s, then 10 s
-# later), and if it still failed, the next failure of the unit pages again instead of being held back for an hour.
-# A once-a-day unit (the expiry sweep, the end-of-day reconcile) fails once: its page must not be lost to a blip.
+# A channel's stamp is written only once that channel took the page: a page a channel did not take is tried twice more
+# on that channel alone (3 s, then 10 s later), and if it still failed, the next failure of the unit pages it again
+# instead of being held back for an hour. A once-a-day unit (the expiry sweep, the end-of-day reconcile) fails once:
+# its page must not be lost to a blip. A channel that is not configured (off) is not tried again and gets no stamp.
 send() {
-  local i
+  local i ch left="$due" next result
   for i in 0 3 10; do
+    [[ -n "${left// /}" ]] || return 0
     (( i > 0 )) && sleep "$i"
-    qd_page "$@"
-    if [[ "${QD_PAGE_SENT:-no}" == yes ]]; then touch "$stamp" 2>/dev/null || true; return 0; fi
+    qd_page "$1" "$2" "$3" "${left# }"
+    next=""
+    for ch in $left; do
+      result=off
+      case "$ch" in telegram) result="${QD_PAGE_SENT_TELEGRAM:-off}" ;; pushover) result="${QD_PAGE_SENT_PUSHOVER:-off}" ;; esac
+      case "$result" in
+        yes) touch "$stamp.$ch" 2>/dev/null || true ;;
+        no) next="$next $ch" ;;
+        *) ;;
+      esac
+    done
+    left="$next"
   done
-  qd_log "page for $unit not sent after 3 tries; it is not counted as sent"
+  [[ -n "${left// /}" ]] && qd_log "page for $unit not sent on${left} after 3 tries; it is not counted as sent there"
+  return 0
 }
 
 prio=4

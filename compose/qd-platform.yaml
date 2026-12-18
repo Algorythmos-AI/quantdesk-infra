@@ -88,6 +88,8 @@ services:
       - {source: api_db_password, target: qd_api_db_password}
       - {source: api_telegram_bot_token, target: qd_telegram_bot_token}
       - {source: api_telegram_chat_id, target: qd_telegram_chat_id}
+      - {source: api_pushover_app_token, target: qd_pushover_app_token}   # absent-ok: a value or the absent marker
+      - {source: api_pushover_user_key, target: qd_pushover_user_key}
       - {source: api_hc_ping_key, target: qd_hc_ping_key}
       - {source: api_ingest_keys, target: qd_ingest_keys}
       - {source: api_totp_secret, target: qd_totp_secret}
@@ -129,6 +131,8 @@ services:
       - {source: api_db_password, target: qd_api_db_password}
       - {source: api_telegram_bot_token, target: qd_telegram_bot_token}
       - {source: api_telegram_chat_id, target: qd_telegram_chat_id}
+      - {source: api_pushover_app_token, target: qd_pushover_app_token}   # absent-ok: a value or the absent marker
+      - {source: api_pushover_user_key, target: qd_pushover_user_key}
       - {source: api_hc_ping_key, target: qd_hc_ping_key}
       - {source: api_ingest_keys, target: qd_ingest_keys}
       - {source: api_totp_secret, target: qd_totp_secret}
@@ -229,6 +233,8 @@ secrets:
   api_db_password: {file: /run/quantdesk/secrets/api/qd_api_db_password}
   api_telegram_bot_token: {file: /run/quantdesk/secrets/api/qd_telegram_bot_token}
   api_telegram_chat_id: {file: /run/quantdesk/secrets/api/qd_telegram_chat_id}
+  api_pushover_app_token: {file: /run/quantdesk/secrets/api/qd_pushover_app_token}
+  api_pushover_user_key: {file: /run/quantdesk/secrets/api/qd_pushover_user_key}
   api_hc_ping_key: {file: /run/quantdesk/secrets/api/qd_hc_ping_key}
   api_ingest_keys: {file: /run/quantdesk/secrets/api/qd_ingest_keys}
   api_totp_secret: {file: /run/quantdesk/secrets/api/qd_totp_secret}
