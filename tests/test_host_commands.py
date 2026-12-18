@@ -406,7 +406,9 @@ def test_page_credentials_reach_curl_only_on_stdin(tmp_path: Path) -> None:
     rc, _ = page_lib(
         tmp_path, TELEGRAM + PUSHOVER, "t", "b", "5", STUB_TG_ANSWER='{"ok":false}', STUB_PO_ANSWER=PO_DOWN
     )
-    assert rc == 0 and "api.pushover.net" in records(tmp_path, "hosts")
+    assert rc == 0 and records(tmp_path, "hosts") == ["api.pushover.net", "api.telegram.org"], (
+        "Pushover first, then Telegram"
+    )
     no_credential_anywhere(tmp_path)
     lib = (ROOT / "bin" / "qd-lib.sh").read_text()
     assert 'data-urlencode = "token=%s"' in lib and 'data-urlencode = "user=%s"' in lib
