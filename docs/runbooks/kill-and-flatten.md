@@ -52,25 +52,48 @@ sudo systemctl stop qd-gap-hunter-gap-hunter-session.service     # or qd-options
 sudo systemctl stop qd-gap-hunter-gap-hunter-session.timer       # so it does not start again today
 ```
 
-## 3. Manual fallback: the Alpaca app (host unreachable, or execution not answering)
+## 3. Manual fallback: the flatten card (Alpaca app)
 
-The broker-side stops are already protecting every position. This is for getting flat by hand.
+For an URGENT page in the night (a regular session is about 01:30 to 08:00 Sydney time), when the console, the host
+or execution cannot be reached. The broker-side stops already protect every position of the desk. One step at a
+time; do not skip ahead.
 
-> **Owner to confirm the exact taps** in the current Alpaca app, with the live account open, and correct this
-> section. The outline below is what to look for, not a recorded sequence.
+1. **Acknowledge** the page.
+2. **Open the Alpaca app, live account** (not paper). Read **Positions**, then **Orders**.
+   - Taps to confirm (owner): how to switch to the live account; where Positions and Orders are.
+3. **Nothing open** (no position, no working order): **stop.** Look at the host in the morning.
+   An order working but no position: cancel that order, then stop.
+4. **A position open:** close it, one position at a time.
+   1. A sell for it already working that you did not place: the desk is still flattening. Do not add a sell; read
+      Orders again in a minute.
+   2. Is there a bid, and is it trading? **No bid, or halted: stop here.** Leave its stop in place; never sell into
+      a halt. Look again in a few minutes.
+   3. **Cancel its resting stop first.** Wait until Orders shows it cancelled. (A sell sent while the stop still rests
+      is refused, or sells twice.)
+   4. **Sell to close: limit at the bid.**
+   5. Not filled in **about 30 seconds**: lower the limit **one step**, wait again, repeat. Change the one order;
+      never send a second sell while one is working.
+   6. **Market order only as a last resort, never into a halt.**
+   - Taps to confirm (owner): cancelling one order; selling to close with a limit; changing a working order's limit;
+     what a halt looks like in the app.
+5. **Then the host, when you can reach it:** `sudo qd-kill 1` (section 2), so nothing re-enters.
+   **Never re-arm before morning.** Write the incident then ([incident.md](incident.md)).
 
-1. Open the Alpaca app, sign in, and make sure the **live** account is selected (not a paper account).
-2. **Orders:** cancel every open order, except the protective stops of positions you are not closing.
-3. **Positions:** close each position. Prefer a limit near the bid (sells) or ask (buys) over a market order; never
-   send a market order into a halted symbol.
-4. Check Orders again: nothing left working that you did not intend.
-5. Then on a computer: `sudo qd-kill 1` as soon as the host is reachable, so nothing
-   re-enters, and write the incident ([incident.md](incident.md)).
+**Expiry day** (options; New York time, read it from a New York clock on the phone; in December 14:45 New York is
+06:45 Sydney):
 
-**Options:** closing a long option means selling it to close. On expiry day, an in-the-money contract left open is
-exercised automatically; if the host is down near the close on expiry day, close it by hand **before 14:45 ET**,
-and if anything expiring is still open at 14:55 ET submit a do-not-exercise instruction in the app (Alpaca's cut-off
-for it is 15:00 ET).
+| | Regular day (16:00 close) | Half day (13:00 close) |
+|---|---|---|
+| close by hand, if still open | **before 14:45** | **before 11:45** |
+| the desk sends do-not-exercise (close minus 65 minutes) | 14:55 | 11:55 |
+| do-not-exercise in by hand at the latest | **before 15:00** (Alpaca's deadline) | **before 12:00** |
+
+An in-the-money contract left open at expiry is exercised automatically. If anything expiring is still held after the
+desk's do-not-exercise time, submit do-not-exercise by hand before the deadline. On any day the desk is flat on
+every trade 10 minutes before the close (15:50; 12:50 on a half day): one still open after that is for this
+card.
+- Taps to confirm (owner): where do-not-exercise is in the app (if the app has none, Alpaca support); whether
+  Alpaca's half-day deadline is 12:00 New York.
 
 ## Expiry day (options; all times New York)
 

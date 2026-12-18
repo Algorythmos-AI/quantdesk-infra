@@ -25,7 +25,10 @@ Rules that hold for every page: fixed words only (no symbol, price, quantity, ac
 page per failing unit per hour on the host, and once per code per New York day in the apps; a page that cannot be
 sent never fails its caller on the host. In the apps a priority-5 page that can be neither sent nor spooled is lost:
 execution then turns entries off (`PAGE_LOST`) and market-data serves nothing (`PAGE_LOST`, a 503) until a page goes
-through again. `PAGE_LOST` is a state, not a page: no page can say it.
+through again. Once [execution #39](https://github.com/Algorythmos-AI/quantdesk-execution/pull/39) is released,
+execution instead keeps entries off after a lost priority-5 page until the next New York day, across restarts, and a
+gateway with no pager at all keeps entries off with `PAGER_UNAVAILABLE` for as long as that lasts; exits, stops and
+flattening never read either code. `PAGE_LOST` and `PAGER_UNAVAILABLE` are states, not pages: no page can say them.
 
 **Where the codes come from.** Every code below was read from the code, not from a document, at these heads of
 `integration` (2026-12-09): this repository; quantdesk-execution `120e666`; quantdesk-market-data `af8378b`;
