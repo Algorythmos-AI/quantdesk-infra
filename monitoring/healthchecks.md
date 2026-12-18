@@ -37,7 +37,7 @@ final heads (2026-11-29; market-data's three from `ec1c2d2`, 2026-12-05; `qd-mar
 
 | Slug | Who pings (where) | Schedule (Cron, NY) | Grace | A page means |
 |---|---|---|---|---|
-| `qd-execution` | execution, once a minute (`quantdesk-execution` `jobs.HC_SLUG`). Today: a success ping while its journal is healthy, nothing otherwise. **Once execution #41 is released:** the fit rule below, a success ping while fit and `/fail` with one reason word while not | period 1 min (Simple) | 1 min | **the gateway went silent or its journal is unhealthy: paged within 2 minutes.** Once #41 is released, also: armed or holding and not fit to manage positions; the reason word is the last ping's body, on the check's page in healthchecks.io. The broker-side stops are the backstop; see kill-and-flatten.md |
+| `qd-execution` | execution, once a minute (`quantdesk-execution` `jobs.HC_SLUG`). Today: a success ping while its journal is healthy, nothing otherwise. **Once execution #41 is released:** the fit rule below, a success ping while fit and `/fail` with one reason word while not | period 1 min (Simple) | 1 min today; **2 min once #41 is released** | **the gateway went silent or its journal is unhealthy: paged within 2 minutes (3 once the grace is 2).** Once #41 is released, also: armed or holding and not fit to manage positions; the reason word is the last ping's body, on the check's page in healthchecks.io. The broker-side stops are the backstop; see kill-and-flatten.md |
 | `qd-api-audit-anchor` | api's `audit-anchor` job (`/fail` on a broken chain) | `50 16 * * 1-5` | 30 min | the control audit chain was not verified and anchored |
 | `qd-api-health-digest` | api's `health-digest` job: a success ping every time the digest is built, whatever it found (`quantdesk-api` `jobs.run_digest`). It never sends `/fail`: a degraded desk is told by the digest's own priority-4 page. A digest that cannot be built exits non-zero and pings nothing, so this check pages after its grace and `qd-alert@` pages the unit | `0 7 * * 1-5` | 30 min | the morning digest did not run or could not be built. It never means a service was found down: the digest's own page says that |
 | `qd-api-desk-watch` | **once api #30 is released:** the api's desk watch, a thread in `serve`, every 60 s, all week: success while the desk is not watched or is fine, `/fail` with `SNAPSHOT_STALE`, `POSITION_UNPROTECTED` or `DB_UNREADABLE` (below). **Create it before deploying the api release that carries #30**: a ping to a slug not yet created is refused and nothing pages | period 1 min (Simple) | 2 min | **armed or holding, and execution's snapshots have stopped reaching the api, or a position has had no stop at the broker for over 60 s in the session**; or the api cannot read its database |
@@ -141,8 +141,10 @@ Each in healthchecks.io's web UI, in the `quantdesk` project. No step here reads
 1. **Before deploying the api release that carries api #30:** create `qd-api-desk-watch` and
    `qd-api-clone-heartbeat`, exactly these slugs, kind Simple, period 1 min, grace 2 min. You should see both in the
    project with no ping yet; after the deploy, both show a ping each minute.
-2. **`qd-execution`:** confirm it is Simple, period 1 min, grace 1 min. Nothing changes here for execution #41: the
-   slug, period and grace stay; only what execution sends changes.
+2. **`qd-execution`:** confirm it is Simple, period 1 min, grace 1 min. **When you deploy execution #41, raise the
+   grace to 2 min** in the same window. Under #41 a single unfit tick, or a tick where the gateway lock is busy for more
+   than 5 s, sends no ping at all; with a 1-minute grace the next ping then lands right on the deadline and can ring the
+   emergency channel for nothing. A 2-minute grace absorbs one silent tick; a dead gateway still pages within 3 minutes.
 3. **Pushover at emergency priority** (once Pushover is set up for D-031): add a Pushover integration at emergency
    priority and attach it to every URGENT row of "Integrations" above, and to `qd-drill`. Keep Telegram attached to
    each. You should see both integrations on each of those checks, and Telegram alone on the WARN checks.
