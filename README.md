@@ -16,6 +16,7 @@ session, never with a secret value, an order or another project.
 ```
 docs/architecture.md     the blueprint (plan sections 1-11, made concrete for this host)
 docs/secrets.md          which app gets which secret (names only)
+docs/decisions/          the owner's decision records (D-0NN), append-only
 docs/runbooks/           go-live, kill and flatten, incident (and its write-up template), alert tiers (every
                          page and code), reboot, rollback drill, secret rotation, the weekly review, backup and
                          restore, the shared login, Telegram paging, the owner's P1 checklist

@@ -132,17 +132,21 @@ fails to start and pages).
 
   | Client | Allowed |
   |---|---|
-  | execution | `api.alpaca.markets` (REST and the trade_updates stream); `api.telegram.org`, `hc-ping.com` |
-  | market-data | `data.alpaca.markets`, `stream.data.alpaca.markets`; `<account>.r2.cloudflarestorage.com` (the tape); `api.telegram.org`, `hc-ping.com` |
+  | execution (and its job) | `api.alpaca.markets` (REST and the trade_updates stream); `api.telegram.org`, `api.pushover.net`, `hc-ping.com` |
+  | market-data (and its job) | `data.alpaca.markets`, `stream.data.alpaca.markets`; `<account>.r2.cloudflarestorage.com` (the tape); `api.telegram.org`, `api.pushover.net`, `hc-ping.com` |
   | research | nothing: it has no network |
-  | api (and its job) | `api.telegram.org`, `hc-ping.com` (its own pages and the engines' relayed ones); `<team>.cloudflareaccess.com` (the Access JWKS) |
+  | api (and its job) | `api.telegram.org`, `api.pushover.net`, `hc-ping.com` (its own pages and the engines' relayed ones); `<team>.cloudflareaccess.com` (the Access JWKS) |
   | cloudflared | `api.cloudflare.com` (update checks; it runs with `--no-autoupdate`) |
   | anyone else | nothing |
 
   `make proxy-test` runs the shipped squid.conf with clients at the real source addresses and proves that
   market-data cannot reach the trading host, with positive controls (execution can), an IP literal, a non-443
   port and plain HTTP all denied, no route round the proxy, and the denial logged. On the host,
-  `sudo qd-proxy-check` repeats it against the real network before market-data and execution are deployed.
+  `sudo qd-proxy-check` repeats the trading and data lines against the real network before market-data and execution
+  are deployed. `make proxy-test` also proves that every paging source (api, execution, market-data and their job
+  containers) reaches the three paging hosts and no Pushover host but `api.pushover.net`, and that an unknown
+  container reaches none of them; the host check does not repeat that. `api.pushover.net` is on the list for the
+  second paging channel (owner decision D-031); nothing sends to it until the apps and the host carry that change.
 - **cloudflared's tunnel** does not go through an HTTP proxy. `qd-firewall` lets cloudflared's address leave only
   to Cloudflare's published tunnel ranges (198.41.192.0/24, 198.41.200.0/24) on TCP 7844 (`--protocol http2`).
 - **`qd-firewall`** (systemd `qd-firewall.service`, before Docker and again after every Docker start) owns two

@@ -150,29 +150,87 @@ qd_disk_kb() {
 # KiB as GiB with one decimal (1 GiB = 1024 * 1024 KiB), for a screen.
 qd_kb_as_gb() { awk -v k="$1" 'BEGIN {printf "%.1f", k / 1048576}'; }
 
-# qd_page <title> <body> [priority]. Pages the owner's Telegram chat through the bot (docs/runbooks/telegram-paging.md).
-# Fixed words only: a page leaves the host (Telegram keeps it and shows it on a locked phone), so it never carries a
-# symbol, price, account number or host name. The bot token and chat id go to curl on stdin (-K -), never on a
-# command line. Plain text; priority 5 URGENT, 4 ALERT, 3 NOTICE, 1-2 INFO and silent. At most 5 seconds; never
-# fails its caller.
-# qd_page never fails its caller; it sets QD_PAGE_SENT=yes|no for a caller that must know whether the page left.
+# qd_page <title> <body> [priority] [channels]. Pages the owner (docs/runbooks/telegram-paging.md): Telegram for every
+# priority, and Pushover too for 5 (emergency: it rings until acknowledged, every 60 s for 50 minutes) and 4 (high).
+# 3 and below go to Telegram only. [channels] is "telegram pushover" (the default) or one of the two: qd-alert sends a
+# retry only on the channel that did not take the page.
+# Fixed words only: a page leaves the host (both services keep it and show it on a locked phone), so it never carries a
+# symbol, price, account number or host name. Credentials go to curl in a config on stdin (-K -), never on a command
+# line. Plain text; priority 5 URGENT, 4 ALERT, 3 NOTICE, 1-2 INFO and silent. At most 5 seconds a channel.
+# Never fails its caller. It sets, for a caller that must know whether the page left:
+#   QD_PAGE_SENT_TELEGRAM, QD_PAGE_SENT_PUSHOVER   yes (accepted), no (tried and not accepted) or off (not configured,
+#                                                  not asked for, or not used at this priority)
+#   QD_PAGE_SENT                                   yes when at least one channel accepted the page, otherwise no
+# Pushover is off unless both QD_PUSHOVER_APP_TOKEN and QD_PUSHOVER_USER_KEY hold 30 letters and digits: an empty
+# value, the render's absent marker or a malformed one turns Pushover off and never stops the Telegram page.
+QD_ABSENT="__qd_absent__"
 qd_page() {
-  local title="$1" body="$2" prio="${3:-4}" token="" chat="" label silent=false out=""
+  local title="$1" body="$2" prio="${3:-4}" channels="${4:-telegram pushover}" label silent=false
+  QD_PAGE_SENT=no; QD_PAGE_SENT_TELEGRAM=off; QD_PAGE_SENT_PUSHOVER=off
+  case "$prio" in 5) label=URGENT ;; 4) label=ALERT ;; 3) label=NOTICE ;; *) label=INFO; silent=true ;; esac
+  # Pushover first: on priority 5 it is the channel that rings through the phone's silent and focus modes.
+  if [[ " $channels " == *" pushover "* && ( "$prio" == 5 || "$prio" == 4 ) ]]; then
+    _qd_page_pushover "$title" "$body" "$prio" "$label"
+  fi
+  if [[ " $channels " == *" telegram "* ]]; then
+    _qd_page_telegram "$title" "$body" "$label" "$silent"
+  fi
+  if [[ "$QD_PAGE_SENT_TELEGRAM" == yes || "$QD_PAGE_SENT_PUSHOVER" == yes ]]; then QD_PAGE_SENT=yes; fi
+  return 0
+}
+
+# _qd_page_telegram <title> <body> <label> <silent>: sets QD_PAGE_SENT_TELEGRAM. Never fails.
+_qd_page_telegram() {
+  local title="$1" body="$2" label="$3" silent="$4" token="" chat="" out=""
   if [[ -r "$QD_PAGING" ]]; then
-    token=$(sed -n 's/^QD_TELEGRAM_BOT_TOKEN=//p' "$QD_PAGING" | head -1)
-    chat=$(sed -n 's/^QD_TELEGRAM_CHAT_ID=//p' "$QD_PAGING" | head -1)
+    token=$(sed -n 's/^QD_TELEGRAM_BOT_TOKEN=//p' "$QD_PAGING" 2>/dev/null | head -1) || token=""
+    chat=$(sed -n 's/^QD_TELEGRAM_CHAT_ID=//p' "$QD_PAGING" 2>/dev/null | head -1) || chat=""
   fi
   if [[ ! "$token" =~ ^[0-9]{1,20}:[A-Za-z0-9_-]{20,128}$ || ! "$chat" =~ ^-?[0-9]{1,20}$ ]]; then
-    qd_log "no usable Telegram bot token and chat id configured; page not sent: $title"
-    QD_PAGE_SENT=no
+    qd_log "no usable Telegram bot token and chat id configured; page not sent on Telegram: $title"
+    QD_PAGE_SENT_TELEGRAM=off
     return 0
   fi
-  case "$prio" in 5) label=URGENT ;; 4) label=ALERT ;; 3) label=NOTICE ;; *) label=INFO; silent=true ;; esac
   out=$(printf 'url = "https://api.telegram.org/bot%s/sendMessage"\ndata-urlencode = "chat_id=%s"\n' "$token" "$chat" \
     | curl -fsS --max-time 5 -K - --data-urlencode "text=QuantDesk $label: $title"$'\n'"$body" \
         --data-urlencode "disable_notification=$silent" 2>/dev/null) || out=""
-  QD_PAGE_SENT=no
-  if [[ "$out" == *'"ok":true'* ]]; then QD_PAGE_SENT=yes; else qd_log "Telegram unreachable or refused; page not sent: $title"; fi
+  if [[ "$out" == *'"ok":true'* ]]; then
+    QD_PAGE_SENT_TELEGRAM=yes
+  else
+    QD_PAGE_SENT_TELEGRAM=no
+    qd_log "Telegram unreachable or refused; page not sent on Telegram: $title"
+  fi
+  return 0
+}
+
+# _qd_page_pushover <title> <body> <priority 4|5> <label>: sets QD_PAGE_SENT_PUSHOVER. Never fails. The app token and
+# user key travel in the form body, from the config on stdin. Accepted only on Pushover's JSON "status":1. Pushover's
+# limits: a title of at most 250 characters and a message of at most 1024 (cut here; pages are plain ASCII words).
+_qd_page_pushover() {
+  local title="$1" body="$2" prio="$3" label="$4" app="" user="" out="" ptitle message
+  local -a extra=()
+  if [[ -r "$QD_PAGING" ]]; then
+    app=$(sed -n 's/^QD_PUSHOVER_APP_TOKEN=//p' "$QD_PAGING" 2>/dev/null | head -1) || app=""
+    user=$(sed -n 's/^QD_PUSHOVER_USER_KEY=//p' "$QD_PAGING" 2>/dev/null | head -1) || user=""
+  fi
+  if [[ "$app" == "$QD_ABSENT" || "$user" == "$QD_ABSENT" || ! "$app" =~ ^[A-Za-z0-9]{30}$ || ! "$user" =~ ^[A-Za-z0-9]{30}$ ]]; then
+    qd_log "Pushover not configured; page not sent on Pushover: $title"
+    QD_PAGE_SENT_PUSHOVER=off
+    return 0
+  fi
+  ptitle="QuantDesk $label: $title"; ptitle="${ptitle:0:250}"
+  message="$body"; [[ -n "$message" ]] || message="$title"; message="${message:0:1024}"
+  if [[ "$prio" == 5 ]]; then extra=(--data-urlencode "priority=2" --data-urlencode "retry=60" --data-urlencode "expire=3000")
+  else extra=(--data-urlencode "priority=1"); fi
+  out=$(printf 'url = "https://api.pushover.net/1/messages.json"\ndata-urlencode = "token=%s"\ndata-urlencode = "user=%s"\n' "$app" "$user" \
+    | curl -sS --max-time 5 --proto =https -K - --data-urlencode "title=$ptitle" --data-urlencode "message=$message" \
+        "${extra[@]}" 2>/dev/null) || out=""
+  if [[ "$out" =~ \"status\":1[,}] ]]; then
+    QD_PAGE_SENT_PUSHOVER=yes
+  else
+    QD_PAGE_SENT_PUSHOVER=no
+    qd_log "Pushover unreachable or refused; page not sent on Pushover: $title"
+  fi
   return 0
 }
 

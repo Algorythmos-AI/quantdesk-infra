@@ -16,6 +16,8 @@ The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI check
    `roles/secretmanager.secretAccessor` on each secret below, one binding per secret, and nothing else.
 3. Everything is read into a stage first. If Secret Manager is unreachable, a required secret is missing, a read
    is refused or a value is empty, **nothing changes**: a live file is never truncated or removed by a failed read.
+   The one exception is an `absent-ok` secret (the Pushover pair, below): when Secret Manager holds no value for it,
+   its file is written with the absent marker instead, and the render goes on.
 4. Each file lands at `/run/quantdesk/secrets/<app>/<file>` (tmpfs: gone at shutdown, never swapped to disk since
    swap is zram), mode 0400, owned by the uid the app's container runs as; the directory is 0500, same owner.
    An unchanged value keeps its file (same inode).
@@ -39,13 +41,16 @@ The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI check
 | research (10040) | none: it reads no secret, database or network (its README); add rows only when its code does | | |
 | console (10011) | `qd_console_key` (key id `console`, set as `QD_CONSOLE_KEY_ID`) | `qd-console-key` | yes |
 | execution | `qd_telegram_bot_token`, `qd_telegram_chat_id`, `qd_hc_ping_key` | `qd-telegram-bot-token`, `qd-telegram-chat-id`, `qd-hc-ping-key` | yes |
+| execution | `qd_pushover_app_token`, `qd_pushover_user_key` | `qd-pushover-app-token`, `qd-pushover-user-key` | absent-ok (the marker when missing) |
 | **market-data** (10021) | `qd_data_key_id` | `qd-market-data-alpaca-key-id` | yes |
 | market-data | `qd_data_secret_key` | `qd-market-data-alpaca-secret-key` | yes |
 | market-data | `qd_r2_account_id`, `qd_r2_key_id`, `qd_r2_secret_key` (the tape bucket `QD_MD_TAPE_BUCKET`) | `qd-r2-account-id`, `qd-market-data-r2-key-id`, `qd-market-data-r2-secret-key` | yes |
 | market-data | `qd_telegram_bot_token`, `qd_telegram_chat_id`, `qd_hc_ping_key` | `qd-telegram-bot-token`, `qd-telegram-chat-id`, `qd-hc-ping-key` | yes |
+| market-data | `qd_pushover_app_token`, `qd_pushover_user_key` | `qd-pushover-app-token`, `qd-pushover-user-key` | absent-ok |
 | market-data | `qd_publish_key` (signs its `health@1` publishes to the api) | `qd-market-data-publish-key` | yes |
 | api (10010) | `qd_api_db_password` | `qd-db-api-password` | yes |
 | api | `qd_telegram_bot_token`, `qd_telegram_chat_id` | `qd-telegram-bot-token`, `qd-telegram-chat-id` | yes |
+| api | `qd_pushover_app_token`, `qd_pushover_user_key` | `qd-pushover-app-token`, `qd-pushover-user-key` | absent-ok |
 | api | `qd_hc_ping_key` | `qd-hc-ping-key` | yes |
 | api | `qd_ingest_keys` | `qd-api-ingest-keys` | yes |
 | api | `qd_totp_secret` (the owner's step-up; base32, created by the owner) | `qd-api-totp-secret` | yes |
@@ -53,6 +58,7 @@ The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI check
 | postgres | `api_db_password`, `qd_execution_db_password` | `qd-db-api-password`, `qd-db-execution-password` | yes (first start only: role creation) |
 | cloudflared (65532) | `tunnel_token` | `qd-cloudflared-tunnel-token` | yes |
 | host (root) | `restic_password`, `restic_repository`, `r2_endpoint`, `r2_backup_key_id`, `r2_backup_secret`, `r2_anchor_key_id`, `r2_anchor_secret`, `telegram_bot_token`, `telegram_chat_id`, `hc_ping_key`, `ghcr_read_token` | `qd-host-*`, `qd-telegram-bot-token`, `qd-telegram-chat-id`, `qd-hc-ping-key` | yes |
+| host | `pushover_app_token`, `pushover_user_key` | `qd-pushover-app-token`, `qd-pushover-user-key` | absent-ok |
 
 **The two rules CI enforces:**
 - The live trading key (`qd_alpaca_live_*`) is rendered **only for execution**. Every file name follows core's
@@ -66,13 +72,56 @@ The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI check
   trading-capable key in principle (Alpaca has no read-only keys); the egress proxy is what keeps market-data off
   the trading host, and `make proxy-test` proves it.
 
+## The Pushover pair: `absent-ok`
+
+`secrets/manifest`'s last column has three values:
+
+| Value | Secret Manager has no value (404) | Used for |
+|---|---|---|
+| `required` | the whole render refuses; nothing changes | everything else, Telegram included |
+| `optional` | no file is written (an existing one is left alone), so a compose project that mounts it **cannot start** | the live trading key only: its missing file is what keeps execution down before go-live |
+| `absent-ok` | the file is written with exactly `__qd_absent__` and a newline, 0400, owned by the app's uid, like a real value | the Pushover pair only |
+
+Why `absent-ok`: the Pushover pair is a second paging channel beside Telegram. The render is all or nothing and
+`/run` is empty after a reboot, so a `required` Pushover secret that is missing or disabled would stop **every**
+container at the next boot, execution's exits included; an `optional` one would stop the three projects that mount
+it. A Pushover problem must never do either. With the marker the mount always has its file; the apps (core) and the
+host's `qd_page` read the marker, an empty value or a malformed one as "Pushover not configured" and keep paging on
+Telegram alone. The cost: a missing Pushover secret is silent at the render (the render's output names the files it
+wrote as absent); it is caught where paging is checked.
+
+`ci/check-secrets-manifest.py` allows `absent-ok` only on the Pushover files, keeps the live key `optional` and
+Telegram `required`.
+
+What `absent-ok` does **not** cover:
+- **A read that fails** (403, 5xx, timeout) refuses the whole render, as for any secret. The VM's account is bound
+  secret by secret, so for a secret that does not exist at all Secret Manager answers 403, not 404. **Create both
+  secrets before this manifest reaches the host**, empty if there is no value yet, with the binding, exactly as for
+  the live key ([../gcp/project-bootstrap.md](../gcp/project-bootstrap.md), section 4). An empty secret answers 404
+  and is rendered as the marker.
+- **Order on the host.** The compose files mount the two files, which exist only after a render with this manifest,
+  and the helpers in `/usr/local/sbin` are copies: until `qd-install-units` has copied the new `qd-render-secrets`,
+  the old one refuses the new manifest (`absent-ok` is a bad line to it) and changes nothing. Outside a session, and
+  before any job timer fires (each job run creates a container): update the checkout, `sudo qd-install-units`, then
+  `sudo systemctl start qd-secrets.service` and check that the render succeeded and named the absent files.
+- **A new value replaces the marker in the file, not in a running container** (a bind mount): restart api,
+  execution and market-data after adding the first version, as for any rotation
+  ([runbooks/secret-rotation.md](runbooks/secret-rotation.md)).
+- **Only "no version yet" is known to answer 404.** Rotate by adding a new version. Do not leave the newest version
+  disabled or destroyed: that read is not known to answer 404, and any other answer is an error that refuses the
+  whole render. To turn Pushover off on purpose, add a version whose value is `__qd_absent__`: every reader takes a
+  value that is not 30 letters and digits as "not configured".
+
 **Not secrets** (plain files, set by the owner): `/etc/quantdesk/ghcr-user` (the GitHub account that owns the
 read-only GHCR token).
 
 ## Host files derived from the secrets
 
-- `/etc/quantdesk/paging` (root 0600, on disk): `QD_TELEGRAM_BOT_TOKEN`, `QD_TELEGRAM_CHAT_ID`, `QD_HC_PING_KEY`.
-  On disk on purpose, so `qd-alert` can page after a reboot when Secret Manager is what is broken.
+- `/etc/quantdesk/paging` (root 0600, on disk): `QD_TELEGRAM_BOT_TOKEN`, `QD_TELEGRAM_CHAT_ID`, `QD_HC_PING_KEY`,
+  `QD_PUSHOVER_APP_TOKEN`, `QD_PUSHOVER_USER_KEY` (the Pushover pair's value, or the absent marker). On disk on
+  purpose, so `qd-alert` can page after a reboot when Secret Manager is what is broken. `qd_page` sends every page to
+  Telegram and priority 5 and 4 to Pushover as well (5 emergency, 4 high); Pushover is off when either value is
+  empty, the marker or not 30 letters and digits.
 - `/root/.docker/config.json`: the pull credential for GHCR, written by `docker login --password-stdin` when the
   token changes. The login goes through the Docker daemon, which starts after the render at boot, so a login that is
   due while Docker is not up, or that was refused, is done by the next run (15 minutes).

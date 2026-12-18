@@ -117,6 +117,11 @@ done
   2026-12-05). An empty secret the account is bound to answers 404, which `qd-sm-read` reports as MISSING: everything
   else renders and execution's compose project cannot start (its secret files are missing), which is the correct
   state before P5. At P5 the value is added as the secret's first version.
+- **The Pushover pair** (`qd-pushover-app-token`, `qd-pushover-user-key`) is `absent-ok` in the manifest: create
+  both as empty secrets with the binding, the same way as the live key above, before the manifest that names them
+  reaches the host (a secret that does not exist answers 403 and refuses the render). Add each value as its first
+  version when you have it; until then the render writes the absent marker and only Pushover is off
+  ([../docs/secrets.md](../docs/secrets.md), "The Pushover pair").
 - The restic password must also be kept in the owner's password manager: without it the backups are unreadable.
 
 ## 5. Shielded VM, IAP and OS Login

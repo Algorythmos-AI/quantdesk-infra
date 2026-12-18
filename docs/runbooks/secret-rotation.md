@@ -12,6 +12,7 @@ the session, **disarmed**.
 | GHCR read token (classic, `read:packages`) | **before GitHub expires it** (90-day tokens, see the dates below), and when the issuing account changes |
 | healthchecks ping key | when exposed |
 | Telegram bot token | when exposed: @BotFather `/revoke`, then a new version ([telegram-paging.md](telegram-paging.md), "Rotation") |
+| Pushover app token and user key (`qd-pushover-app-token`, `qd-pushover-user-key`) | when exposed: a new application token (or user key) at pushover.net, a new version of each, render, restart api, execution and market-data. Never leave the newest version disabled: that read can refuse the whole render. To turn Pushover off, add a version `__qd_absent__` ([../secrets.md](../secrets.md), "The Pushover pair") |
 | database passwords | yearly (also requires `ALTER ROLE`, below) |
 | signing keys (`qd-*-publish-key`, `qd-console-key`, `qd-execution-engine-keys`, the api's `qd-api-ingest-keys`) | yearly; a key changes in its holder's secret and in the verifier's map in the same window, then both restart |
 
@@ -26,6 +27,7 @@ its row here in the same pull request that records it.
 | R2 account tokens `qd-host-backup`, `qd-host-anchor`, `qd-market-data-tape` (`qd-host-r2-*`, `qd-market-data-r2-*`) | 2026-11-29 | never (no TTL) | 2027-11-29 (yearly) |
 | `qd-hc-ping-key` | 2026-11-29 | never | only when exposed |
 | `qd-telegram-bot-token`, `qd-telegram-chat-id` | not yet (owner: [telegram-paging.md](telegram-paging.md)) | never | only when exposed |
+| `qd-pushover-app-token`, `qd-pushover-user-key` | not yet (owner) | never | only when exposed |
 
 What a missed GHCR renewal breaks: `qd-deploy` can no longer pull once the `quantdesk-*` packages are private (while
 they are public the pull works anonymously). Renew early: a new classic token, a new Secret Manager version of

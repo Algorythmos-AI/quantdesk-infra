@@ -8,6 +8,10 @@
 #   * anything else is a page or a ping: recorded as "<first line of the text> | <rest of the text> | <config from
 #     stdin> silent=<flag>" in $STUB_PAGES, answered as the Bot API does ($STUB_CURL_ANSWER overrides the answer;
 #     STUB_CURL_EXIT, when set, is curl's exit status after it, e.g. 28 for a timeout).
+#   * api.pushover.net: recorded as "<title> | <message> | priority=<p> retry=<r> expire=<e>" in $STUB_PAGES.pushover,
+#     never with the config read on stdin (it holds the app token and user key); answered {"status":1,...} unless
+#     STUB_PO_ANSWER says otherwise (STUB_CURL_ANSWER never answers it); STUB_PO_EXIT is curl's exit status after it.
+# Every call that is not to ghcr.io also appends the host it went to, alone, to $STUB_PAGES.hosts.
 printf '%s\n' "$*" >> "$STUB_PAGES.argv"
 cfg=$(cat)
 url=$(printf '%s\n' "$cfg" | sed -n 's/^url = "\(.*\)"$/\1/p' | head -1)
@@ -46,6 +50,29 @@ if [[ "$url" == https://ghcr.io/* ]]; then
       cat "$STUB_GHCR/blobs/$digest"; exit 0 ;;
   esac
   answer_404
+fi
+
+host="${url#https://}"; host="${host%%/*}"
+printf '%s\n' "$host" >> "$STUB_PAGES.hosts"
+
+if [[ "$host" == api.pushover.net ]]; then
+  ptitle=""; message=""; prio=""; retry=""; expire=""
+  while (( $# )); do
+    case "$1" in
+      --data-urlencode)
+        case "$2" in
+          title=*) ptitle="${2#title=}" ;; message=*) message="${2#message=}" ;; priority=*) prio="${2#priority=}" ;;
+          retry=*) retry="${2#retry=}" ;; expire=*) expire="${2#expire=}" ;;
+        esac
+        shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  printf '%s | %s | priority=%s retry=%s expire=%s\n' "$ptitle" "${message//$'\n'/ }" "$prio" "$retry" "$expire" >> "$STUB_PAGES.pushover"
+  answer='{"status":1,"request":"stub-request"}'
+  [[ -n "${STUB_PO_ANSWER:-}" ]] && answer="$STUB_PO_ANSWER"
+  printf '%s' "$answer"
+  exit "${STUB_PO_EXIT:-0}"
 fi
 
 text=""; silent=""

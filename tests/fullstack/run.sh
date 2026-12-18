@@ -37,6 +37,9 @@ hex 24 >"$W/secrets/qd_execution_db_password"
 printf '1%s:%s' "$(digits 8)" "$(hex 20)" >"$W/secrets/qd_telegram_bot_token"   # the Bot API token shape
 printf '1%s' "$(digits 9)" >"$W/secrets/qd_telegram_chat_id"
 hex 16 >"$W/secrets/qd_hc_ping_key"
+# The Pushover pair is absent-ok: the stack must start with the render's absent marker, as on a host with no value.
+printf '__qd_absent__\n' >"$W/secrets/qd_pushover_app_token"
+printf '__qd_absent__\n' >"$W/secrets/qd_pushover_user_key"
 printf '{"fullstack-probe":"%s"}' "$probe_key" >"$W/secrets/qd_ingest_keys"
 printf '%s' "$probe_key" >"$W/secrets/fullstack_probe_key"                     # the driver signs with it
 head -c 20 /dev/urandom | base32 | tr -d '=\n' >"$W/secrets/qd_totp_secret"

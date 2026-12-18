@@ -3,7 +3,10 @@
 Off the VM, so a dead host, a dead Docker daemon or a dead gateway still pages. A new healthchecks.io account and
 project ("quantdesk"), never the paper production's. Its alerts go to the owner's Telegram through healthchecks.io's
 own Telegram integration (set up in its web UI; not the QuantDesk paging bot of
-[../docs/runbooks/telegram-paging.md](../docs/runbooks/telegram-paging.md)), never to production's channels.
+[../docs/runbooks/telegram-paging.md](../docs/runbooks/telegram-paging.md)), never to production's channels. The
+URGENT checks are to ring Pushover at emergency priority as well
+([D-031](../docs/decisions/D-031-second-pager.md)): that integration is set by the owner in healthchecks.io's web UI,
+and it is not in place until the owner does so ("Owner steps" below). Until then every check reaches Telegram only.
 
 The QuantDesk account was created on 2026-11-29 on a **second address of the owner's, not the address production's
 account uses**. The address is private and is not written in this repository: it is in the owner's password manager
@@ -26,14 +29,19 @@ see the `quantdesk` project is in the wrong account.
 
 ## The checks
 
-Only slugs something actually pings are created. Read from the code at the final heads (2026-11-29; market-data's
-three from `ec1c2d2`, 2026-12-05; `qd-market-data-prune` from PR #17 `3122f46`, at 22:30 from PR #21, merged as `a9babe8`, 2026-12-09).
+Only slugs something pings, or that a release about to be deployed will ping, are created. Read from the code at the
+final heads (2026-11-29; market-data's three from `ec1c2d2`, 2026-12-05; `qd-market-data-prune` from PR #17 `3122f46`, at 22:30 from PR #21, merged as `a9babe8`, 2026-12-09;
+`qd-api-health-digest` from quantdesk-api `0e605a7`, and the fit rule and the desk watch from the open pull requests
+[execution #41](https://github.com/Algorythmos-AI/quantdesk-execution/pull/41) at `3455d86` and
+[api #30](https://github.com/Algorythmos-AI/quantdesk-api/pull/30) at `0a8e030`, 2026-12-18).
 
 | Slug | Who pings (where) | Schedule (Cron, NY) | Grace | A page means |
 |---|---|---|---|---|
-| `qd-execution` | execution, every 60 s while its journal is healthy (`quantdesk-execution` `jobs.HC_SLUG`) | period 1 min (Simple) | 1 min | **the gateway went silent or its journal is unhealthy: paged within 2 minutes.** The broker-side stops are the backstop; see kill-and-flatten.md |
+| `qd-execution` | execution, once a minute (`quantdesk-execution` `jobs.HC_SLUG`). Today: a success ping while its journal is healthy, nothing otherwise. **Once execution #41 is released:** the fit rule below, a success ping while fit and `/fail` with one reason word while not | period 1 min (Simple) | 1 min today; **2 min once #41 is released** | **the gateway went silent or its journal is unhealthy: paged within 2 minutes (3 once the grace is 2).** Once #41 is released, also: armed or holding and not fit to manage positions; the reason word is the last ping's body, on the check's page in healthchecks.io. The broker-side stops are the backstop; see kill-and-flatten.md |
 | `qd-api-audit-anchor` | api's `audit-anchor` job (`/fail` on a broken chain) | `50 16 * * 1-5` | 30 min | the control audit chain was not verified and anchored |
-| `qd-api-health-digest` | api's `health-digest` job (`/fail` when something is stale or down) | `0 7 * * 1-5` | 30 min | the morning digest did not run, or found a service down |
+| `qd-api-health-digest` | api's `health-digest` job: a success ping every time the digest is built, whatever it found (`quantdesk-api` `jobs.run_digest`). It never sends `/fail`: a degraded desk is told by the digest's own priority-4 page. A digest that cannot be built exits non-zero and pings nothing, so this check pages after its grace and `qd-alert@` pages the unit | `0 7 * * 1-5` | 30 min | the morning digest did not run or could not be built. It never means a service was found down: the digest's own page says that |
+| `qd-api-desk-watch` | **once api #30 is released:** the api's desk watch, a thread in `serve`, every 60 s, all week: success while the desk is not watched or is fine, `/fail` with `SNAPSHOT_STALE`, `POSITION_UNPROTECTED` or `DB_UNREADABLE` (below). **Create it before deploying the api release that carries #30**: a ping to a slug not yet created is refused and nothing pages | period 1 min (Simple) | 2 min | **armed or holding, and execution's snapshots have stopped reaching the api, or a position has had no stop at the broker for over 60 s in the session**; or the api cannot read its database |
+| `qd-api-clone-heartbeat` | **once api #30 is released:** the same watcher: success outside its window, `/fail` with `HEARTBEAT_STALE` or `DB_UNREADABLE` (below). **Create it with the one above** | period 1 min (Simple) | 2 min | **options_clone is armed or holding in the session and its heartbeat is lost** (over 30 s old, missing, or its snapshot over 120 s old) |
 | `qd-anchor` | `qd-anchor` (host) | `*/15 9-16 * * 1-5` | 20 min | journals not anchored off the host |
 | `qd-market-data-live` | `qd-md-live` (host), every 5 min 04:00–19:55: `GET /health` on market-data's address; 200 (`ok` or `degraded`) pings, a 503 or no answer pings `/fail` and the unit fails; on a 200 it also adds up `tape/dropped/*.json` and pages "market-data is dropping tape rows" itself when the total has grown (at most hourly; the ping and the unit stay a success) (market-data's own `liveness-ping` job of `ec1c2d2` would do the same from inside, but is not rendered: one fixed job address, `docs/runbooks/p2-record.md` defect 2) | `*/5 4-19 * * 1-5` | 10 min | **market-data is not answering `/health`, or the job that asks cannot run: no data, so no entries.** The 60 s heartbeat to the api shows the same on the console; this one is off the host |
 | `qd-market-data-probe` | the `entitlement-probe` job at 06:30 (`/fail` with the exit code when SIP or OPRA did not answer 200) | `30 6 * * 1-5` | 15 min (the job's timeout is 300 s) | the pre-session entitlement check did not run or failed: market-data serves nothing until a probe passes |
@@ -51,20 +59,104 @@ three from `ec1c2d2`, 2026-12-05; `qd-market-data-prune` from PR #17 `3122f46`, 
 | `qd-disk` | `qd-disk-check` (host), every 15 min: the free space of the filesystem that holds `/srv/quantdesk`; 15 GiB (`QD_DISK_MIN_GB`, in GiB) or more pings, less (or a `df` that cannot be read) pings `/fail` and the unit fails, which pages through `qd-alert@` | period 15 min (Simple) | 20 min | **under 15 GiB free on the data disk, or the check cannot run.** `sudo qd-status` shows the free space and the size of the market-data tape; [../docs/runbooks/incident.md](../docs/runbooks/incident.md), "disk low" |
 | `qd-drill` | the owner, by hand | period 1 min (Simple) | 1 min | the P1 drill ("the dead-man page fires"); paused afterwards |
 
-### Wanted, but nothing pings them yet (do not create them until the named repo sends the ping)
+### `qd-execution`: the fit rule (once execution #41 is released)
+
+Read from `quantdesk-execution` `jobs.fit_ping` and `Gateway.fitness` at `3455d86`; its `docs/kill-states.md` has the
+full text. Until #41 is released, the row above ("Today") is what runs.
+
+- **Watching** is armed, or holding: a trade of the desk holds a position, the last broker view shows a position of
+  any size, or reconcile has confirmed a position finding. Not watching (disarmed and flat, as on a weekend): a success
+  ping while the journal is healthy, else nothing, as today. A quiet weekend never pages.
+- **Watching, in the session:** fit when every condition holds. The first that fails, in this fixed order, is the
+  reason word: `JOURNAL_FAILURE`, `LEASE_NOT_HELD`, `BROKER_VIEW_STALE` (account view over 30 s old),
+  `RECONCILE_MISMATCH` (a confirmed position finding), `BROKER_CLOCK_STALE` (no good broker clock read in 90 s),
+  `CALENDAR_NOT_COVERED`, `TRADE_STREAM_DOWN` (down for 300 s or more), `UNPROTECTED_LATCH`, `POSITION_UNPROTECTED`
+  (a held position with no stop resting at the broker for all of it, past its 2-poll latch), `ENTITLEMENT_LOST`,
+  `PAGE_LOST`, `PAGER_UNAVAILABLE`. A fit that cannot be worked out is `FIT_UNREADABLE`.
+- **Watching, outside the regular session** (today's close has passed, or the calendar shows no session today or one
+  not yet open; a day that cannot be told gets the full rule): only the first four are asked, journal, lease, broker
+  view and reconcile. Holding after today's close does not by itself fail the check; it is paged once per New York day
+  as `OVERNIGHT_HOLD` at priority 4 (held in memory, so a restart the same day pages it again).
+- **Failing** starts once 2 of the last 3 ticks were unfit, and sends `/fail` every tick with the tick's word (the last
+  word on a fit tick) until 2 fit ticks in a row; then a success ping resolves the check. A first unfit tick, and a
+  tick on which the gateway's lock is busy for over 5 s, send nothing at all. The body is the word only.
+- The ping only reports. It never disarms, flattens, cancels, or changes a latch or `entries_off`.
+
+These words are not execution pages: each is the body of a `/fail` ping, read on the `qd-execution` check's page in healthchecks.io (its last pings). Several share a
+name with an execution page code (`BROKER_VIEW_STALE`, `ENTITLEMENT_LOST`, `RECONCILE_MISMATCH`), which arrives on its
+own as `execution: <code>`.
+
+### The desk watch: `qd-api-desk-watch` and `qd-api-clone-heartbeat` (once api #30 is released)
+
+Read from `quantdesk-api` `desk_watch.py` and its README ("Desk watch") at `0a8e030`. The watcher only reads: it writes
+no row and never arms, disarms or kills. It pings both checks every minute, all week, with the ping key the api
+already holds; the body is one fixed word.
+
+| Check | `/fail` word | When |
+|---|---|---|
+| `qd-api-desk-watch` | `SNAPSHOT_STALE` | the desk is watched (an account armed by the api's own arm record, not the snapshot's flag, or its newest snapshot holds a position) and that account's newest snapshot is over 120 s old, or there is none. At any hour |
+| | `POSITION_UNPROTECTED` | watched, and **inside the regular session only** (from market-data's calendar; Monday to Friday 09:30-16:00 New York when it cannot say): a position an engine lists has shown no stop at the broker in at least two snapshots in a row, for over 60 s (counted from the open at the earliest). After the close a hold needs only fresh snapshots; execution pages that hold itself |
+| `qd-api-clone-heartbeat` | `HEARTBEAT_STALE` | on a session day from 09:25 New York to the close, while options_clone is armed or holding: its heartbeat age is missing or over 30 s, the newest snapshot does not list it, or that snapshot is over 120 s old |
+| both | `DB_UNREADABLE` | the api cannot read its database (a 5 s limit on each read) |
+
+A check fails once 2 of its last 3 ticks were bad; a first bad tick sends nothing, never a success. Not watched, or
+outside its window, a check pings success. A broker position that no engine lists makes the desk watched but is not
+judged for protection here: execution's reconcile owns it (`UNKNOWN_POSITION`). A watcher that stops, or an api
+process that dies, sends nothing, so both checks page after their grace.
+
+### Integrations: which checks ring Pushover
+
+Tier as in [../docs/runbooks/alert-tiers.md](../docs/runbooks/alert-tiers.md). Pushover is attached by the owner
+("Owner steps" below); until then every row reaches Telegram only.
+
+| Check | Tier | Integrations |
+|---|---|---|
+| `qd-execution`, `qd-api-desk-watch`, `qd-api-clone-heartbeat` (the last two once created for api #30) | URGENT | Pushover at emergency priority, and Telegram |
+| `qd-market-data-live`, `qd-anchor`, `qd-postgres-live` | URGENT | Pushover at emergency priority, and Telegram |
+| `qd-options-clone-session`, `qd-execution-expiry-sweep`, `qd-execution-eod-reconcile` (once their jobs leave `jobs/parked/` and the checks are created) | URGENT | Pushover at emergency priority, and Telegram |
+| `qd-drill` | none (the owner's drill) | Pushover at emergency priority, and Telegram, so that the drill proves the emergency path |
+| every other check above | WARN | Telegram only |
+
+### Wanted or planned, but nothing pings them yet (do not create them until the named release sends the ping)
 
 | Wanted check | Why | Who must add the ping |
 |---|---|---|
 | gap-hunter's `session` job | a session that never started is silent: the engine is jobs-only and has no egress. Its unit can ping the way options-clone's does (one line in `PINGS`) once the job is rendered | **quantdesk-infra**, when `jobs/parked/gap-hunter.yaml` leaves `parked/` |
-| a session that started but stopped trading | the start ping says the job was started, not that it is still working | **quantdesk-api**, from the heartbeats it already receives |
-| a check of the gateway that the gateway cannot keep green itself | `qd-execution` is pinged by execution, so a gateway that is alive but wrong keeps it green | **quantdesk-api**, from execution's published snapshots |
+| `qd-execution-pager-check`: Cron `5 9 * * 1-5`, grace 15 min, WARN, Telegram only. **Planned, with core 0.3.0 (A9); not built, not live** | a 09:05 check that the pager's channels accept a page, before arming | **quantdesk-execution** (the job) and **quantdesk-infra** (its unit and `PINGS` line); create the check only when both are released |
 | a request from outside through the tunnel to the console | `qd-tunnel-live` reads cloudflared's own readiness on the host; a broken route, certificate or access rule at the edge keeps it green | a probe that runs off the host (nothing in these repositories does) |
+
+The two api rows that stood here ("a session that started but stopped trading" and "a check of the gateway that the
+gateway cannot keep green itself") are `qd-api-clone-heartbeat` and `qd-api-desk-watch` above.
 
 Unit failures of every rendered job still page through `qd-alert@` (systemd `OnFailure`), so a job that crashes or
 times out is never silent; the table above is about jobs that never start or a host that is gone. One job is started
 again after a failure, options-clone's `session` (`RESTART` in `bin/qd-render-units`: 10 s apart, at most 3 starts in
 8 hours, so 3 a session, never after exit 2 or 3); each of its failed runs pages at once ("stopped early"), and the unit's failure
 pages when systemd gives up.
+
+## Owner steps: the fit rule, the desk watch and Pushover
+
+Each in healthchecks.io's web UI, in the `quantdesk` project. No step here reads, prints or types the ping key.
+
+1. **Before deploying the api release that carries api #30:** create `qd-api-desk-watch` and
+   `qd-api-clone-heartbeat`, exactly these slugs, kind Simple, period 1 min, grace 2 min. You should see both in the
+   project with no ping yet; after the deploy, both show a ping each minute.
+2. **`qd-execution`:** confirm it is Simple, period 1 min, grace 1 min. **When you deploy execution #41, raise the
+   grace to 2 min** in the same window. Under #41 a single unfit tick, or a tick where the gateway lock is busy for more
+   than 5 s, sends no ping at all; with a 1-minute grace the next ping then lands right on the deadline and can ring the
+   emergency channel for nothing. A 2-minute grace absorbs one silent tick; a dead gateway still pages within 3 minutes.
+3. **Pushover at emergency priority** (once Pushover is set up for D-031): add a Pushover integration at emergency
+   priority and attach it to every URGENT row of "Integrations" above, and to `qd-drill`. Keep Telegram attached to
+   each. You should see both integrations on each of those checks, and Telegram alone on the WARN checks.
+4. **Around host work** ([D-031](../docs/decisions/D-031-second-pager.md), item 8): pause the URGENT checks before a
+   deploy or `qd-install-units`, and resume them afterwards, so a planned gap in the pings does not ring the emergency
+   channel.
+5. **End-to-end test, with the iPhone on silent and in Sleep focus:** run the dead-man drill of
+   [../docs/runbooks/owner-p1-checklist.md](../docs/runbooks/owner-p1-checklist.md) ("The dead-man page fires") on
+   `qd-drill`: unpause it, ping it once, then stop pinging. When it goes down the phone must ring through silent and
+   Sleep, and keep ringing until you acknowledge it in Pushover; Telegram shows the alert too. Pause `qd-drill`
+   again, and write the date and result in [../docs/runbooks/p5-record.md](../docs/runbooks/p5-record.md). A stopped
+   ping that does not ring is a failed test: do not arm until it rings.
 
 ## What the owner does when one pages
 
