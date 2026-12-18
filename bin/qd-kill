@@ -47,13 +47,15 @@ case "$1" in
     sync -f "$tmp" 2>/dev/null || sync
     mv -f "$tmp" "$dir/ROOT"
     echo "qd-kill: ROOT kill state $1 written; watch the console or: sudo qd-status"
-    qd_page "root kill state $1 set on the host" "The owner set kill state $1 for every engine from the host." 4 ;;
+    exec 8<&-   # release core's kill lock first: the page may take 48 s (qd_page_sure), and curl would inherit the lock
+    qd_page_sure "root kill state $1 set on the host" "The owner set kill state $1 for every engine from the host." 4 ;;
   clear)
     [[ -f "$dir/ROOT" ]] || qd_die "no ROOT kill in force"
     audit="$QD_ROOT/control-audit"
     install -d -m 0750 "$audit"
     mv "$dir/ROOT" "$audit/ROOT.cleared-${ts//:/}"
     echo "qd-kill: ROOT moved to $audit; record the reason in the incident note"
+    exec 8<&-   # release core's kill lock before paging, as above
     qd_page "root kill cleared on the host" "The owner cleared the root kill from the host." 3 ;;
   *) qd_die "usage: sudo qd-kill 1|2|3|clear" ;;
 esac
