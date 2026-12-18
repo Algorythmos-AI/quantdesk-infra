@@ -24,16 +24,20 @@ quantdesk-market-data.
 | 2026-12-18 | 71,445 | | around 09:45 |
 
 **Root cause.** The tape's writer thread shares CPython's interpreter lock (GIL) with the event loop. In the busiest
-seconds of an OPRA burst the loop holds the GIL most of the time. The writer's drain is then its share of the GIL
-divided by the work it does per row while holding it, and that work was large:
+seconds of an OPRA burst the loop holds the GIL most of the time. The writer's drain is then set by the work it does
+per row while holding the GIL and, when the loop never lets go by itself, by the wait for each hand-off (up to
+CPython's 5 ms switch interval). The work was large:
 
 - a pipe write and a poll for each of a frame's two pieces;
 - about fifteen file-system calls per part;
 - 3.8 µs of GIL-held work per row at one row a frame, 1.2 µs at four.
 
-So the drain fell exactly when the input rose. Measured on a developer Mac, it went from about 90,000 rows/s with the
-loop idle to about 27,000 with the loop 90% busy. Once input outran the drain, the 256 MiB buffer filled and rows
-were dropped.
+So the drain fell exactly when the input rose. Measured on a developer Mac (one encoder, one row a frame), it went
+from about 90,000 rows/s with the loop idle to about 27,000 with the loop 90% busy, and to about 1,000 with the loop
+saturated. Once input outran the drain, the 256 MiB buffer filled and rows were dropped. A shorter switch interval
+alone did not help the old writer (0.01 of its idle drain at 5 ms, 0.04 at 0.2 ms, loop saturated); with the per-row
+work fixed it does (0.08 at 5 ms, 0.77 at 0.2 ms). These are drain rates and thread CPU time, not GIL-held time
+measured directly.
 
 It was **not** a lack of CPU. The service used about one core of its 3.5, and the encoder processes sat between a
 third and half busy.
@@ -119,7 +123,9 @@ quantdesk-market-data, pull requests into `integration`, in order:
 
 1. **`test/tape-capacity-bench`.** The capacity benchmark: measured bursts through the stream path and the real
    recorder, in a container with the service's limits.
-2. **`fix/tape-writer-handoffs`.** Four changes, each pinned by a named test that fails on the old recorder:
+2. **`fix/tape-writer-handoffs`.** Six changes, each pinned by a named test that fails on the old recorder:
+   - the writer runs with a 1 ms switch interval (`SWITCH_INTERVAL_S`; at 1 ms it drained over 90,000 rows/s under a
+     saturated loop against about 30,000 at 5 ms, and the loop kept 93-97% of its own rate);
    - a part goes to its encoder process as one buffer;
    - parts are written as they are encoded;
    - the file-system checks are made once per session and stream;
@@ -130,7 +136,7 @@ quantdesk-market-data, pull requests into `integration`, in order:
    - a page at half the bound (`TAPE_HEADROOM_LOW`) and the `/health` check `tape_headroom`;
    - the buffer level in a header;
    - the peak and rates in every heartbeat, and a `tape_headroom` line in `p2-report`;
-   - `TAPE_SESSION_INCOMPLETE <date> <cause>` after the seal;
+   - `TAPE_SESSION_INCOMPLETE <date> <cause>`, paged by the service's own seal for each session it seals with holes;
    - the capacity gate in CI;
    - `docs/tape-capacity.md`, which sets the target and its margin.
 
@@ -172,19 +178,19 @@ Two more runs:
 
 | Check | Catches |
 |---|---|
-| CI: `test_tape_capacity_gate` (the drain with the loop 90% busy must stay at least 0.45 of the idle drain) and `test_tape_handoffs` | Any change that brings per-frame or per-part GIL work back |
-| Before each release that touches the tape or the stream path: the `target` benchmark with `--require-no-drops` | A capacity loss the ratio misses |
+| CI: `test_tape_capacity_gate` (the drain with the loop saturated must stay at least 0.2 of the idle drain: 0.01 before the fix, 0.47 after on a Mac, 0.80-0.95 in a 2-CPU Linux container) and `test_tape_handoffs` | Any change that brings per-frame or per-part GIL work back, or the 5 ms switch interval |
+| Before each release that touches the tape or the stream path: the `target` benchmark with `--require-no-drops` (it also fails a run whose loop fed under 99% of the burst). A release checklist step: nothing enforces it yet | A capacity loss the ratio misses |
 | `TAPE_HEADROOM_LOW` page and `/health` `tape_headroom` | Half the bound reached, while no row is lost yet |
 | `p2-report` `tape_headroom` line | A session that used more than a quarter of the bound, or ran above 120 k rows/s: rerun the benchmark at that rate |
-| `TAPE_SESSION_INCOMPLETE <date> <cause>` after the seal (17:00 New York) | A session sealed with holes, and the cause that dropped the most |
+| `TAPE_SESSION_INCOMPLETE <date> <cause>` at the service's seal (17:00:15 New York) | A session sealed with holes, and the cause that dropped the most |
 | qd-md-live drop page (unchanged) | Drops while they happen |
 
 ## Decisions for the owner (recommendations only)
 
-1. **Host size: keep e2-standard-4.** At twice 12-16's burst, the fixed recorder used about 0.9 cores in the
-   service and 0.65 in the encoders. Revisit only if the host read shows the host's cost per row is much higher
-   than the VM's.
-2. **Container CPUs: keep 3.5.**
+1. **Host size: keep e2-standard-4, provisionally.** At twice 12-16's burst, the fixed recorder used about 0.9 cores
+   in the service and 0.65 in the encoders, on an Apple-silicon VM. An e2-standard-4 core is likely slower; the host
+   read (section J) gives the host's cost per row. Until then this rests on the VM alone.
+2. **Container CPUs: keep 3.5, provisionally,** for the same reason.
 3. **Container memory: decide after the host read (section H).** The 61,868 `memory.max` events mean the kernel
    reclaimed at the limit. With the fix, the service's RSS at 2× peaked at 115 MiB (380 MiB before). If page cache
    accounts for the events, 2 GiB is enough. If not, 3 GiB.
@@ -198,6 +204,17 @@ Two more runs:
 7. **Where this record lives.** `docs/runbooks/incident-writeup.md` sends filled write-ups to quantdesk-research
    because they name times, amounts, orders and positions. This one names none of those, so it is here as the
    brief asked. Move it if you prefer.
+
+## Still open
+
+- **Rows received against rows written.** The dropped counts cover every cause the recorder knows of. A process killed
+  with rows in memory (the container's memory limit, say) loses them uncounted, and the session can still seal as
+  complete. A per-session reconciliation of rows received against rows sealed is not built.
+- **The daily digest.** The brief asks for headroom in the daily digest. It is in `p2-report`'s `tape_headroom` line
+  and in every heartbeat; whether the api's health digest should carry it too is not settled.
+- **The console's host page** lists market-data's checks by name and does not show `tape_headroom` yet. It should be
+  added after the market-data release is deployed, or it reads as not reported.
+- **The 12-18 reconstruction** waits for the host read (*Pending* above).
 
 ## What helped, what got in the way
 
