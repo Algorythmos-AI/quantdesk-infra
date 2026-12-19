@@ -372,6 +372,8 @@ if [[ "$mode" == normal ]]; then
 #                            reconcile_block.json exists; never its content), `latch_unprotected` (latches/unprotected:
 #                            code and at), `pager_check` (pager-check.json: ny_date and the per-channel verdicts) and
 #                            `pages` (pages.jsonl lines of the day: ts, proc, event, code, priority, channel, outcome).
+#                            `deliveries` (core's per-channel delivery latches in alerts/ and alerts-jobs/ state.json,
+#                            the day's only: code, channel, accepted (sent by that channel) and ts; R5).
 #                            A file that is absent is null; one of any other shape is "unreadable"; a link refuses.
 #   execution-intents.jsonl  intent@1 rows of the day: intent_id, engine, kind, side, target_intent_id, reason_code,
 #                            created_at
@@ -541,10 +543,25 @@ ev_pages=$(evid "$xd/pages.jsonl" "$xd" pages "[inputs | select(test(\"[^[:space
        and (.channel == null or (.channel | type == \"string\" and test(\"^[a-z]{1,16}$\")))
        and (.priority == null or (.priority | type == \"number\" and . >= -2 and . <= 5 and . == floor))
     then . else error(\"odd\") end | select(.ts | startswith(\$d))]")
+# core's per-channel delivery latches (`<channel>|<code lower>:<day>@<bucket>` -> {via, since}) in execution's two pager
+# folders: per page code of the day, the channel, whether it sent the page, and when. Never a page's text.
+deliv() {
+  evid "$xd/$1/state.json" "$xd/$1" "$1.state" "[inputs] | join(\"\n\") | fromjson
+    | if type == \"object\" then . else error(\"odd\") end | to_entries
+    | map((.key | capture(\"^(?<ch>pushover|telegram|relay)[|](?<code>[a-z0-9_]{1,64}):\" + \$d + \"@[0-9]{1,12}$\")) as \$k
+          | select(\$k != null) | .value
+          | if type == \"object\" and (.via | type == \"string\") and (.since | $ts_ok)
+            then {code: (\$k.code | ascii_upcase), channel: \$k.ch, accepted: (.via == \"sent\"), ts: .since}
+            else error(\"odd\") end)
+    | sort_by(.channel, .code, .ts)"
+}
+ev_dserve=$(deliv alerts)
+ev_djob=$(deliv alerts-jobs)
 block=false
 [[ ! -e "$xd/reconcile_block.json" && ! -L "$xd/reconcile_block.json" ]] || block=true
 jq -nc --argjson e "$ev_eod" --argjson b "$block" --argjson l "$ev_latch" --argjson g "$ev_pager" --argjson p "$ev_pages" \
-  '{eod: $e, reconcile_block: $b, latch_unprotected: $l, pager_check: $g, pages: $p}' > "$new/execution-evidence.json" \
+  --argjson ds "$ev_dserve" --argjson dj "$ev_djob" \
+  '{eod: $e, reconcile_block: $b, latch_unprotected: $l, pager_check: $g, pages: $p, deliveries: {serve: $ds, job: $dj}}' > "$new/execution-evidence.json" \
   || qd_die "execution's evidence could not be put together: nothing staged"
 src execution-evidence.json "execution evidence"
 if [[ -f "$new/clone-decisions.jsonl" ]]; then src clone-decisions.jsonl "$decisions"; fi
