@@ -395,6 +395,10 @@ setup
   echo '{"schema":"quantdesk/order_event@1","event":"rejected","seq":9,"intent_id":"i3","engine":"options_clone","account_ref":"acct-x","client_order_id":null,"broker_order_id":null,"broker_status":null,"qty_filled":null,"avg_price":null,"reason_code":"MAX_POSITIONS","reason_codes":["MAX_POSITIONS","LATCH_DAY"],"raw":null,"ts":"2026-12-21T15:08:00Z"}'
   echo '{"schema":"quantdesk/order_event@1","event":"fill","seq":1,"intent_id":"i0","engine":"options_clone","account_ref":"acct-x","client_order_id":"c0","broker_order_id":"b0","broker_status":"filled","qty_filled":1,"avg_price":1.5,"reason_code":null,"raw":null,"ts":"2026-12-18T15:00:00Z"}'
   echo '{"schema":"quantdesk/intent@1","intent_id":"i1","engine":"options_clone","account_ref":"acct-x","asset_class":"option","symbol":"SYMX","occ":"SYMX261221C00001000","side":"buy","kind":"entry","risk":{"max_loss_usd":5},"reason_code":"ENTRY","created_at":"2026-12-21T15:04:00Z"}'
+  # the New York day, not the UTC date: 22:00 New York on the 21st is the 22nd in UTC (staged); 22:00 on the 20th is
+  # the 21st in UTC (not staged)
+  echo '{"schema":"quantdesk/order_event@1","event":"cancel_confirmed","seq":10,"intent_id":"i1","engine":"options_clone","account_ref":"acct-x","client_order_id":"c1","broker_order_id":"b1","broker_status":"canceled","qty_filled":0,"avg_price":null,"reason_code":null,"raw":null,"ts":"2026-12-22T03:00:00.250000+00:00"}'
+  echo '{"schema":"quantdesk/order_event@1","event":"cancel_confirmed","seq":2,"intent_id":"i0","engine":"options_clone","account_ref":"acct-x","client_order_id":"c0","broker_order_id":"b0","broker_status":"canceled","qty_filled":0,"avg_price":null,"reason_code":null,"raw":null,"ts":"2026-12-21T03:00:00Z"}'
 } >> "$QD_ROOT/execution/journal/execution.jsonl"
 mkdir -p "$QD_ROOT/options-clone/state/plans" "$T/plans"   # the paper desk's var/options/plans beside var/options/decisions
 echo '{"trade_id":"2026-12-21-O-1","date":"2026-12-21","root":"R1","symbol":"SYMX261221C00001000","side":"call","setup":"s","signal_bar":"10:02","state":"closed","fill":1.5,"filled_at":"2026-12-21T10:04:03-05:00","exit_reason":"time","exit_at":"2026-12-21T10:30:00-05:00","entry_id":"i1","exit_ids":["i4"],"protect_id":"","limit":1.6}' \
@@ -458,8 +462,8 @@ check "execution's start time unreadable: its version is unknown (null)" \
   bash -c "test $rc = 0 && jq -e '.execution_version == null' '$STAGE/manifest.json' >/dev/null"
 check "QD-EXP-0004's inputs: the day's order events with the broker's fill time, intents, both desks' plans, no account, raw, symbol or price" \
   bash -c "test $rc = 0 \
-  && jq -se 'length == 3 and .[0].broker_filled_at == \"2026-12-21T15:04:01.5Z\" and .[1].broker_filled_at == null
-             and .[2].reason_codes == [\"MAX_POSITIONS\",\"LATCH_DAY\"]' '$STAGE/execution-orders.jsonl' >/dev/null \
+  && jq -se 'length == 4 and .[0].broker_filled_at == \"2026-12-21T15:04:01.5Z\" and .[1].broker_filled_at == null
+             and .[2].reason_codes == [\"MAX_POSITIONS\",\"LATCH_DAY\"] and .[3].seq == 10' '$STAGE/execution-orders.jsonl' >/dev/null \
   && jq -se 'length == 1 and .[0].kind == \"entry\"' '$STAGE/execution-intents.jsonl' >/dev/null \
   && jq -se 'length == 1 and .[0].filled == true and .[0].entry_id == \"i1\" and .[0].expiry == \"2026-12-21\"' '$STAGE/clone-plans.jsonl' >/dev/null \
   && jq -se '.[0].expiry == null' '$STAGE/lab-plans.jsonl' >/dev/null \
@@ -627,6 +631,8 @@ mkdir -p "$X/alerts"   # core's per-channel delivery latches (state.json); alert
 echo '{"pushover|latch_unprotected:2026-12-21@987654":{"firing":true,"since":"2026-12-21T15:10:02+00:00","via":"sent"},"telegram|latch_unprotected:2026-12-21@987654":{"firing":true,"since":"2026-12-21T15:10:03+00:00","via":"spooled"},"telegram|disarmed_owner:2026-12-20@987600":{"firing":true,"since":"2026-12-20T15:00:00+00:00","via":"sent"},"qd:channel:telegram:2026-12-21":{"firing":true},"telegram|SYMX buy:2026-12-21@1":{"firing":true,"since":"2026-12-21T15:00:00+00:00","via":"sent"}}' > "$X/alerts/state.json"
 { echo '{"channel":null,"code":"UNPROTECTED","event":"page","outcome":"queued","priority":5,"proc":"serve","ts":"2026-12-21T15:10:01+00:00"}'
   echo '{"channel":null,"code":"PAGER_OK","event":"page","outcome":"queued","priority":4,"proc":"job","ts":"2026-12-20T14:05:00+00:00"}'
+  echo '{"channel":null,"code":"DISARMED_RECONCILE_MISMATCH","event":"page","outcome":"queued","priority":5,"proc":"job","ts":"2026-12-22T02:00:00.5+00:00"}'
+  echo '{"channel":null,"code":"LATE","event":"page","outcome":"queued","priority":5,"proc":"job","ts":"2026-12-21T02:00:00+00:00"}'
 } > "$X/pages.jsonl"
 echo '{"schema":"quantdesk/order_event@1","event":"sent","seq":11,"intent_id":"i1","engine":"options_clone","account_ref":"acct-x","client_order_id":"i1-x1","broker_order_id":"b5","broker_status":"accepted","qty_filled":0,"avg_price":null,"reason_code":null,"raw":"{\"type\":\"limit\",\"limit_price\":\"1.55\",\"symbol\":\"SYMX\"}","ts":"2026-12-21T15:30:00Z"}' >> "$X/journal/execution.jsonl"
 run "$LAB" "$D"
@@ -634,15 +640,17 @@ check "R1-R5: the evidence staged field-filtered, the reconcile block only as pr
   bash -c "test $rc = 0 && jq -e '. == {eod: {date: \"2026-12-21\", ran_at: \"2026-12-21T21:45:02.1Z\", compared: 4, mismatches: 0, orphans: 0, code: \"OK\"},
              reconcile_block: true, latch_unprotected: {code: \"UNPROTECTED\", at: \"2026-12-21T15:10:00+00:00\"},
              pager_check: {ny_date: \"2026-12-21\", channels: {telegram: \"accepted\", pushover: \"refused\"}},
-             pages: [{channel: null, code: \"UNPROTECTED\", event: \"page\", outcome: \"queued\", priority: 5, proc: \"serve\", ts: \"2026-12-21T15:10:01+00:00\"}],
+             pages: [{channel: null, code: \"UNPROTECTED\", event: \"page\", outcome: \"queued\", priority: 5, proc: \"serve\", ts: \"2026-12-21T15:10:01+00:00\"},
+                     {channel: null, code: \"DISARMED_RECONCILE_MISMATCH\", event: \"page\", outcome: \"queued\", priority: 5, proc: \"job\", ts: \"2026-12-22T02:00:00.5+00:00\"}],
              deliveries: {serve: [{code: \"LATCH_UNPROTECTED\", channel: \"pushover\", accepted: true, ts: \"2026-12-21T15:10:02+00:00\"},
-                                  {code: \"LATCH_UNPROTECTED\", channel: \"telegram\", accepted: false, ts: \"2026-12-21T15:10:03+00:00\"}], job: null}}' \
+                                  {code: \"LATCH_UNPROTECTED\", channel: \"telegram\", accepted: false, ts: \"2026-12-21T15:10:03+00:00\"}], job: null},
+             journal_chain_ok: false}' \
        '$STAGE/execution-evidence.json' >/dev/null && ! grep -rqE 'SYMX|\"b9\"|\"order\"|acct-x|1\.55' '$STAGE' \
     && jq -se 'map(select(.event == \"sent\"))[0] | .order_type == \"limit\" and .broker_status == \"accepted\"' '$STAGE/execution-orders.jsonl' >/dev/null"
 rm -rf "$T"
 setup; run "$LAB" "$D"
 check "R1-R5: none of execution's evidence files there: each null, the block absent, nothing refused" \
-  bash -c "test $rc = 0 && jq -e '. == {eod: null, reconcile_block: false, latch_unprotected: null, pager_check: null, pages: null, deliveries: {serve: null, job: null}}' '$STAGE/execution-evidence.json' >/dev/null"
+  bash -c "test $rc = 0 && jq -e '. == {eod: null, reconcile_block: false, latch_unprotected: null, pager_check: null, pages: null, deliveries: {serve: null, job: null}, journal_chain_ok: false}' '$STAGE/execution-evidence.json' >/dev/null"
 rm -rf "$T"
 setup; X="$QD_ROOT/execution"; mkdir -p "$X/eod"
 echo '{"code":"OK","compared":4,"date":"2026-12-21","mismatches":"none","orphans":0,"ran_at":"2026-12-21T21:45:02Z"}' > "$X/eod/$D.json"
@@ -653,6 +661,30 @@ run "$LAB" "$D"
 check "R1-R5: an evidence file of another shape is staged as unreadable, never as its content" \
   bash -c "test $rc = 0 && jq -e '.eod == \"unreadable\" and .pages == \"unreadable\" and .pager_check == \"unreadable\" and .deliveries.job == \"unreadable\" and .deliveries.serve == null' '$STAGE/execution-evidence.json' >/dev/null \
     && ! grep -q R1 '$STAGE/execution-evidence.json'"
+rm -rf "$T"
+# execution's journal hash chain (core's ledger: each line's prev_sha256 is the sha256 of the line before, genesis 64
+# zeros), verified on the snapshot; a torn last line is skipped as everywhere else.
+chain() {
+  python3 -I - "$QD_ROOT/execution/journal/execution.jsonl" <<'PY'
+import hashlib, json, sys
+p = sys.argv[1]
+prev, out = "0" * 64, []
+for line in open(p, encoding="utf-8").read().splitlines():
+    r = json.loads(line)
+    r["prev_sha256"] = prev
+    b = json.dumps(r, sort_keys=True, separators=(",", ":"))
+    out.append(b)
+    prev = hashlib.sha256(b.encode()).hexdigest()
+open(p, "w", encoding="utf-8").write("\n".join(out) + "\n")
+PY
+}
+setup; chain; printf '%s' '{"schema":"quantdesk/control@1","ty' >> "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
+check "R1-R5: execution's journal chain verified on the snapshot (a torn last line skipped)" \
+  bash -c "test $rc = 0 && jq -e '.journal_chain_ok == true' '$STAGE/execution-evidence.json' >/dev/null"
+rm -rf "$T"
+setup; chain; J="$QD_ROOT/execution/journal/execution.jsonl"; sed 's/"actor":"owner"/"actor":"x"/' "$J" > "$J.e" && mv "$J.e" "$J"; run "$LAB" "$D"
+check "R1-R5: an edited line breaks the chain: journal_chain_ok false, logged" \
+  bash -c "test $rc = 0 && jq -e '.journal_chain_ok == false' '$STAGE/execution-evidence.json' >/dev/null && grep -q 'chain' '$T/out'"
 rm -rf "$T"
 setup; X="$QD_ROOT/execution"; mkdir -p "$X/latches"; ln -s /etc/hostname "$X/latches/unprotected"; run "$LAB" "$D"
 check "R1-R5: an evidence file that is a symbolic link refuses, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
