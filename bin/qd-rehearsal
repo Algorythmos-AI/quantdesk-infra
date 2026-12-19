@@ -632,8 +632,9 @@ src execution-evidence.json "execution evidence"
 if [[ -f "$new/clone-decisions.jsonl" ]]; then src clone-decisions.jsonl "$decisions"; fi
 # The api's audit rows of the day for arm and disarm (QD-EXP-0004: the owner's disarms live there, execution's are
 # ingested beside them): action, ts, actor kind, as the row really came in, never as it names itself: `owner` for a
-# row the api's owner route wrote (signed in by Cloudflare Access, which refuses every machine key; the console
-# forwards the owner's Access token, so the row carries no key id), `execution` for one execution's gateway key
+# row the api's owner route wrote (control.py: payload via "access", signed in by Cloudflare Access, which refuses
+# every machine key; the console forwards the owner's Access token, it holds no key that can arm), `execution` for
+# one execution's gateway key
 # ($QD_EXECUTION_KEY_ID, default gateway-1, the id the api's ingest keys name it by) sent with actor execution, and
 # `unknown` for anything else (another key, or a key whose record names another actor): research never matches an
 # `unknown` row to an owner's arm. The owner's actor label never leaves postgres. Then a disarm's reason_code, and an
@@ -645,9 +646,9 @@ if [[ -f "$new/clone-decisions.jsonl" ]]; then src clone-decisions.jsonl "$decis
 # previous session or no close of the day in the staged calendar nothing is staged (research reads it as missing).
 pg=$(qd_compose qd-platform ps -q postgres 2>/dev/null </dev/null | head -1 || true)
 exec_kid="${QD_EXECUTION_KEY_ID:-gateway-1}"
-[[ "$exec_kid" =~ ^[a-z0-9][a-z0-9_.-]{0,63}$ ]] || qd_die "QD_EXECUTION_KEY_ID is not a key id: nothing staged"
+[[ "$exec_kid" =~ ^[a-z0-9][a-z0-9_.-]{0,63}$ && "$exec_kid" != access ]] || qd_die "QD_EXECUTION_KEY_ID is not a key id: nothing staged"
 audit_sql="SELECT json_build_object('action', action, 'ts', ts,
-  'actor_kind', CASE WHEN payload::json ->> 'via' IS NULL AND action IN ('arm', 'disarm') AND actor <> 'execution' THEN 'owner'
+  'actor_kind', CASE WHEN payload::json ->> 'via' = 'access' AND actor <> 'execution' THEN 'owner'
                      WHEN payload::json ->> 'via' = '$exec_kid' AND actor = 'execution' THEN 'execution'
                      ELSE 'unknown' END,
   'reason', CASE WHEN action = 'disarm' THEN coalesce(payload::json #>> '{record,reason_code}', payload::json ->> 'reason_code') END,

@@ -569,7 +569,7 @@ check "the api's arm and disarm audit rows of the day: action, ts, actor kind, r
              and .[1] == {action: \"disarm\", ts: \"2026-12-21T16:00:00.120000Z\", actor_kind: \"owner\", reason: \"OWNER\", issued_at: null, env: null}
              and all(.[]; keys == [\"action\",\"actor_kind\",\"env\",\"issued_at\",\"reason\",\"ts\"])' '$STAGE/api-audit.jsonl' >/dev/null \
     && grep -q '{record,issued_at}' '$STUB_LOG' && grep -q '{record,env}' '$STUB_LOG' \
-    && grep -q \"WHEN payload::json ->> 'via' IS NULL AND action IN ('arm', 'disarm') AND actor <> 'execution' THEN 'owner'\" '$STUB_LOG' \
+    && grep -q \"WHEN payload::json ->> 'via' = 'access' AND actor <> 'execution' THEN 'owner'\" '$STUB_LOG' \
     && grep -q \"WHEN payload::json ->> 'via' = 'gateway-1' AND actor = 'execution' THEN 'execution'\" '$STUB_LOG' \
     && grep -q \"ELSE 'unknown' END\" '$STUB_LOG' \
     && grep -q \"ts::timestamptz > '2026-12-18T16:00:00-05:00'::timestamptz\" '$STUB_LOG' \
