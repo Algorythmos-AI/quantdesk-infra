@@ -418,9 +418,11 @@ No code changes either way: `equity_fraction` is the same number in both environ
    `api.json` (`env: paper`, `account_refs`), the compose `QD_ACCOUNT_REF` value, and options-clone's `account.yaml`.
 6. Copy the current `accounts.json` and `api.json` aside for a rollback (section 12a). `sudo qd-proxy-check`
    (before execution starts), `sudo qd-render-secrets`, then deploy.
-7. Before accepting `QD-EXP-0004`: write the arming figures (the fields of section 10's arming row, under `arm`) and
-   the paper balance (`paper_balance_usd`) into `/srv/quantdesk/policy/paper-figures.json` (root-owned, 0600, never
-   in a repository), and write its `sha256sum` into the record. The figures stay out of every repository and out of
+7. Before accepting `QD-EXP-0004`: write the arming figures (the fields of section 10's arming row, under `arm`),
+   the paper balance (`paper_balance_usd`) and a random `nonce` (32 bytes as 64 hex digits, `openssl rand -hex 32`,
+   so the public hash cannot be brute-forced from round dollar figures) into
+   `/srv/quantdesk/policy/paper-figures.json` (root-owned, 0600, never in a repository), and write its `sha256sum`
+   into the record's `paper_figures_sha256` (the record is not scored while it is `null`). The figures stay out of every repository and out of
    research: only the evening command (root) reads the file, and it stages the hash and per-field booleans, never a
    figure (section 19.2).
 8. Disarmed check: the console shows `PAPER` on every page; execution's health is ok; no `ACCOUNT_*`, `BROKER_KEY_*`
@@ -879,7 +881,7 @@ Today four checks would read things that do not exist. Execution adds, and until
 | R3 | **No orphan or duplicate orders.** | every `sent`, `broker_response`, `pending_unresolved`/`resolved`, `cancel_*`; the gateway's own open-orders read (an orphan count added to the end-of-day result file, 19.0) | a `client_order_id` sent twice; a `sent` with neither a `broker_response` nor a `resolved` by the session's end; two working stops for one trade at once; any broker order the gateway did not send (the snapshot cannot show one: its `working_order.client_order_id` accepts only `^qd-`, so orphans come only from the end-of-day file); a working order left after the flat-by time with no open trade. |
 | R4 | **End-of-day reconcile clean.** | the end-of-day result file (19.0); `reconcile_block.json`; `disarm` records | no result file for the date (the job did not run: `UNKNOWN` before 7b, `FAIL` after), mismatches > 0, the block file exists, or a `disarm` with `RECONCILE_MISMATCH`. |
 | R5 | **Expected pages were received.** | `pager-check.json`; execution's page ledger (19.0) and the api relay's records (engines and the api); latches, kills, disarms and `protect_missing` events of the day | the 09:05 check did not pass on both channels; a latch, kill, disarm or missing-protection event of the day has no page accepted by a channel; a page lacks the `PAPER` word. Whether the phone rang is the owner's tick, entered in the report by hand. |
-| R6 | **The desk was on paper and armed as the owner set it.** | snapshots' `env`; audit `arm` rows; the owner's private `/srv/quantdesk/policy/paper-figures.json` (root-owned, owner-written, never in a repository). Its only reader is the owner's evening command (`sudo qd-rehearsal`, as root): it hashes the file and compares each of the session's arm rows with it field by field, and stages for research only the hash and one boolean per field and arming (equal or not), never a figure | any snapshot with `env` other than `paper`; a staged boolean that says an arming's field differs from the file; the staged hash differs from the one `QD-EXP-0004` records (`FAIL`: the figures changed). The file missing or unreadable is `UNKNOWN`. The report names the field, never a figure. |
+| R6 | **The desk was on paper and armed as the owner set it.** | snapshots' `env`; audit `arm` rows; the owner's private `/srv/quantdesk/policy/paper-figures.json` (root-owned, owner-written, never in a repository). The file holds a random 32-byte `nonce` beside the figures. Its only reader is the owner's evening command (`sudo qd-rehearsal`, as root): it hashes the file and compares each of the session's arm rows with it field by field, and stages for research only the hash and one boolean per field and arming (equal or not), never a figure | any snapshot with `env` other than `paper`; a staged boolean that says an arming's field differs from the file; the staged hash differs from the one `QD-EXP-0004` records (`FAIL`: the figures changed). The file missing or unreadable is `UNKNOWN`. The report names the field, never a figure. |
 
 ### 19.3 What it reports, and to whom
 
