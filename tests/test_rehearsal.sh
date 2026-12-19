@@ -569,6 +569,9 @@ check "the api's arm and disarm audit rows of the day: action, ts, actor kind, r
              and .[1] == {action: \"disarm\", ts: \"2026-12-21T16:00:00.120000Z\", actor_kind: \"owner\", reason: \"OWNER\", issued_at: null, env: null}
              and all(.[]; keys == [\"action\",\"actor_kind\",\"env\",\"issued_at\",\"reason\",\"ts\"])' '$STAGE/api-audit.jsonl' >/dev/null \
     && grep -q '{record,issued_at}' '$STUB_LOG' && grep -q '{record,env}' '$STUB_LOG' \
+    && grep -q \"WHEN payload::json ->> 'via' IS NULL AND action IN ('arm', 'disarm') AND actor <> 'execution' THEN 'owner'\" '$STUB_LOG' \
+    && grep -q \"WHEN payload::json ->> 'via' = 'gateway-1' AND actor = 'execution' THEN 'execution'\" '$STUB_LOG' \
+    && grep -q \"ELSE 'unknown' END\" '$STUB_LOG' \
     && grep -q \"ts::timestamptz > '2026-12-18T16:00:00-05:00'::timestamptz\" '$STUB_LOG' \
     && grep -q \"ts::timestamptz <= '2026-12-21T16:00:00-05:00'::timestamptz\" '$STUB_LOG' && ! grep -q 'substr(ts' '$STUB_LOG' \
     && jq -e '.sources | map(.staged) | index(\"api-audit.jsonl\")' '$STAGE/manifest.json' >/dev/null"
@@ -580,9 +583,31 @@ run "$LAB" "$D"
 check "no previous session in the staged calendar: no api-audit.jsonl staged (research reads it as missing), logged" \
   bash -c "test $rc = 0 && test ! -e '$STAGE/api-audit.jsonl' && grep -q 'previous session' '$T/out'"
 rm -rf "$T"
+setup; X="$QD_ROOT/execution"; mkdir -p "$X/alerts"; echo '{}' > "$X/alerts/state.json"
+printf '%s\n' '{"channel":null,"code":"X","event":"page","outcome":"queued","priority":5,"proc":"serve","ts":"2026-12-21T15:00:00+00:00"}' > "$X/pages.jsonl"
+CAL=$(jq -c '.sessions |= map(select(.date != "2026-12-18"))' <<<"$CAL"); export STUB_CURL_ANSWER="$CAL"$'\n'200
+run "$LAB" "$D"
+check "no previous session in the staged calendar: the page ledger and delivery latches have no span, staged as unreadable" \
+  bash -c "test $rc = 0 && jq -e '.pages == \"unreadable\" and .deliveries.serve == \"unreadable\"' '$STAGE/execution-evidence.json' >/dev/null"
+rm -rf "$T"
 setup; export STUB_PSQL_ROWS='{"action":"disarm","ts":"2026-12-21T16:00:00Z","actor_kind":"owner","reason":"OWNER","issued_at":null,"env":null,"actor":"label"}'
 run "$LAB" "$D"
 check "an audit row with any other field: refused, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+# the actor as the row came in: neither execution's gateway key nor the owner's route is `unknown`, staged as such
+setup; export STUB_PSQL_ROWS='{"action":"arm","ts":"2026-12-21T14:00:00.734512Z","actor_kind":"unknown","reason":null,"issued_at":"2026-12-21T14:00:00Z","env":"paper"}'
+run "$LAB" "$D"
+check "an audit row from any other key: staged with actor kind unknown (research never takes it for the owner's)" \
+  bash -c "test $rc = 0 && jq -se 'length == 1 and .[0].actor_kind == \"unknown\"' '$STAGE/api-audit.jsonl' >/dev/null"
+rm -rf "$T"
+setup; export STUB_PSQL_ROWS='{"action":"arm","ts":"2026-12-21T14:00:00Z","actor_kind":"admin","reason":null,"issued_at":"2026-12-21T14:00:00Z","env":"paper"}'
+run "$LAB" "$D"
+check "an audit row with an actor kind outside owner, execution, unknown: refused, nothing staged" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+setup; export STUB_PSQL_ROWS=''; touch "$T/psql-up"; export QD_EXECUTION_KEY_ID="x'; DROP TABLE audit; --"; run "$LAB" "$D"; unset QD_EXECUTION_KEY_ID
+check "an execution key id that is not a key id: refused before any query, nothing staged" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE' && ! grep -q 'DROP' '$STUB_LOG'"
 rm -rf "$T"
 setup; export STUB_PSQL_ROWS=''; touch "$T/psql-up"; run "$LAB" "$D"
 check "postgres up, no arm or disarm that day (zero rows): an empty api-audit.jsonl staged, exit 0" \
@@ -628,22 +653,27 @@ echo '{"key":"2026-12-21","code":"UNPROTECTED","at":"2026-12-21T15:10:00+00:00",
 echo '{"schema":"quantdesk/pager_check@1","ny_date":"2026-12-21","ts":"2026-12-21T14:05:00Z","channels":{"telegram":"accepted","pushover":"refused"}}' > "$X/pager-check.json"
 echo '{"order":"b9","qty":3}' > "$X/reconcile_block.json"
 mkdir -p "$X/alerts"   # core's per-channel delivery latches (state.json); alerts-jobs absent
-echo '{"pushover|latch_unprotected:2026-12-21@987654":{"firing":true,"since":"2026-12-21T15:10:02+00:00","via":"sent"},"telegram|latch_unprotected:2026-12-21@987654":{"firing":true,"since":"2026-12-21T15:10:03+00:00","via":"spooled"},"telegram|disarmed_owner:2026-12-20@987600":{"firing":true,"since":"2026-12-20T15:00:00+00:00","via":"sent"},"qd:channel:telegram:2026-12-21":{"firing":true},"telegram|SYMX buy:2026-12-21@1":{"firing":true,"since":"2026-12-21T15:00:00+00:00","via":"sent"}}' > "$X/alerts/state.json"
+echo '{"pushover|latch_unprotected:2026-12-21@987654":{"firing":true,"since":"2026-12-21T15:10:02+00:00","via":"sent"},"telegram|latch_unprotected:2026-12-21@987654":{"firing":true,"since":"2026-12-21T15:10:03+00:00","via":"spooled"},"telegram|disarmed_owner:2026-12-20@987600":{"firing":true,"since":"2026-12-20T15:00:00+00:00","via":"sent"},"telegram|disarmed_latch:2026-12-17@987000":{"firing":true,"since":"2026-12-17T15:00:00+00:00","via":"sent"},"qd:channel:telegram:2026-12-21":{"firing":true},"telegram|SYMX buy:2026-12-21@1":{"firing":true,"since":"2026-12-21T15:00:00+00:00","via":"sent"}}' > "$X/alerts/state.json"
 { echo '{"channel":null,"code":"UNPROTECTED","event":"page","outcome":"queued","priority":5,"proc":"serve","ts":"2026-12-21T15:10:01+00:00"}'
   echo '{"channel":null,"code":"PAGER_OK","event":"page","outcome":"queued","priority":4,"proc":"job","ts":"2026-12-20T14:05:00+00:00"}'
   echo '{"channel":null,"code":"DISARMED_RECONCILE_MISMATCH","event":"page","outcome":"queued","priority":5,"proc":"job","ts":"2026-12-22T02:00:00.5+00:00"}'
   echo '{"channel":null,"code":"LATE","event":"page","outcome":"queued","priority":5,"proc":"job","ts":"2026-12-21T02:00:00+00:00"}'
+  echo '{"channel":null,"code":"FRIDAY","event":"page","outcome":"queued","priority":5,"proc":"job","ts":"2026-12-18T20:59:00+00:00"}'
+  echo '{"channel":null,"code":"NEXT","event":"page","outcome":"queued","priority":5,"proc":"job","ts":"2026-12-22T05:00:00+00:00"}'
 } > "$X/pages.jsonl"
 echo '{"schema":"quantdesk/order_event@1","event":"sent","seq":11,"intent_id":"i1","engine":"options_clone","account_ref":"acct-x","client_order_id":"i1-x1","broker_order_id":"b5","broker_status":"accepted","qty_filled":0,"avg_price":null,"reason_code":null,"raw":"{\"type\":\"limit\",\"limit_price\":\"1.55\",\"symbol\":\"SYMX\"}","ts":"2026-12-21T15:30:00Z"}' >> "$X/journal/execution.jsonl"
 run "$LAB" "$D"
-check "R1-R5: the evidence staged field-filtered, the reconcile block only as present, the day's pages only" \
+check "R1-R5: the evidence staged field-filtered, the reconcile block only as present, the span's pages only" \
   bash -c "test $rc = 0 && jq -e '. == {eod: {date: \"2026-12-21\", ran_at: \"2026-12-21T21:45:02.1Z\", compared: 4, mismatches: 0, orphans: 0, code: \"OK\"},
              reconcile_block: true, latch_unprotected: {code: \"UNPROTECTED\", at: \"2026-12-21T15:10:00+00:00\"},
              pager_check: {ny_date: \"2026-12-21\", channels: {telegram: \"accepted\", pushover: \"refused\"}},
              pages: [{channel: null, code: \"UNPROTECTED\", event: \"page\", outcome: \"queued\", priority: 5, proc: \"serve\", ts: \"2026-12-21T15:10:01+00:00\"},
-                     {channel: null, code: \"DISARMED_RECONCILE_MISMATCH\", event: \"page\", outcome: \"queued\", priority: 5, proc: \"job\", ts: \"2026-12-22T02:00:00.5+00:00\"}],
-             deliveries: {serve: [{code: \"LATCH_UNPROTECTED\", channel: \"pushover\", accepted: true, ts: \"2026-12-21T15:10:02+00:00\"},
-                                  {code: \"LATCH_UNPROTECTED\", channel: \"telegram\", accepted: false, ts: \"2026-12-21T15:10:03+00:00\"}], job: null},
+                     {channel: null, code: \"PAGER_OK\", event: \"page\", outcome: \"queued\", priority: 4, proc: \"job\", ts: \"2026-12-20T14:05:00+00:00\"},
+                     {channel: null, code: \"DISARMED_RECONCILE_MISMATCH\", event: \"page\", outcome: \"queued\", priority: 5, proc: \"job\", ts: \"2026-12-22T02:00:00.5+00:00\"},
+                     {channel: null, code: \"LATE\", event: \"page\", outcome: \"queued\", priority: 5, proc: \"job\", ts: \"2026-12-21T02:00:00+00:00\"}],
+             deliveries: {serve: [{code: \"LATCH_UNPROTECTED\", channel: \"pushover\", accepted: true, ts: \"2026-12-21T15:10:02+00:00\", date: \"2026-12-21\"},
+                                  {code: \"DISARMED_OWNER\", channel: \"telegram\", accepted: true, ts: \"2026-12-20T15:00:00+00:00\", date: \"2026-12-20\"},
+                                  {code: \"LATCH_UNPROTECTED\", channel: \"telegram\", accepted: false, ts: \"2026-12-21T15:10:03+00:00\", date: \"2026-12-21\"}], job: null},
              journal_chain_ok: false}' \
        '$STAGE/execution-evidence.json' >/dev/null && ! grep -rqE 'SYMX|\"b9\"|\"order\"|acct-x|1\.55' '$STAGE' \
     && jq -se 'map(select(.event == \"sent\"))[0] | .order_type == \"limit\" and .broker_status == \"accepted\"' '$STAGE/execution-orders.jsonl' >/dev/null"
@@ -663,7 +693,7 @@ check "R1-R5: an evidence file of another shape is staged as unreadable, never a
     && ! grep -q R1 '$STAGE/execution-evidence.json'"
 rm -rf "$T"
 # execution's journal hash chain (core's ledger: each line's prev_sha256 is the sha256 of the line before, genesis 64
-# zeros), verified on the snapshot; a torn last line is skipped as everywhere else.
+# zeros), verified on the whole snapshot: a torn last line is a break there, while the rest of staging skips it.
 chain() {
   python3 -I - "$QD_ROOT/execution/journal/execution.jsonl" <<'PY'
 import hashlib, json, sys
@@ -679,7 +709,12 @@ open(p, "w", encoding="utf-8").write("\n".join(out) + "\n")
 PY
 }
 setup; chain; printf '%s' '{"schema":"quantdesk/control@1","ty' >> "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
-check "R1-R5: execution's journal chain verified on the snapshot (a torn last line skipped)" \
+check "R1-R5: a torn last line breaks the chain (as core's verify_chain reports it): journal_chain_ok false, the rest staged" \
+  bash -c "test $rc = 0 && jq -e '.journal_chain_ok == false' '$STAGE/execution-evidence.json' >/dev/null \
+    && grep -q 'BROKEN' '$T/out' && test -s '$STAGE/execution-control.jsonl'"
+rm -rf "$T"
+setup; chain; run "$LAB" "$D"
+check "R1-R5: execution's whole journal chains: journal_chain_ok true" \
   bash -c "test $rc = 0 && jq -e '.journal_chain_ok == true' '$STAGE/execution-evidence.json' >/dev/null"
 rm -rf "$T"
 setup; chain; J="$QD_ROOT/execution/journal/execution.jsonl"; sed 's/"actor":"owner"/"actor":"x"/' "$J" > "$J.e" && mv "$J.e" "$J"; run "$LAB" "$D"
