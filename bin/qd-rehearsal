@@ -119,7 +119,7 @@ done
 # Built root-owned in a fresh folder outside research's mount (same filesystem), handed over, renamed into place.
 new=$(mktemp -d "$QD_ROOT/.qd-rehearsal.XXXXXX")
 old=""
-# shellcheck disable=SC2329  # run by the EXIT trap
+# shellcheck disable=SC2317,SC2329  # run by the EXIT trap (SC2317 on older shellcheck, SC2329 on newer)
 cleanup() { [[ -z "$new" ]] || rm -rf "$new"; [[ -z "$old" ]] || rm -rf "$old"; }
 trap cleanup EXIT
 put() {   # put <source> <name>: a copy; the source is never touched
