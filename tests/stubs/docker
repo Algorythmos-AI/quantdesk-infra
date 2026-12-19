@@ -44,6 +44,8 @@ case "$1" in
     [[ -n "${STUB_RUNNING_JOB:-}" && "$*" == *"com.docker.compose.oneoff=True"* ]] && echo cid-job
     exit 0 ;;
   inspect)
+    # docker inspect --format '{{.State.StartedAt}}' <cid>: STUB_EXEC_STARTED, the execution container's start; unset fails
+    if [[ "$*" == *StartedAt* ]]; then [[ -n "${STUB_EXEC_STARTED:-}" ]] || exit 1; printf '%s\n' "$STUB_EXEC_STARTED"; exit 0; fi
     cat "$STUB_STATE/running" 2>/dev/null; exit 0 ;;
   image)
     # docker image inspect <ref>: found when the ref contains one of STUB_CACHED (space-separated); it then prints the
@@ -107,7 +109,8 @@ case "$1" in
         # the job writes before it exits (research's session result)
         if [[ -n "${STUB_RUN_WRITES:-}" ]]; then mkdir -p "$(dirname "${STUB_RUN_WRITES%%=*}")"; printf '%s\n' "${STUB_RUN_WRITES#*=}" > "${STUB_RUN_WRITES%%=*}"; fi
         exit "${STUB_RUN_RC:-0}" ;;
-      ps) { [[ "$*" == *postgres* || -e "$STUB_STATE/running" ]] && echo cid0123; } || true; exit 0 ;;   # a stopped service lists nothing
+      ps) { [[ "$*" == *postgres* || -e "$STUB_STATE/running" ]] && echo cid0123; } || true
+          { [[ "$*" == *execution* && -n "${STUB_EXEC_STARTED:-}" ]] && echo cid-exec; } || true; exit 0 ;;   # a stopped service lists nothing
       stop) [[ "${STUB_STOP_FAIL:-}" == 1 ]] || rm -f "$STUB_STATE/running"; exit 0 ;;   # STUB_STOP_FAIL: stop does nothing
       config) exit 0 ;;
       pull)   # the base images: the same slow-pull doubles as `docker pull`

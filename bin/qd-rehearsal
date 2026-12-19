@@ -64,8 +64,10 @@
 # once each into a root-owned snapshot (size and sha256 logged), and every later pass reads only the snapshot. R6
 # compares only the arm records whose span touches the session's date.
 # For QD-EXP-0004 it also stages execution's order events and intents (field-filtered), both desks' plan lines and
-# execution's version from its health document. A root (a ticker) is never staged: in the plan lines, the clone's
-# decision lines and the paper desk's file it is replaced by an HMAC-SHA256 token under a key drawn for this run and
+# execution's version for the session (from its health, only when its container started before the session's first
+# paper arm; otherwise null). The clone's journal is staged filtered to the rows and fields the scorers read. A root
+# (a ticker) is never staged: in the plan lines, the clone's decision lines and journal, and the paper desk's file it
+# is replaced by an HMAC-SHA256 token under a key drawn for this run and
 # held only in this root process (never written, exported or passed to a command), so the two desks' keys still match
 # within the run and a token means nothing outside it. An empty string field of a staged plan, order or intent is null.
 # The manifest's `sources` hash the bytes staged (or, for a plan, the copy that was read), never a second read.
@@ -286,7 +288,14 @@ put() {   # put <source> <name>: a copy; the source is never touched
 if [[ "$mode" == normal ]]; then
 if ! $no_paper; then put "$lab" lab.jsonl; fi
 torn="$clone_torn"
-if [[ -n "$torn" ]]; then clean "$journal" > "$new/clone-journal.jsonl"; else put "$journal" clone-journal.jsonl; fi
+# The clone's journal: only the rows the scorers read (armed, session_end, no_session, names, premarket) and only
+# their fields event, session, ts, half_day, armed, names, dropped and levels_bars_quality, in the journal's own key
+# order; the roots in names, dropped and levels_bars_quality become this run's tokens below. Nothing else of it is
+# staged (no order, no symbol, no price).
+clean "$journal" | jq -c 'select(.event as $e | ["armed", "session_end", "no_session", "names", "premarket"] | index($e))
+    | with_entries(select(.key as $k
+        | ["event", "session", "ts", "half_day", "armed", "names", "dropped", "levels_bars_quality"] | index($k)))' \
+  > "$new/clone-journal.jsonl" 2>/dev/null || qd_die "the clone's journal could not be filtered: nothing staged"
 # Execution's arm and disarm records, the authority on whether it was armed (QD-EXP-0003) and under which `env`
 # (QD-EXP-0004): type, env and times, nothing else of the journal leaves execution's folder. A torn last line is skipped; any other line that is not JSON stops
 # here, loudly.
@@ -404,7 +413,32 @@ rooted=(lab.jsonl clone-decisions.jsonl clone-plans.jsonl lab-plans.jsonl)
 map='{}'
 while IFS= read -r r; do
   [[ -n "$r" ]] && map=$(jq -c --arg r "$r" --arg t "$(token "$r")" '. + {($r): $t}' <<<"$map")
-done < <(for n in "${rooted[@]}"; do [[ -f "$new/$n" ]] && jq -R -r 'try (fromjson | objects | .root | strings) catch empty' "$new/$n"; done | sort -u)
+done < <({ for n in "${rooted[@]}"; do [[ -f "$new/$n" ]] && jq -R -r 'try (fromjson | objects | .root | strings) catch empty' "$new/$n"; done
+          jq -r '(.names // [] | .[]? | strings), (.dropped // {} | keys[]?), (.levels_bars_quality // {} | keys[]?)' \
+            "$new/clone-journal.jsonl" 2>/dev/null; } | sort -u)
+# The two desks' decision lines keep only the fields the scorers read: bar, root, action and signals, each signal its
+# setup, side, already, gates (each gate's value), contract_miss (its age_s), reason, failed and why (its codes). A
+# non-blank line that is not a JSON object refuses: it could hold a ticker. Blank lines stay (they are not counted).
+for n in lab.jsonl clone-decisions.jsonl; do
+  [[ -f "$new/$n" ]] || continue
+  jq -R -r '
+      def pick($ks): with_entries(select(.key as $k | $ks | index($k)));
+      if test("^\\s*$") then .
+      else (try fromjson catch error("not json")) as $x
+        | if ($x | type) != "object" then error("not an object") else $x end
+        | pick(["bar", "root", "action", "signals"])
+        | if .signals | type == "array" then .signals |= map(
+            if type == "object" then
+              pick(["setup", "side", "already", "gates", "contract_miss", "reason", "failed", "why"])
+              | (if .gates | type == "object"
+                 then .gates |= with_entries(.value |= (if type == "object" then pick(["value"]) else . end)) else . end)
+              | (if .contract_miss | type == "object" then .contract_miss |= pick(["age_s"]) else . end)
+              | (if .why | type == "object" then .why |= pick(["codes"]) else . end)
+            else . end) else . end
+        | tojson end' "$new/$n" > "$new/$n.tmp" 2>/dev/null \
+    || qd_die "a line of $n is not a JSON object (it could hold a ticker): nothing staged"
+  mv -f "$new/$n.tmp" "$new/$n"
+done
 for n in "${rooted[@]}"; do
   [[ -f "$new/$n" ]] || continue
   jq -R -r --argjson m "$map" '
@@ -413,6 +447,13 @@ for n in "${rooted[@]}"; do
       else . end' "$new/$n" > "$new/$n.tmp" || qd_die "the roots of $n could not be replaced: nothing staged"
   mv -f "$new/$n.tmp" "$new/$n"
 done
+jq -c --argjson m "$map" '
+    (if .names | type == "array" then .names |= map(if type == "string" then $m[.] else null end) else . end)
+    | (if .dropped | type == "object" then .dropped |= with_entries(.key |= ($m[.] // "unmapped")) else . end)
+    | (if .levels_bars_quality | type == "object"
+       then .levels_bars_quality |= with_entries(.key |= ($m[.] // "unmapped")) else . end)' \
+  "$new/clone-journal.jsonl" > "$new/clone-journal.jsonl.tmp" || qd_die "the clone's journal roots could not be replaced: nothing staged"
+mv -f "$new/clone-journal.jsonl.tmp" "$new/clone-journal.jsonl"
 unset ipad opad
 if ! $no_paper; then src lab.jsonl "$lab"; fi
 src clone-journal.jsonl "$journal"
@@ -420,15 +461,28 @@ src execution-control.jsonl "$exec_journal"
 src execution-orders.jsonl "$exec_journal"
 src execution-intents.jsonl "$exec_journal"
 if [[ -f "$new/clone-decisions.jsonl" ]]; then src clone-decisions.jsonl "$decisions"; fi
-# Execution's version (health@1 `version`: a release or a commit sha) as its health document says it now; research
-# explains latch codes only on a build that includes execution #48. Unreadable, linked or odd: null.
+# Execution's version for the session (research explains latch codes only on a build that includes execution #48).
+# Neither the arm record nor the journal carries a version, so it is the health document's `version` (health@1: a
+# release or a commit sha), and only when execution's running container started before the session's first paper
+# arm: then the process that served the session is the one whose health it is. A container started after it (a
+# restart or a deploy since), a start time or arm time that cannot be read, no paper arm, or an odd version: null
+# (unknown, so research explains no latch code).
 execution_version=null
 health="$QD_ROOT/execution/health.json"
-if [[ -f "$health" && ! -L "$health" ]]; then
+arm_at=$(clean "$exec_journal" | jq -r --arg d "$day" 'select(.schema == "quantdesk/control@1" and .type == "arm"
+          and .env == "paper" and (.issued_at // "") < ($d + "T23:59:60") and (.expires_at // "") > $d) | .issued_at' \
+          2>/dev/null | sort | head -1 || true)
+cid=$(qd_compose "$(qd_app_field execution 2)" ps -q "$(qd_app_field execution 3)" 2>/dev/null </dev/null | head -1 || true)
+started=""
+[[ -z "$cid" ]] || started=$(docker inspect --format '{{.State.StartedAt}}' "$cid" 2>/dev/null </dev/null || true)
+before=$(jq -nr --arg s "$started" --arg a "$arm_at" '
+    def t: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | try fromdateiso8601 catch null;
+    ($s | t) as $st | ($a | t) as $at | if $st != null and $at != null and $st < $at then "yes" else "no" end' 2>/dev/null || echo no)
+if [[ "$before" == yes && -f "$health" && ! -L "$health" ]]; then
   v=$(jq -r '.version // empty' "$health" 2>/dev/null || true)
   if [[ "$v" =~ ^[A-Za-z0-9._+:-]{1,80}$ ]]; then execution_version=$(jq -nc --arg v "$v" '$v'); fi
 fi
-qd_log "execution's version from its health: $execution_version"
+qd_log "execution's version for the session: $execution_version (container started ${started:-unknown}, first paper arm ${arm_at:-none})"
 fi
 if [[ "$mode" != unavailable ]]; then printf '%s\n' "$calendar" > "$new/calendar.json"; fi
 
