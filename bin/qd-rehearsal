@@ -81,14 +81,21 @@ FIGURES="$QD_ROOT/policy/paper-figures.json"   # the owner's private arming figu
 
 # torn_last <file> <what>: dies on a line that is not JSON anywhere but last; a torn last line (a write cut short, as
 # execution's and the clone's journals themselves tolerate) is logged and its number left in $torn, to be skipped.
+# An empty file (no non-blank line) is its own case, logged and returned as such (0, $torn empty), never left to a
+# pipeline's exit status: each caller decides what an empty journal means.
 torn=""
 torn_last() {
   local f="$1" what="$2" bad last n
+  torn=""
+  if ! grep -q '[^[:space:]]' "$f"; then
+    [[ -r "$f" ]] || qd_die "$what could not be read: nothing staged"
+    qd_log "$what is empty"
+    return 0
+  fi
   bad=$(jq -R -n -r '[inputs] | to_entries[] | select(.value | test("^\\s*$") | not) | .key as $k
                      | try (.value | fromjson | empty) catch ($k + 1)' "$f") \
     || qd_die "$what could not be read: nothing staged"
-  last=$(grep -n '[^[:space:]]' "$f" | tail -1 | cut -d: -f1)
-  torn=""
+  last=$(grep -n '[^[:space:]]' "$f" | tail -1 | cut -d: -f1) || qd_die "$what could not be read: nothing staged"
   for n in $bad; do
     [[ "$n" == "$last" ]] || qd_die "$what has a line that is not JSON (line $n, not the last): nothing staged"
     torn="$n"
@@ -178,6 +185,9 @@ fi
 exec_journal="$QD_ROOT/execution/journal/execution.jsonl"   # compose/qd-execution.yaml: /srv/quantdesk/execution:/data
 [[ -r "$exec_journal" ]] || qd_die "execution's journal ($exec_journal) is missing: is execution deployed? nothing staged"
 owned "$exec_journal" "$QD_ROOT/execution/journal" "execution's journal"
+# Execution's journal always starts with its genesis disarm (outbox/journal.py Journal.create): empty is not one.
+grep -q '[^[:space:]]' "$exec_journal" \
+  || qd_die "execution's journal is empty (it always starts with its genesis disarm): nothing staged"
 exec_journal=$(snapshot "$exec_journal" execution.jsonl)
 fi
 [[ -n "$(qd_current_ref research)" ]] || qd_die "research has no release yet (sudo qd-deploy research <digest>): nothing staged"
