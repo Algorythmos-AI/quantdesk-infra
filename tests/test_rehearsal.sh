@@ -50,7 +50,7 @@ check "the calendar is asked from nine days before today's UTC date (later than 
   grep -q 'http://172.30.0.21:8081/calendar?start=2026-12-12&end=2026-12-28' '$STUB_PAGES.argv' \
   && printf '%s\n' '$CAL' | cmp -s - '$STAGE/calendar.json'"
 check "the manifest: the date, every staged file's non-blank lines, the paper desk's file name" bash -c "
-  test \"\$(jq -c 'del(.sources)' '$STAGE/manifest.json')\" = '{\"day\":\"$D\",\"counts\":{\"calendar.json\":1,\"clone-decisions.jsonl\":1,\"clone-journal.jsonl\":2,\"clone-plans.jsonl\":0,\"execution-control.jsonl\":2,\"execution-intents.jsonl\":0,\"execution-orders.jsonl\":0,\"lab.jsonl\":2},\"lab\":{\"name\":\"$D.jsonl\"},\"figures\":{\"missing\":true}}'"
+  test \"\$(jq -c 'del(.sources)' '$STAGE/manifest.json')\" = '{\"day\":\"$D\",\"counts\":{\"calendar.json\":1,\"clone-decisions.jsonl\":1,\"clone-journal.jsonl\":2,\"clone-plans.jsonl\":0,\"execution-control.jsonl\":2,\"execution-intents.jsonl\":0,\"execution-orders.jsonl\":0,\"lab.jsonl\":2},\"lab\":{\"name\":\"$D.jsonl\"},\"figures\":{\"missing\":true},\"execution_version\":null}'"
 check "the staged folder and files are handed to research's uid" \
   bash -c "grep -q 'chown -h 10040:10040 .*qd-rehearsal\\..*/lab.jsonl' '$T/docker.log'"
 check "research's rehearsal runs on its release, by date" \
@@ -345,7 +345,28 @@ echo '{"trade_id":"2026-12-21-O-1","date":"2026-12-21","root":"R1","symbol":"SYM
 echo '{"trade_id":"2026-12-18-O-1","root":"R1"}' > "$QD_ROOT/options-clone/state/plans/plan_2026-12-18-O-1.json"
 echo '{"trade_id":"2026-12-21-O-1","root":"R1","symbol":"SYMX","side":"call","setup":"s","signal_bar":"10:02","state":"cancelled","fill":null,"filled_at":"","exit_reason":"","exit_at":"","broker_stop":"","limit":1.6}' \
   > "$T/plans/plan_2026-12-21-O-1.json"
+echo '{"bar":"10:02","root":"R1","action":"entered"}' >> "$LAB"
+echo '{"bar":"10:02","root":"R1","action":"entered"}' >> "$QD_ROOT/options-clone/state/decisions/$D.jsonl"
+echo '{"schema":"quantdesk/health@1","service":"execution","version":"exec-48ab","status":"ok"}' > "$QD_ROOT/execution/health.json"
 run "$LAB" "$D"
+tok=$(jq -r '.root' "$STAGE/clone-plans.jsonl" 2>/dev/null)
+check "QD-EXP-0004: every staged file's own bytes hashed, execution's orders and intents each with their own entry" \
+  bash -c "test $rc = 0 \
+  && for n in lab.jsonl clone-journal.jsonl clone-decisions.jsonl execution-control.jsonl execution-orders.jsonl execution-intents.jsonl; do \
+       test \"\$(jq -r --arg n \$n '[.sources[] | select(.staged == \$n)] | if length == 1 then .[0].sha256 else \"none\" end' '$STAGE/manifest.json')\" \
+         = \"\$(sha256sum '$STAGE'/\$n | cut -d' ' -f1)\" || exit 1; done"
+check "QD-EXP-0004: a root is staged only as this run's token, the same in both desks' plans, the decision lines and the paper desk's file" \
+  bash -c "[[ '$tok' =~ ^r[0-9a-f]{16}$ ]] && ! grep -rq '\"R1\"' '$STAGE' \
+  && test \"\$(jq -r .root '$STAGE/lab-plans.jsonl')\" = '$tok' \
+  && grep -q '\"root\":\"$tok\"' '$STAGE/lab.jsonl' && grep -q '\"root\":\"$tok\"' '$STAGE/clone-decisions.jsonl' \
+  && grep -qx '{\"bar\":\"10:04\"}' '$STAGE/lab.jsonl'"
+check "QD-EXP-0004: an empty field is staged as null, and execution's version from its health" \
+  bash -c "jq -se '.[0].filled_at == null and .[0].exit_reason == null and .[0].broker_stop == null' '$STAGE/lab-plans.jsonl' >/dev/null \
+  && jq -se '.[0].protect_id == null' '$STAGE/clone-plans.jsonl' >/dev/null \
+  && jq -e '.execution_version == \"exec-48ab\"' '$STAGE/manifest.json' >/dev/null"
+rm -rf "$STAGE"; run "$LAB" "$D"
+check "QD-EXP-0004: the key is drawn per run, so a root's token differs from one run to the next" \
+  bash -c "test $rc = 0 && test \"\$(jq -r .root '$STAGE/clone-plans.jsonl')\" != '$tok'"
 check "QD-EXP-0004's inputs: the day's order events with the broker's fill time, intents, both desks' plans, no account, raw, symbol or price" \
   bash -c "test $rc = 0 \
   && jq -se 'length == 3 and .[0].broker_filled_at == \"2026-12-21T15:04:01.5Z\" and .[1].broker_filled_at == null
@@ -355,7 +376,7 @@ check "QD-EXP-0004's inputs: the day's order events with the broker's fill time,
   && jq -se '.[0].expiry == null' '$STAGE/lab-plans.jsonl' >/dev/null \
   && jq -se '.[0].filled == false' '$STAGE/lab-plans.jsonl' >/dev/null \
   && ! grep -rqE 'acct-x|SYMX|:1\\.[56][,}]|avg_price|\"raw\"|\"limit\"' '$STAGE' \
-  && jq -e '(.sources | map(.sha256 | test(\"^[0-9a-f]{64}$\")) | all) and (.sources | length) == 6' '$STAGE/manifest.json' >/dev/null"
+  && jq -e '(.sources | map(.sha256 | test(\"^[0-9a-f]{64}$\")) | all) and (.sources | length) == 8' '$STAGE/manifest.json' >/dev/null"
 rm -rf "$T"
 
 setup; mkdir -p "$QD_ROOT/options-clone/state/plans"; echo '{torn' > "$QD_ROOT/options-clone/state/plans/plan_$D-O-1.json"; run "$LAB" "$D"
@@ -379,6 +400,19 @@ rm -rf "$T"
 setup; mv "$QD_ROOT/execution/journal" "$T/ej"; ln -s "$T/ej" "$QD_ROOT/execution/journal"; run "$LAB" "$D"
 check "execution's journal folder is a symbolic link elsewhere: resolves outside, exit 2, nothing staged" \
   bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q 'resolves outside' '$T/out'"
+rm -rf "$T"
+
+# a file swapped for a link between the check and the copy: the copy (cp -P) is a link, and it is refused
+setup; mkdir -p "$T/cpbin"
+cat > "$T/cpbin/cp" <<'STUB'
+#!/usr/bin/env bash
+for a; do dst=$a; done
+case "$dst" in */execution.jsonl) ln -s /etc/hosts "$dst"; exit 0 ;; esac
+exec /bin/cp "$@"
+STUB
+chmod +x "$T/cpbin/cp"; PATH="$T/cpbin:$PATH" run "$LAB" "$D"
+check "the journal's copy is not a regular file: exit 2, nothing staged" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q 'not a regular file' '$T/out'"
 rm -rf "$T"
 
 setup; mv "$QD_ROOT/options-clone/state/decisions/$D.jsonl" "$T/dec"; ln -s "$T/dec" "$QD_ROOT/options-clone/state/decisions/$D.jsonl"
