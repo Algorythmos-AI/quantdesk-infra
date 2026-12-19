@@ -45,6 +45,8 @@ services:
     secrets:
       - {source: qd_alpaca_live_key_id, target: qd_alpaca_live_key_id}
       - {source: qd_alpaca_live_secret_key, target: qd_alpaca_live_secret_key}
+      - {source: qd_alpaca_paper_key_id, target: qd_alpaca_paper_key_id}
+      - {source: qd_alpaca_paper_secret_key, target: qd_alpaca_paper_secret_key}
       - {source: qd_execution_db_password, target: qd_execution_db_password}
       - {source: qd_engine_keys, target: qd_engine_keys}
       - {source: qd_publish_key, target: qd_publish_key}
@@ -92,6 +94,8 @@ services:
     secrets:
       - {source: qd_alpaca_live_key_id, target: qd_alpaca_live_key_id}
       - {source: qd_alpaca_live_secret_key, target: qd_alpaca_live_secret_key}
+      - {source: qd_alpaca_paper_key_id, target: qd_alpaca_paper_key_id}
+      - {source: qd_alpaca_paper_secret_key, target: qd_alpaca_paper_secret_key}
       - {source: qd_execution_db_password, target: qd_execution_db_password}
       - {source: qd_engine_keys, target: qd_engine_keys}
       - {source: qd_publish_key, target: qd_publish_key}
@@ -119,6 +123,8 @@ networks:
 secrets:
   qd_alpaca_live_key_id: {file: /run/quantdesk/secrets/execution/qd_alpaca_live_key_id}
   qd_alpaca_live_secret_key: {file: /run/quantdesk/secrets/execution/qd_alpaca_live_secret_key}
+  qd_alpaca_paper_key_id: {file: /run/quantdesk/secrets/execution/qd_alpaca_paper_key_id}
+  qd_alpaca_paper_secret_key: {file: /run/quantdesk/secrets/execution/qd_alpaca_paper_secret_key}
   qd_execution_db_password: {file: /run/quantdesk/secrets/execution/qd_execution_db_password}
   qd_engine_keys: {file: /run/quantdesk/secrets/execution/qd_engine_keys}
   qd_publish_key: {file: /run/quantdesk/secrets/execution/qd_publish_key}
