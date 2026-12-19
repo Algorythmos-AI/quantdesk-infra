@@ -508,14 +508,23 @@ if [[ -f "$new/clone-decisions.jsonl" ]]; then src clone-decisions.jsonl "$decis
 # second and execution journals it unchanged, so research matches an owner's arm to execution's by it; no other
 # payload field), read through docker exec into postgres as qd-backup does. A row with
 # any other shape refuses; postgres not running or the query failing stages no file (research reads it as unknown).
+# The rows are those from the previous session's close to this session's close, both from the staged calendar (New
+# York times with their offset: an owner arm issued the evening before, e.g. 19:00-20:00 New York, is in it). With no
+# previous session or no close of the day in the staged calendar nothing is staged (research reads it as missing).
 pg=$(qd_compose qd-platform ps -q postgres 2>/dev/null </dev/null | head -1 || true)
+iso_re='^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9][+-][0-2][0-9]:[0-5][0-9]$'
+prev_close=$(printf '%s' "$calendar" | jq -r --arg d "$day" '[.sessions[]? | select(.date < $d)] | max_by(.date) | .close // empty' 2>/dev/null || true)
+day_close=$(printf '%s' "$calendar" | jq -r --arg d "$day" '[.sessions[]? | select(.date == $d)][0].close // empty' 2>/dev/null || true)
 audit_sql="SELECT json_build_object('action', action, 'ts', ts,
   'actor_kind', CASE WHEN actor = 'execution' THEN 'execution' ELSE 'owner' END,
   'reason', CASE WHEN action = 'disarm' THEN coalesce(payload::json #>> '{record,reason_code}', payload::json ->> 'reason_code') END,
   'issued_at', CASE WHEN action = 'arm' THEN payload::json #>> '{record,issued_at}' END,
   'env', CASE WHEN action = 'arm' THEN payload::json #>> '{record,env}' END)
-  FROM audit WHERE action IN ('arm', 'disarm') AND substr(ts, 1, 10) = '$day' ORDER BY seq"
-if [[ -n "$pg" ]] && rows=$(docker exec "$pg" psql -U qd_admin -d quantdesk -At -v ON_ERROR_STOP=1 -c "$audit_sql" </dev/null 2>/dev/null); then
+  FROM audit WHERE action IN ('arm', 'disarm')
+    AND ts::timestamptz > '$prev_close'::timestamptz AND ts::timestamptz <= '$day_close'::timestamptz ORDER BY seq"
+if ! [[ "$prev_close" =~ $iso_re && "$day_close" =~ $iso_re ]]; then
+  qd_log "the staged calendar has no previous session or no close for $day: no api-audit.jsonl"
+elif [[ -n "$pg" ]] && rows=$(docker exec "$pg" psql -U qd_admin -d quantdesk -At -v ON_ERROR_STOP=1 -c "$audit_sql" </dev/null 2>/dev/null); then
   printf '%s\n' "$rows" | { grep . || true; } | jq -c 'if type == "object" and (keys == ["action", "actor_kind", "env", "issued_at", "reason", "ts"])
         and (.action == "arm" or .action == "disarm") and (.actor_kind == "owner" or .actor_kind == "execution")
       then . else error("odd") end' > "$new/api-audit.jsonl" 2>/dev/null \
