@@ -31,8 +31,10 @@ The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI check
 
 | App (uid) | File in the container (`/run/secrets/…`) | Secret Manager name | Required |
 |---|---|---|---|
-| **execution** (10020) | `qd_alpaca_live_key_id` | `qd-execution-alpaca-live-key-id` | from go-live (P5); until then execution cannot start |
-| execution | `qd_alpaca_live_secret_key` | `qd-execution-alpaca-live-secret-key` | from go-live (P5) |
+| **execution** (10020) | `qd_alpaca_live_key_id` | `qd-execution-alpaca-live-key-id` | `absent-ok`: from the swap to live (D-032) |
+| execution | `qd_alpaca_live_secret_key` | `qd-execution-alpaca-live-secret-key` | `absent-ok`: from the swap to live |
+| execution | `qd_alpaca_paper_key_id` | `qd-execution-alpaca-paper-key-id` | `absent-ok`: the paper period only (D-032); disabled at the swap |
+| execution | `qd_alpaca_paper_secret_key` | `qd-execution-alpaca-paper-secret-key` | `absent-ok`: the paper period only |
 | execution | `qd_execution_db_password` | `qd-db-execution-password` | yes |
 | execution | `qd_engine_keys`: JSON `{"<key_id>": {"engine": "<engine>", "key": "<hex>"}}`, one entry per engine, the same keys as the engines' own `qd_publish_key` | `qd-execution-engine-keys` | yes |
 | execution | `qd_publish_key` (signs execution's calls to the api) | `qd-execution-publish-key` | yes |
@@ -61,7 +63,8 @@ The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI check
 | host | `pushover_app_token`, `pushover_user_key` | `qd-pushover-app-token`, `qd-pushover-user-key` | absent-ok |
 
 **The two rules CI enforces:**
-- The live trading key (`qd_alpaca_live_*`) is rendered **only for execution**. Every file name follows core's
+- Both broker key pairs, live (`qd_alpaca_live_*`) and paper (`qd_alpaca_paper_*`, D-032), are rendered **only for
+  execution**, each under its own Secret Manager name. Every file name follows core's
   `qd_` prefix (the final list in WAVE2's integration decisions).
 - `qd_hc_ping_key` is optional for execution in its own code; infra renders it always (the host needs the same
   secret), because a compose file secret whose file is missing stops the container from starting.
@@ -79,8 +82,8 @@ The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI check
 | Value | Secret Manager has no value (404) | Used for |
 |---|---|---|
 | `required` | the whole render refuses; nothing changes | everything else, Telegram included |
-| `optional` | no file is written (an existing one is left alone), so a compose project that mounts it **cannot start** | the live trading key only: its missing file is what keeps execution down before go-live |
-| `absent-ok` | the file is written with exactly `__qd_absent__` and a newline, 0400, owned by the app's uid, like a real value | the Pushover pair only |
+| `optional` | no file is written (an existing one is left alone), so a compose project that mounts it **cannot start** | none in the manifest today |
+| `absent-ok` | the file is written with exactly `__qd_absent__` and a newline, 0400, owned by the app's uid, like a real value | the Pushover pair, and the two broker key pairs (D-032) |
 
 Why `absent-ok`: the Pushover pair is a second paging channel beside Telegram. The render is all or nothing and
 `/run` is empty after a reboot, so a `required` Pushover secret that is missing or disabled would stop **every**
@@ -92,8 +95,16 @@ wrote as absent). `sudo qd-status` shows it in its paging section: Pushover `con
 (absent, missing or malformed), never a value. The apps' morning pager check (D-031 rule 5) is not shipped yet: until
 it is, `qd-status` is the only place a Pushover that is off shows.
 
-`ci/check-secrets-manifest.py` allows `absent-ok` only on the Pushover files, keeps the live key `optional` and
-Telegram `required`.
+Why the broker key pairs are `absent-ok` (D-032, [design/paper-account.md](design/paper-account.md) 7.2): execution
+mounts both pairs, so with `optional` a pair the owner has not created would leave no file and the project could not
+start; and at the swap the owner disables the paper versions, which `optional` would leave on disk as a stale file
+while `absent-ok` replaces it with the marker. What kept execution down before a key existed is now core's
+`read_broker_keys`: with neither pair present it refuses (`BROKER_KEY_ABSENT`), and with both (`BROKER_KEY_AMBIGUOUS`).
+An execution image older than that core reads only the live pair and takes the marker as a key value: this manifest
+ships only with or after the execution release that reads both pairs.
+
+`ci/check-secrets-manifest.py` allows `absent-ok` only on the Pushover files and the four broker key files, requires
+the broker key files to be `absent-ok`, under their own names and for execution only, and keeps Telegram `required`.
 
 What `absent-ok` does **not** cover:
 - **A read that fails** (403, 5xx, timeout) refuses the whole render, as for any secret. The VM's account is bound
