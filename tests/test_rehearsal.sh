@@ -51,7 +51,7 @@ check "the calendar is asked from nine days before today's UTC date (later than 
   grep -q 'http://172.30.0.21:8081/calendar?start=2026-12-12&end=2026-12-28' '$STUB_PAGES.argv' \
   && printf '%s\n' '$CAL' | cmp -s - '$STAGE/calendar.json'"
 check "the manifest: the date, every staged file's non-blank lines, the paper desk's file name" bash -c "
-  test \"\$(jq -c 'del(.sources)' '$STAGE/manifest.json')\" = '{\"day\":\"$D\",\"counts\":{\"calendar.json\":1,\"clone-decisions.jsonl\":1,\"clone-journal.jsonl\":2,\"clone-plans.jsonl\":0,\"execution-control.jsonl\":2,\"execution-intents.jsonl\":0,\"execution-orders.jsonl\":0,\"lab.jsonl\":2},\"lab\":{\"name\":\"$D.jsonl\"},\"figures\":{\"missing\":true},\"execution_version\":null}'"
+  test \"\$(jq -c 'del(.sources)' '$STAGE/manifest.json')\" = '{\"day\":\"$D\",\"counts\":{\"calendar.json\":1,\"clone-decisions.jsonl\":1,\"clone-journal.jsonl\":2,\"clone-plans.jsonl\":0,\"execution-control.jsonl\":2,\"execution-evidence.json\":1,\"execution-intents.jsonl\":0,\"execution-orders.jsonl\":0,\"lab.jsonl\":2},\"lab\":{\"name\":\"$D.jsonl\"},\"figures\":{\"missing\":true},\"execution_version\":null}'"
 check "the staged folder and files are handed to research's uid" \
   bash -c "grep -q 'chown -h 10040:10040 .*qd-rehearsal\\..*/lab.jsonl' '$T/docker.log'"
 check "research's rehearsal runs on its release, by date" \
@@ -391,7 +391,7 @@ check "QD-EXP-0004's inputs: the day's order events with the broker's fill time,
   && jq -se '.[0].expiry == null' '$STAGE/lab-plans.jsonl' >/dev/null \
   && jq -se '.[0].filled == false' '$STAGE/lab-plans.jsonl' >/dev/null \
   && ! grep -rqE 'acct-x|SYMX|:1\\.[56][,}]|avg_price|\"raw\"|\"limit\"' '$STAGE' \
-  && jq -e '(.sources | map(.sha256 | test(\"^[0-9a-f]{64}$\")) | all) and (.sources | length) == 8' '$STAGE/manifest.json' >/dev/null"
+  && jq -e '(.sources | map(.sha256 | test(\"^[0-9a-f]{64}$\")) | all) and (.sources | length) == 9' '$STAGE/manifest.json' >/dev/null"
 rm -rf "$T"
 
 setup; mkdir -p "$QD_ROOT/options-clone/state/plans"; echo '{torn' > "$QD_ROOT/options-clone/state/plans/plan_$D-O-1.json"; run "$LAB" "$D"
@@ -539,6 +539,44 @@ rm -rf "$T"
 setup; run "$LAB" "$D"
 check "R6: postgres not running: no api-snapshots.jsonl staged, logged" \
   bash -c "test $rc = 0 && test ! -e '$STAGE/api-snapshots.jsonl' && grep -q 'snapshots could not be read' '$T/out'"
+rm -rf "$T"
+
+# R1-R5 (execution #47, PR 7b): the end-of-day result, the reconcile block's presence, the standing unprotected latch,
+# the 09:05 pager check and the day's page ledger, each field-filtered and shape-checked; no figure, ticker or account.
+setup
+X="$QD_ROOT/execution"; mkdir -p "$X/eod" "$X/latches"
+echo '{"code":"OK","compared":4,"date":"2026-12-21","mismatches":0,"orphans":0,"ran_at":"2026-12-21T21:45:02.1Z"}' > "$X/eod/$D.json"
+echo '{"key":"2026-12-21","code":"UNPROTECTED","at":"2026-12-21T15:10:00+00:00","symbol":"SYMX"}' > "$X/latches/unprotected"
+echo '{"schema":"quantdesk/pager_check@1","ny_date":"2026-12-21","ts":"2026-12-21T14:05:00Z","channels":{"telegram":"accepted","pushover":"refused"}}' > "$X/pager-check.json"
+echo '{"order":"b9","qty":3}' > "$X/reconcile_block.json"
+{ echo '{"channel":null,"code":"UNPROTECTED","event":"page","outcome":"queued","priority":5,"proc":"serve","ts":"2026-12-21T15:10:01+00:00"}'
+  echo '{"channel":null,"code":"PAGER_OK","event":"page","outcome":"queued","priority":4,"proc":"job","ts":"2026-12-20T14:05:00+00:00"}'
+} > "$X/pages.jsonl"
+echo '{"schema":"quantdesk/order_event@1","event":"sent","seq":11,"intent_id":"i1","engine":"options_clone","account_ref":"acct-x","client_order_id":"i1-x1","broker_order_id":"b5","broker_status":"accepted","qty_filled":0,"avg_price":null,"reason_code":null,"raw":"{\"type\":\"limit\",\"limit_price\":\"1.55\",\"symbol\":\"SYMX\"}","ts":"2026-12-21T15:30:00Z"}' >> "$X/journal/execution.jsonl"
+run "$LAB" "$D"
+check "R1-R5: the evidence staged field-filtered, the reconcile block only as present, the day's pages only" \
+  bash -c "test $rc = 0 && jq -e '. == {eod: {date: \"2026-12-21\", ran_at: \"2026-12-21T21:45:02.1Z\", compared: 4, mismatches: 0, orphans: 0, code: \"OK\"},
+             reconcile_block: true, latch_unprotected: {code: \"UNPROTECTED\", at: \"2026-12-21T15:10:00+00:00\"},
+             pager_check: {ny_date: \"2026-12-21\", channels: {telegram: \"accepted\", pushover: \"refused\"}},
+             pages: [{channel: null, code: \"UNPROTECTED\", event: \"page\", outcome: \"queued\", priority: 5, proc: \"serve\", ts: \"2026-12-21T15:10:01+00:00\"}]}' \
+       '$STAGE/execution-evidence.json' >/dev/null && ! grep -rqE 'SYMX|\"b9\"|\"order\"|acct-x|1\.55' '$STAGE' \
+    && jq -se 'map(select(.event == \"sent\"))[0] | .order_type == \"limit\" and .broker_status == \"accepted\"' '$STAGE/execution-orders.jsonl' >/dev/null"
+rm -rf "$T"
+setup; run "$LAB" "$D"
+check "R1-R5: none of execution's evidence files there: each null, the block absent, nothing refused" \
+  bash -c "test $rc = 0 && jq -e '. == {eod: null, reconcile_block: false, latch_unprotected: null, pager_check: null, pages: null}' '$STAGE/execution-evidence.json' >/dev/null"
+rm -rf "$T"
+setup; X="$QD_ROOT/execution"; mkdir -p "$X/eod"
+echo '{"code":"OK","compared":4,"date":"2026-12-21","mismatches":"none","orphans":0,"ran_at":"2026-12-21T21:45:02Z"}' > "$X/eod/$D.json"
+printf '%s\n' '{"channel":null,"code":"X","event":"page","outcome":"queued","priority":5,"proc":"serve","ts":"2026-12-21T15:00:00+00:00","text":"R1"}' > "$X/pages.jsonl"
+echo 'not json' > "$X/pager-check.json"
+run "$LAB" "$D"
+check "R1-R5: an evidence file of another shape is staged as unreadable, never as its content" \
+  bash -c "test $rc = 0 && jq -e '.eod == \"unreadable\" and .pages == \"unreadable\" and .pager_check == \"unreadable\"' '$STAGE/execution-evidence.json' >/dev/null \
+    && ! grep -q R1 '$STAGE/execution-evidence.json'"
+rm -rf "$T"
+setup; X="$QD_ROOT/execution"; mkdir -p "$X/latches"; ln -s /etc/hostname "$X/latches/unprotected"; run "$LAB" "$D"
+check "R1-R5: an evidence file that is a symbolic link refuses, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
 rm -rf "$T"
 
 setup; run
