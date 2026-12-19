@@ -1,5 +1,5 @@
-# Vendored from quantdesk-execution jobs.yaml at 62d565f (feat/foundation); pager-check from execution's A9
-# (feat/pushover-pager-check). Change it there, then copy here by pull request.
+# Vendored from quantdesk-execution jobs.yaml at 52d178e (integration; its release to main is pending: the host must run a
+# release that carries 52d178e, with the pager-check command, before these timers are installed). Change it there, then copy here by pull request.
 # Scheduled work of quantdesk-execution, in quantdesk-infra's jobs.schema.json shape. qd-render-units turns each job
 # into qd-execution-<name>.timer/.service running `docker compose -p qd-execution run --rm job <args>`. Calendars are
 # New York time (no zone suffix: infra always reads them in America/New_York). Exit codes: 0 ok, 3 refused (pages),
