@@ -42,7 +42,10 @@
 #      failed run leaves no partial staging, and a path that is a symbolic link is refused. manifest.json holds the date, the non-blank line count of each staged file, and the paper desk's
 #      file name or the owner's no-paper-file record; research refuses inputs that do not match it;
 #   2. runs research's `rehearsal` command on its current release (qd-job), which writes drift's two inputs, the
-#      drift report and the session result, once, and prints the verdict.
+#      drift report and the session result, once, and prints the verdict; on a day execution's journal shows armed
+#      under env paper (an arm whose span touches the date), research's `armed` command instead (QD-EXP-0004, its
+#      result under reports/armed/options_clone/<date>.json; exit 8 not_armed, and 7 closed once it is superseded),
+#      its verdict printed only when research's exit and that result file agree.
 # Exit: research's own code: 0 pass, 1 fail, 3 insufficient (each writes the session's result); 7 closed (the
 # experiment was superseded: the closing report, no verdict); 6 not a full session
 # (nothing written); 2 refused (QD-EXP-0003 not ACCEPTED, a day out of order or already scored, the experiment
@@ -477,6 +480,7 @@ case "$command:$rc:$verdict" in
   armed:1:fail) qd_log "$day: FAIL. A check failed or a difference is unexplained; research's line above and its result say which." ;;
   armed:3:insufficient) qd_log "$day: INSUFFICIENT; see research's line above for why" ;;
   armed:8:not_armed) qd_log "$day: NOT_ARMED. No paper arming covered the entry window; recorded, never a pass." ;;
+  armed:7:closed) qd_log "$day: CLOSED. QD-EXP-0004 is superseded; its closing report is written, with no verdict." ;;
   armed:*) qd_log "$day: ERROR: exit $rc, no verdict (research's line above, if any, says why)" ;;
   rehearsal:0:pass) qd_log "$day: PASS; see research's line above" ;;
   rehearsal:1:fail) qd_log "$day: FAIL. A paper-desk entry has no QuantDesk would-be entry and no registered explanation." ;;
