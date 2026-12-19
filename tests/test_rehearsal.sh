@@ -268,6 +268,18 @@ check "a second staging replaces the first whole, and leaves no temporary folder
   bash -c "test $rc = 0 && test ! -e '$STAGE/stale.txt' && test -e '$STAGE/manifest.json' && test -z \"\$(ls -A '$QD_ROOT' | grep qd-rehearsal)\""
 rm -rf "$T"
 
+# An empty journal is its own case, never pipefail's silent 1 (1 is FAIL): the clone's (a past day: never ended) is
+# staged and research scores it insufficient; execution's always starts with its genesis disarm, so empty refuses.
+setup; utc=$(addd "$D" 1); export STUB_UTC_TODAY="$utc" STUB_MD_TODAY="$utc" STUB_NY_NOW="$utc 1200"; unset STUB_CURL_ANSWER
+: > "$QD_ROOT/options-clone/journal/options_clone.jsonl"; run "$LAB" "$D"
+check "an empty clone journal of a past day: staged, logged as empty, exit 0 (research: clone_not_ended)" \
+  bash -c "test $rc = 0 && test -f '$STAGE/clone-journal.jsonl' && grep -q \"the clone's journal is empty\" '$T/out'"
+rm -rf "$T"
+setup; : > "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
+check "an empty execution journal: refused (exit 2, never 1), named, nothing staged" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q \"execution's journal is empty\" '$T/out'"
+rm -rf "$T"
+
 setup; printf '%s\n' '{not json' '{"event":"after"}' >> "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
 check "a failed staging leaves nothing: no staging folder, no temporary folder" \
   bash -c "test $rc = 2 && test ! -e '$STAGE' && test -z \"\$(ls -A '$QD_ROOT' | grep qd-rehearsal)\""
