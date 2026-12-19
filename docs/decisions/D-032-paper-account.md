@@ -28,16 +28,18 @@
    container may hold one usable key pair, never two. The api's config lists exactly one `account_ref`.
 3. **What `env` may change, and nothing else.** Core derives from `env` the two trading hosts, the key-pair file names
    and the prefix direction. Arming carries `env`; it must equal the policy's, the api's own config and the owner's
-   dialog (`ENV_MISMATCH`). The snapshot carries `env` (`quantdesk/snapshot@2`, required). No other code in the order
-   path reads `env`; a test in each service proves it.
+   dialog (`ENV_MISMATCH`). The snapshot carries `env` (`quantdesk/snapshot@2`, required). No code in the order path
+   branches on `env` (the page prefix, the api's `ENV_MISMATCH` check and the console's label may); a test in each
+   service proves it.
 4. **No flag, no mode switch, no simulator, no shadow mode.** No environment variable, option, image setting or default
    selects `env`; it lives only in owner-written files. Orders go to the broker; nothing is simulated or held back.
 5. **Shown everywhere.** The console shows `PAPER` or `LIVE` with an icon and a word on every page and in the arm
    dialog, from the snapshot; when it cannot know, it says "Environment unknown" and never shows live. Pages carry the
    word `PAPER` while the desk is on paper (never an account number or a symbol).
-6. **Verified before anything is sent.** Execution checks the broker's account against the policy when it starts. A
-   proven mismatch refuses to start; an account it cannot read yet holds **every** send, exits included, until a read
-   passes. A `QD-` record in quantdesk-research is written and accepted before that change is built.
+6. **Verified before anything is sent.** The broker adapter refuses every send (orders, cancels and do-not-exercise
+   instructions, from the server or any job) until that process has checked the broker's account against the policy.
+   A proven mismatch refuses to start; an account it cannot read yet holds **every** send, exits included, until a
+   read passes. The account-facts check requires the options level to **equal** the owner's figure in the policy. A `QD-` record in quantdesk-research is written and accepted before that change is built.
 7. **The lab stays apart.** Nothing is imported from the lab; anything copied follows each repo's port rule at
    `trading-lab-research@96b66c09`. The lab's paper accounts stay on the deny list. Deny-list numbers live only in the
    owner's private config on the host, never in a repository.
@@ -45,19 +47,22 @@
    ever filed under the live ref.
 9. **Owner-only, as D-030.** The owner opens and funds both accounts, holds and enters both key pairs, sets every
    dollar figure (on paper at the figures he would use live, and the paper balance at the planned live funding), sets
-   the paper account to 1x margin, no shorting and options level 2 or more, arms each session, and performs the swap to
+   the paper account's whole configuration equal to the live account's (options level, shorting, margin multiplier,
+   PDT and day-trade buying-power checks), arms each session, and performs the swap to
    live by the written procedure (design section 13). Agents never see a key, reach the host, arm, or place an order.
 10. **Evidence.** Paper sessions are rehearsal evidence. They do **not** count toward P5's clean sessions or any `QD-`
     evidence gate. Armed paper sessions start on **Wed 23 Dec 2026** (New York), after a pre-registered record
     (`QD-EXP-0004`) is accepted; Monday 21 stays a disarmed rehearsal.
-11. **Proxy.** The egress proxy allows `paper-api.alpaca.markets` for execution only, beside the live trading host,
-    which stays allowed.
+11. **Proxy.** During the paper period the egress proxy allows `paper-api.alpaca.markets` for execution only, beside
+    the live trading host, which stays allowed. At the swap to live the paper host is removed again (to be confirmed
+    by the owner; design sections 7.1 and 13).
 
 ## Consequences
 
 - Core v0.4.0: `Environment.PAPER`, paper trading hosts, `read_broker_keys`, the stricter policy file, the control
-  `env` enum, snapshot `@2`. Readers (api, console, research) re-vendor before execution sends `@2`; the deploy window
-  shows "Environment unknown" for minutes.
+  `env` enum, snapshot `@2`. Readers (api, console, research) re-vendor before execution sends `@2`; the api accepts
+  snapshot `@1` and `@2` for one release, so the deploy window shows "Environment unknown" only until execution
+  restarts. A rollback restores the old policy and `api.json` with the old images (design section 12a).
 - New secret names `qd-execution-alpaca-paper-key-id` / `-secret-key`; both broker pairs become `absent-ok`, so
   disabling one in Secret Manager removes it from the container.
 - Rule 1 of every `quantdesk-*` AGENTS.md drops "paper profile" and gains one fixed sentence; console rule 4 allows
