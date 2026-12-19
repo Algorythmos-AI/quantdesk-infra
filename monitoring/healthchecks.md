@@ -42,6 +42,7 @@ final heads (2026-11-29; market-data's three from `ec1c2d2`, 2026-12-05; `qd-mar
 | `qd-api-health-digest` | api's `health-digest` job: a success ping every time the digest is built, whatever it found (`quantdesk-api` `jobs.run_digest`). It never sends `/fail`: a degraded desk is told by the digest's own priority-4 page. A digest that cannot be built exits non-zero and pings nothing, so this check pages after its grace and `qd-alert@` pages the unit | `0 7 * * 1-5` | 30 min | the morning digest did not run or could not be built. It never means a service was found down: the digest's own page says that |
 | `qd-api-desk-watch` | **once api #30 is released:** the api's desk watch, a thread in `serve`, every 60 s, all week: success while the desk is not watched or is fine, `/fail` with `SNAPSHOT_STALE`, `POSITION_UNPROTECTED` or `DB_UNREADABLE` (below). **Create it before deploying the api release that carries #30**: a ping to a slug not yet created is refused and nothing pages | period 1 min (Simple) | 2 min | **armed or holding, and execution's snapshots have stopped reaching the api, or a position has had no stop at the broker for over 60 s in the session**; or the api cannot read its database |
 | `qd-api-clone-heartbeat` | **once api #30 is released:** the same watcher: success outside its window, `/fail` with `HEARTBEAT_STALE` or `DB_UNREADABLE` (below). **Create it with the one above** | period 1 min (Simple) | 2 min | **options_clone is armed or holding in the session and its heartbeat is lost** (over 30 s old, missing, or its snapshot over 120 s old) |
+| `qd-api-page-lost` | **once [api #34](https://github.com/Algorythmos-AI/quantdesk-api/pull/34) is released:** the same watcher, every 60 s, all week, whether or not the desk is watched: `/fail` with `PAGE_LOST` while the api holds a record of a priority-5 page it could not deliver, `/fail` with `PAGER_UNAVAILABLE` while it cannot build its pager, success (`none_lost`) otherwise (below). **Create it before deploying the api release that carries #34** | period 1 min (Simple) | 2 min | **a priority-5 page (an engine's, relayed by the api, or the api's own) reached neither Pushover nor Telegram.** It stays down until the owner clears it on the host: it never heals by itself |
 | `qd-anchor` | `qd-anchor` (host) | `*/15 9-16 * * 1-5` | 20 min | journals not anchored off the host |
 | `qd-market-data-live` | `qd-md-live` (host), every 5 min 04:00–19:55: `GET /health` on market-data's address; 200 (`ok` or `degraded`) pings, a 503 or no answer pings `/fail` and the unit fails; on a 200 it also adds up `tape/dropped/*.json` and pages "market-data is dropping tape rows" itself when the total has grown (at most hourly; the ping and the unit stay a success) (market-data's own `liveness-ping` job of `ec1c2d2` would do the same from inside, but is not rendered: one fixed job address, `docs/runbooks/p2-record.md` defect 2) | `*/5 4-19 * * 1-5` | 10 min | **market-data is not answering `/health`, or the job that asks cannot run: no data, so no entries.** The 60 s heartbeat to the api shows the same on the console; this one is off the host |
 | `qd-market-data-probe` | the `entitlement-probe` job at 06:30 (`/fail` with the exit code when SIP or OPRA did not answer 200) | `30 6 * * 1-5` | 15 min (the job's timeout is 300 s) | the pre-session entitlement check did not run or failed: market-data serves nothing until a probe passes |
@@ -100,6 +101,23 @@ already holds; the body is one fixed word.
 | `qd-api-clone-heartbeat` | `HEARTBEAT_STALE` | on a session day from 09:25 New York to the close, while options_clone is armed or holding: its heartbeat age is missing or over 30 s, the newest snapshot does not list it, or that snapshot is over 120 s old |
 | both | `DB_UNREADABLE` | the api cannot read its database (a 5 s limit on each read) |
 
+### `qd-api-page-lost` (once api #34 is released)
+
+The api records every priority-5 page it could not deliver in `/srv/quantdesk/api/page-lost.json` (UTC times and a count, never the page's text). That covers an engine's page answered 503 `PAGE_LOST` by the relay, a loss the flush thread finds, and a loss found by a job (anchor, digest). The same watcher pings `/fail PAGE_LOST` while that record exists, and also when a loss could not be written or the api's data folder cannot be read or written (fail closed). Because the record is a file, the check is judged even when the database is down.
+
+The page that was lost went to Pushover and Telegram, so **this check must reach the owner some other way**. See "Integrations" below.
+
+It never heals by itself. Once you know what the lost page meant to say (the engine's journal, the broker), clear it on the host:
+
+```bash
+sudo qd-job api clear-page-lost job clear-page-lost                       # prints count, first_at, last_at; clears nothing
+sudo qd-job api clear-page-lost job clear-page-lost --through <last_at>   # clears it only if <last_at> is still the record's
+```
+
+`<last_at>` is copied exactly as the first command prints it, in the form `2026-12-19T14:30:05.123456Z`. The api writes and accepts only that `Z` form, because `qd-job` refuses an argument with a `+`. A loss recorded after you looked changes `last_at`, so the clear is refused and prints the new count and `last_at`. For a record that cannot be read, use `--through UNREADABLE`. The check recovers within two minutes.
+
+With no loss on record, the same check fails `PAGER_UNAVAILABLE` while the api cannot build its pager (a bad Telegram pair): no page can be sent at all. A priority-5 page relayed then is recorded as a loss. Every api process also shows `page_record` down on its own `/health` (the console's Operations page) while a loss is held.
+
 A check fails once 2 of its last 3 ticks were bad; a first bad tick sends nothing, never a success. Not watched, or
 outside its window, a check pings success. A broker position that no engine lists makes the desk watched but is not
 judged for protection here: execution's reconcile owns it (`UNKNOWN_POSITION`). A watcher that stops, or an api
@@ -113,6 +131,7 @@ Tier as in [../docs/runbooks/alert-tiers.md](../docs/runbooks/alert-tiers.md). P
 | Check | Tier | Integrations |
 |---|---|---|
 | `qd-execution`, `qd-api-desk-watch`, `qd-api-clone-heartbeat` (the last two once created for api #30) | URGENT | Pushover at emergency priority, and Telegram |
+| `qd-api-page-lost` (once created for api #34) | URGENT | **a channel other than Pushover and Telegram**, such as healthchecks.io's email or SMS (or a phone call) integration. Pushover and Telegram may be attached as well, but they are the channels whose loss this check reports, so they cannot be the only ones |
 | `qd-market-data-live`, `qd-anchor`, `qd-postgres-live` | URGENT | Pushover at emergency priority, and Telegram |
 | `qd-options-clone-session`, `qd-execution-expiry-sweep`, `qd-execution-eod-reconcile` (once their jobs leave `jobs/parked/` and the checks are created) | URGENT | Pushover at emergency priority, and Telegram |
 | `qd-drill` | none (the owner's drill) | Pushover at emergency priority, and Telegram, so that the drill proves the emergency path |
@@ -141,17 +160,22 @@ Each in healthchecks.io's web UI, in the `quantdesk` project. No step here reads
 1. **Before deploying the api release that carries api #30:** create `qd-api-desk-watch` and
    `qd-api-clone-heartbeat`, exactly these slugs, kind Simple, period 1 min, grace 2 min. You should see both in the
    project with no ping yet; after the deploy, both show a ping each minute.
-2. **`qd-execution`:** confirm it is Simple, period 1 min, grace 1 min. **When you deploy execution #41, raise the
+2. **Before deploying the api release that carries api #34:** create `qd-api-page-lost`, exactly this slug, kind
+   Simple, period 1 min, grace 2 min. Attach an integration that is **not** Pushover or Telegram (healthchecks.io's
+   email or SMS, or a phone call), because a lost page means those two just failed. Send it a test from
+   healthchecks.io and confirm that it arrives on that channel. After the deploy, it shows a `none_lost` ping each
+   minute.
+3. **`qd-execution`:** confirm it is Simple, period 1 min, grace 1 min. **When you deploy execution #41, raise the
    grace to 2 min** in the same window. Under #41 a single unfit tick, or a tick where the gateway lock is busy for more
    than 5 s, sends no ping at all; with a 1-minute grace the next ping then lands right on the deadline and can ring the
    emergency channel for nothing. A 2-minute grace absorbs one silent tick; a dead gateway still pages within 3 minutes.
-3. **Pushover at emergency priority** (once Pushover is set up for D-031): add a Pushover integration at emergency
+4. **Pushover at emergency priority** (once Pushover is set up for D-031): add a Pushover integration at emergency
    priority and attach it to every URGENT row of "Integrations" above, and to `qd-drill`. Keep Telegram attached to
    each. You should see both integrations on each of those checks, and Telegram alone on the WARN checks.
-4. **Around host work** ([D-031](../docs/decisions/D-031-second-pager.md), item 8): pause the URGENT checks before a
+5. **Around host work** ([D-031](../docs/decisions/D-031-second-pager.md), item 8): pause the URGENT checks before a
    deploy or `qd-install-units`, and resume them afterwards, so a planned gap in the pings does not ring the emergency
    channel.
-5. **End-to-end test, with the iPhone on silent and in Sleep focus:** run the dead-man drill of
+6. **End-to-end test, with the iPhone on silent and in Sleep focus:** run the dead-man drill of
    [../docs/runbooks/owner-p1-checklist.md](../docs/runbooks/owner-p1-checklist.md) ("The dead-man page fires") on
    `qd-drill`: unpause it, ping it once, then stop pinging. When it goes down the phone must ring through silent and
    Sleep, and keep ringing until you acknowledge it in Pushover; Telegram shows the alert too. Pause `qd-drill`

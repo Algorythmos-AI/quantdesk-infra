@@ -5,7 +5,11 @@ Every scenario is a named function that ends by asserting a safe end state. Each
 recorded and the next scenario still runs, and a scenario that breaks something restores it in `finally`. The driver
 speaks to the api only from inside the stack (`docker compose exec` into the probe client on qd-internal); nothing is
 published on the runner. Pages are read from the api's page spool: the stack has no egress, so every page the api
-raises is spooled, and the spool is the page sink.
+raises is spooled, and the spool is the page sink. Since core v0.3.0 the spool is one folder per channel
+(`spool/<channel>/*.json`, core alerts.py `_spool`), with core 0.2.0's flat `spool/*.json` still counted. Core's
+`spool_count()` counts the configured channels' folders; the driver cannot see the api's channel list, so it counts
+every folder present except those whose name starts with a dot (`.p5`, the overdue-page markers, which are not
+pages). With the stack's channels the two counts are the same.
 
 Stdlib only. Exit 0 only when no built scenario failed AND at least `BUILT_EXPECTED` scenarios are built: a row that
 quietly goes back to NOT BUILT fails the job. Every run prints "built N of M" (and the table) to stdout and, when set,
@@ -270,16 +274,20 @@ class Stack:
         r = self.compose("exec", "-T", "api", "python", "-I", "-c", code, check=False)
         return r.stdout.decode().strip()
 
+    # Every spooled page file: the flat 0.2.0 spool and each channel folder (core v0.3.0), never a dot-folder.
+    SPOOL_FILES = (
+        "import pathlib; s = pathlib.Path('/data/alerts/spool');"
+        " f = sorted((p for p in [*s.glob('*.json'), *s.glob('*/*.json')]"
+        " if not p.parent.name.startswith('.')), key=lambda p: p.name);"
+    )
+
     def spooled_pages(self) -> int:
-        out = self.api_python("import pathlib; print(len(list(pathlib.Path('/data/alerts/spool').glob('*.json'))))")
+        out = self.api_python(self.SPOOL_FILES + " print(len(f))")
         return int(out) if out.isdigit() else -1
 
     def newest_page(self) -> dict[str, Any]:
         """The newest spooled page (core names spool files by time_ns, so the last in name order)."""
-        code = (
-            "import pathlib; f = sorted(pathlib.Path('/data/alerts/spool').glob('*.json'));"
-            " print(f[-1].read_text() if f else '{}')"
-        )
+        code = self.SPOOL_FILES + " print(f[-1].read_text() if f else '{}')"
         try:
             doc = json.loads(self.api_python(code) or "{}")
         except ValueError:
@@ -416,9 +424,12 @@ def s08_api_down(st: Stack) -> list[str]:
     check(beat is not None, f"{MD} has no stored heartbeat before the stop")
     seq = st.control_state().get("audit_head", {}).get("seq")
     check(isinstance(seq, int) and seq > 0, f"the audit chain is empty before the stop (head {seq}): run s08 after s12")
+    # One page of its own first, so "the spool is unchanged" compares a non-empty spool, never 0 with 0.
+    r = st.signed_post("/internal/alerts", alert_doc(now(), f"fullstack-s08-{int(time.time())}"))
+    check((r.json() or {}).get("status") == "spooled", f"s08's own page was not spooled: {r.body[:200]}")
     spool = st.spooled_pages()
     journals = st.journal_sizes()
-    check(spool >= 0 and all(n > 0 for n in journals.values()), f"before: spool {spool}, journals {journals}")
+    check(spool >= 1 and all(n > 0 for n in journals.values()), f"before: spool {spool}, journals {journals}")
 
     st.compose("stop", "api")
     try:

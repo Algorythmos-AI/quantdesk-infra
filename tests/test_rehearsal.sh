@@ -8,11 +8,12 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 fails=0
 check() { local n="$1"; shift; if "$@"; then echo "ok   $n"; else echo "FAIL $n"; sed 's/^/     | /' "$T/out"; fails=$((fails+1)); fi; }
 D=2026-12-21
+echo "bash ${BASH_VERSION}: the staging tests run the key loop and every jq filter on this bash"
 setup() {
   T=$(mktemp -d)
   export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_INFRA="$HERE/.." QD_RUN="$T/run" QD_PAGING="$T/paging" \
     STUB_LOG="$T/docker.log" STUB_STATE="$T" STUB_PAGES="$T/pages" PATH="$HERE/stubs:$PATH"
-  unset STUB_RUN_RC STUB_RUN_WRITES STUB_MD_TODAY STUB_CLOSE_RC STUB_CLOSE_WRITES STUB_EXEC_STARTED
+  unset STUB_RUN_RC STUB_RUN_WRITES STUB_MD_TODAY STUB_PSQL_ROWS STUB_CLOSE_RC STUB_CLOSE_WRITES STUB_EXEC_STARTED
   export STUB_UTC_TODAY="$D"   # the evening of the session, UTC
   export STUB_NY_NOW="$D 1800"   # the evening of the session, New York
   # market-data's /calendar body (as tests/test_host_commands.py answers it) and curl's -w code
@@ -42,9 +43,9 @@ check "a full evening: exit 0" test "$rc" = 0
 check "the clone's and the paper desk's inputs are staged, as copies" bash -c "cmp -s '$LAB' '$STAGE/lab.jsonl' \
   && cmp -s '$QD_ROOT/options-clone/journal/options_clone.jsonl' '$STAGE/clone-journal.jsonl' \
   && cmp -s '$QD_ROOT/options-clone/state/decisions/$D.jsonl' '$STAGE/clone-decisions.jsonl'"
-check "execution's arm and disarm records: type, env and times only, no account, no limit" bash -c "
+check "execution's arm and disarm records: type, env, times and a disarm's reason_code only, no account, no limit" bash -c "
   printf '%s\n' '{\"type\":\"arm\",\"env\":\"live\",\"issued_at\":\"2026-12-18T14:00:00Z\",\"expires_at\":\"2026-12-18T21:00:00Z\"}' \
-    '{\"type\":\"disarm\",\"ts\":\"2026-12-18T15:00:00Z\"}' | cmp -s - '$STAGE/execution-control.jsonl' \
+    '{\"type\":\"disarm\",\"ts\":\"2026-12-18T15:00:00Z\",\"reason_code\":\"OWNER\"}' | cmp -s - '$STAGE/execution-control.jsonl' \
   && ! grep -q 'acct\|usd\|budget' '$STAGE/execution-control.jsonl'"
 check "the calendar is asked from nine days before today's UTC date (later than ten before the date) to a week after and staged as answered" bash -c "
   grep -q 'http://172.30.0.21:8081/calendar?start=2026-12-12&end=2026-12-28' '$STUB_PAGES.argv' \
@@ -370,7 +371,7 @@ echo '{"trade_id":"2026-12-21-O-1","date":"2026-12-21","root":"R1","symbol":"SYM
 echo '{"trade_id":"2026-12-18-O-1","root":"R1"}' > "$QD_ROOT/options-clone/state/plans/plan_2026-12-18-O-1.json"
 echo '{"trade_id":"2026-12-21-O-1","root":"R1","symbol":"SYMX","side":"call","setup":"s","signal_bar":"10:02","state":"cancelled","fill":null,"filled_at":"","exit_reason":"","exit_at":"","broker_stop":"","limit":1.6}' \
   > "$T/plans/plan_2026-12-21-O-1.json"
-echo '{"bar":"10:02","root":"R1","action":"entered","word":"R1 above","event":"earnings R1","signals":[{"setup":"s","side":"call","gates":{"g":{"value":1,"note":"R1"}},"contract_miss":{"age_s":3,"occ":"SYMX261221C00001000"},"reason":"g","failed":["g"],"why":{"codes":["X"],"text":"R1"},"strike":101}]}' >> "$LAB"
+echo '{"bar":"10:02","root":"R1","action":"entered","word":"R1 above","event":"earnings R1","signals":[{"setup":"s","side":"call","gates":{"g":{"value":1,"note":"R1"},"spy_vs_vwap":{"value":"R1 above"},"name_vs_vwap":{"value":1},"remaining_move":{"value":2},"shock":{"value":{"paused_until":"10:30","move":"R1 3%"}},"event":{"value":"earnings R1"}},"contract_miss":{"age_s":3,"reason":"stale-quote","occ":"SYMX261221C00001000"},"reason":"g","failed":["g"],"why":{"codes":["X"],"text":"R1"},"strike":101}]}' >> "$LAB"
 echo '{"bar":"10:02","root":"R1","action":"entered"}' >> "$QD_ROOT/options-clone/state/decisions/$D.jsonl"
 echo '{"schema":"quantdesk/health@1","service":"execution","version":"exec-48ab","status":"ok"}' > "$QD_ROOT/execution/health.json"
 cj="$QD_ROOT/options-clone/journal/options_clone.jsonl"
@@ -396,7 +397,7 @@ check "QD-EXP-0004: a root is staged only as this run's token, the same in both 
   && grep -qx '{\"bar\":\"10:04\"}' '$STAGE/lab.jsonl'"
 check "the decision lines: only the fields the scorers read, so no ticker in clear" \
   bash -c "jq -se '.[-1] == {bar: \"10:02\", root: \"$tok\", action: \"entered\", signals: [{setup: \"s\", side: \"call\",
-             gates: {g: {value: 1}}, contract_miss: {age_s: 3}, reason: \"g\", failed: [\"g\"], why: {codes: [\"X\"]}}]}' \
+             gates: {shock: {value: {paused_until: \"10:30\"}}, event: {value: \"other\"}}, contract_miss: {age_s: 3, reason: \"stale-quote\"}, reason: \"g\", failed: [\"g\"], why: {codes: [\"X\"]}}]}' \
        '$STAGE/lab.jsonl' >/dev/null && ! grep -qE 'R1|SYMX|101' '$STAGE/lab.jsonl' '$STAGE/clone-decisions.jsonl'"
 check "the clone's journal: only the rows and fields the scorers read, its roots as this run's tokens" \
   bash -c "jq -se 'map(.event) == [\"armed\",\"names\",\"premarket\",\"session_end\"]
@@ -513,6 +514,25 @@ for bad in 21-12-2026 "2026-12-21;x" ""; do
   check "a bad date '$bad': exit 2" test "$rc" = 2
   rm -rf "$T"
 done
+
+# The api's audit rows for arm and disarm of the day (the owner's disarms live there): action, ts, actor kind and a
+# disarm's reason only, read from postgres through docker exec; the owner's actor label never leaves it.
+setup; export STUB_PSQL_ROWS='{"action":"arm","ts":"2026-12-21T14:00:01Z","actor_kind":"owner","reason":null}
+{"action":"disarm","ts":"2026-12-21T16:00:00Z","actor_kind":"owner","reason":"OWNER"}'
+run "$LAB" "$D"
+check "the api's arm and disarm audit rows of the day: action, ts, actor kind and reason only" \
+  bash -c "test $rc = 0 && jq -se 'length == 2 and .[1] == {action: \"disarm\", ts: \"2026-12-21T16:00:00Z\", actor_kind: \"owner\", reason: \"OWNER\"}
+             and all(.[]; keys == [\"action\",\"actor_kind\",\"reason\",\"ts\"])' '$STAGE/api-audit.jsonl' >/dev/null \
+    && grep -q 'psql' '$STUB_LOG' && jq -e '.sources | map(.staged) | index(\"api-audit.jsonl\")' '$STAGE/manifest.json' >/dev/null"
+rm -rf "$T"
+setup; export STUB_PSQL_ROWS='{"action":"disarm","ts":"2026-12-21T16:00:00Z","actor_kind":"owner","reason":"OWNER","actor":"label"}'
+run "$LAB" "$D"
+check "an audit row with any other field: refused, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+setup; unset STUB_PSQL_ROWS; run "$LAB" "$D"
+check "postgres not running: no api-audit.jsonl staged (research reads the owner's disarms as unknown), logged" \
+  bash -c "test $rc = 0 && test ! -e '$STAGE/api-audit.jsonl' && grep -q 'audit rows could not be read' '$T/out'"
+rm -rf "$T"
 
 setup; run
 check "no argument: usage, exit 2" bash -c "test $rc = 2 && grep -q usage '$T/out'"

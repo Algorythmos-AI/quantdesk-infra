@@ -17,6 +17,8 @@ case "$1" in
     done
     exit 1 ;;
   exec)
+    # docker exec <postgres> psql ...: STUB_PSQL_ROWS are the rows the query prints; unset, postgres is not there
+    if [[ "$*" == *psql* ]]; then [[ -n "${STUB_PSQL_ROWS:-}" ]] || exit 1; printf '%s\n' "$STUB_PSQL_ROWS"; exit 0; fi
     # docker exec <cid> pg_dump ...: STUB_GROUP_SIG_ON_DUMP=<SIG> sends that signal to qd-rollback's process group, as
     # the terminal's Ctrl-C does (this stub dies of it too when it is in that group).
     if [[ -n "${STUB_GROUP_SIG_ON_DUMP:-}" ]]; then
