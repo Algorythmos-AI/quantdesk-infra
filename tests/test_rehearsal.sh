@@ -12,13 +12,15 @@ setup() {
   T=$(mktemp -d)
   export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_INFRA="$HERE/.." QD_RUN="$T/run" QD_PAGING="$T/paging" \
     STUB_LOG="$T/docker.log" STUB_STATE="$T" STUB_PAGES="$T/pages" PATH="$HERE/stubs:$PATH"
-  unset STUB_RUN_RC
+  unset STUB_RUN_RC STUB_RUN_WRITES
+  export STUB_NY_NOW="$D 1800"   # the evening of the session, New York
   # market-data's /calendar body (as tests/test_host_commands.py answers it) and curl's -w code
   CAL='{"covers":{"start":"2026-01-02","end":"2027-12-31"},"fetched_at":"2026-12-21T21:00:00+00:00","sessions":[{"date":"2026-12-21","open":"2026-12-21T09:30:00-05:00","close":"2026-12-21T16:00:00-05:00","half_day":false},{"date":"2026-12-24","open":"2026-12-24T09:30:00-05:00","close":"2026-12-24T13:00:00-05:00","half_day":true},{"date":"2026-12-28","open":"2026-12-28T09:30:00-05:00","close":"2026-12-28T16:00:00-05:00","half_day":false}],"start":"2026-12-21","end":"2026-12-28","quality":{"ok":true,"codes":[]}}'
   export STUB_CURL_ANSWER="$CAL"$'\n'200
   mkdir -p "$QD_ROOT/releases" "$QD_ROOT/options-clone/journal" "$QD_ROOT/options-clone/state/decisions"
   printf 'QD_IMAGE_RESEARCH=ghcr.io/algorythmos-ai/quantdesk-research@sha256:%064d\n' 1 > "$QD_ROOT/releases/research.env"
-  echo '{"event":"armed"}' > "$QD_ROOT/options-clone/journal/options_clone.jsonl"
+  printf '%s\n' '{"ts":"2026-12-21T14:25:00+00:00","event":"armed"}' \
+    '{"ts":"2026-12-21T21:05:00+00:00","event":"session_end"}' > "$QD_ROOT/options-clone/journal/options_clone.jsonl"
   echo '{"bar":"10:04"}' > "$QD_ROOT/options-clone/state/decisions/$D.jsonl"
   LAB="$T/paper/$D.jsonl"; mkdir -p "$T/paper"
   printf '%s\n\n%s\n' '{"bar":"10:04"}' '{"bar":"14:28"}' > "$LAB"   # a blank line is not counted
@@ -43,22 +45,76 @@ check "execution's arm and disarm records: four fields each, no account, no limi
   printf '%s\n' '{\"type\":\"arm\",\"issued_at\":\"2026-12-18T14:00:00Z\",\"expires_at\":\"2026-12-18T21:00:00Z\"}' \
     '{\"type\":\"disarm\",\"ts\":\"2026-12-18T15:00:00Z\"}' | cmp -s - '$STAGE/execution-control.jsonl' \
   && ! grep -q 'acct\|usd\|budget' '$STAGE/execution-control.jsonl'"
-check "the calendar is asked from the first session to a week after the date and staged as answered" bash -c "
-  grep -q 'http://172.30.0.21:8081/calendar?start=2026-12-21&end=2026-12-28' '$STUB_PAGES.argv' \
+check "the calendar is asked from ten days before to a week after the date and staged as answered" bash -c "
+  grep -q 'http://172.30.0.21:8081/calendar?start=2026-12-11&end=2026-12-28' '$STUB_PAGES.argv' \
   && printf '%s\n' '$CAL' | cmp -s - '$STAGE/calendar.json'"
 check "the manifest: the date, every staged file's non-blank lines, the paper desk's file name" bash -c "
-  test \"\$(jq -c . '$STAGE/manifest.json')\" = '{\"day\":\"$D\",\"counts\":{\"calendar.json\":1,\"clone-decisions.jsonl\":1,\"clone-journal.jsonl\":1,\"execution-control.jsonl\":2,\"lab.jsonl\":2},\"lab\":{\"name\":\"$D.jsonl\"}}'"
-check "the staged files belong to research's uid" grep -q "chown 10040:10040 $STAGE/lab.jsonl.tmp" "$T/docker.log"
+  test \"\$(jq -c . '$STAGE/manifest.json')\" = '{\"day\":\"$D\",\"counts\":{\"calendar.json\":1,\"clone-decisions.jsonl\":1,\"clone-journal.jsonl\":2,\"execution-control.jsonl\":2,\"lab.jsonl\":2},\"lab\":{\"name\":\"$D.jsonl\"}}'"
+check "the staged folder and files are handed to research's uid" \
+  bash -c "grep -q 'chown -h 10040:10040 .*qd-rehearsal\\..*/lab.jsonl' '$T/docker.log'"
 check "research's rehearsal runs on its release, by date" \
   grep -q "compose .*run --rm --no-deps --name qd-research-rehearsal job --data /data/research/in --out /data/research/reports rehearsal --date $D" "$STUB_LOG"
 rm -rf "$T"
 
-for pair in 1:FAIL 3:INSUFFICIENT 6:"not a full session" 2:REFUSED 4:ERROR; do
-  code="${pair%%:*}"; word="${pair#*:}"
-  setup; export STUB_RUN_RC=$code; run "$LAB" "$D"
-  check "research exits $code: qd-rehearsal exits $code and says '$word'" bash -c "test $rc = $code && grep -q '$word' '$T/out'"
+RESULT="srv/research/research/reports/rehearsal/options_clone/$D.json"
+for pair in 0:pass:PASS 1:fail:FAIL 3:insufficient:INSUFFICIENT 7:closed:CLOSED; do
+  IFS=: read -r code v word <<<"$pair"
+  setup; export STUB_RUN_RC=$code STUB_RUN_WRITES="$T/$RESULT={\"verdict\":\"$v\"}"; run "$LAB" "$D"
+  check "research exits $code with a '$v' result: qd-rehearsal exits $code and says $word" \
+    bash -c "test $rc = $code && grep -q '$D: $word' '$T/out' && ! grep -q 'ERROR' '$T/out'"
   rm -rf "$T"
 done
+for pair in 1: 3: 7: 1:pass 0:fail 7:pass 2: 4: 5: 6: 125:; do
+  IFS=: read -r code v <<<"$pair"
+  setup; export STUB_RUN_RC=$code
+  [[ -z "$v" ]] || export STUB_RUN_WRITES="$T/$RESULT={\"verdict\":\"$v\"}"
+  run "$LAB" "$D"
+  with=""; [[ -z "$v" ]] || with=" with a $v result"
+  check "research exits $code$with: no verdict printed, ERROR: exit $code" \
+    bash -c "test $rc = $code && grep -q 'ERROR: exit $code, no verdict' '$T/out' && ! grep -qE ': (PASS|FAIL|INSUFFICIENT)' '$T/out'"
+  rm -rf "$T"
+done
+
+setup; export STUB_NY_NOW="$D 1629"; run "$LAB" "$D"
+check "the day itself before 16:30 New York: exit 2, nothing staged, nothing run" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE' && ! grep -q compose '$STUB_LOG' && grep -q '16:30' '$T/out'"
+rm -rf "$T"
+
+setup; export STUB_NY_NOW="2026-12-20 2200"; run "$LAB" "$D"
+check "a day after today: exit 2, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+
+setup; export STUB_NY_NOW="$D 1630"; run "$LAB" "$D"
+check "the day itself at 16:30 New York: staged and scored" bash -c "test $rc = 0 && test -e '$STAGE/manifest.json'"
+rm -rf "$T"
+
+setup; echo '{"ts":"2026-12-18T21:05:00+00:00","event":"session_end"}' > "$QD_ROOT/options-clone/journal/options_clone.jsonl"
+run "$LAB" "$D"
+check "no session_end row for the day in the clone's journal: exit 2, nothing staged" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q 'no session_end' '$T/out'"
+rm -rf "$T"
+
+setup; mkdir -p "$T/elsewhere" "$QD_ROOT/research/research/in/rehearsal/options_clone"
+ln -s "$T/elsewhere" "$STAGE"; run "$LAB" "$D"
+check "a planted symbolic link at the staging folder: exit 2, nothing written through it" \
+  bash -c "test $rc = 2 && test -z \"\$(ls -A '$T/elsewhere')\" && grep -q 'symbolic link' '$T/out'"
+rm -rf "$T"
+
+setup; mkdir -p "$T/elsewhere" "$QD_ROOT/research/research/in"
+ln -s "$T/elsewhere" "$QD_ROOT/research/research/in/rehearsal"; run "$LAB" "$D"
+check "a planted symbolic link on the way: exit 2, nothing written through it" \
+  bash -c "test $rc = 2 && test -z \"\$(ls -A '$T/elsewhere')\""
+rm -rf "$T"
+
+setup; run "$LAB" "$D"; echo stale > "$STAGE/stale.txt"; run "$LAB" "$D"
+check "a second staging replaces the first whole, and leaves no temporary folder" \
+  bash -c "test $rc = 0 && test ! -e '$STAGE/stale.txt' && test -e '$STAGE/manifest.json' && test -z \"\$(ls -A '$QD_ROOT' | grep qd-rehearsal)\""
+rm -rf "$T"
+
+setup; echo '{not json' >> "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
+check "a failed staging leaves nothing: no staging folder, no temporary folder" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE' && test -z \"\$(ls -A '$QD_ROOT' | grep qd-rehearsal)\""
+rm -rf "$T"
 
 setup; rm "$QD_ROOT/options-clone/state/decisions/$D.jsonl"; run "$LAB" "$D"
 check "no clone decision file: staged without it, research decides" \
@@ -87,7 +143,9 @@ check "--no-paper-file: no paper file staged, the owner and the time in the mani
   && grep -q 'rehearsal --date $D' '$STUB_LOG'"
 rm -rf "$T"
 
-setup; run --no-paper-file 2026-12-24
+setup; export STUB_NY_NOW="2026-12-24 1800"
+echo '{"ts":"2026-12-24T18:05:00+00:00","event":"session_end"}' >> "$QD_ROOT/options-clone/journal/options_clone.jsonl"
+run --no-paper-file 2026-12-24   # a half day: the clone ended it, the calendar does not call it full
 check "--no-paper-file for a day that is not a full session: exit 2, nothing staged" \
   bash -c "test $rc = 2 && test ! -e '$QD_ROOT/research/research/in/rehearsal/options_clone/2026-12-24' && grep -q 'not a full session' '$T/out'"
 rm -rf "$T"

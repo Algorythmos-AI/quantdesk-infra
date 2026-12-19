@@ -28,11 +28,18 @@ while the record is `ACCEPTED`, with the figures in its front matter.
 | 0 | pass | nothing |
 | 1 | fail: a paper-desk entry has no would-be entry and no registered explanation | read the session result in `/srv/quantdesk/research/research/reports/rehearsal/options_clone/<date>.json` |
 | 3 | insufficient (the reason is printed) | the streak starts again; nothing else |
+| 7 | closed: QD-EXP-0003 is superseded by the armed paper-account record; its closing report is written | nothing more is scored under it |
 | 6 | not a full session by the exchange calendar (a half day, a holiday) | nothing; it is not scored |
-| 2 | refused: the record is not ACCEPTED, the day is already scored or out of order, the experiment has ended, or the command's own checks failed | read the message |
+| 2 | refused: the record is not ACCEPTED, the day is already scored or out of order, the experiment has ended, a day in the span has no archived calendar, the session is not over (before 16:30 New York on its day, or no `session_end` in the clone's journal), or the command's own checks failed | read the message |
 | 4 | error: an input is missing or does not match the manifest, the calendar cannot be trusted, or an earlier session has no result | score the session the message names first, then run this one again |
 
 Sessions are scored in order, once each. A later evening is refused while an earlier full session has no result.
+The command prints PASS, FAIL, INSUFFICIENT or CLOSED only when research's result file holds that verdict; anything
+else prints `ERROR: exit <n>, no verdict`.
+
+market-data keeps only about ten days of calendar. Each evening stages its own window (ten days before to a week
+after the session), and research keeps each one in an archive. Run every evening, or at least once every ten days.
+If there is a gap, research cannot tell which days in it were sessions, and it refuses and names the day.
 
 ## When the paper desk's file of a full session does not exist
 

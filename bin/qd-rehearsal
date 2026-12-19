@@ -12,22 +12,30 @@
 # streak. It is refused for a day the staged calendar does not call a full session, and when a paper-desk file for
 # that day is already staged.
 # This command:
-#   1. fetches market-data's exchange calendar (/calendar, as qd-session-today reads it) from the first session to
-#      seven days after the date, and stages it unmodified with: the paper desk's file, the clone's decision file
+# It refuses the day before its session is over (today in New York before 16:30), and a day whose session the clone's
+# journal does not show ended (no session_end row).
+#   1. fetches market-data's exchange calendar (/calendar, as qd-session-today reads it) from ten days before to seven
+#      days after the date (market-data holds ten days back; research keeps every evening's window in an append-only
+#      archive and reads full sessions from it), and stages it unmodified with: the paper desk's file, the clone's decision file
 #      and its journal, and execution's arm and disarm records (only their type, issued_at, expires_at and ts: no
 #      account, no limit), read only, under research's data folder:
 #        $QD_ROOT/research/research/in/rehearsal/options_clone/<date>/
 #          {lab,clone-decisions,clone-journal,execution-control}.jsonl calendar.json manifest.json
 #      (owned by research's uid, so its no-network container can read them; nothing of the clone's or execution's
-#      is changed). manifest.json holds the date, the non-blank line count of each staged file, and the paper desk's
+#      is changed). It is built root-owned in a fresh folder outside research's mount and renamed into place whole: a
+#      failed run leaves no partial staging, and a path that is a symbolic link is refused. manifest.json holds the date, the non-blank line count of each staged file, and the paper desk's
 #      file name or the owner's no-paper-file record; research refuses inputs that do not match it;
 #   2. runs research's `rehearsal` command on its current release (qd-job), which writes drift's two inputs, the
 #      drift report and the session result, once, and prints the verdict.
-# Exit: research's own code: 0 pass, 1 fail, 3 insufficient (each writes the session's result); 6 not a full session
+# Exit: research's own code: 0 pass, 1 fail, 3 insufficient (each writes the session's result); 7 closed (the
+# experiment was superseded: the closing report, no verdict); 6 not a full session
 # (nothing written); 2 refused (QD-EXP-0003 not ACCEPTED, a day out of order or already scored, the experiment
-# ended); 4 an error (an input missing or unreadable, a staged calendar that cannot be trusted, an earlier session
-# with no result); 5 a report that did not match its schema. 2 here also when this command refuses before research
-# runs (usage, a missing file, a calendar that does not answer, research not deployed, already scored).
+# ended or closed, a day no archived calendar covers); 4 an error (an input missing or unreadable, a staged calendar
+# that cannot be trusted or that disagrees with an archived one, an earlier session with no result); 5 a report that
+# did not match its schema. 2 here also when this command refuses before research runs (usage, a missing file, too
+# early, the session not ended, a calendar that does not answer, a symbolic link, research not deployed, already
+# scored). A verdict is printed only when research's exit is 0, 1, 3 or 7 AND its result file holds that verdict;
+# anything else prints "ERROR: exit <n>, no verdict".
 # It places no order, reads no secret and needs no window: it runs one batch container with no network.
 set -euo pipefail
 QD_PROG=qd-rehearsal
@@ -37,7 +45,6 @@ QD_PROG=qd-rehearsal
 
 RESEARCH_UID=10040   # compose/qd-research.yaml `user`
 LAB_MAX_BYTES=$((64 * 1024 * 1024))
-FIRST_SESSION=2026-12-21   # QD-EXP-0003 `first_session`; research checks the calendar starts there
 CALENDAR_URL=http://172.30.0.21:8081/calendar   # market-data's fixed address (compose/qd-market-data.yaml)
 usage="usage: sudo qd-rehearsal <paper-desk decision file> [YYYY-MM-DD] | sudo qd-rehearsal --no-paper-file YYYY-MM-DD"
 no_paper=false
@@ -51,6 +58,11 @@ else
   if [[ $# -eq 2 ]]; then day="$2"; else day=$(TZ=America/New_York date +%F); fi
 fi
 [[ "$day" =~ ^20[0-9]{2}-[01][0-9]-[0-3][0-9]$ ]] || qd_die "the date must be YYYY-MM-DD, got '$day'"
+read -r today hhmm <<<"$(TZ=America/New_York date '+%F %H%M')"
+[[ ! "$day" > "$today" ]] || qd_die "$day is after today in New York ($today): nothing staged"
+if [[ "$day" == "$today" ]] && (( 10#$hhmm < 1630 )); then
+  qd_die "the session of $day is scored after 16:30 New York (it is $hhmm): nothing staged"
+fi
 if ! $no_paper; then
   [[ -f "$lab" && -r "$lab" ]] || qd_die "the paper desk's decision file '$lab' is missing or unreadable: nothing staged"
   [[ "$(basename "$lab")" == "$day.jsonl" ]] \
@@ -64,6 +76,10 @@ clone="$QD_ROOT/options-clone"
 journal="$clone/journal/options_clone.jsonl"
 decisions="$clone/state/decisions/$day.jsonl"
 [[ -r "$journal" ]] || qd_die "the clone's journal ($journal) is missing: is options-clone deployed? nothing staged"
+# The session_end row of the day (its UTC date: the clone ends after 16:00 New York, which is the same date in UTC;
+# research reads the row's New York day exactly). No row: the session job has not finished, or did not run to its end.
+jq -e --arg d "$day" 'select(.event == "session_end" and ((.ts // "") | startswith($d)))' "$journal" >/dev/null 2>&1 \
+  || qd_die "the clone's journal has no session_end row for $day: the session is not over, or did not end; nothing staged"
 exec_journal="$QD_ROOT/execution/journal/execution.jsonl"   # compose/qd-execution.yaml: /srv/quantdesk/execution:/data
 [[ -r "$exec_journal" ]] || qd_die "execution's journal ($exec_journal) is missing: is execution deployed? nothing staged"
 [[ -n "$(qd_current_ref research)" ]] || qd_die "research has no release yet (sudo qd-deploy research <digest>): nothing staged"
@@ -77,9 +93,10 @@ if $no_paper && [[ -e "$stage/lab.jsonl" ]]; then
 fi
 
 # The exchange calendar, from the first session to a week after the date, fetched before anything is staged.
-end=$(jq -nr --arg d "$day" '$d | strptime("%Y-%m-%d") | mktime + 604800 | strftime("%Y-%m-%d")') \
-  || qd_die "the calendar range after $day could not be worked out: nothing staged"
-out=$(curl -s --max-time 10 -w '\n%{http_code}' "$CALENDAR_URL?start=$FIRST_SESSION&end=$end" </dev/null) \
+range=$(jq -nr --arg d "$day" '$d | strptime("%Y-%m-%d") | mktime | (. - 864000, . + 604800) | strftime("%Y-%m-%d")') \
+  || qd_die "the calendar range around $day could not be worked out: nothing staged"
+start=$(sed -n 1p <<<"$range"); end=$(sed -n 2p <<<"$range")
+out=$(curl -s --max-time 10 -w '\n%{http_code}' "$CALENDAR_URL?start=$start&end=$end" </dev/null) \
   || qd_die "market-data's calendar did not answer: nothing staged"
 code="${out##*$'\n'}"
 calendar="${out%$'\n'*}"
@@ -91,48 +108,42 @@ if $no_paper; then
     || qd_die "$day is not a full session by market-data's calendar: the no-paper-file record is refused"
 fi
 
+# Every path on the way to the staging folder is checked: root never follows a link planted in research's folder.
 for d in "$data" "$data/in" "$data/in/rehearsal" "$data/in/rehearsal/options_clone" "$stage"; do
-  [[ -d "$d" ]] || install -d -m 0750 "$d"
-  chown "$RESEARCH_UID:$RESEARCH_UID" "$d"
+  [[ ! -L "$d" ]] || qd_die "$d is a symbolic link: nothing staged"
 done
-finish() {   # finish <name>: the staged .tmp becomes the input, readable by research's uid only
-  chmod 0640 "$stage/$1.tmp"
-  chown "$RESEARCH_UID:$RESEARCH_UID" "$stage/$1.tmp"
-  mv -f "$stage/$1.tmp" "$stage/$1"
-}
+for d in "$data" "$data/in" "$data/in/rehearsal" "$data/in/rehearsal/options_clone"; do
+  [[ -d "$d" ]] || install -d -m 0750 "$d"
+  chown -h "$RESEARCH_UID:$RESEARCH_UID" "$d"
+done
+# Built root-owned in a fresh folder outside research's mount (same filesystem), handed over, renamed into place.
+new=$(mktemp -d "$QD_ROOT/.qd-rehearsal.XXXXXX")
+old=""
+# shellcheck disable=SC2329  # run by the EXIT trap
+cleanup() { [[ -z "$new" ]] || rm -rf "$new"; [[ -z "$old" ]] || rm -rf "$old"; }
+trap cleanup EXIT
 put() {   # put <source> <name>: a copy; the source is never touched
-  install -m 0640 "$1" "$stage/$2.tmp"
-  finish "$2"
+  install -m 0640 "$1" "$new/$2"
 }
-rm -f "$stage/manifest.json"   # research reads nothing staged without its manifest
-if $no_paper; then
-  rm -f "$stage/lab.jsonl"
-else
-  put "$lab" lab.jsonl
-fi
+if ! $no_paper; then put "$lab" lab.jsonl; fi
 put "$journal" clone-journal.jsonl
 # Execution's arm and disarm records, the authority on whether it was armed (QD-EXP-0003): four fields each, nothing
 # else of the journal leaves execution's folder. A journal line jq cannot read stops here, loudly.
 jq -c 'select(.schema == "quantdesk/control@1" and (.type == "arm" or .type == "disarm"))
        | {type, issued_at, expires_at, ts} | with_entries(select(.value != null))' "$exec_journal" \
-  > "$stage/execution-control.jsonl.tmp" \
-  || { rm -f "$stage/execution-control.jsonl.tmp"; qd_die "execution's journal could not be read by jq: not scored"; }
-finish execution-control.jsonl
-printf '%s\n' "$calendar" > "$stage/calendar.json.tmp"
-finish calendar.json
+  > "$new/execution-control.jsonl" || qd_die "execution's journal could not be read by jq: nothing staged"
+printf '%s\n' "$calendar" > "$new/calendar.json"
 if [[ -r "$decisions" ]]; then
   put "$decisions" clone-decisions.jsonl
 else
-  rm -f "$stage/clone-decisions.jsonl"
   qd_log "the clone wrote no decision file for $day (research decides whether that is insufficient)"
 fi
 
 # The manifest: the date, each staged file's non-blank lines (as research counts them), and the paper desk's file
 # name or the owner's no-paper-file record.
 counts='{}'
-for f in "$stage"/*; do
+for f in "$new"/*; do
   name=$(basename "$f")
-  [[ "$name" == manifest.json || "$name" == *.tmp ]] && continue
   n=$(grep -c '[^[:space:]]' "$f" || true)
   counts=$(jq -c --arg k "$name" --argjson v "${n:-0}" '. + {($k): $v}' <<<"$counts")
 done
@@ -143,21 +154,29 @@ if $no_paper; then
 else
   lab_doc=$(jq -nc --arg n "$day.jsonl" '{name: $n}')
 fi
-jq -nc --arg d "$day" --argjson c "$counts" --argjson l "$lab_doc" '{day: $d, counts: $c, lab: $l}' \
-  > "$stage/manifest.json.tmp"
-finish manifest.json
+jq -nc --arg d "$day" --argjson c "$counts" --argjson l "$lab_doc" '{day: $d, counts: $c, lab: $l}' > "$new/manifest.json"
+chmod 0640 "$new"/*
+chmod 0750 "$new"
+chown -h "$RESEARCH_UID:$RESEARCH_UID" "$new" "$new"/*
+[[ ! -L "$stage" ]] || qd_die "$stage is a symbolic link: nothing staged"
+if [[ -e "$stage" ]]; then   # an earlier staging of the day: set aside, removed once the new one is in place
+  old=$(mktemp -d "$QD_ROOT/.qd-rehearsal-old.XXXXXX")
+  mv "$stage" "$old/stage"
+fi
+mv "$new" "$stage"   # $stage is absent here: one rename
+new=""
 qd_log "staged $day; scoring it"
 
 rc=0
 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-job" research rehearsal job \
   --data /data/research/in --out /data/research/reports rehearsal --date "$day" || rc=$?
-case "$rc" in
-  0) qd_log "$day: PASS; see research's line above" ;;
-  1) qd_log "$day: FAIL. A paper-desk entry has no QuantDesk would-be entry and no registered explanation." ;;
-  3) qd_log "$day: INSUFFICIENT; see research's line above for why" ;;
-  6) qd_log "$day: not a full session by the exchange calendar; nothing scored" ;;
-  2) qd_log "$day: REFUSED by research (see its line above); nothing scored" ;;
-  4) qd_log "$day: ERROR: an input could not be trusted, or an earlier session has no result (see above); nothing scored" ;;
-  *) qd_log "$day: research's rehearsal command exited $rc; nothing may have been scored" ;;
+verdict=""
+if [[ -f "$result" && ! -L "$result" ]]; then verdict=$(jq -r '.verdict // empty' "$result" 2>/dev/null || true); fi
+case "$rc:$verdict" in
+  0:pass) qd_log "$day: PASS; see research's line above" ;;
+  1:fail) qd_log "$day: FAIL. A paper-desk entry has no QuantDesk would-be entry and no registered explanation." ;;
+  3:insufficient) qd_log "$day: INSUFFICIENT; see research's line above for why" ;;
+  7:closed) qd_log "$day: CLOSED. QD-EXP-0003 is superseded; its closing report is written, with no verdict." ;;
+  *) qd_log "$day: ERROR: exit $rc, no verdict (research's line above, if any, says why)" ;;
 esac
 exit "$rc"
