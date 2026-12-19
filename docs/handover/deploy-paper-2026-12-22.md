@@ -4,7 +4,8 @@ The owner runs every command here on the host. Agents never run any of it.
 Design: `docs/design/paper-account.md` (§11 pre-flight, §12 order, §12a rollback). This page is the exact sequence as built,
 and it overrides the design where the two differ (the differences are listed at the end).
 
-**Window:** Mon 21 Dec 20:00 New York or later, disarmed, not during a session, and done before Tue 09:00 NY. Tuesday's
+**Window:** Mon 21 Dec 20:00 New York or later, disarmed, and **finished, rollback included, before Tue 03:45 NY** (from then the api and
+execution deploys, `qd-install-units` and their rollbacks refuse; `--override-window` exists but is not for this). Tuesday's
 session runs disarmed on the paper account as the last check; the first armed paper session is **Wed 23 Dec**.
 
 **Prerequisite:** Monday's deploy (`deploy-2026-12-20.md`) is done, and **Monday's rehearsal has run** (step 1): the
@@ -82,8 +83,8 @@ below.
 ## 2. Stop execution before anything changes
 
 The infra checkout alone changes the secrets: the 15-minute `qd-secrets.timer` and the install's Docker restart both run
-the new renderer, which turns the live key files into the `__qd_absent__` marker. The old execution must not be running
-or restartable when that happens.
+the new renderer. From then both key pairs hold real values until step 6.2 retires the live pair, and the old execution
+must never start in between.
 
 ```bash
 sudo systemctl stop 'qd-execution-*.timer'
@@ -92,7 +93,7 @@ sudo docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution
 
 ## 3. Infra
 
-Not at :05-:10 past the hour, not from 19:30 NY (backup). Pause the URGENT healthchecks with "manual resume" ticked.
+Not at :05-:10 past the hour (`jwks-refresh`), and not while `qd-backup` runs (from 19:30 NY, up to 2 hours). Pause the URGENT healthchecks with "manual resume" ticked.
 Execution's checks will be red until step 6: expected.
 
 ```bash
@@ -114,7 +115,7 @@ sudoedit /srv/quantdesk/api/config/api.json   # set "env": "paper" and "account_
 d=$(sudo qd-main-digest api); echo "$d"; sudo qd-deploy api "$d"
 ```
 
-If `qd-deploy` says it rolled back: `sudo cp -a ~/api.json.before /srv/quantdesk/api/config/api.json && sudo qd-up`, then
+If `qd-deploy` exits non-zero (the old api refuses the new `api.json`, so its automatic rollback fails too): `sudo cp -a ~/api.json.before /srv/quantdesk/api/config/api.json && sudo qd-up`, then
 stop and go to the rollback.
 
 ```bash
@@ -139,10 +140,13 @@ d=$(sudo qd-main-digest research); echo "$d"; sudo qd-deploy research "$d"
    ```
 2. In Secret Manager, **disable every version** of `qd-execution-alpaca-live-key-id` and
    `qd-execution-alpaca-live-secret-key` (exactly one pair may be enabled, or execution refuses `BROKER_KEY_AMBIGUOUS`).
-   Then render:
+   Then render and check it succeeded:
    ```bash
    sudo systemctl start qd-secrets.service
+   systemctl status qd-secrets.service --no-pager | head -5      # Active: inactive (dead), status=0/SUCCESS
    ```
+   **Before the window, check this once** (infra fix pending): that a disabled newest version reads as absent and does
+   not fail the whole render. Until the infra fix is merged, do not rely on disabling.
 3. Write the policy and the account ref:
    ```bash
    sudoedit /srv/quantdesk/policy/accounts.json
@@ -161,7 +165,9 @@ d=$(sudo qd-main-digest research); echo "$d"; sudo qd-deploy research "$d"
    sudo systemctl start 'qd-execution-*.timer'
    echo "$d"    # write it down: it goes into LATCH_BUILDS and EVIDENCE_BUILDS (§10)
    ```
-   Read: `qd-deploy` exit 0, and `/health` ok. Any `ACCOUNT_*`, `BROKER_KEY_*`, `ENV_*` or `JOURNAL_ACCOUNT_MISMATCH`
+   Read: `qd-deploy` exit 0, and `/health` ok. If it fails, its automatic rollback starts the old image on the paper
+   policy, which refuses (`ACCOUNT_POLICY_INVALID`): "deploy and rollback both failed", an URGENT page, execution stopped.
+   That is expected and safe (kill 1, the marker key): go to the rollback. Any `ACCOUNT_*`, `BROKER_KEY_*`, `ENV_*` or `JOURNAL_ACCOUNT_MISMATCH`
    code: stop and go to the rollback.
 
 ## 7. Options-clone
@@ -179,10 +185,11 @@ sudo qd-job options-clone init-journal job init-journal
 The clone's old state is moved aside because its saved plans carry the `live-main` ref, and its week P&L and drawdown
 latch read every saved plan.
 
-## 8. Proxy check (execution and market-data stopped, now on the new images)
+## 8. Proxy check (execution and market-data stopped)
 
 `qd-proxy-check` refuses to run (exit 2) while execution or market-data is attached. It runs last, so that `qd-up`
-afterwards starts only new images (it starts every app on its current release).
+afterwards starts execution on its new release (market-data keeps Monday's). Not from 22:30 to 23:00 NY: market-data's
+`tape-prune` runs then, and `down` would kill it.
 
 ```bash
 sudo systemctl stop 'qd-execution-*.timer'
@@ -231,12 +238,17 @@ account, and after 16:30 NY Tuesday you run Tuesday's rehearsal exactly as Monda
    ```
 3. Api and console together: `sudo cp -a ~/api.json.before /srv/quantdesk/api/config/api.json`, then
    `sudo qd-rollback api` and `sudo qd-rollback console`.
+
+   **`qd-rollback` only for an app whose deploy in this window ended exit 0.** Otherwise its `.previous` file names the
+   release before Monday's, and rolling back would undo Monday.
 4. `sudo cp -a ~/accounts.json.before /srv/quantdesk/policy/accounts.json` and
    `sudo rm /srv/quantdesk/owner/execution/account.env`.
 5. Secret Manager: re-enable one version of **each** live secret (`qd-execution-alpaca-live-key-id` and `-secret-key`), and
-   disable both paper secrets. Without this the live files stay the marker, and the old image reads the marker as its key.
+   disable both paper secrets, then check the render as in 6.2. Without this the live files stay the marker, and the old image reads the marker as its key.
 6. Infra: `sudo git -C /srv/quantdesk/infra checkout $(cat ~/paper-infra-before.txt)`,
-   `sudo /srv/quantdesk/infra/bin/qd-install-units`, `sudo systemctl start qd-secrets.service`.
+   `sudo /srv/quantdesk/infra/bin/qd-install-units`, `sudo systemctl start qd-secrets.service`. The install re-enables the
+   execution and clone timers: stop them again (`sudo systemctl stop 'qd-execution-*.timer' 'qd-options-clone-*.timer'`)
+   until step 8.
 7. State: move `/srv/quantdesk/execution` aside as `execution.paper-main.<UTC time>` and move the dated `live-main` folder
    back. Do the same for `/srv/quantdesk/options-clone`.
 8. `sudo qd-rollback execution`, `sudo qd-rollback options-clone` (the old infra has no `/data/owner` mount, so the new
