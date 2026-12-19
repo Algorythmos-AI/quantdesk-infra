@@ -320,7 +320,8 @@ check "QD-EXP-0004's inputs: the day's order events with the broker's fill time,
   && jq -se 'length == 3 and .[0].broker_filled_at == \"2026-12-21T15:04:01.5Z\" and .[1].broker_filled_at == null
              and .[2].reason_codes == [\"MAX_POSITIONS\",\"LATCH_DAY\"]' '$STAGE/execution-orders.jsonl' >/dev/null \
   && jq -se 'length == 1 and .[0].kind == \"entry\"' '$STAGE/execution-intents.jsonl' >/dev/null \
-  && jq -se 'length == 1 and .[0].filled == true and .[0].entry_id == \"i1\"' '$STAGE/clone-plans.jsonl' >/dev/null \
+  && jq -se 'length == 1 and .[0].filled == true and .[0].entry_id == \"i1\" and .[0].expiry == \"2026-12-21\"' '$STAGE/clone-plans.jsonl' >/dev/null \
+  && jq -se '.[0].expiry == null' '$STAGE/lab-plans.jsonl' >/dev/null \
   && jq -se '.[0].filled == false' '$STAGE/lab-plans.jsonl' >/dev/null \
   && ! grep -rqE 'acct-x|SYMX|:1\\.[56][,}]|avg_price|\"raw\"|\"limit\"' '$STAGE' \
   && jq -e '(.sources | map(.sha256 | test(\"^[0-9a-f]{64}$\")) | all) and (.sources | length) == 6' '$STAGE/manifest.json' >/dev/null"

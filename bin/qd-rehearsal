@@ -319,7 +319,7 @@ if [[ "$mode" == normal ]]; then
 #   lab-plans.jsonl          the paper desk's plan files of the day, from the plans folder beside its decisions
 #                            folder (var/options/plans), one line each; not staged when that folder is absent
 # A plan line holds trade_id, root, side, setup, signal_bar, state, filled (fill is not null), filled_at, exit_reason,
-# exit_at, and the clone's entry_id, exit_ids and protect_id or the paper desk's broker_stop.
+# exit_at, expiry (the contract's expiry date read from its OCC name, never the name itself; null if it is not one), and the clone's entry_id, exit_ids and protect_id or the paper desk's broker_stop.
 clean "$exec_journal" | jq -c --arg d "$day" '
     select(.schema == "quantdesk/order_event@1" and ((.ts // "") | startswith($d)))
     | {event, seq, intent_id, engine, client_order_id, qty_filled, reason_code, reason_codes, ts,
@@ -337,7 +337,9 @@ plans() {
   for f in "$dir"/plan_"$day"-O-*.json; do
     [[ -e "$f" ]] || continue
     owned "$f" "$dir" "the plan file"
-    jq -ce "{trade_id, root, side, setup, signal_bar, state, filled: (.fill != null), filled_at, exit_reason, exit_at}
+    jq -ce "{trade_id, root, side, setup, signal_bar, state, filled: (.fill != null), filled_at, exit_reason, exit_at,
+             expiry: ((.symbol // \"\") | (capture(\"(?<d>[0-9]{6})[CP][0-9]{8}$\") // null)
+                     | if . == null then null else \"20\" + .d[0:2] + \"-\" + .d[2:4] + \"-\" + .d[4:6] end)}
             + {$fields}" "$f" >> "$out" 2>/dev/null || qd_die "the plan file $f cannot be read: nothing staged"
     sources=$(jq -c --arg n "$(basename "$out")" --arg f "$f" --arg h "$(sha256sum "$f" | cut -d' ' -f1)" \
       '. + [{staged: $n, file: ($f | split("/") | last), sha256: $h}]' <<<"$sources")
