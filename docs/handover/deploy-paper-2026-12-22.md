@@ -251,7 +251,7 @@ account, and after 16:30 NY Tuesday you run Tuesday's rehearsal exactly as Monda
    until step 8.
 7. State: move `/srv/quantdesk/execution` aside as `execution.paper-main.<UTC time>` and move the dated `live-main` folder
    back. Do the same for `/srv/quantdesk/options-clone`.
-8. `sudo qd-rollback execution`, `sudo qd-rollback options-clone` (the old infra has no `/data/owner` mount, so the new
+8. (Same rule as step 3: only apps deployed exit 0 tonight.) `sudo qd-rollback execution`, `sudo qd-rollback options-clone` (the old infra has no `/data/owner` mount, so the new
    clone would stop with `ACCOUNT_FILE_MISSING`), `sudo qd-rollback research`, then `sudo qd-up`.
 9. Research: revert QD-EXP-0003's `superseded_by` and `superseded_from` (one research commit).
 10. Health, `qd-status`, the console. `qd-kill clear` only when the broker view and the journal agree.
