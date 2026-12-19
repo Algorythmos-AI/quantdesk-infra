@@ -244,6 +244,12 @@ Execution: **the first `qd-deploy execution` must come after this init.** Execut
 journal exists, so a deploy before the init fails its health check and, with nothing to roll back to, stops the
 gateway and pages. `qd-deploy` starts the gateway, which needs its journal, so initialise it with the digest you are about to
 deploy, then deploy (its compose project needs every secret file in place, the live key included, so this is P5):
+Execution's account ref comes from one owner file, read by both its services and by `init` (D-032; there is no
+default, so without it every command refuses `ACCOUNT_REF_NOT_ALLOWED`). It must equal the one ref in `accounts.json`:
+```bash
+sudo install -d -m 0755 /srv/quantdesk/owner/execution
+printf 'QD_ACCOUNT_REF=%s\n' paper-main | sudo install -m 0644 /dev/stdin /srv/quantdesk/owner/execution/account.env
+```
 ```bash
 sudo env QD_IMAGE_EXECUTION=ghcr.io/algorythmos-ai/quantdesk-execution@sha256:<DIGEST> \
   docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml \
