@@ -546,17 +546,21 @@ for bad in 21-12-2026 "2026-12-21;x" ""; do
   rm -rf "$T"
 done
 
-# The api's audit rows for arm and disarm of the day (the owner's disarms live there): action, ts, actor kind and a
-# disarm's reason only, read from postgres through docker exec; the owner's actor label never leaves it.
-setup; export STUB_PSQL_ROWS='{"action":"arm","ts":"2026-12-21T14:00:01Z","actor_kind":"owner","reason":null}
-{"action":"disarm","ts":"2026-12-21T16:00:00Z","actor_kind":"owner","reason":"OWNER"}'
+# The api's audit rows for arm and disarm of the day (the owner's disarms live there): action, ts (the api's own, with
+# microseconds), actor kind, a disarm's reason, and an arm's record issued_at and env (the api writes issued_at to the
+# second, execution journals it unchanged: research matches the two by it), read from postgres through docker exec;
+# the owner's actor label and every other payload field never leave it.
+setup; export STUB_PSQL_ROWS='{"action":"arm","ts":"2026-12-21T14:00:00.734512Z","actor_kind":"owner","reason":null,"issued_at":"2026-12-21T14:00:00Z","env":"paper"}
+{"action":"disarm","ts":"2026-12-21T16:00:00.120000Z","actor_kind":"owner","reason":"OWNER","issued_at":null,"env":null}'
 run "$LAB" "$D"
-check "the api's arm and disarm audit rows of the day: action, ts, actor kind and reason only" \
-  bash -c "test $rc = 0 && jq -se 'length == 2 and .[1] == {action: \"disarm\", ts: \"2026-12-21T16:00:00Z\", actor_kind: \"owner\", reason: \"OWNER\"}
-             and all(.[]; keys == [\"action\",\"actor_kind\",\"reason\",\"ts\"])' '$STAGE/api-audit.jsonl' >/dev/null \
-    && grep -q 'psql' '$STUB_LOG' && jq -e '.sources | map(.staged) | index(\"api-audit.jsonl\")' '$STAGE/manifest.json' >/dev/null"
+check "the api's arm and disarm audit rows of the day: action, ts, actor kind, reason, issued_at and env only" \
+  bash -c "test $rc = 0 && jq -se 'length == 2 and .[0].issued_at == \"2026-12-21T14:00:00Z\" and .[0].env == \"paper\"
+             and .[1] == {action: \"disarm\", ts: \"2026-12-21T16:00:00.120000Z\", actor_kind: \"owner\", reason: \"OWNER\", issued_at: null, env: null}
+             and all(.[]; keys == [\"action\",\"actor_kind\",\"env\",\"issued_at\",\"reason\",\"ts\"])' '$STAGE/api-audit.jsonl' >/dev/null \
+    && grep -q '{record,issued_at}' '$STUB_LOG' && grep -q '{record,env}' '$STUB_LOG' \
+    && jq -e '.sources | map(.staged) | index(\"api-audit.jsonl\")' '$STAGE/manifest.json' >/dev/null"
 rm -rf "$T"
-setup; export STUB_PSQL_ROWS='{"action":"disarm","ts":"2026-12-21T16:00:00Z","actor_kind":"owner","reason":"OWNER","actor":"label"}'
+setup; export STUB_PSQL_ROWS='{"action":"disarm","ts":"2026-12-21T16:00:00Z","actor_kind":"owner","reason":"OWNER","issued_at":null,"env":null,"actor":"label"}'
 run "$LAB" "$D"
 check "an audit row with any other field: refused, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
 rm -rf "$T"
