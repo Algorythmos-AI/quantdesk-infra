@@ -51,6 +51,7 @@ test:
 	tests/test_kill.sh
 	tests/test_md_live.sh
 	tests/test_deploy_notify.sh
+	tests/test_sm_read.sh
 	tests/test_status.sh
 	tests/test_disk_check.sh
 	tests/test_backup.sh
