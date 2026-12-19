@@ -13,7 +13,7 @@ setup() {
   T=$(mktemp -d)
   export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_INFRA="$HERE/.." QD_RUN="$T/run" QD_PAGING="$T/paging" \
     STUB_LOG="$T/docker.log" STUB_STATE="$T" STUB_PAGES="$T/pages" PATH="$HERE/stubs:$PATH"
-  unset STUB_RUN_RC STUB_RUN_WRITES STUB_MD_TODAY STUB_PSQL_ROWS STUB_CLOSE_RC STUB_CLOSE_WRITES STUB_EXEC_STARTED
+  unset STUB_RUN_RC STUB_RUN_WRITES STUB_MD_TODAY STUB_PSQL_ROWS STUB_CLOSE_RC STUB_CLOSE_WRITES STUB_EXEC_STARTED STUB_EXEC_IMAGE
   export STUB_UTC_TODAY="$D"   # the evening of the session, UTC
   export STUB_NY_NOW="$D 1800"   # the evening of the session, New York
   # market-data's /calendar body (as tests/test_host_commands.py answers it) and curl's -w code
@@ -404,7 +404,10 @@ echo '{"trade_id":"2026-12-21-O-1","root":"R1","symbol":"SYMX","side":"call","se
   > "$T/plans/plan_2026-12-21-O-1.json"
 echo '{"bar":"10:02","root":"R1","action":"entered","word":"R1 above","event":"earnings R1","signals":[{"setup":"s","side":"call","gates":{"g":{"value":1,"note":"R1"},"spy_vs_vwap":{"value":"R1 above"},"name_vs_vwap":{"value":1},"remaining_move":{"value":2},"shock":{"value":{"paused_until":"10:30","move":"R1 3%"}},"event":{"value":"earnings R1"}},"contract_miss":{"age_s":3,"reason":"stale-quote","occ":"SYMX261221C00001000"},"reason":"g","failed":["g"],"why":{"codes":["X"],"text":"R1"},"strike":101}]}' >> "$LAB"
 echo '{"bar":"10:02","root":"R1","action":"entered"}' >> "$QD_ROOT/options-clone/state/decisions/$D.jsonl"
-echo '{"schema":"quantdesk/health@1","service":"execution","version":"exec-48ab","status":"ok"}' > "$QD_ROOT/execution/health.json"
+# health@1's version is execution's package version, the same on every build: never the build's identity
+echo '{"schema":"quantdesk/health@1","service":"execution","version":"0.1.0","status":"ok"}' > "$QD_ROOT/execution/health.json"
+EXEC_DIGEST="sha256:$(printf '%064d' 48)"
+export STUB_EXEC_IMAGE="ghcr.io/algorythmos-ai/quantdesk-execution@$EXEC_DIGEST"   # the running container's image
 cj="$QD_ROOT/options-clone/journal/options_clone.jsonl"
 { head -1 "$cj"
   echo '{"ts":"2026-12-21T14:26:00+00:00","event":"names","names":["R1"],"dropped":{"R1":"levels_bars_quality"},"note":"R1 dropped"}'
@@ -435,10 +438,10 @@ check "the clone's journal: only the rows and fields the scorers read, its roots
              and .[1] == {ts: \"2026-12-21T14:26:00+00:00\", event: \"names\", names: [\"$tok\"], dropped: {\"$tok\": \"levels_bars_quality\"}}
              and .[2] == {ts: \"2026-12-21T14:27:00+00:00\", event: \"premarket\", levels_bars_quality: {\"$tok\": 1}}' \
        '$STAGE/clone-journal.jsonl' >/dev/null && ! grep -qE 'R1|SYMX|101' '$STAGE/clone-journal.jsonl'"
-check "QD-EXP-0004: an empty field is staged as null, and execution's version from its health" \
+check "QD-EXP-0004: an empty field is staged as null, and execution's version is its running container's image digest" \
   bash -c "jq -se '.[0].filled_at == null and .[0].exit_reason == null and .[0].broker_stop == null' '$STAGE/lab-plans.jsonl' >/dev/null \
   && jq -se '.[0].protect_id == null' '$STAGE/clone-plans.jsonl' >/dev/null \
-  && jq -e '.execution_version == \"exec-48ab\"' '$STAGE/manifest.json' >/dev/null"
+  && jq -e --arg v \"$EXEC_DIGEST\" '.execution_version == \$v' '$STAGE/manifest.json' >/dev/null"
 rm -rf "$STAGE"; run "$LAB" "$D"
 check "QD-EXP-0004: the key is drawn per run, so a root's token differs from one run to the next" \
   bash -c "test $rc = 0 && test \"\$(jq -r .root '$STAGE/clone-plans.jsonl')\" != '$tok'"
@@ -446,7 +449,11 @@ check "QD-EXP-0004: the key is drawn per run, so a root's token differs from one
 rm -rf "$STAGE"; export STUB_EXEC_STARTED="2026-12-21T21:40:00Z"; run "$LAB" "$D"
 check "execution restarted after the session's arm: its version is unknown (null), never the evening's" \
   bash -c "test $rc = 0 && jq -e '.execution_version == null' '$STAGE/manifest.json' >/dev/null"
-rm -rf "$STAGE"; unset STUB_EXEC_STARTED; run "$LAB" "$D"
+rm -rf "$STAGE"; export STUB_EXEC_STARTED="2026-12-21T13:00:00Z" STUB_EXEC_IMAGE="ghcr.io/algorythmos-ai/quantdesk-execution:main"
+run "$LAB" "$D"
+check "execution's container runs an image by tag, not by digest: its version is unknown (null)" \
+  bash -c "test $rc = 0 && jq -e '.execution_version == null' '$STAGE/manifest.json' >/dev/null"
+rm -rf "$STAGE"; unset STUB_EXEC_STARTED STUB_EXEC_IMAGE; run "$LAB" "$D"
 check "execution's start time unreadable: its version is unknown (null)" \
   bash -c "test $rc = 0 && jq -e '.execution_version == null' '$STAGE/manifest.json' >/dev/null"
 check "QD-EXP-0004's inputs: the day's order events with the broker's fill time, intents, both desks' plans, no account, raw, symbol or price" \

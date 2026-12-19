@@ -51,6 +51,8 @@ case "$1" in
     exit 0 ;;
   inspect)
     # docker inspect --format '{{.State.StartedAt}}' <cid>: STUB_EXEC_STARTED, the execution container's start; unset fails
+    # docker inspect --format '{{.Config.Image}}' <cid>: STUB_EXEC_IMAGE, the image reference it runs; unset fails
+    if [[ "$*" == *Config.Image* ]]; then [[ -n "${STUB_EXEC_IMAGE:-}" ]] || exit 1; printf '%s\n' "$STUB_EXEC_IMAGE"; exit 0; fi
     if [[ "$*" == *StartedAt* ]]; then [[ -n "${STUB_EXEC_STARTED:-}" ]] || exit 1; printf '%s\n' "$STUB_EXEC_STARTED"; exit 0; fi
     cat "$STUB_STATE/running" 2>/dev/null; exit 0 ;;
   image)
