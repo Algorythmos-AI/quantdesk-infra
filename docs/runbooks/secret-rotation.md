@@ -60,8 +60,8 @@ the api.
 **Removing a secret entirely** (for example a broker key pair at the D-032 swap): disable **every** version in Secret
 Manager. The render reads the newest version only (`latest` is the most recently created one), so a disabled or
 destroyed newest version is "no value": an `absent-ok` secret (the broker pairs, Pushover) is rendered as the marker
-at the next render, and a `required` one refuses the whole render. Disabling every version keeps that true even if a
-newer version is added and disabled later. Then `sudo systemctl start qd-secrets.service` and check that the render
+at the next render, and a `required` one refuses the whole render. Disable every version anyway, so that no older
+enabled value is left that could come back. Then `sudo systemctl start qd-secrets.service` and check that the render
 names the files as absent before restarting the app.
 
 **Suspected exposure:** kill state 1, disarm, revoke at the issuer first (that is what stops misuse), then rotate.
