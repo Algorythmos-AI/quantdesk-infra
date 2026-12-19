@@ -315,6 +315,19 @@ check "execution's journal folder is a symbolic link elsewhere: resolves outside
   bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q 'resolves outside' '$T/out'"
 rm -rf "$T"
 
+# a file swapped for a link between the check and the copy: the copy (cp -P) is a link, and it is refused
+setup; mkdir -p "$T/cpbin"
+cat > "$T/cpbin/cp" <<'STUB'
+#!/usr/bin/env bash
+for a; do dst=$a; done
+case "$dst" in */execution.jsonl) ln -s /etc/hosts "$dst"; exit 0 ;; esac
+exec /bin/cp "$@"
+STUB
+chmod +x "$T/cpbin/cp"; PATH="$T/cpbin:$PATH" run "$LAB" "$D"
+check "the journal's copy is not a regular file: exit 2, nothing staged" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q 'not a regular file' '$T/out'"
+rm -rf "$T"
+
 setup; mv "$QD_ROOT/options-clone/state/decisions/$D.jsonl" "$T/dec"; ln -s "$T/dec" "$QD_ROOT/options-clone/state/decisions/$D.jsonl"
 run "$LAB" "$D"
 check "the clone's decision file is a symbolic link: exit 2, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
