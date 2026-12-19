@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Read-only: print the digest the app's `:main` tag names now (the released build: `main` takes releases only), read
+# from ghcr.io with the host's read token, the same read qd-deploy makes before it deploys (qd_main_digest in
+# qd-lib.sh). It deploys nothing, writes nothing and pages nothing.
+#
+#   sudo qd-main-digest <app>
+#
+# stdout: the digest alone (sha256:<64 hex>) and a newline, or nothing. So the owner can feed it straight on:
+#   sudo qd-deploy <app> "$(sudo qd-main-digest <app>)"
+# stderr: the digest again with the commit it was built from, when a commit tag names the very same digest (CI tags
+# each build `sha-<commit>`, or the bare `<commit>` for options-clone and research), and the qd-deploy line. The
+# commit is only a cross-check against the release's merge commit: when no commit tag names the digest, the tag list
+# cannot be read, or the time runs out, stderr says "commit not known" and the digest is still printed.
+#
+# Exit: 0 printed; 1 no digest (the app has no `:main` image yet, no read token or GHCR user file, or the registry did
+# not answer); 2 refused or misused (an unknown app).
+set -uo pipefail
+QD_PROG=qd-main-digest
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+
+usage() { qd_die "usage: sudo qd-main-digest <app>   (apps: $(qd_app_names | tr '\n' ' '))"; }
+[[ $# -eq 1 ]] || usage
+app="$1"
+qd_valid_app "$app" || qd_die "unknown app: use one of $(qd_app_names | tr '\n' ' ')"
+[[ "$(id -u)" -eq 0 ]] || qd_die "run with sudo (the GHCR read token is readable by root only)"
+
+digest=$(qd_main_digest "$app"); rc=$?
+if (( rc == 1 )); then qd_log "$app: no release yet (no :main image); no digest"; exit 1; fi
+if (( rc != 0 )) || ! qd_valid_digest "$digest"; then
+  qd_log "$app: the registry could not be asked (no read token or GHCR user file, or no answer); no digest"
+  exit 1
+fi
+printf '%s\n' "$digest"
+
+# The cross-check. Every commit-shaped tag is asked which digest it names (one HEAD each), until one names :main's
+# digest or DEADLINE_S runs out. GHCR answers at most TAGS_N tags in one list; a full page may leave some out.
+DEADLINE_S=60
+TAGS_N=1000
+repo="algorythmos-ai/$(qd_app_field "$app" 4)"
+commit=""; why="no commit tag names this digest"
+if bearer=$(qd_ghcr_bearer "$repo"); then
+  tags=$(printf 'header = "Authorization: Bearer %s"\nurl = "https://ghcr.io/v2/%s/tags/list?n=%s"\n' "$bearer" "$repo" "$TAGS_N" \
+    | curl -fsSL --max-time 10 -K - | jq -r '.tags[]? // empty' 2>/dev/null) || tags=""
+  if [[ -z "$tags" ]]; then
+    why="the tag list could not be read"
+  else
+    (( $(printf '%s\n' "$tags" | wc -l) >= TAGS_N )) && why="no commit tag among the first $TAGS_N names this digest"
+    while IFS= read -r t; do
+      if (( SECONDS > DEADLINE_S )); then why="out of time after ${SECONDS}s"; break; fi
+      named=$(qd_ghcr_head "$bearer" "$repo" "$t") || continue
+      if [[ "$named" == "$digest" ]]; then commit="${t#sha-}"; found_tag="$t"; break; fi
+    done < <(printf '%s\n' "$tags" | grep -E '^(sha-)?[0-9a-f]{40}$')
+  fi
+else
+  why="the registry could not be asked again"
+fi
+
+if [[ -n "$commit" ]]; then
+  qd_log "$app :main is $digest, built from commit $commit (tag $found_tag names the same digest)"
+else
+  qd_log "$app :main is $digest; commit not known ($why)"
+fi
+qd_log "to deploy it (disarmed, outside $QD_WINDOW_TEXT for gated apps): sudo qd-deploy $app $digest"
+exit 0
