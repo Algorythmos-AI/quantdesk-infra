@@ -10,8 +10,9 @@
 - **Read against:** core `3285dcd`, execution `52d178e`, api `dd6c7d4`, console `c87f45a`, infra `14b1886`,
   options-clone `fc8bd27`, gap-hunter `e277c70`, research `968bff0` (all `origin/integration`, 2026-12-19), handbook
   `cb7a361` (`origin/main`). Every `file:line` below is at those commits.
-- **Public repository.** No account number, no dollar figure, no host address, no secret value appears here. Every
-  figure is the owner's.
+- **Public repository.** No account number, no figure of the owner's, no host address, no secret value appears here.
+  Every dollar limit is the owner's. Nothing here was checked against a broker: Alpaca behaviour marked "unverified"
+  is the owner's to confirm.
 
 ## 1. The idea in one paragraph
 
@@ -56,7 +57,7 @@ Facts the study did not list and the design depends on:
 - **The live key pair is `optional`**, and `optional` leaves an existing file in place when Secret Manager has no
   value (`qd-render-secrets:101`, `:119`). A compose secret whose file is missing stops the project
   (`docs/secrets.md:82`). Both facts shape section 7.
-- **`account_ref` is baked in**: execution defaults `QD_ACCOUNT_REF` to `live-main` (`config.py:59`); options-clone has
+- **`account_ref` is baked in**: execution defaults `QD_ACCOUNT_REF` to `live-main` (`config.py:91`); options-clone has
   it in `config/options_clone.yaml:16` (image), gap-hunter in `config/gap_hunter.yaml:6`; the api lists it in
   `api.json` `account_refs`. The journal header (`outbox/journal.py:115-123`) and the lease bind to it.
 - **`order_event` carries `account_ref` and no `env`.** Anything that tells paper rows from live rows after the fact
@@ -113,11 +114,16 @@ To make the swap a configuration change and not a release, the ref stops being b
 
 - **execution:** `QD_ACCOUNT_REF` becomes required (no `live-main` default; AGENTS rule 8 already forbids a default
   account). At start it must equal the policy's one ref, else refuse `ACCOUNT_REF_NOT_ALLOWED`.
-- **options-clone and gap-hunter:** read `account_ref` from `QD_ACCOUNT_REF` in their environment, required, checked
-  against core's pattern; the `account_ref` line leaves the baked YAML. (Gap Hunter is parked: its PR lands before it
-  is unparked, not before Tuesday.)
-- **infra compose:** sets the same `QD_ACCOUNT_REF` for execution (serve and job), options-clone and gap-hunter; a CI
-  check fails if they differ.
+- **options-clone:** its hygiene test bans `os.environ`/`getenv` in source (`tests/test_hygiene.py:26`), so it does
+  not read an environment variable. It reads `account_ref` from a new owner file, `/data/owner/account.yaml`
+  (`{"account_ref": "<ref>"}`, required, core's pattern), mounted read-only from
+  `/srv/quantdesk/owner/options-clone/`; the `account_ref` line leaves the baked `config/options_clone.yaml:16`.
+- **gap-hunter:** its owner overlay (`QD_GAP_HUNTER_CONFIG`, already mounted) may set `account_ref`: one key added to
+  the overlay's allowed keys (`config.py:142-159`), and it becomes required there. Gap Hunter is parked: this lands
+  before it is unparked, not before Tuesday.
+- **infra compose:** sets `QD_ACCOUNT_REF` for execution (serve and job) and mounts options-clone's owner folder.
+- **A disagreement already refuses:** execution answers an intent whose `account_ref` is not its own with
+  `ACCOUNT_REF_MISMATCH` (`gateway.py:1676`), and the api refuses an arming for a ref not in `account_refs`.
 - **api.json:** `account_refs` lists the one ref (owner file).
 - **State at the swap:** execution's `/srv/quantdesk/execution` (journal, trades, latches, deliveries, markers) is moved
   aside whole and a new journal is `init`-ed for the live account (section 13). The api keeps the paper rows under
@@ -161,9 +167,10 @@ def read_broker_keys(env: Environment, secrets_dir: Path = SECRETS_DIR) -> tuple
     One account at a time: the container may hold one usable key pair, never two."""
 ```
 
-The paper host string comes from the lab's paper lock (`trading-lab-research@96b66c09 src/wt/core/safety.py`,
-`PAPER_HOST`) as a fact, not copied code; the stream path follows the live one. The first armed paper session proves
-the stream URL; until then it is listed as unverified in execution's `docs/alpaca-facts.md`.
+The paper host string comes from the lab's paper lock (`trading-lab-research@96b66c09 src/wt/core/safety.py:27`,
+`PAPER_HOST`, read through the contents API at that commit) as a fact, not copied code; the stream path follows the live one. The first armed paper session proves
+the stream URL. Execution's `docs/alpaca-facts.md` lists it as unverified **by name only** ("core's
+`Host.TRADING_STREAM` under `Environment.PAPER`"), never the host string, which `make hosts` bans in `docs/`.
 
 ### 5.2 `safety.py`
 
@@ -207,7 +214,7 @@ A refusal in 1-3 or 6 logs `refused_to_start` with the codes and exits `REFUSED`
 |---|---|
 | read, `policy.violations(ref, number)` empty | `account_verified = True`; continue |
 | read, any violation (mismatch, denylisted, wrong prefix) | **refuse to start**: log, URGENT page with the codes (never the number), exit `REFUSED`. Compose restarts it; it refuses again. A key that opens another account must send nothing at all, exits included: the positions it would act on are not this desk's. |
-| not readable (timeout, 5xx, 401/403: a live key on the paper host answers 401) | **start unverified**: entries off with `ACCOUNT_UNVERIFIED`, arming refused with the same code, and the sender refuses **every** send until a poll's own account read passes the same check. The first passing read sets `account_verified`; a failing one exits `REFUSED` as above. |
+| not readable (timeout, 5xx, 401/403; a key used on the other environment's host is expected to be refused with 401 or 403, unverified) | **start unverified**: entries off with `ACCOUNT_UNVERIFIED`, arming refused with the same code, and the sender refuses **every** send until a poll's own account read passes the same check. The first passing read sets `account_verified`; a failing one exits `REFUSED` as above. |
 
 The unverified state adds no delay to exits once the broker answers (the check rides the poll's existing account
 read), and while the broker cannot be read nothing could be sent anyway. It is still a new gate in front of exits:
@@ -235,7 +242,9 @@ outside the wiring compares against an environment value.
   no module compares anything with `Environment.PAPER`, `Environment.LIVE` or a `"paper"`/`"live"` literal; and that
   `oms/`, `protect/`, `reconcile/`, `risk/sizing.py`, `risk/limits.py`, `risk/margin.py` do not import `Environment`.
 - **`check_no_paper_host.py` stays as it is** (execution holds no host; core does) and gains one rule: the word
-  `paper` (any case) appears in `src/` only on a file's first line (the ported-from provenance of `broker/alpaca.py`).
+  `paper` (any case) appears in `src/` only on a file's first line (the ported-from provenance lines of
+  `broker/alpaca.py`, `broker/cancel_only.py` and `risk/guard.py`). `__init__.py:5` ("no paper profile") is reworded
+  in the same PR to the D-032 sentence without the word.
   `docs/` and `README.md` keep the host ban; the README may say "paper" (D-032 wording) but never the host.
 - The M1 test `tests/unit/test_m_items.py:76` (`AlpacaBroker(KEY, KEY, "paper", ...)` refused) changes to: a string
   `"paper"` is still refused (not an `Environment`); `Environment.PAPER` builds the paper host.
@@ -282,8 +291,9 @@ change (new names).
 
 `compose/qd-execution.yaml`: both services (`execution` and the job service) mount all four key files
 (`:46-47`, `:93-94` plus two lines each; top-level `secrets:` at `:120-121` plus two). Both set
-`QD_ACCOUNT_REF`. `compose/qd-options-clone.yaml` and `qd-gap-hunter.yaml` set `QD_ACCOUNT_REF` too, and
-`ci/check-compose-hardening.py` (or a new small check) fails when the three values differ.
+`QD_ACCOUNT_REF`. `compose/qd-options-clone.yaml` mounts `/srv/quantdesk/owner/options-clone:/data/owner:ro`.
+The stack and fullstack test composes and `tests/test_render_secrets.sh` / `tests/test_secrets_manifest.py` (which
+name `alpaca_live` today) gain the paper pair and the `absent-ok` kind.
 
 ### 7.4 Docs and runbooks
 
@@ -333,8 +343,8 @@ the owner saw in the dialog (from the snapshot). Execution's `ENV_MISMATCH` is t
 `Limits.equity_fraction = 0.25` (`risk/limits.py:13`) caps one entry at a quarter of **equity read fresh**. Sizing
 takes the least of the engine budget left, equity × 0.25, buying power (options buying power for options), the
 per-trade loss, and gross left (`guard.py:165-180`, `risk/sizing.py`). On the live account the equity term **binds**
-(go-live checklist, "The sizing rule binds"). On a fresh paper account with the broker's default balance (about
-US$100k) it is far above any live-sized trade, and so are buying power and the margin checks: **on paper they never
+(go-live checklist, "The sizing rule binds"). On a fresh paper account with the broker's default balance it is far
+above any live-sized trade, and so are buying power and the margin checks: **on paper they never
 refuse what live would refuse**. The binding limits on paper are then only the owner's arming figures. To resemble
 live, the owner sets these fields of every paper arming at the figures he would use live (names only; the figures
 are his):
@@ -361,7 +371,7 @@ No code changes either way: `equity_fraction` is the same number in both environ
 4. Create the key pair; put it in Secret Manager as `qd-execution-alpaca-paper-key-id` / `-secret-key`. Leave the live
    pair with no enabled version.
 5. In the deploy window (section 12): write `accounts.json` (`env: paper`, the one ref and number, the deny list),
-   `api.json` (`env: paper`, `account_refs`), and the compose `QD_ACCOUNT_REF` value.
+   `api.json` (`env: paper`, `account_refs`), the compose `QD_ACCOUNT_REF` value, and options-clone's `account.yaml`.
 6. `sudo qd-proxy-check` (before execution starts), `sudo qd-render-secrets`, then deploy.
 7. Disarmed check: the console shows `PAPER` on every page; execution's health is ok; no `ACCOUNT_*`, `BROKER_KEY_*`
    or `ENV_*` code anywhere.
@@ -383,9 +393,9 @@ PRs, in dependency order (size: S < 1 day of review, M, L):
 | 5 | console | re-vendor + gen; env badge; arm dialog by env; request `env`; e2e with mock `@2` (paper, live, missing); visual snapshots; AGENTS rules 1 and 4 | M | 3, 4 (request shape) |
 | 6 | research | re-vendor the snapshot schema copy; label rows by `account_ref`/`env` so paper never feeds a live evidence gate | S | 3 |
 | 7 | execution | core v0.4.0 + re-vendor; wiring 6.1; `QD_ACCOUNT_REF` required; start-up check 6.2; snapshot `env`; isolation test; `check_no_paper_host` word rule; `red_green.py` entries; AGENTS rule 1, README; mutation gate | L | 0, 3; freeze lift |
-| 8 | options-clone | `account_ref` from `QD_ACCOUNT_REF`, required | S | none |
-| 9 | infra | squid, `qd-proxy-check`, `tests/proxy`; manifest (4 lines `absent-ok`); checker; compose mounts and `QD_ACCOUNT_REF`; docs; runbook; AGENTS rule 1 | M | 7 (secret names) |
-| 10 | gap-hunter | `account_ref` from `QD_ACCOUNT_REF` | S | before it is unparked |
+| 8 | options-clone | `account_ref` from the owner file `/data/owner/account.yaml`, required; out of the baked YAML | S | none |
+| 9 | infra | squid, `qd-proxy-check`, `tests/proxy`; manifest (4 lines `absent-ok`); checker and its tests; render test; stack/fullstack composes; compose mounts, `QD_ACCOUNT_REF`, options-clone owner folder; docs; runbook; AGENTS rule 1 | M | 7 (secret names), 8 |
+| 10 | gap-hunter | `account_ref` settable (and required) in the owner overlay | S | before it is unparked |
 | 11 | all | release PRs `integration` → `main` | S each | owner merges |
 
 Deploy, one disarmed window, in this order (the policy and `api.json` edits are part of the step that reads them,
@@ -397,7 +407,7 @@ because the old binaries refuse the new keys):
    dead-man check may page. Expected; minutes.
 3. Owner archives nothing yet (first paper start), writes `accounts.json` (`env: paper`), runs the journal `init` for
    the paper ref (a new ref has no journal), deploys execution.
-4. Deploy options-clone with `QD_ACCOUNT_REF`.
+4. Owner writes `/srv/quantdesk/owner/options-clone/account.yaml`; deploy options-clone.
 5. Section 11 step 7.
 
 **Schedule risk.** Item 7 alone is two reviews plus a mutation run (about two hours each) after core is tagged; Tue
@@ -414,7 +424,8 @@ console agree); the day's end-of-day reconcile clean; no kill or latch pending a
    its backup. Nothing is deleted.
 4. Secret Manager: disable every version of the paper pair; add the live pair.
 5. `accounts.json`: `env: live`, `allow: {"live-main": "<live number>"}`, `deny` += the QuantDesk paper account.
-6. `api.json`: `env: live`, `account_refs: ["live-main"]`. Compose `QD_ACCOUNT_REF=live-main` everywhere.
+6. `api.json`: `env: live`, `account_refs: ["live-main"]`. Compose `QD_ACCOUNT_REF=live-main` for execution;
+   `live-main` in options-clone's `account.yaml` and gap-hunter's overlay.
 7. `qd-render-secrets` (the paper files become the marker); deploy api; `journal init` for `live-main`; start execution;
    start the engines.
 8. Disarmed checks: the console shows `LIVE` on every page; the arm dialog shows the real-money sentence; health ok.
@@ -431,7 +442,7 @@ Every way to get it wrong refuses:
 | `QD_ACCOUNT_REF` unset, or not the policy's ref | `ACCOUNT_REF_NOT_ALLOWED`, no start |
 | the env's key pair not rendered (marker) | `BROKER_KEY_ABSENT`, no start |
 | paper versions not disabled: both pairs hold values | `BROKER_KEY_AMBIGUOUS`, no start |
-| live key on the paper host or the reverse (env and key disagree) | 401: `ACCOUNT_UNVERIFIED`, nothing sent, arming refused, paged |
+| live key on the paper host or the reverse (env and key disagree) | the broker refuses the key (401/403 expected, unverified): `ACCOUNT_UNVERIFIED`, nothing sent, arming refused, paged |
 | the key opens another account (the lab's, market-data's, the old paper one) | `ACCOUNT_MISMATCH` / `ACCOUNT_DENYLISTED` / prefix code: refuse to start, URGENT page |
 | `api.json` env differs from the policy | execution refuses the arming: `ENV_MISMATCH` |
 | the dialog's env (from the snapshot) differs from `api.json` | api 422 `ENV_MISMATCH` |
@@ -499,14 +510,15 @@ Each named test fails without its change (AGENTS rule 9) and gets a red/green en
   `qd_alpaca_paper_*` for market-data fails).
 - `tests/test_render_secrets.sh`: a disabled paper pair renders the marker, never leaves the old value.
 - `tests/proxy/run.sh`: execution reaches `paper-api.alpaca.markets`; market-data and api do not.
-- compose check: the three `QD_ACCOUNT_REF` values are equal.
+- compose check: execution's two services set the same `QD_ACCOUNT_REF`; options-clone mounts its owner folder.
 
-**options-clone, gap-hunter**: `account_ref` from the environment, required, pattern-checked; no `account_ref` left in
-the baked YAML.
+**options-clone, gap-hunter**: `account_ref` from the owner's file (options-clone `account.yaml`, gap-hunter's
+overlay), required, pattern-checked; none left in the baked YAML; a missing file refuses to run.
 
 ## 16. Open questions for the owner
 
-- **Q1** `account_ref`: `paper-main` for paper and `live-main` at the swap (recommended), or `live-main` throughout?
+- **Q1** `account_ref`: `paper-main` for paper and `live-main` at the swap (recommended; every contract takes the ref
+  by core's pattern, never a const), or `live-main` throughout?
 - **Q2** Can the paper balance be set to the live funding? If yes, do it (recommended).
 - **Q3** Can the paper account be configured to multiplier 1x, shorting off, options level >= 2? If not, the desk
   refuses to arm on paper; the design does not relax F5 by env.

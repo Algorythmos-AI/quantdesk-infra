@@ -6,7 +6,7 @@
 - **Id:** **D-032, provisional.** The handbook log (`algorythmos-handbook@cb7a361 docs/decisions.md`) ends at D-030;
   D-031 is taken by "Pushover joins Telegram" (infra `docs/decisions/D-031-second-pager.md`, 2026-12-18). If another
   record takes D-032 before this one is filed, renumber this one; nothing in code may name the id.
-- Public: no account number, no dollar figure, no host address.
+- Public: no account number, no figure of the owner's, no host address.
 
 ## 1. Handbook log row (`docs/decisions.md`, appended after D-030)
 
@@ -76,7 +76,16 @@ own PR (design section 12), after the owner files D-032.
 
 ### 3.1 Handbook (`algorythmos-handbook@cb7a361`)
 
-- `docs/decisions.md:37` (D-030): **not edited**; the log is append-only. D-032 amends it by its own row.
+- `docs/decisions.md:37` (D-030): **not edited**; the log is append-only. D-032 amends it by its own row, and
+  says how each clause now reads:
+  - "The `quantdesk-*` repos are built for the owner's one live Alpaca brokerage account": still true of what they are
+    built for; under D-032 they may run, one account at a time, on the one paper account the owner opened for them
+    until the live key is in.
+  - "Only the owner opens and funds the account, holds and enters keys, sets every dollar limit and arms a session":
+    unchanged; "the account" now covers both accounts and "keys" both key pairs.
+  - "Lessons and experiments run in the paper platform, never on the live account": unchanged. QuantDesk's paper
+    account is neither the paper platform nor a place for lab experiments; it runs the desk as it will run live.
+  - "`trading-lab-research` stays paper-only under its own AGENTS.md rule 1": unchanged.
 - `docs/trading-platforms.md:19-20`
   - Now: "All of it is **paper trading only**. No repo here holds a way to reach a real-money account, with one
     exception recorded in D-030: the `quantdesk-*` repos, described in the QuantDesk section below."
@@ -104,8 +113,8 @@ own PR (design section 12), after the owner files D-032.
 ### 3.2 Rule 1 in each repo's AGENTS.md (the "paper profile" ban)
 
 The shared change: the words "paper profile" are replaced by a definition, so the ban stays and the owner's paper
-account is not mistaken for one. Proposed sentence, added after each repo's existing rule-1 text, with "paper
-profile" removed from the list:
+account is not mistaken for one. **Every repo makes the same two edits, verbatim:** delete "paper profile, " (or
+"paper profile,") from the rule-1 list, and append this sentence to rule 1 unchanged:
 
 > "No setting, flag or default selects an environment. The owner's account policy may name `env: paper` for the one
 > paper account he opened for QuantDesk (D-032); core derives from it only the trading hosts, the key-pair file names
@@ -123,7 +132,7 @@ profile" removed from the list:
 | infra @ `14b1886` | `AGENTS.md:23-24` | "Nothing that ships (scripts installed on the host, compose files, units) has a shadow mode, paper profile, simulator, fixture switch or dry-run flag." |
 | console @ `c87f45a` | `AGENTS.md:19-21` | console's list has no "paper profile"; add the sentence for the env badge only |
 
-Proposed for core, as the model (the others follow their own sentence shape):
+Core's rule 1 after the two edits, as an example:
 
 > "1. **Real money, no dummies.** Nothing that ships may contain a shadow mode, simulator, fixture switch or dry-run
 > flag. No setting, flag or default selects an environment: the owner's account policy may name `env: paper` for the
@@ -189,8 +198,10 @@ Proposed for core, as the model (the others follow their own sentence shape):
 
 ### 3.6 D-030's wording in each AGENTS.md "Owner-only" list
 
-Each `quantdesk-*` AGENTS.md "Owner-only (D-030)" section (core and execution `:5-14`) stays as is, with its heading
-changed to "Owner-only (D-030, D-032)". "Opens and funds the brokerage account" covers both accounts.
+Each `quantdesk-*` AGENTS.md "Owner-only (D-030)" section stays as is, with its heading changed to "Owner-only
+(D-030, D-032)" (infra: "Owner only (D-030, D-032)"). Headings at: core `:5`, execution `:5`, api `:5`, console `:5`,
+gap-hunter `:5`, infra `:6`, market-data `:6`, research `:33`, options-clone `:37`. "Opens and funds the brokerage
+account" covers both accounts.
 
 ### 3.7 Not in a repository
 
