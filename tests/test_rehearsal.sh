@@ -81,10 +81,11 @@ rm -rf "$T"
 setup; utc=$(addd "$D" 12); export STUB_UTC_TODAY="$utc" STUB_MD_TODAY="$utc" STUB_NY_NOW="$utc 1200"
 unset STUB_CURL_ANSWER
 rm "$QD_ROOT/options-clone/journal/options_clone.jsonl"   # not needed for this record
-run --calendar-unavailable "$D"
-check "--calendar-unavailable: market-data's 503 is real, no archive covers it: the manifest alone, with who and when" \
+SUDO_USER=label-of-owner run --calendar-unavailable "$D"
+check "--calendar-unavailable: market-data's 503 is real, no archive covers it: the manifest alone, by owner (never a login) and when" \
   bash -c "test $rc = 0 && test \"\$(ls '$STAGE')\" = manifest.json \
-    && jq -e '.counts == {} and .calendar.unavailable == true and (.calendar.at | endswith(\"Z\")) and (.lab | not)' '$STAGE/manifest.json' >/dev/null \
+    && jq -e '.counts == {} and .calendar.unavailable == true and .calendar.by == \"owner\" and (.calendar.at | endswith(\"Z\")) and (.lab | not)' '$STAGE/manifest.json' >/dev/null \
+    && ! grep -rq label-of-owner '$STAGE' '$T/out' \
     && grep -q 'calendar?start=$D&end=$D' '$STUB_PAGES.argv'"
 rm -rf "$T"
 
@@ -218,10 +219,10 @@ check "the calendar does not answer 200: exit 2, nothing staged, nothing run" \
   bash -c "test $rc = 2 && test ! -e '$STAGE' && ! grep -q compose '$STUB_LOG' && grep -q \"answered '503'\" '$T/out'"
 rm -rf "$T"
 
-setup; run --no-paper-file "$D"
-check "--no-paper-file: no paper file staged, the owner and the time in the manifest, research runs" bash -c "
-  test $rc = 0 && test ! -e '$STAGE/lab.jsonl' \
-  && jq -e '.lab.missing == true and (.lab.by | length > 0) and (.lab.at | test(\"Z\$\")) and (.counts | has(\"lab.jsonl\") | not)' '$STAGE/manifest.json' >/dev/null \
+setup; SUDO_USER=label-of-owner run --no-paper-file "$D"
+check "--no-paper-file: no paper file staged, by owner (never a login) and the time in the manifest, research runs" bash -c "
+  test $rc = 0 && test ! -e '$STAGE/lab.jsonl' && ! grep -rq label-of-owner '$STAGE' '$T/out' \
+  && jq -e '.lab.missing == true and .lab.by == \"owner\" and (.lab.at | test(\"Z\$\")) and (.counts | has(\"lab.jsonl\") | not)' '$STAGE/manifest.json' >/dev/null \
   && grep -q 'rehearsal --date $D' '$STUB_LOG'"
 rm -rf "$T"
 
@@ -472,6 +473,10 @@ rm -rf "$T"
 setup; export STUB_PSQL_ROWS='{"action":"disarm","ts":"2026-12-21T16:00:00Z","actor_kind":"owner","reason":"OWNER","actor":"label"}'
 run "$LAB" "$D"
 check "an audit row with any other field: refused, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+setup; export STUB_PSQL_ROWS=''; touch "$T/psql-up"; run "$LAB" "$D"
+check "postgres up, no arm or disarm that day (zero rows): an empty api-audit.jsonl staged, exit 0" \
+  bash -c "test $rc = 0 && test -f '$STAGE/api-audit.jsonl' && test ! -s '$STAGE/api-audit.jsonl'"
 rm -rf "$T"
 setup; unset STUB_PSQL_ROWS; run "$LAB" "$D"
 check "postgres not running: no api-audit.jsonl staged (research reads the owner's disarms as unknown), logged" \
