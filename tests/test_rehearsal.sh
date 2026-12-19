@@ -8,6 +8,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 fails=0
 check() { local n="$1"; shift; if "$@"; then echo "ok   $n"; else echo "FAIL $n"; sed 's/^/     | /' "$T/out"; fails=$((fails+1)); fi; }
 D=2026-12-21
+echo "bash ${BASH_VERSION}: the staging tests run the key loop and every jq filter on this bash"
 setup() {
   T=$(mktemp -d)
   export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_INFRA="$HERE/.." QD_RUN="$T/run" QD_PAGING="$T/paging" \
