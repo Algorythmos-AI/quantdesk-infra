@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# OWNER ONLY (sudo), once each evening of the disarmed rehearsal (quantdesk-research QD-EXP-0003):
+#   sudo qd-rehearsal <paper-desk decision file> [YYYY-MM-DD]
+# The file is the paper desk's own decision lines of the session (its var/options/decisions/<date>.jsonl), copied to
+# this host by the owner. The date defaults to today in New York. This command:
+#   1. stages that file, the clone's decision file and its journal, and execution's arm and disarm records (only
+#      their type, issued_at, expires_at and ts: no account, no limit), read only, under research's data folder:
+#      $QD_ROOT/research/research/in/rehearsal/options_clone/<date>/
+#        {lab,clone-decisions,clone-journal,execution-control}.jsonl
+#      (owned by research's uid, so its no-network container can read them; nothing of the clone's or execution's
+#      is changed);
+#   2. runs research's `rehearsal` command on its current release (qd-job), which writes drift's two inputs, the
+#      drift report and the session result, once, and prints the verdict.
+# Exit: research's own code (0 pass or not a full session, 1 fail, 3 insufficient or an input missing, 2 already
+# scored); 2 here when it refuses before research runs (usage, a missing file, research not deployed, already scored).
+# It places no order, reads no secret and needs no window: it runs one batch container with no network.
+set -euo pipefail
+QD_PROG=qd-rehearsal
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+[[ "$(id -u)" -eq 0 ]] || qd_die "run with sudo"
+
+RESEARCH_UID=10040   # compose/qd-research.yaml `user`
+LAB_MAX_BYTES=$((64 * 1024 * 1024))
+[[ $# -ge 1 && $# -le 2 ]] || qd_die "usage: sudo qd-rehearsal <paper-desk decision file> [YYYY-MM-DD]"
+lab="$1"
+if [[ $# -eq 2 ]]; then day="$2"; else day=$(TZ=America/New_York date +%F); fi
+[[ "$day" =~ ^20[0-9]{2}-[01][0-9]-[0-3][0-9]$ ]] || qd_die "the date must be YYYY-MM-DD, got '$day'"
+[[ -f "$lab" && -r "$lab" ]] || qd_die "the paper desk's decision file '$lab' is missing or unreadable: nothing staged"
+[[ -s "$lab" ]] || qd_die "the paper desk's decision file '$lab' is empty: nothing staged"
+size=$(wc -c < "$lab" | tr -d ' ')
+(( size <= LAB_MAX_BYTES )) || qd_die "the paper desk's decision file is larger than 64 MiB: nothing staged"
+
+clone="$QD_ROOT/options-clone"
+journal="$clone/journal/options_clone.jsonl"
+decisions="$clone/state/decisions/$day.jsonl"
+[[ -r "$journal" ]] || qd_die "the clone's journal ($journal) is missing: is options-clone deployed? nothing staged"
+exec_journal="$QD_ROOT/execution/journal/execution.jsonl"   # compose/qd-execution.yaml: /srv/quantdesk/execution:/data
+[[ -r "$exec_journal" ]] || qd_die "execution's journal ($exec_journal) is missing: is execution deployed? nothing staged"
+[[ -n "$(qd_current_ref research)" ]] || qd_die "research has no release yet (sudo qd-deploy research <digest>): nothing staged"
+
+data="$QD_ROOT/research/research"
+result="$data/reports/rehearsal/options_clone/$day.json"
+[[ ! -e "$result" ]] || qd_die "the session of $day is already scored ($result); a result is written once"
+
+stage="$data/in/rehearsal/options_clone/$day"
+for d in "$data" "$data/in" "$data/in/rehearsal" "$data/in/rehearsal/options_clone" "$stage"; do
+  [[ -d "$d" ]] || install -d -m 0750 "$d"
+  chown "$RESEARCH_UID:$RESEARCH_UID" "$d"
+done
+put() {   # put <source> <name>: a copy research's uid can read; the source is never touched
+  install -m 0640 "$1" "$stage/$2.tmp"
+  chown "$RESEARCH_UID:$RESEARCH_UID" "$stage/$2.tmp"
+  mv -f "$stage/$2.tmp" "$stage/$2"
+}
+put "$lab" lab.jsonl
+put "$journal" clone-journal.jsonl
+# Execution's arm and disarm records, the authority on whether it was armed (QD-EXP-0003): four fields each, nothing
+# else of the journal leaves execution's folder. A journal line jq cannot read stops here, loudly.
+jq -c 'select(.schema == "quantdesk/control@1" and (.type == "arm" or .type == "disarm"))
+       | {type, issued_at, expires_at, ts} | with_entries(select(.value != null))' "$exec_journal" \
+  > "$stage/execution-control.jsonl.tmp" \
+  || { rm -f "$stage/execution-control.jsonl.tmp"; qd_die "execution's journal could not be read by jq: not scored"; }
+chmod 0640 "$stage/execution-control.jsonl.tmp"
+chown "$RESEARCH_UID:$RESEARCH_UID" "$stage/execution-control.jsonl.tmp"
+mv -f "$stage/execution-control.jsonl.tmp" "$stage/execution-control.jsonl"
+if [[ -r "$decisions" ]]; then
+  put "$decisions" clone-decisions.jsonl
+else
+  rm -f "$stage/clone-decisions.jsonl"
+  qd_log "the clone wrote no decision file for $day (research decides whether that is insufficient)"
+fi
+qd_log "staged $day; scoring it"
+
+rc=0
+"$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-job" research rehearsal job \
+  --data /data/research/in --out /data/research/reports rehearsal --date "$day" || rc=$?
+case "$rc" in
+  0) qd_log "$day: scored (pass), or not a full session; see research's line above" ;;
+  1) qd_log "$day: FAIL. A paper-desk entry has no QuantDesk would-be entry and no registered explanation." ;;
+  3) qd_log "$day: INSUFFICIENT or an input missing; see research's line above" ;;
+  *) qd_log "$day: research's rehearsal command exited $rc; nothing may have been scored" ;;
+esac
+exit "$rc"
