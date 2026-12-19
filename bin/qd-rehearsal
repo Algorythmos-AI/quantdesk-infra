@@ -276,6 +276,59 @@ else
   qd_log "the clone wrote no decision file for $day (research decides whether that is insufficient)"
 fi
 fi
+if [[ "$mode" == normal ]]; then
+# QD-EXP-0004's inputs, field-filtered: no account_ref, no raw, no symbol or contract, no price, no figure.
+#   execution-orders.jsonl   order_event@1 rows of the day: event, seq, intent_id, engine, client_order_id, qty_filled,
+#                            reason_code, reason_codes, ts, and broker_filled_at (the broker's own fill time, read
+#                            from `raw` on a fill or partial_fill; null when raw does not parse or holds none)
+#   execution-intents.jsonl  intent@1 rows of the day: intent_id, engine, kind, side, target_intent_id, reason_code,
+#                            created_at
+#   clone-plans.jsonl        the clone's plan files of the day (state/plans/plan_<day>-O-*.json), one line each
+#   lab-plans.jsonl          the paper desk's plan files of the day, from the plans folder beside its decisions
+#                            folder (var/options/plans), one line each; not staged when that folder is absent
+# A plan line holds trade_id, root, side, setup, signal_bar, state, filled (fill is not null), filled_at, exit_reason,
+# exit_at, and the clone's entry_id, exit_ids and protect_id or the paper desk's broker_stop.
+clean "$exec_journal" | jq -c --arg d "$day" '
+    select(.schema == "quantdesk/order_event@1" and ((.ts // "") | startswith($d)))
+    | {event, seq, intent_id, engine, client_order_id, qty_filled, reason_code, reason_codes, ts,
+       broker_filled_at: (if (.event == "fill" or .event == "partial_fill")
+                          then ((.raw // "") | try (fromjson | .filled_at // null) catch null) else null end)}' \
+  > "$new/execution-orders.jsonl" 2>/dev/null || qd_die "execution's order events could not be read: nothing staged"
+clean "$exec_journal" | jq -c --arg d "$day" '
+    select(.schema == "quantdesk/intent@1" and ((.created_at // "") | startswith($d)))
+    | {intent_id, engine, kind, side, target_intent_id, reason_code, created_at}' \
+  > "$new/execution-intents.jsonl" 2>/dev/null || qd_die "execution's intents could not be read: nothing staged"
+# plans <folder> <out> <extra fields>: one filtered line per plan file of the day; a link or an unreadable plan refuses
+plans() {
+  local dir="$1" out="$2" fields="$3" f
+  : > "$out"
+  for f in "$dir"/plan_"$day"-O-*.json; do
+    [[ -e "$f" ]] || continue
+    [[ ! -L "$f" && -f "$f" ]] || qd_die "$f is not a plain file: nothing staged"
+    jq -ce "{trade_id, root, side, setup, signal_bar, state, filled: (.fill != null), filled_at, exit_reason, exit_at}
+            + {$fields}" "$f" >> "$out" 2>/dev/null || qd_die "the plan file $f cannot be read: nothing staged"
+    sources=$(jq -c --arg n "$(basename "$out")" --arg f "$f" --arg h "$(sha256sum "$f" | cut -d' ' -f1)" \
+      '. + [{staged: $n, file: ($f | split("/") | last), sha256: $h}]' <<<"$sources")
+  done
+}
+sources='[]'
+src() { sources=$(jq -c --arg n "$1" --arg f "$(basename "$2")" --arg h "$(sha256sum "$2" | cut -d' ' -f1)" \
+  '. + [{staged: $n, file: $f, sha256: $h}]' <<<"$sources"); }
+[[ ! -L "$clone/state/plans" ]] || qd_die "$clone/state/plans is a symbolic link: nothing staged"
+plans "$clone/state/plans" "$new/clone-plans.jsonl" "entry_id, exit_ids, protect_id"
+if ! $no_paper; then
+  lab_plans="$(dirname "$(dirname "$lab")")/plans"
+  if [[ -d "$lab_plans" && ! -L "$lab_plans" ]]; then
+    plans "$lab_plans" "$new/lab-plans.jsonl" "broker_stop"
+  else
+    qd_log "no paper-desk plans folder beside its decisions folder ($lab_plans): its fills and exits are UNKNOWN"
+  fi
+  src lab.jsonl "$lab"
+fi
+src clone-journal.jsonl "$journal"
+src execution-control.jsonl "$exec_journal"
+if [[ -r "$decisions" ]]; then src clone-decisions.jsonl "$decisions"; fi
+fi
 if [[ "$mode" != unavailable ]]; then printf '%s\n' "$calendar" > "$new/calendar.json"; fi
 
 # The manifest: the date, each staged file's non-blank lines (as research counts them), and the paper desk's file
@@ -295,8 +348,8 @@ else
   lab_doc=$(jq -nc --arg n "$day.jsonl" '{name: $n}')
 fi
 if [[ "$mode" == normal ]]; then
-  jq -nc --arg d "$day" --argjson c "$counts" --argjson l "$lab_doc" --argjson g "$figures_doc" \
-    '{day: $d, counts: $c, lab: $l, figures: $g}' > "$new/manifest.json"
+  jq -nc --arg d "$day" --argjson c "$counts" --argjson l "$lab_doc" --argjson g "$figures_doc" --argjson s "$sources" \
+    '{day: $d, counts: $c, lab: $l, figures: $g, sources: $s}' > "$new/manifest.json"
 else
   jq -nc --arg d "$day" --argjson c "$counts" --arg m "$mode" --arg by "${SUDO_USER:-root}" \
     --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{day: $d, counts: $c, calendar: {($m): true, by: $by, at: $at}}' \

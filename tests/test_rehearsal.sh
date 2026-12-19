@@ -50,7 +50,7 @@ check "the calendar is asked from nine days before today's UTC date (later than 
   grep -q 'http://172.30.0.21:8081/calendar?start=2026-12-12&end=2026-12-28' '$STUB_PAGES.argv' \
   && printf '%s\n' '$CAL' | cmp -s - '$STAGE/calendar.json'"
 check "the manifest: the date, every staged file's non-blank lines, the paper desk's file name" bash -c "
-  test \"\$(jq -c . '$STAGE/manifest.json')\" = '{\"day\":\"$D\",\"counts\":{\"calendar.json\":1,\"clone-decisions.jsonl\":1,\"clone-journal.jsonl\":2,\"execution-control.jsonl\":2,\"lab.jsonl\":2},\"lab\":{\"name\":\"$D.jsonl\"},\"figures\":{\"missing\":true}}'"
+  test \"\$(jq -c 'del(.sources)' '$STAGE/manifest.json')\" = '{\"day\":\"$D\",\"counts\":{\"calendar.json\":1,\"clone-decisions.jsonl\":1,\"clone-journal.jsonl\":2,\"clone-plans.jsonl\":0,\"execution-control.jsonl\":2,\"execution-intents.jsonl\":0,\"execution-orders.jsonl\":0,\"lab.jsonl\":2},\"lab\":{\"name\":\"$D.jsonl\"},\"figures\":{\"missing\":true}}'"
 check "the staged folder and files are handed to research's uid" \
   bash -c "grep -q 'chown -h 10040:10040 .*qd-rehearsal\\..*/lab.jsonl' '$T/docker.log'"
 check "research's rehearsal runs on its release, by date" \
@@ -295,6 +295,42 @@ rm -rf "$T"
 setup; mkdir -p "$QD_ROOT/policy"; echo '{"arm":{}}' > "$QD_ROOT/policy/paper-figures.json"; run "$LAB" "$D"
 check "a figures file with no nonce: recorded unreadable, no hash staged" bash -c "test $rc = 0 \
   && jq -e '.figures == {\"unreadable\":true}' '$STAGE/manifest.json' >/dev/null"
+rm -rf "$T"
+
+# QD-EXP-0004's inputs: field-filtered order events, intents and both desks' plans, each source hashed.
+setup
+{
+  echo '{"schema":"quantdesk/order_event@1","event":"fill","seq":7,"intent_id":"i1","engine":"options_clone","account_ref":"acct-x","client_order_id":"c1","broker_order_id":"b1","broker_status":"filled","qty_filled":1,"avg_price":1.5,"reason_code":null,"raw":"{\"filled_at\":\"2026-12-21T15:04:01.5Z\",\"symbol\":\"SYMX\"}","ts":"2026-12-21T15:04:03Z"}'
+  echo '{"schema":"quantdesk/order_event@1","event":"fill","seq":8,"intent_id":"i2","engine":"options_clone","account_ref":"acct-x","client_order_id":"c2","broker_order_id":"b2","broker_status":"filled","qty_filled":1,"avg_price":1.5,"reason_code":null,"raw":"not json","ts":"2026-12-21T15:06:03Z"}'
+  echo '{"schema":"quantdesk/order_event@1","event":"rejected","seq":9,"intent_id":"i3","engine":"options_clone","account_ref":"acct-x","client_order_id":null,"broker_order_id":null,"broker_status":null,"qty_filled":null,"avg_price":null,"reason_code":"MAX_POSITIONS","reason_codes":["MAX_POSITIONS","LATCH_DAY"],"raw":null,"ts":"2026-12-21T15:08:00Z"}'
+  echo '{"schema":"quantdesk/order_event@1","event":"fill","seq":1,"intent_id":"i0","engine":"options_clone","account_ref":"acct-x","client_order_id":"c0","broker_order_id":"b0","broker_status":"filled","qty_filled":1,"avg_price":1.5,"reason_code":null,"raw":null,"ts":"2026-12-18T15:00:00Z"}'
+  echo '{"schema":"quantdesk/intent@1","intent_id":"i1","engine":"options_clone","account_ref":"acct-x","asset_class":"option","symbol":"SYMX","occ":"SYMX261221C00001000","side":"buy","kind":"entry","risk":{"max_loss_usd":5},"reason_code":"ENTRY","created_at":"2026-12-21T15:04:00Z"}'
+} >> "$QD_ROOT/execution/journal/execution.jsonl"
+mkdir -p "$QD_ROOT/options-clone/state/plans" "$T/plans"   # the paper desk's var/options/plans beside var/options/decisions
+echo '{"trade_id":"2026-12-21-O-1","date":"2026-12-21","root":"R1","symbol":"SYMX261221C00001000","side":"call","setup":"s","signal_bar":"10:02","state":"closed","fill":1.5,"filled_at":"2026-12-21T10:04:03-05:00","exit_reason":"time","exit_at":"2026-12-21T10:30:00-05:00","entry_id":"i1","exit_ids":["i4"],"protect_id":"","limit":1.6}' \
+  > "$QD_ROOT/options-clone/state/plans/plan_2026-12-21-O-1.json"
+echo '{"trade_id":"2026-12-18-O-1","root":"R1"}' > "$QD_ROOT/options-clone/state/plans/plan_2026-12-18-O-1.json"
+echo '{"trade_id":"2026-12-21-O-1","root":"R1","symbol":"SYMX","side":"call","setup":"s","signal_bar":"10:02","state":"cancelled","fill":null,"filled_at":"","exit_reason":"","exit_at":"","broker_stop":"","limit":1.6}' \
+  > "$T/plans/plan_2026-12-21-O-1.json"
+run "$LAB" "$D"
+check "QD-EXP-0004's inputs: the day's order events with the broker's fill time, intents, both desks' plans, no account, raw, symbol or price" \
+  bash -c "test $rc = 0 \
+  && jq -se 'length == 3 and .[0].broker_filled_at == \"2026-12-21T15:04:01.5Z\" and .[1].broker_filled_at == null
+             and .[2].reason_codes == [\"MAX_POSITIONS\",\"LATCH_DAY\"]' '$STAGE/execution-orders.jsonl' >/dev/null \
+  && jq -se 'length == 1 and .[0].kind == \"entry\"' '$STAGE/execution-intents.jsonl' >/dev/null \
+  && jq -se 'length == 1 and .[0].filled == true and .[0].entry_id == \"i1\"' '$STAGE/clone-plans.jsonl' >/dev/null \
+  && jq -se '.[0].filled == false' '$STAGE/lab-plans.jsonl' >/dev/null \
+  && ! grep -rqE 'acct-x|SYMX|:1\\.[56][,}]|avg_price|\"raw\"|\"limit\"' '$STAGE' \
+  && jq -e '(.sources | map(.sha256 | test(\"^[0-9a-f]{64}$\")) | all) and (.sources | length) == 6' '$STAGE/manifest.json' >/dev/null"
+rm -rf "$T"
+
+setup; mkdir -p "$QD_ROOT/options-clone/state/plans"; echo '{torn' > "$QD_ROOT/options-clone/state/plans/plan_$D-O-1.json"; run "$LAB" "$D"
+check "a plan file that cannot be read: exit 2, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+
+setup; mkdir -p "$QD_ROOT/options-clone/state/plans"; echo '{}' > "$T/elsewhere.json"
+ln -s "$T/elsewhere.json" "$QD_ROOT/options-clone/state/plans/plan_$D-O-1.json"; run "$LAB" "$D"
+check "a plan file that is a symbolic link: exit 2, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
 rm -rf "$T"
 
 # The ten-day edge: market-data still holds the day, though the window (nine days before the UTC date) starts after it.
