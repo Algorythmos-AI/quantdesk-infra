@@ -30,7 +30,7 @@ while the record is `ACCEPTED`, with the figures in its front matter.
 | 3 | insufficient (the reason is printed) | the streak starts again; nothing else |
 | 7 | closed: QD-EXP-0003 is superseded by the armed paper-account record; its closing report is written | nothing more is scored under it |
 | 6 | not a full session by the exchange calendar (a half day, a holiday) | nothing; it is not scored |
-| 2 | refused: the record is not ACCEPTED, the day is already scored or out of order, the experiment has ended, a day in the span has no archived calendar (see below), the session is not over (before 16:30 New York on its day, or no `session_end` in the clone's journal), or the command's own checks failed | read the message |
+| 2 | refused: the record is not ACCEPTED, the day is already scored or out of order, the experiment has ended, a day in the span has no archived calendar (see below), the session is not over (before 16:30 New York on its day, or, on its own day, no `session_end` in the clone's journal; a past day with none is staged and scored `insufficient` (`clone_not_ended`)), or the command's own checks failed | read the message |
 | 4 | error: an input is missing or does not match the manifest, the calendar cannot be trusted, the archived calendars disagree (see below), or an earlier session has no result | score the session the message names first, then run this one again |
 
 Sessions are scored in order, once each. A later evening is refused while an earlier full session has no result.
@@ -43,10 +43,15 @@ market-data serves the exchange calendar only from ten days before its UTC date 
 refuses anything earlier. Each evening stages a window from nine days before today's UTC date to a week after the
 session, and research keeps every window in an archive. What that does and does not catch up:
 
-- An evening run up to **nine days late** still gets a window that holds its own session.
+- An evening run on a UTC date at most **nine days after the session's date** still gets a window that holds its
+  own session (the session of Monday 21 December: run by Wednesday 30 December, UTC). From the tenth UTC day on, the
+  window starts after the session.
 - Later than that, the session is decided only if the archive already covers it. That is true only when an evening
   within the **seven days before it** ran, because each window reaches a week past its own session.
 - A Saturday or a Sunday that nothing covers is closed.
+- A session that already has a result is settled: it needs no window, and a later window that says otherwise of it
+  is logged, never judged again.
+- An evening that fails (any exit but 0, 1, 3, 6 or 7) archives nothing.
 - A weekday that nothing covers cannot be decided any more. Research refuses (exit 2) and names it; see
   "When a session's calendar can no longer be had" below.
 
@@ -77,7 +82,8 @@ sudo qd-rehearsal --calendar-unavailable <YYYY-MM-DD>
 
 It is refused unless:
 - the day is a weekday;
-- market-data really answers 503 for it;
+- market-data answers 503 with the code `CALENDAR_NOT_COVERED` for the day, and serves today's window, which starts
+  after it. Any other 503 (nothing loaded, not serving, rate-limited) is passing: the command says "retry later";
 - none of research's archived windows covers it.
 
 It writes your user and the UTC time. Research counts the day as a full session scored `insufficient`
@@ -95,9 +101,12 @@ evening it happens, record it:
 sudo qd-rehearsal --calendar-conflict <YYYY-MM-DD>
 ```
 
-It stages that evening's fresh calendar alone, and research then:
-- moves every archived window that disagrees with the fresh one, or cannot be read, to `calendars/quarantine/`
-  (never deleted);
+Give the day research names in the message (the disputed day), or the evening's own day when a window cannot be
+read. It stages that evening's fresh calendar alone, and research then:
+- moves to `calendars/quarantine/` (never deleted) every archived window that cannot be read or disagrees with the
+  fresh one on a day with no result;
+- when the archived windows disagree on the day itself and the fresh one no longer covers it (you are late), moves
+  every window that covers the day there too: neither side can be chosen, so the day is recorded `insufficient`;
 - keeps the fresh window;
 - records the day `insufficient` (`calendar_conflict`), or "not a full session" (exit 6) if the fresh calendar says
   so.

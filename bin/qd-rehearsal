@@ -14,21 +14,24 @@
 # streak. It is refused for a day the staged calendar does not call a full session, and when a paper-desk file for
 # that day is already staged.
 # `--calendar-unavailable <date>` is the owner's record that the exchange calendar of a weekday can no longer be had:
-# market-data must answer 503 for it (its coverage starts ten days before the UTC date of its last refresh) and no
-# calendar research archived may cover it. It stages the manifest alone, with the owner and the UTC time; research
+# market-data must answer 503 CALENDAR_NOT_COVERED for the day alone (its coverage starts ten days before the UTC date
+# of its last refresh) and 200 for today's window starting after it, and no calendar research archived may cover it;
+# any other 503 (nothing loaded, not serving, rate-limited) is refused: retry later. It stages the manifest alone, with the owner and the UTC time; research
 # counts the day as a full session scored `insufficient` (calendar_unavailable), which resets the streak, and strict
 # order moves on. `--calendar-conflict <date>` is the owner's record that research's archived calendars disagree
 # (exit 4 on every evening, e.g. after an unscheduled closure) or one cannot be read: it stages today's fresh calendar
-# alone; research sets every archived window that disagrees with it or cannot be read aside (moved, never deleted),
-# keeps the fresh one, and records the day `insufficient` (calendar_conflict). Neither needs the paper desk's file,
+# alone; research sets aside (moved, never deleted) every archived window that cannot be read or disagrees with it on
+# a day with no result, and, when the archive disagrees on the date itself and the fresh one does not cover it, every
+# window that covers the date; it keeps the fresh one and records the date `insufficient` (calendar_conflict). Neither needs the paper desk's file,
 # the clone's journal or execution's records.
 # This command:
-# It refuses the day before its session is over (today in New York before 16:30), and a day whose session the clone's
-# journal does not show ended (no session_end row).
+# It refuses the day before its session is over (today in New York before 16:30), and today while the clone's journal
+# does not show it ended (no session_end row). A past day with no session_end row is staged: research scores it
+# insufficient (clone_not_ended), so a day the clone never ended cannot stall the evenings after it.
 #   1. fetches market-data's exchange calendar (/calendar, as qd-session-today reads it) from the later of ten days
 #      before the date and nine days before today's UTC date (the earliest day market-data always serves) to seven
 #      days after the later of the date and that start; research keeps every evening's window in an append-only
-#      archive and reads full sessions from it, so an evening up to nine days late still gets its own day, and a later
+#      archive and reads full sessions from it, so an evening on a UTC date at most nine days after the date still gets its own day, and a later
 #      one is decided only if an evening within the seven days before it ran. It stages the window unmodified with: the paper desk's file, the clone's decision file
 #      and its journal, and execution's arm and disarm records (only their type, issued_at, expires_at and ts: no
 #      account, no limit), read only, under research's data folder:
@@ -98,8 +101,14 @@ if [[ "$mode" == normal ]]; then
 [[ -r "$journal" ]] || qd_die "the clone's journal ($journal) is missing: is options-clone deployed? nothing staged"
 # The session_end row of the day (its UTC date: the clone ends after 16:00 New York, which is the same date in UTC;
 # research reads the row's New York day exactly). No row: the session job has not finished, or did not run to its end.
-jq -e --arg d "$day" 'select(.event == "session_end" and ((.ts // "") | startswith($d)))' "$journal" >/dev/null 2>&1 \
-  || qd_die "the clone's journal has no session_end row for $day: the session is not over, or did not end; nothing staged"
+# Today, no row means the session job is still running: refused. A past day with no row never ended (the job died,
+# the host was down): it is staged all the same and research scores it insufficient (clone_not_ended), so strict order
+# moves on.
+if ! jq -e --arg d "$day" 'select(.event == "session_end" and ((.ts // "") | startswith($d)))' "$journal" >/dev/null 2>&1; then
+  [[ "$day" != "$today" ]] \
+    || qd_die "the clone's journal has no session_end row for today ($day): the session job has not finished; nothing staged"
+  qd_log "the clone's journal has no session_end row for $day: staged; research scores it insufficient (clone_not_ended)"
+fi
 exec_journal="$QD_ROOT/execution/journal/execution.jsonl"   # compose/qd-execution.yaml: /srv/quantdesk/execution:/data
 [[ -r "$exec_journal" ]] || qd_die "execution's journal ($exec_journal) is missing: is execution deployed? nothing staged"
 fi
@@ -134,11 +143,22 @@ if [[ "$mode" == unavailable ]]; then
       qd_die "research's archived calendar $(basename "$f") covers $day: score it by an ordinary evening; nothing staged"
     fi
   done
-  dend=$(jq -nr --arg d "$day" '$d | strptime("%Y-%m-%d") | mktime + 604800 | strftime("%Y-%m-%d")')
-  out=$(curl -s --max-time 10 -w '\n%{http_code}' "$CALENDAR_URL?start=$day&end=$dend" </dev/null) \
-    || qd_die "market-data's calendar did not answer: nothing staged"
-  [[ "${out##*$'\n'}" == 503 ]] \
-    || qd_die "market-data answers '${out##*$'\n'}' for $day, not 503: its calendar can still be had; run the ordinary evening; nothing staged"
+  # The day alone: market-data answers 503 with the code CALENDAR_NOT_COVERED when it is outside the calendar it holds.
+  # Any other 503 (nothing loaded, not serving, rate-limited) is passing: retry later.
+  out=$(curl -s --max-time 10 -w '\n%{http_code}' "$CALENDAR_URL?start=$day&end=$day" </dev/null) \
+    || qd_die "market-data's calendar did not answer: retry later; nothing staged"
+  code="${out##*$'\n'}"; body="${out%$'\n'*}"
+  [[ "$code" == 503 ]] \
+    || qd_die "market-data answers '$code' for $day, not 503: its calendar can still be had; run the ordinary evening; nothing staged"
+  printf '%s' "$body" | jq -e '.error.codes | type == "array" and index("CALENDAR_NOT_COVERED") != null' >/dev/null 2>&1 \
+    || qd_die "market-data answers 503 for $day but not CALENDAR_NOT_COVERED ($(printf '%s' "$body" | jq -c '.error.codes' 2>/dev/null || echo unreadable)): it is not serving now; retry later; nothing staged"
+  # And it does serve today's window, which starts after the day: the day is gone for good, not passing.
+  out=$(curl -s --max-time 10 -w '\n%{http_code}' "$CALENDAR_URL?start=$start&end=$end" </dev/null) \
+    || qd_die "market-data's calendar did not answer: retry later; nothing staged"
+  [[ "${out##*$'\n'}" == 200 ]] \
+    || qd_die "market-data does not serve today's calendar (answers '${out##*$'\n'}'): retry later; nothing staged"
+  printf '%s' "${out%$'\n'*}" | jq -e --arg d "$day" '(.covers.start | type == "string") and .covers.start > $d' >/dev/null 2>&1 \
+    || qd_die "market-data's calendar does not start after $day: its calendar can still be had; nothing staged"
 else
   out=$(curl -s --max-time 10 -w '\n%{http_code}' "$CALENDAR_URL?start=$start&end=$end" </dev/null) \
     || qd_die "market-data's calendar did not answer: nothing staged"

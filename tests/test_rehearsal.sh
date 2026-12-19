@@ -84,7 +84,23 @@ run --calendar-unavailable "$D"
 check "--calendar-unavailable: market-data's 503 is real, no archive covers it: the manifest alone, with who and when" \
   bash -c "test $rc = 0 && test \"\$(ls '$STAGE')\" = manifest.json \
     && jq -e '.counts == {} and .calendar.unavailable == true and (.calendar.at | endswith(\"Z\")) and (.lab | not)' '$STAGE/manifest.json' >/dev/null \
-    && grep -q 'calendar?start=$D&end=2026-12-28' '$STUB_PAGES.argv'"
+    && grep -q 'calendar?start=$D&end=$D' '$STUB_PAGES.argv'"
+rm -rf "$T"
+
+for transient in CALENDAR_UNAVAILABLE NOT_SERVING REST_429; do
+  setup; utc=$(addd "$D" 12); export STUB_UTC_TODAY="$utc" STUB_MD_TODAY="$utc" STUB_NY_NOW="$utc 1200" STUB_MD_503="$transient"
+  unset STUB_CURL_ANSWER
+  run --calendar-unavailable "$D"
+  check "--calendar-unavailable while market-data answers 503 $transient: exit 2, retry later, nothing staged" \
+    bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q 'retry later' '$T/out'"
+  unset STUB_MD_503; rm -rf "$T"
+done
+
+setup; utc=$(addd "$D" 12); export STUB_UTC_TODAY="$utc" STUB_NY_NOW="$utc 1200"
+export STUB_CURL_ANSWER='{"error":{"codes":["CALENDAR_NOT_COVERED"],"detail":""}}'$'\n'503
+run --calendar-unavailable "$D"
+check "--calendar-unavailable when market-data does not serve today's window either: exit 2, retry later" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q 'retry later' '$T/out'"
 rm -rf "$T"
 
 setup; utc=$(addd "$D" 1); export STUB_UTC_TODAY="$utc" STUB_MD_TODAY="$utc" STUB_NY_NOW="$utc 1200"; unset STUB_CURL_ANSWER
@@ -145,9 +161,19 @@ rm -rf "$T"
 
 setup; echo '{"ts":"2026-12-18T21:05:00+00:00","event":"session_end"}' > "$QD_ROOT/options-clone/journal/options_clone.jsonl"
 run "$LAB" "$D"
-check "no session_end row for the day in the clone's journal: exit 2, nothing staged" \
+check "today with no session_end row in the clone's journal: exit 2, nothing staged" \
   bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q 'no session_end' '$T/out'"
 rm -rf "$T"
+
+for how in paper no-paper; do
+  setup; export STUB_NY_NOW="2026-12-22 1800" STUB_UTC_TODAY=2026-12-22
+  echo '{"ts":"2026-12-21T14:25:00+00:00","event":"armed"}' > "$QD_ROOT/options-clone/journal/options_clone.jsonl"
+  if [[ $how == paper ]]; then run "$LAB" "$D"; else run --no-paper-file "$D"; fi
+  check "a past day ($how) the clone never ended: staged, research runs and scores it" \
+    bash -c "test $rc = 0 && test -e '$STAGE/manifest.json' && test -e '$STAGE/clone-journal.jsonl' \
+      && grep -q 'clone_not_ended' '$T/out' && grep -q compose '$STUB_LOG'"
+  rm -rf "$T"
+done
 
 setup; mkdir -p "$T/elsewhere" "$QD_ROOT/research/research/in/rehearsal/options_clone"
 ln -s "$T/elsewhere" "$STAGE"; run "$LAB" "$D"
