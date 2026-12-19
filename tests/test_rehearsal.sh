@@ -146,6 +146,37 @@ for pair in 1: 3: 7: 1:pass 0:fail 7:pass 2: 4: 5: 6: 125:; do
   rm -rf "$T"
 done
 
+# A day with a paper arming (env paper) is QD-EXP-0004's: research's `armed` command, its own result file and exits.
+PAPER_ARM='{"schema":"quantdesk/control@1","type":"arm","account_ref":"acct-x","env":"paper","budgets":[{"engine":"options_clone","usd":7}],"per_trade_max_loss_usd":1,"per_day_max_loss_usd":2,"per_week_max_loss_usd":3,"max_positions":1,"max_gross_usd":9,"issued_at":"2026-12-21T14:00:00Z","expires_at":"2026-12-21T21:30:00Z","actor":"owner"}'
+ARMED_RESULT="srv/research/research/reports/armed/options_clone/$D.json"
+for pair in 0:pass:PASS 1:fail:FAIL 3:insufficient:INSUFFICIENT 8:not_armed:NOT_ARMED; do
+  IFS=: read -r code v word <<<"$pair"
+  setup; echo "$PAPER_ARM" >> "$QD_ROOT/execution/journal/execution.jsonl"
+  export STUB_RUN_RC=$code STUB_RUN_WRITES="$T/$ARMED_RESULT={\"verdict\":\"$v\"}"; run "$LAB" "$D"
+  check "a paper-armed day runs research's armed command; exit $code with a '$v' result says $word" \
+    bash -c "test $rc = $code && grep -q '$D: $word' '$T/out' && ! grep -q 'ERROR' '$T/out' \
+      && grep -q 'armed --date $D' '$STUB_LOG' && ! grep -q ' rehearsal --date' '$STUB_LOG'"
+  rm -rf "$T"
+done
+for pair in 8: 0:fail 8:pass 3:pass 2: 4: 6:; do
+  IFS=: read -r code v <<<"$pair"
+  setup; echo "$PAPER_ARM" >> "$QD_ROOT/execution/journal/execution.jsonl"; export STUB_RUN_RC=$code
+  [[ -z "$v" ]] || export STUB_RUN_WRITES="$T/$ARMED_RESULT={\"verdict\":\"$v\"}"
+  run "$LAB" "$D"
+  check "armed: research exits $code${v:+ with a $v result}: no verdict printed, ERROR: exit $code" \
+    bash -c "test $rc = $code && grep -q 'ERROR: exit $code, no verdict' '$T/out' && ! grep -qE ': (PASS|FAIL|INSUFFICIENT|NOT_ARMED)' '$T/out'"
+  rm -rf "$T"
+done
+setup; echo "${PAPER_ARM/paper/live}" >> "$QD_ROOT/execution/journal/execution.jsonl"; export STUB_RUN_RC=0 STUB_RUN_WRITES="$T/$RESULT={\"verdict\":\"pass\"}"
+run "$LAB" "$D"
+check "an arming under env live is not QD-EXP-0004's: the disarmed rehearsal runs" \
+  bash -c "test $rc = 0 && grep -q ' rehearsal --date $D' '$STUB_LOG' && ! grep -q 'armed --date' '$STUB_LOG'"
+rm -rf "$T"
+setup; echo "$PAPER_ARM" >> "$QD_ROOT/execution/journal/execution.jsonl"; mkdir -p "$(dirname "$T/$ARMED_RESULT")"; echo '{}' > "$T/$ARMED_RESULT"
+run "$LAB" "$D"
+check "a paper-armed day already scored: exit 2, nothing run" bash -c "test $rc = 2 && ! grep -q 'armed --date' '$STUB_LOG'"
+rm -rf "$T"
+
 setup; export STUB_NY_NOW="$D 1629"; run "$LAB" "$D"
 check "the day itself before 16:30 New York: exit 2, nothing staged, nothing run" \
   bash -c "test $rc = 2 && test ! -e '$STAGE' && ! grep -q compose '$STUB_LOG' && grep -q '16:30' '$T/out'"

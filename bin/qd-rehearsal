@@ -172,8 +172,18 @@ exec_journal=$(snapshot "$exec_journal" execution.jsonl)
 fi
 [[ -n "$(qd_current_ref research)" ]] || qd_die "research has no release yet (sudo qd-deploy research <digest>): nothing staged"
 
+# Which experiment scores the day: QD-EXP-0004 (research's `armed`) when execution's journal holds an arming under
+# env paper whose span touches the date; otherwise QD-EXP-0003 (`rehearsal`, the disarmed rehearsal, until it is
+# superseded). The owner's calendar records stay QD-EXP-0003's.
+command=rehearsal
+if [[ "$mode" == normal ]] && clean_exec=$(torn_last "$exec_journal" "execution's journal" >/dev/null; clean "$exec_journal") \
+  && jq -e --arg d "$day" 'select(.schema == "quantdesk/control@1" and .type == "arm" and .env == "paper"
+       and (.issued_at // "") < ($d + "T23:59:60") and (.expires_at // "") > $d)' <<<"$clean_exec" >/dev/null 2>&1; then
+  command=armed
+  qd_log "execution was armed on paper on $day: QD-EXP-0004 scores it (research's armed command)"
+fi
 data="$QD_ROOT/research/research"
-result="$data/reports/rehearsal/options_clone/$day.json"
+result="$data/reports/$command/options_clone/$day.json"
 [[ ! -e "$result" ]] || qd_die "the session of $day is already scored ($result); a result is written once"
 stage="$data/in/rehearsal/options_clone/$day"
 if $no_paper && [[ -e "$stage/lab.jsonl" ]]; then
@@ -404,14 +414,19 @@ qd_log "staged $day; scoring it"
 
 rc=0
 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-job" research rehearsal job \
-  --data /data/research/in --out /data/research/reports rehearsal --date "$day" || rc=$?
+  --data /data/research/in --out /data/research/reports "$command" --date "$day" || rc=$?
 verdict=""
 if [[ -f "$result" && ! -L "$result" ]]; then verdict=$(jq -r '.verdict // empty' "$result" 2>/dev/null || true); fi
-case "$rc:$verdict" in
-  0:pass) qd_log "$day: PASS; see research's line above" ;;
-  1:fail) qd_log "$day: FAIL. A paper-desk entry has no QuantDesk would-be entry and no registered explanation." ;;
-  3:insufficient) qd_log "$day: INSUFFICIENT; see research's line above for why" ;;
-  7:closed) qd_log "$day: CLOSED. QD-EXP-0003 is superseded; its closing report is written, with no verdict." ;;
+case "$command:$rc:$verdict" in
+  armed:0:pass) qd_log "$day: PASS; see research's line above" ;;
+  armed:1:fail) qd_log "$day: FAIL. A check failed or a difference is unexplained; research's line above and its result say which." ;;
+  armed:3:insufficient) qd_log "$day: INSUFFICIENT; see research's line above for why" ;;
+  armed:8:not_armed) qd_log "$day: NOT_ARMED. No paper arming covered the entry window; recorded, never a pass." ;;
+  armed:*) qd_log "$day: ERROR: exit $rc, no verdict (research's line above, if any, says why)" ;;
+  rehearsal:0:pass) qd_log "$day: PASS; see research's line above" ;;
+  rehearsal:1:fail) qd_log "$day: FAIL. A paper-desk entry has no QuantDesk would-be entry and no registered explanation." ;;
+  rehearsal:3:insufficient) qd_log "$day: INSUFFICIENT; see research's line above for why" ;;
+  rehearsal:7:closed) qd_log "$day: CLOSED. QD-EXP-0003 is superseded; its closing report is written, with no verdict." ;;
   *) qd_log "$day: ERROR: exit $rc, no verdict (research's line above, if any, says why)" ;;
 esac
 exit "$rc"
