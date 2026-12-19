@@ -19,9 +19,11 @@ case "$1" in
   exec)
     # docker exec <postgres> psql ...: STUB_PSQL_ROWS are the rows the query prints (set and empty with
     # $STUB_STATE/psql-up: postgres up, zero rows, nothing printed); unset, postgres is not there
+    # (a query FROM snapshots prints STUB_PSQL_SNAP instead, the same way)
     if [[ "$*" == *psql* ]]; then
-      if [[ -e "$STUB_STATE/psql-up" && -z "${STUB_PSQL_ROWS:-}" ]]; then exit 0; fi
-      [[ -n "${STUB_PSQL_ROWS:-}" ]] || exit 1; printf '%s\n' "$STUB_PSQL_ROWS"; exit 0
+      rows=${STUB_PSQL_ROWS:-}; [[ "$*" != *"FROM snapshots"* ]] || rows=${STUB_PSQL_SNAP:-}
+      if [[ -e "$STUB_STATE/psql-up" && -z "$rows" ]]; then exit 0; fi
+      [[ -n "$rows" ]] || exit 1; printf '%s\n' "$rows"; exit 0
     fi
     # docker exec <cid> pg_dump ...: STUB_GROUP_SIG_ON_DUMP=<SIG> sends that signal to qd-rollback's process group, as
     # the terminal's Ctrl-C does (this stub dies of it too when it is in that group).
