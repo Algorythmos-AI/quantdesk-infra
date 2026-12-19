@@ -134,7 +134,25 @@ It never stages a figure. Research's check R6 fails when the hash differs from t
 figures changed.
 
 The file must hold a random `nonce` (64 hex digits, `openssl rand -hex 32`), so the public hash cannot be guessed from
-round figures. Without the file the manifest says `missing`; without a nonce, `unreadable`. Either way R6 is
+round figures. Its shape (field names only; you type the values):
+
+```json
+{
+  "nonce": "<64 hex digits>",
+  "arm": {
+    "budgets": [{"engine": "options_clone", "usd": <number>}],
+    "per_trade_max_loss_usd": <number>,
+    "per_day_max_loss_usd": <number>,
+    "per_week_max_loss_usd": <number>,
+    "max_positions": <integer>,
+    "max_gross_usd": <number>
+  },
+  "paper_balance_usd": <number>
+}
+```
+
+`budgets` may also be written as `{"options_clone": <number>}`; numbers compare by value (7 equals 7.0). Each field
+of `arm` is compared with the same field of every arm record in execution's journal. Without the file the manifest says `missing`; without a nonce, `unreadable`. Either way R6 is
 `UNKNOWN`.
 
 The evening command also tolerates a torn last line in execution's or the clone's journal (a write cut short): it

@@ -286,6 +286,12 @@ check "an arming that differs from the owner's figures: that field's boolean is 
   && jq -e '.figures.armings[0].equal.max_positions == false and .figures.armings[0].equal.max_gross_usd == true' '$STAGE/manifest.json' >/dev/null"
 rm -rf "$T"
 
+setup; mkdir -p "$QD_ROOT/policy"; jq -c '.arm.budgets = [{engine: "options_clone", usd: 7.0}]' <<<"$FIG" > "$QD_ROOT/policy/paper-figures.json"; run "$LAB" "$D"
+check "budgets written as the arm form's array, a usd as 7.0: equal, every boolean true" bash -c "test $rc = 0 \
+  && grep -q 'engine' '$QD_ROOT/policy/paper-figures.json' \
+  && jq -e '.figures.armings[0].equal | to_entries | all(.value == true)' '$STAGE/manifest.json' >/dev/null"
+rm -rf "$T"
+
 setup; mkdir -p "$QD_ROOT/policy"; echo '{"arm":{}}' > "$QD_ROOT/policy/paper-figures.json"; run "$LAB" "$D"
 check "a figures file with no nonce: recorded unreadable, no hash staged" bash -c "test $rc = 0 \
   && jq -e '.figures == {\"unreadable\":true}' '$STAGE/manifest.json' >/dev/null"

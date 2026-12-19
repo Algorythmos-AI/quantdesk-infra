@@ -250,16 +250,20 @@ clean "$exec_journal" | jq -c 'select(.schema == "quantdesk/control@1" and (.typ
 figures_doc='{"missing":true}'
 if [[ -f "$FIGURES" && ! -L "$FIGURES" && -r "$FIGURES" ]]; then
   if fsum=$(sha256sum "$FIGURES" | cut -d' ' -f1) && jq -e '(.nonce | type == "string" and test("^[0-9a-f]{64}$")) and (.arm | type == "object")' "$FIGURES" >/dev/null 2>&1; then
+    # budgets may be written as the arm form's array of {engine, usd} or as an {engine: usd} object; jq compares
+    # numbers by value (7 equals 7.0)
     figures_doc=$(clean "$exec_journal" | jq -c -n --arg h "$fsum" --slurpfile f "$FIGURES" '
       ($f[0].arm) as $a
+      | (if ($a.budgets | type) == "array" then ($a.budgets | map({key: .engine, value: .usd}) | from_entries)
+         else $a.budgets end) as $ab
       | {sha256: $h, armings: [inputs | select(.schema == "quantdesk/control@1" and .type == "arm")
           | {issued_at, equal: {
-              budgets: (((.budgets // []) | map({key: .engine, value: .usd}) | from_entries) == ($a.budgets // null)),
+              budgets: (((.budgets // []) | map({key: .engine, value: .usd}) | from_entries) == ($ab // null)),
               per_trade_max_loss_usd: (.per_trade_max_loss_usd == $a.per_trade_max_loss_usd),
               per_day_max_loss_usd: (.per_day_max_loss_usd == $a.per_day_max_loss_usd),
               per_week_max_loss_usd: (.per_week_max_loss_usd == $a.per_week_max_loss_usd),
               max_positions: (.max_positions == $a.max_positions),
-              max_gross_usd: (.max_gross_usd == $a.max_gross_usd)}}]}') \
+              max_gross_usd: (.max_gross_usd == $a.max_gross_usd)}}]}' 2>/dev/null) \
       || qd_die "the owner's figures could not be compared with execution's armings: nothing staged"
   else
     figures_doc='{"unreadable":true}'
