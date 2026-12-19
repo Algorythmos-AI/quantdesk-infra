@@ -6,9 +6,10 @@ recorded and the next scenario still runs, and a scenario that breaks something 
 speaks to the api only from inside the stack (`docker compose exec` into the probe client on qd-internal); nothing is
 published on the runner. Pages are read from the api's page spool: the stack has no egress, so every page the api
 raises is spooled, and the spool is the page sink. Since core v0.3.0 the spool is one folder per channel
-(`spool/<channel>/*.json`, core alerts.py `_spool`), with core 0.2.0's flat `spool/*.json` still counted; folders
-whose name starts with a dot (`.p5`, the overdue-page markers) are not pages. The driver counts as core's
-`spool_count()` does, over every channel folder present.
+(`spool/<channel>/*.json`, core alerts.py `_spool`), with core 0.2.0's flat `spool/*.json` still counted. Core's
+`spool_count()` counts the configured channels' folders; the driver cannot see the api's channel list, so it counts
+every folder present except those whose name starts with a dot (`.p5`, the overdue-page markers, which are not
+pages). With the stack's channels the two counts are the same.
 
 Stdlib only. Exit 0 only when no built scenario failed AND at least `BUILT_EXPECTED` scenarios are built: a row that
 quietly goes back to NOT BUILT fails the job. Every run prints "built N of M" (and the table) to stdout and, when set,
