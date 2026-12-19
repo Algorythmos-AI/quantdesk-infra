@@ -198,6 +198,24 @@ setup; echo "$PAPER_ARM" >> "$QD_ROOT/execution/journal/execution.jsonl"; export
 check "the closing run fails (4): ERROR, exit 4, armed not run" \
   bash -c "test $rc = 4 && grep -q 'ERROR' '$T/out' && ! grep -q 'armed --date' '$STUB_LOG'"
 rm -rf "$T"
+# After QD-EXP-0003 closes, every full session is QD-EXP-0004's: a day with no paper arming is its not_armed (exit 8)
+setup; export STUB_CLOSE_RC=7 STUB_CLOSE_WRITES="$T/$REH_DIR/$D.json={\"verdict\":\"closed\",\"experiment_state\":\"closed\"}"
+export STUB_RUN_RC=8 STUB_RUN_WRITES="$T/$ARMED_RESULT={\"verdict\":\"not_armed\"}"; run "$LAB" "$D"
+check "a day with no paper arming that closes QD-EXP-0003: armed runs after it, not_armed, exit 8" \
+  bash -c "test $rc = 8 && grep -q 'close-only' '$STUB_LOG' && grep -q 'armed --date $D' '$STUB_LOG' \
+    && ! grep -qE ' rehearsal --date [0-9-]+$' '$STUB_LOG' && grep -q '$D: NOT_ARMED' '$T/out'"
+rm -rf "$T"
+setup; mkdir -p "$T/$REH_DIR"; echo '{"verdict":"closed","experiment_state":"closed"}' > "$T/$REH_DIR/2026-12-18.json"
+export STUB_RUN_RC=8 STUB_RUN_WRITES="$T/$ARMED_RESULT={\"verdict\":\"not_armed\"}"; run "$LAB" "$D"
+check "QD-EXP-0003 already closed, no paper arming: armed (never rehearsal), not_armed, exit 8" \
+  bash -c "test $rc = 8 && ! grep -q 'close-only' '$STUB_LOG' && grep -q 'armed --date $D' '$STUB_LOG' \
+    && ! grep -qE ' rehearsal --date [0-9-]+$' '$STUB_LOG'"
+rm -rf "$T"
+setup; export STUB_CLOSE_RC=2 STUB_RUN_RC=0 STUB_RUN_WRITES="$T/$RESULT={\"verdict\":\"pass\"}"; run "$LAB" "$D"
+check "before QD-EXP-0003 closes, a day with no paper arming: close-only refuses (2), rehearsal scores it" \
+  bash -c "test $rc = 0 && grep -q 'close-only' '$STUB_LOG' && grep -qE ' rehearsal --date $D$' '$STUB_LOG' && ! grep -q 'armed --date' '$STUB_LOG'"
+rm -rf "$T"
+
 setup; echo "$PAPER_ARM" >> "$QD_ROOT/execution/journal/execution.jsonl"; mkdir -p "$(dirname "$T/$ARMED_RESULT")"; echo '{}' > "$T/$ARMED_RESULT"
 run "$LAB" "$D"
 check "a paper-armed day already scored: exit 2, nothing run" bash -c "test $rc = 2 && ! grep -q 'armed --date' '$STUB_LOG'"
