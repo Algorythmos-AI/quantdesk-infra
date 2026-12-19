@@ -300,12 +300,16 @@ clean "$journal" | jq -c 'select(.event as $e | ["armed", "session_end", "no_ses
 # here, loudly.
 torn_last "$exec_journal" "execution's journal"
 # Execution's journal hash chain (core's ledger.verify_chain): every line a JSON object whose prev_sha256 is the sha256
-# of the line before (64 zeros on the first), checked on the snapshot with a torn last line skipped. Its verdict is
-# staged as `journal_chain_ok`; research reads R1 to R5 as UNKNOWN unless it is true.
+# of the line before (64 zeros on the first), checked on the whole snapshot. A torn last line is a break here, as
+# verify_chain reports it ("torn"): the rest of staging skips it, the chain verdict never does. Its verdict is staged
+# as `journal_chain_ok`; research reads R1 to R5 as UNKNOWN unless it is true. A cut tail (whole lines removed from
+# the end) still chains: core's verify_anchor would catch it against an anchor of the journal kept off the host, but
+# none exists to read. The api stores the anchors of its own audit chain only (audit-anchors.jsonl); no snapshot or
+# table of the api carries execution's journal anchor, so a cut tail is not caught here.
 journal_chain_ok=false
-if clean "$exec_journal" | python3 -I -c '
+if python3 -I -c '
 import hashlib, json, sys
-data = sys.stdin.buffer.read()
+data = open(sys.argv[1], "rb").read()
 if not data or not data.endswith(b"\n"):
     sys.exit(1)
 prev = "0" * 64
@@ -317,7 +321,7 @@ for line in data.split(b"\n")[:-1]:
     if not isinstance(r, dict) or r.get("prev_sha256") != prev:
         sys.exit(1)
     prev = hashlib.sha256(line).hexdigest()
-' 2>/dev/null; then
+' "$exec_journal" 2>/dev/null; then
   journal_chain_ok=true
   qd_log "execution's journal hash chain: verified"
 else
@@ -334,10 +338,26 @@ print(a.strftime("%Y-%m-%dT%H:%M:%S"), b.strftime("%Y-%m-%dT%H:%M:%S"))
 ' "$day" 2>/dev/null) || true
 [[ "${ny_from:-}" =~ ^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-9:]{8}$ && "${ny_to:-}" =~ ^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-9:]{8}$ ]] \
   || qd_die "the New York day of $day could not be worked out: nothing staged"
+# The session's span (QD-EXP-0004 rule 2): from the previous session's close by the staged calendar (a New York time
+# with its offset; a half day's close is its own) to the end of the session's New York day. Execution's page-ledger
+# lines and delivery latches are taken over it, so a disarm the evening, weekend or holiday before and its page are
+# the session's. With no previous session in the staged calendar both are staged as unreadable (R5 UNKNOWN).
+iso_re='^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9][+-][0-2][0-9]:[0-5][0-9]$'
+prev_close=$(printf '%s' "$calendar" | jq -r --arg d "$day" '[.sessions[]? | select(.date < $d)] | max_by(.date) | .close // empty' 2>/dev/null || true)
+day_close=$(printf '%s' "$calendar" | jq -r --arg d "$day" '[.sessions[]? | select(.date == $d)][0].close // empty' 2>/dev/null || true)
+span_from=""
+if [[ "$prev_close" =~ $iso_re ]]; then
+  span_from=$(python3 -I -c 'import datetime as d, sys
+print(d.datetime.fromisoformat(sys.argv[1]).astimezone(d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"))' "$prev_close" 2>/dev/null || true)
+fi
+[[ "$span_from" =~ ^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-9:]{8}$ ]] || span_from=""
 # jq: a UTC time (Z or +00:00, fraction allowed) inside the New York day
 # shellcheck disable=SC2016  # $from and $to are jq's own variables
 inday='def inday: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+]00:00)$")
-  and .[0:19] >= $from and .[0:19] < $to;'
+  and .[0:19] >= $from and .[0:19] < $to;
+  def inspan: if $sfrom == "" then error("no span") else type == "string"
+    and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+]00:00)$")
+    and .[0:19] > $sfrom and .[0:19] < $to end;'
 clean "$exec_journal" | jq -c 'select(.schema == "quantdesk/control@1" and (.type == "arm" or .type == "disarm"))
        | {type, env, issued_at, expires_at, ts, reason_code} | with_entries(select(.value != null))' \
   > "$new/execution-control.jsonl" || qd_die "execution's journal could not be read by jq: nothing staged"
@@ -535,7 +555,8 @@ evid() {   # evid <path> <folder> <name> <jq filter>: the kept JSON; null when a
   if [[ ! -e "$p" && ! -L "$p" ]]; then echo null; return 0; fi
   owned "$p" "$2" "execution's $3"
   c=$(snapshot "$p" "evidence.$3")
-  if out=$(jq -R -n -c --arg d "$day" --arg from "$ny_from" --arg to "$ny_to" "$inday $4" "$c" 2>/dev/null) && [[ -n "$out" ]]; then printf '%s\n' "$out"; else echo '"unreadable"'; fi
+  if out=$(jq -R -n -c --arg d "$day" --arg from "$ny_from" --arg to "$ny_to" --arg sfrom "$span_from" \
+      --arg dfrom "${span_from:+${prev_close:0:10}}" "$inday $4" "$c" 2>/dev/null) && [[ -n "$out" ]]; then printf '%s\n' "$out"; else echo '"unreadable"'; fi
 }
 ts_ok='type == "string" and test("^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-9:.]{8,15}(Z|[+-][0-9]{2}:[0-9]{2})$")'
 code_ok='type == "string" and test("^[A-Z0-9_]{1,40}$")'
@@ -557,18 +578,20 @@ ev_pages=$(evid "$xd/pages.jsonl" "$xd" pages "[inputs | select(test(\"[^[:space
        and (.outcome | type == \"string\" and test(\"^[a-z_]{1,16}$\")) and (.proc | type == \"string\" and test(\"^[a-z_-]{1,16}$\"))
        and (.channel == null or (.channel | type == \"string\" and test(\"^[a-z]{1,16}$\")))
        and (.priority == null or (.priority | type == \"number\" and . >= -2 and . <= 5 and . == floor))
-    then . else error(\"odd\") end | select(.ts | inday)]")
+    then . else error(\"odd\") end | select(.ts | inspan)]")
 # core's per-channel delivery latches (`<channel>|<code lower>:<day>@<bucket>` -> {via, since}) in execution's two pager
-# folders: per page code of the day, the channel, whether it sent the page, and when. Never a page's text.
+# folders: per page code whose key's New York date is in the session's span (the previous close's date to the day),
+# the channel, whether it sent the page, when, and that date. Never a page's text.
 deliv() {
   evid "$xd/$1/state.json" "$xd/$1" "$1.state" "[inputs] | join(\"\n\") | fromjson
     | if type == \"object\" then . else error(\"odd\") end | to_entries
-    | map((.key | capture(\"^(?<ch>pushover|telegram|relay)[|](?<code>[a-z0-9_]{1,64}):\" + \$d + \"@[0-9]{1,12}$\")) as \$k
-          | select(\$k != null) | .value
+    | if \$dfrom == \"\" then error(\"no span\") else . end
+    | map((.key | capture(\"^(?<ch>pushover|telegram|relay)[|](?<code>[a-z0-9_]{1,64}):(?<date>20[0-9]{2}-[01][0-9]-[0-3][0-9])@[0-9]{1,12}$\")) as \$k
+          | select(\$k != null and \$k.date >= \$dfrom and \$k.date <= \$d) | .value
           | if type == \"object\" and (.via | type == \"string\") and (.since | $ts_ok)
-            then {code: (\$k.code | ascii_upcase), channel: \$k.ch, accepted: (.via == \"sent\"), ts: .since}
+            then {code: (\$k.code | ascii_upcase), channel: \$k.ch, accepted: (.via == \"sent\"), ts: .since, date: \$k.date}
             else error(\"odd\") end)
-    | sort_by(.channel, .code, .ts)"
+    | sort_by(.channel, .code, .date, .ts)"
 }
 ev_dserve=$(deliv alerts)
 ev_djob=$(deliv alerts-jobs)
@@ -583,20 +606,25 @@ jq -nc --argjson e "$ev_eod" --argjson b "$block" --argjson l "$ev_latch" --argj
 src execution-evidence.json "execution evidence"
 if [[ -f "$new/clone-decisions.jsonl" ]]; then src clone-decisions.jsonl "$decisions"; fi
 # The api's audit rows of the day for arm and disarm (QD-EXP-0004: the owner's disarms live there, execution's are
-# ingested beside them): action, ts, actor kind (execution, or owner for any other actor: the owner's actor label never
-# leaves postgres), a disarm's reason_code, and an arm's record issued_at and env (the api writes issued_at to the
-# second and execution journals it unchanged, so research matches an owner's arm to execution's by it; no other
-# payload field), read through docker exec into postgres as qd-backup does. A row with
-# any other shape refuses; postgres not running or the query failing stages no file (research reads it as unknown).
+# ingested beside them): action, ts, actor kind, as the row really came in, never as it names itself: `owner` for a
+# row the api's owner route wrote (signed in by Cloudflare Access, which refuses every machine key; the console
+# forwards the owner's Access token, so the row carries no key id), `execution` for one execution's gateway key
+# ($QD_EXECUTION_KEY_ID, default gateway-1, the id the api's ingest keys name it by) sent with actor execution, and
+# `unknown` for anything else (another key, or a key whose record names another actor): research never matches an
+# `unknown` row to an owner's arm. The owner's actor label never leaves postgres. Then a disarm's reason_code, and an
+# arm's record issued_at and env (the api writes issued_at to the second and execution journals it unchanged, so
+# research matches an owner's arm to execution's by it; no other payload field), read through docker exec into
+# postgres as qd-backup does. A row with any other shape refuses; postgres not running or the query failing stages no file (research reads it as unknown).
 # The rows are those from the previous session's close to this session's close, both from the staged calendar (New
 # York times with their offset: an owner arm issued the evening before, e.g. 19:00-20:00 New York, is in it). With no
 # previous session or no close of the day in the staged calendar nothing is staged (research reads it as missing).
 pg=$(qd_compose qd-platform ps -q postgres 2>/dev/null </dev/null | head -1 || true)
-iso_re='^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9][+-][0-2][0-9]:[0-5][0-9]$'
-prev_close=$(printf '%s' "$calendar" | jq -r --arg d "$day" '[.sessions[]? | select(.date < $d)] | max_by(.date) | .close // empty' 2>/dev/null || true)
-day_close=$(printf '%s' "$calendar" | jq -r --arg d "$day" '[.sessions[]? | select(.date == $d)][0].close // empty' 2>/dev/null || true)
+exec_kid="${QD_EXECUTION_KEY_ID:-gateway-1}"
+[[ "$exec_kid" =~ ^[a-z0-9][a-z0-9_.-]{0,63}$ ]] || qd_die "QD_EXECUTION_KEY_ID is not a key id: nothing staged"
 audit_sql="SELECT json_build_object('action', action, 'ts', ts,
-  'actor_kind', CASE WHEN actor = 'execution' THEN 'execution' ELSE 'owner' END,
+  'actor_kind', CASE WHEN payload::json ->> 'via' IS NULL AND action IN ('arm', 'disarm') AND actor <> 'execution' THEN 'owner'
+                     WHEN payload::json ->> 'via' = '$exec_kid' AND actor = 'execution' THEN 'execution'
+                     ELSE 'unknown' END,
   'reason', CASE WHEN action = 'disarm' THEN coalesce(payload::json #>> '{record,reason_code}', payload::json ->> 'reason_code') END,
   'issued_at', CASE WHEN action = 'arm' THEN payload::json #>> '{record,issued_at}' END,
   'env', CASE WHEN action = 'arm' THEN payload::json #>> '{record,env}' END)
@@ -606,7 +634,7 @@ if ! [[ "$prev_close" =~ $iso_re && "$day_close" =~ $iso_re ]]; then
   qd_log "the staged calendar has no previous session or no close for $day: no api-audit.jsonl"
 elif [[ -n "$pg" ]] && rows=$(docker exec "$pg" psql -U qd_admin -d quantdesk -At -v ON_ERROR_STOP=1 -c "$audit_sql" </dev/null 2>/dev/null); then
   printf '%s\n' "$rows" | { grep . || true; } | jq -c 'if type == "object" and (keys == ["action", "actor_kind", "env", "issued_at", "reason", "ts"])
-        and (.action == "arm" or .action == "disarm") and (.actor_kind == "owner" or .actor_kind == "execution")
+        and (.action == "arm" or .action == "disarm") and (.actor_kind | IN("owner", "execution", "unknown"))
       then . else error("odd") end' > "$new/api-audit.jsonl" 2>/dev/null \
     || qd_die "the api's audit rows are not in the expected shape: nothing staged"
   src api-audit.jsonl "api audit"
