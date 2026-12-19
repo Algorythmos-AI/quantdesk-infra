@@ -42,8 +42,8 @@ check "a full evening: exit 0" test "$rc" = 0
 check "the clone's and the paper desk's inputs are staged, as copies" bash -c "cmp -s '$LAB' '$STAGE/lab.jsonl' \
   && cmp -s '$QD_ROOT/options-clone/journal/options_clone.jsonl' '$STAGE/clone-journal.jsonl' \
   && cmp -s '$QD_ROOT/options-clone/state/decisions/$D.jsonl' '$STAGE/clone-decisions.jsonl'"
-check "execution's arm and disarm records: four fields each, no account, no limit" bash -c "
-  printf '%s\n' '{\"type\":\"arm\",\"issued_at\":\"2026-12-18T14:00:00Z\",\"expires_at\":\"2026-12-18T21:00:00Z\"}' \
+check "execution's arm and disarm records: type, env and times only, no account, no limit" bash -c "
+  printf '%s\n' '{\"type\":\"arm\",\"env\":\"live\",\"issued_at\":\"2026-12-18T14:00:00Z\",\"expires_at\":\"2026-12-18T21:00:00Z\"}' \
     '{\"type\":\"disarm\",\"ts\":\"2026-12-18T15:00:00Z\"}' | cmp -s - '$STAGE/execution-control.jsonl' \
   && ! grep -q 'acct\|usd\|budget' '$STAGE/execution-control.jsonl'"
 check "the calendar is asked from nine days before today's UTC date (later than ten before the date) to a week after and staged as answered" bash -c "

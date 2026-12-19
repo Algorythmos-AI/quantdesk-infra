@@ -238,12 +238,12 @@ if [[ "$mode" == normal ]]; then
 if ! $no_paper; then put "$lab" lab.jsonl; fi
 torn="$clone_torn"
 if [[ -n "$torn" ]]; then clean "$journal" > "$new/clone-journal.jsonl"; else put "$journal" clone-journal.jsonl; fi
-# Execution's arm and disarm records, the authority on whether it was armed (QD-EXP-0003): four fields each, nothing
-# else of the journal leaves execution's folder. A torn last line is skipped; any other line that is not JSON stops
+# Execution's arm and disarm records, the authority on whether it was armed (QD-EXP-0003) and under which `env`
+# (QD-EXP-0004): type, env and times, nothing else of the journal leaves execution's folder. A torn last line is skipped; any other line that is not JSON stops
 # here, loudly.
 torn_last "$exec_journal" "execution's journal"
 clean "$exec_journal" | jq -c 'select(.schema == "quantdesk/control@1" and (.type == "arm" or .type == "disarm"))
-       | {type, issued_at, expires_at, ts} | with_entries(select(.value != null))' \
+       | {type, env, issued_at, expires_at, ts} | with_entries(select(.value != null))' \
   > "$new/execution-control.jsonl" || qd_die "execution's journal could not be read by jq: nothing staged"
 # The owner's figures (QD-EXP-0004 R6): read here, as root, and never staged. Only the file's sha256 and, for each
 # arming in execution's journal, one boolean per figure field (equal to the file's or not) go into the manifest.
