@@ -107,6 +107,12 @@ case "$1" in
         for b in ${STUB_BAD_REFS:-}; do [[ "$ref" == *"$b"* ]] && exit 1; done
         # a job's own exit code (qd-rehearsal passes research's verdict on); STUB_RUN_WRITES="<path>=<text>" is a file
         # the job writes before it exits (research's session result)
+        # research's `rehearsal --close-only` (QD-EXP-0003's closing on a paper-armed day): STUB_CLOSE_RC (default 2, not a
+        # closing day) and STUB_CLOSE_WRITES, as STUB_RUN_RC and STUB_RUN_WRITES
+        if [[ "$*" == *--close-only* ]]; then
+          if [[ -n "${STUB_CLOSE_WRITES:-}" ]]; then mkdir -p "$(dirname "${STUB_CLOSE_WRITES%%=*}")"; printf '%s\n' "${STUB_CLOSE_WRITES#*=}" > "${STUB_CLOSE_WRITES%%=*}"; fi
+          exit "${STUB_CLOSE_RC:-2}"
+        fi
         if [[ -n "${STUB_RUN_WRITES:-}" ]]; then mkdir -p "$(dirname "${STUB_RUN_WRITES%%=*}")"; printf '%s\n' "${STUB_RUN_WRITES#*=}" > "${STUB_RUN_WRITES%%=*}"; fi
         exit "${STUB_RUN_RC:-0}" ;;
       ps) { [[ "$*" == *postgres* || -e "$STUB_STATE/running" ]] && echo cid0123; } || true

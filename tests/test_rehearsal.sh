@@ -12,7 +12,7 @@ setup() {
   T=$(mktemp -d)
   export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_INFRA="$HERE/.." QD_RUN="$T/run" QD_PAGING="$T/paging" \
     STUB_LOG="$T/docker.log" STUB_STATE="$T" STUB_PAGES="$T/pages" PATH="$HERE/stubs:$PATH"
-  unset STUB_RUN_RC STUB_RUN_WRITES STUB_MD_TODAY
+  unset STUB_RUN_RC STUB_RUN_WRITES STUB_MD_TODAY STUB_CLOSE_RC STUB_CLOSE_WRITES STUB_EXEC_STARTED
   export STUB_UTC_TODAY="$D"   # the evening of the session, UTC
   export STUB_NY_NOW="$D 1800"   # the evening of the session, New York
   # market-data's /calendar body (as tests/test_host_commands.py answers it) and curl's -w code
@@ -155,7 +155,7 @@ for pair in 0:pass:PASS 1:fail:FAIL 3:insufficient:INSUFFICIENT 8:not_armed:NOT_
   export STUB_RUN_RC=$code STUB_RUN_WRITES="$T/$ARMED_RESULT={\"verdict\":\"$v\"}"; run "$LAB" "$D"
   check "a paper-armed day runs research's armed command; exit $code with a '$v' result says $word" \
     bash -c "test $rc = $code && grep -q '$D: $word' '$T/out' && ! grep -q 'ERROR' '$T/out' \
-      && grep -q 'armed --date $D' '$STUB_LOG' && ! grep -q ' rehearsal --date' '$STUB_LOG'"
+      && grep -q 'armed --date $D' '$STUB_LOG' && ! grep -qE ' rehearsal --date [0-9-]+$' '$STUB_LOG'"
   rm -rf "$T"
 done
 for pair in 8: 7: 0:fail 8:pass 7:pass 3:pass 2: 4: 6:; do
@@ -171,6 +171,31 @@ setup; echo "${PAPER_ARM/paper/live}" >> "$QD_ROOT/execution/journal/execution.j
 run "$LAB" "$D"
 check "an arming under env live is not QD-EXP-0004's: the disarmed rehearsal runs" \
   bash -c "test $rc = 0 && grep -q ' rehearsal --date $D' '$STUB_LOG' && ! grep -q 'armed --date' '$STUB_LOG'"
+rm -rf "$T"
+# QD-EXP-0003's closing report on a paper-armed day: research's `rehearsal --close-only` first, once, then `armed`
+REH_DIR="srv/research/research/reports/rehearsal/options_clone"
+setup; echo "$PAPER_ARM" >> "$QD_ROOT/execution/journal/execution.jsonl"
+export STUB_CLOSE_RC=7 STUB_CLOSE_WRITES="$T/$REH_DIR/$D.json={\"verdict\":\"closed\",\"experiment_state\":\"closed\"}"
+export STUB_RUN_RC=0 STUB_RUN_WRITES="$T/$ARMED_RESULT={\"verdict\":\"pass\"}"; run "$LAB" "$D"
+check "a paper-armed day with no QD-EXP-0003 closing report: rehearsal --close-only writes it (exit 7), then armed" \
+  bash -c "test $rc = 0 && grep -q 'rehearsal --date $D --close-only' '$STUB_LOG' && grep -q 'armed --date $D' '$STUB_LOG' \
+    && test \"\$(grep -n 'close-only' '$STUB_LOG' | cut -d: -f1)\" -lt \"\$(grep -n 'armed --date' '$STUB_LOG' | cut -d: -f1)\" \
+    && grep -q 'QD-EXP-0003 is closed' '$T/out' && grep -q '$D: PASS' '$T/out'"
+rm -rf "$T"
+setup; echo "$PAPER_ARM" >> "$QD_ROOT/execution/journal/execution.jsonl"; mkdir -p "$T/$REH_DIR"
+echo '{"verdict":"closed","experiment_state":"closed"}' > "$T/$REH_DIR/2026-12-18.json"
+export STUB_RUN_RC=0 STUB_RUN_WRITES="$T/$ARMED_RESULT={\"verdict\":\"pass\"}"; run "$LAB" "$D"
+check "QD-EXP-0003's closing report already written: no second close, armed runs" \
+  bash -c "test $rc = 0 && ! grep -q 'close-only' '$STUB_LOG' && grep -q 'armed --date $D' '$STUB_LOG'"
+rm -rf "$T"
+setup; echo "$PAPER_ARM" >> "$QD_ROOT/execution/journal/execution.jsonl"; export STUB_CLOSE_RC=2
+export STUB_RUN_RC=0 STUB_RUN_WRITES="$T/$ARMED_RESULT={\"verdict\":\"pass\"}"; run "$LAB" "$D"
+check "before QD-EXP-0003's superseded_from (close-only refuses, 2): nothing closed, armed runs" \
+  bash -c "test $rc = 0 && grep -q 'does not close' '$T/out' && grep -q '$D: PASS' '$T/out'"
+rm -rf "$T"
+setup; echo "$PAPER_ARM" >> "$QD_ROOT/execution/journal/execution.jsonl"; export STUB_CLOSE_RC=4 STUB_RUN_RC=0; run "$LAB" "$D"
+check "the closing run fails (4): ERROR, exit 4, armed not run" \
+  bash -c "test $rc = 4 && grep -q 'ERROR' '$T/out' && ! grep -q 'armed --date' '$STUB_LOG'"
 rm -rf "$T"
 setup; echo "$PAPER_ARM" >> "$QD_ROOT/execution/journal/execution.jsonl"; mkdir -p "$(dirname "$T/$ARMED_RESULT")"; echo '{}' > "$T/$ARMED_RESULT"
 run "$LAB" "$D"

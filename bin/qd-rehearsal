@@ -524,6 +524,28 @@ mv "$new" "$stage"   # $stage is absent here: one rename
 new=""
 qd_log "staged $day; scoring it"
 
+# A paper-armed day from QD-EXP-0003's superseded_from on first closes QD-EXP-0003 (its closing report, research's
+# exit 7), once: skipped when a closing report is already written. Research decides the day (--close-only refuses,
+# exit 2 and nothing written, before superseded_from); any other exit stops here, before `armed`.
+if [[ "$command" == armed ]]; then
+  closed=""
+  for f in "$data/reports/rehearsal/options_clone"/*.json; do
+    [[ -f "$f" && ! -L "$f" ]] || continue
+    if [[ "$(jq -r '.experiment_state // empty' "$f" 2>/dev/null)" == closed ]]; then closed="$f"; break; fi
+  done
+  if [[ -n "$closed" ]]; then
+    qd_log "QD-EXP-0003's closing report is already written ($(basename "$closed")): not run again"
+  else
+    crc=0
+    "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-job" research rehearsal job \
+      --data /data/research/in --out /data/research/reports rehearsal --date "$day" --close-only || crc=$?
+    case "$crc" in
+      7) qd_log "QD-EXP-0003 is closed: its closing report is written on $day, with no verdict" ;;
+      2) qd_log "QD-EXP-0003 does not close on $day (research's line above says why); nothing of it written" ;;
+      *) qd_log "$day: ERROR: QD-EXP-0003's closing run exited $crc; QD-EXP-0004 not scored"; exit $(( crc == 0 ? 4 : crc )) ;;
+    esac
+  fi
+fi
 rc=0
 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-job" research rehearsal job \
   --data /data/research/in --out /data/research/reports "$command" --date "$day" || rc=$?
