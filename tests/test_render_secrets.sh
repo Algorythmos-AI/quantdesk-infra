@@ -153,6 +153,22 @@ check "the next run, token unchanged: logs in again, nothing left due" test "$rc
 check "a run with nothing due and nothing changed: no login" test "$rc" = 0 -a -z "$(grep 'docker login' "$STUB_LOG")"
 unset DOCKER_CONFIG
 
+# ---- the paper broker key pair (D-032 7.2: absent-ok, execution only) --------------------------------------------
+cat >> "$QD_SECRETS_MANIFEST" <<'M'
+execution    qd_alpaca_paper_key_id qd-execution-alpaca-paper-key-id 10020 absent-ok
+execution    qd_alpaca_paper_secret_key qd-execution-alpaca-paper-secret-key 10020 absent-ok
+M
+paper() { echo "qd-execution-alpaca-paper-key-id $1"; echo "qd-execution-alpaca-paper-secret-key $2"; }
+answers OK test-data-2; paper "OK $(b64 test-paper-id-1)" "OK $(b64 test-paper-secret-1)" >> "$STUB_ANSWERS"; rc=$(run)
+check "paper pair present: rendered (exit 0)" test "$rc" = 0
+check "paper pair present: the values, 0400 owned by execution's uid" bash -c "test \"\$(cat '$S/execution/qd_alpaca_paper_key_id')\" = test-paper-id-1 && test \"\$(stat -c '%a %u' '$S/execution/qd_alpaca_paper_secret_key')\" = '400 10020'"
+check "paper pair present: rendered for no other app" bash -c "! ls '$S'/*/qd_alpaca_paper_* 2>/dev/null | grep -v '/execution/'"
+check "paper pair present: no value printed" bash -c "! grep -q 'test-paper-' '$T/out'"
+answers OK test-data-2; paper MISSING MISSING >> "$STUB_ANSWERS"; rc=$(run)
+check "paper pair disabled (no enabled version): rendered (exit 0)" test "$rc" = 0
+check "paper pair disabled: the marker replaces both values, never the old key" \
+  bash -c "cmp -s '$S/execution/qd_alpaca_paper_key_id' <(printf '__qd_absent__\\n') && cmp -s '$S/execution/qd_alpaca_paper_secret_key' <(printf '__qd_absent__\\n')"
+
 check "no stage directory left behind" bash -c "! ls -d '$S'/.stage.* 2>/dev/null | grep -q ."
 rm -rf "$T"
 exit "$fails"
