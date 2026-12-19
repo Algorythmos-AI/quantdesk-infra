@@ -1,9 +1,10 @@
 # Design: QuantDesk on the owner's own Alpaca paper account
 
-- **Status:** draft for the owner. Nothing here is built. The decision it needs is drafted in
-  [paper-account-decision-draft.md](paper-account-decision-draft.md) (provisional id **D-032**).
+- **Status:** **accepted by the owner, 2026-12-19** (about 01:10 UTC, in the lead's session), with every recommended
+  answer (section 16). Nothing here is built yet. The decision is filed as
+  [D-032](../decisions/D-032-paper-account.md) here and as the D-032 row of the handbook's `docs/decisions.md`.
 - **Owner decision this follows (2026-12-19):** QuantDesk's real stack trades the owner's **own new** Alpaca paper
-  account, armed, from Tue 22 or Wed 23 Dec 2026 (New York), and treats paper money as live money. Later the owner swaps
+  account, armed, from **Wed 23 Dec 2026** (New York; Q10), and treats paper money as live money. Later the owner swaps
   in the live key. Monday 21 stays a disarmed rehearsal. These changes ship as a **separate release after this
   weekend's live-path releases**, deployed Monday 20:00 New York or later. No flag and no mode switch in the order path.
   Nothing is imported from the lab.
@@ -106,7 +107,7 @@ Core's dataclass becomes `AccountPolicy(env: Environment, account_ref: str, acco
 
 ## 4. `account_ref` and keeping paper state out of live state
 
-**Recommendation (owner question Q1): a distinct ref, `paper-main`, for the paper period; `live-main` at the swap.**
+**Decided (Q1): a distinct ref, `paper-main`, for the paper period; `live-main` at the swap.**
 Why: the journal, the lease, the api's snapshot, audit and order-event rows, and research's TCA all key on
 `account_ref`, and `order_event` has no `env`. One ref for both accounts would mix paper fills into live history.
 
@@ -129,8 +130,7 @@ To make the swap a configuration change and not a release, the ref stops being b
   aside whole and a new journal is `init`-ed for the live account (section 13). The api keeps the paper rows under
   `paper-main`; nothing is deleted.
 
-If the owner keeps `live-main` instead, everything below still holds; only section 4's bullets go, and research must
-separate paper rows by the swap's timestamp, recorded in the D-032 status line.
+(The alternative, `live-main` throughout, was declined.)
 
 ## 5. Core (one minor release, v0.4.0)
 
@@ -186,7 +186,7 @@ As section 3. Docstring lines 8-10 change from "shaped like a broker paper accou
 
 ### 5.4 Core AGENTS.md, README, docstrings
 
-Rule 1 and the README lines are amended as the decision draft says. `config.py:3-4` docstring: "`Environment` has
+Rule 1 and the README lines are amended as section 17 says. `config.py:3-4` docstring: "`Environment` has
 two values, `live` and `paper`, chosen only by the owner's account policy; they differ only in hosts, key-file names
 and the account-prefix direction."
 
@@ -218,7 +218,7 @@ A refusal in 1-3 or 6 logs `refused_to_start` with the codes and exits `REFUSED`
 
 The unverified state adds no delay to exits once the broker answers (the check rides the poll's existing account
 read), and while the broker cannot be read nothing could be sent anyway. It is still a new gate in front of exits:
-see PR 0 in section 12 and Q5.
+see PR 0 in section 12 and its text in section 20 (Q5: accepted).
 
 Scheduled jobs (`build(job=True)`) do steps 1-6 and never send; they do not run the cross-check but every job that
 reads the account reports `ACCOUNT_*` codes from `policy.violations` as today.
@@ -226,7 +226,8 @@ reads the account reports `ACCOUNT_*` codes from `policy.violations` as today.
 ### 6.3 Snapshot
 
 `env: self.env.value` in every snapshot, schema `quantdesk/snapshot@2`. The `built` log line gains `env` (not a
-secret). Pages may carry the env word (owner question Q9); never the number.
+secret). Pages carry the env word while on paper (Q9: every page text starts `PAPER:`; core's pager takes the word from the
+gateway, which takes it from the policy); never the number or a symbol.
 
 ### 6.4 What does not change
 
@@ -260,7 +261,7 @@ outside the wiring compares against an environment value.
 - `tests/proxy/run.sh`: add `execution -> paper-api.alpaca.markets:443` allowed (market-data denied already at `:28`),
   and `api -> paper-api.alpaca.markets` denied.
 - Both hosts stay allowed through the swap: the key itself only authenticates on its own host, and the start-up check
-  refuses a wrong account. (Owner question Q8 if he wants the live host removed while on paper.)
+  refuses a wrong account. (Q8: decided, the live host stays allowed.)
 
 ### 7.2 Secrets
 
@@ -297,7 +298,7 @@ name `alpaca_live` today) gain the paper pair and the `absent-ok` kind.
 
 ### 7.4 Docs and runbooks
 
-- `docs/architecture.md:16-18`, `:135`, `:170`: wording per the decision draft; the policy row shows the new shape.
+- `docs/architecture.md:16-18`, `:135`, `:170`: wording per section 17; the policy row shows the new shape.
 - `docs/secrets.md:34-35`, `:82`, `:95-96`; manifest header `:5-8`; checker docstring `:4-11`.
 - New `docs/runbooks/paper-account.md`: the owner's pre-flight (section 11) and the swap (section 13).
 - `docs/decisions/D-032-paper-account.md` once the owner accepts the record.
@@ -305,8 +306,8 @@ name `alpaca_live` today) gain the paper pair and the `absent-ok` kind.
 ## 8. The api
 
 - `api.json` gains required top-level `"env": "live" | "paper"` (core `parse_environment`; no default; missing or
-  bad → `StartupError`). One account at a time: `account_refs` should hold one ref (owner question Q11 whether to
-  enforce exactly one).
+  bad → `StartupError`). One account at a time: `account_refs` holds **exactly one** ref (Q11: decided; more than one refuses
+  to start, `StartupError`).
 - `ArmRequest` gains required `env` (what the owner's dialog showed). The arm handler refuses `ENV_MISMATCH` (422,
   audited refusal like the others) when `req.env != cfg.env`.
 - `control.py:283`: `"env": cfg.env.value` — never a literal, never a default.
@@ -356,7 +357,7 @@ are his):
 
 Not covered by those fields and therefore **not** like live on a large paper balance: the equity × 0.25 term, buying
 power, the intraday-margin checks (`risk/margin.py`), and the concentration cap only through `max_gross_usd`.
-**Recommendation (Q2):** if Alpaca lets the owner set the paper account's balance (a reset with a chosen amount;
+**Decided (Q2), an owner action:** if Alpaca lets the owner set the paper account's balance (a reset with a chosen amount;
 unverified here), set it to the live funding recorded in the go-live checklist; then every sizing term behaves as live.
 No code changes either way: `equity_fraction` is the same number in both environments.
 
@@ -367,7 +368,7 @@ No code changes either way: `equity_fraction` is the same number in both environ
 2. Account configuration, as done for live (go-live checklist rows of 2026-12-05): short selling **off**, maximum
    margin multiplier **1x**; options trading level **2 or more**. Then `GET /v2/account` must show `multiplier` "1",
    `shorting_enabled` false and both options levels >= 2, or arming refuses `ACCOUNT_FACTS_MISMATCH` (Q3).
-3. Optional, Q2: set the paper balance to the live funding.
+3. Q2: set the paper balance to the planned live funding (owner action).
 4. Create the key pair; put it in Secret Manager as `qd-execution-alpaca-paper-key-id` / `-secret-key`. Leave the live
    pair with no enabled version.
 5. In the deploy window (section 12): write `accounts.json` (`env: paper`, the one ref and number, the deny list),
@@ -386,7 +387,8 @@ PRs, in dependency order (size: S < 1 day of review, M, L):
 | # | Repo | PR | Size | Needs |
 |---|---|---|---|---|
 | 0 | research | `QD-` record: the start-up account check and `ACCOUNT_UNVERIFIED` / `ACCOUNT_NOT_PAPER` gates (they can block entries, and the unverified state holds exits until the account is read) | S | owner accepts |
-| 1 | handbook / infra | D-032 filed by the owner (this PR's draft) | S | owner |
+| 0b | research | `QD-EXP-0004`: the pre-registered armed-paper record (section 19.4), written by the research worker; accepted before Wed 23's session | S | owner accepts |
+| 1 | handbook / infra | D-032 filed (infra `docs/decisions/D-032-paper-account.md`, handbook log row) | S | owner merges |
 | 2 | core | `feat(config,safety,contracts)`: `Environment.PAPER`, paper hosts, `read_broker_keys`, policy `env` + exactly one account + deny non-empty, `ACCOUNT_NOT_PAPER`, control env enum, snapshot `@2` with required `env`, lock; AGENTS rule 1, README | M-L | two reviews (rule 6) |
 | 3 | core | tag `v0.4.0` on `integration`; release PR to `main` | S | owner merges |
 | 4 | api | core v0.4.0 + re-vendor; `api.json` `env`; arm `env` from config and request check; ingest `@2`; isolation test; AGENTS rule 1 | M | 3 |
@@ -410,8 +412,9 @@ because the old binaries refuse the new keys):
 4. Owner writes `/srv/quantdesk/owner/options-clone/account.yaml`; deploy options-clone.
 5. Section 11 step 7.
 
-**Schedule risk.** Item 7 alone is two reviews plus a mutation run (about two hours each) after core is tagged; Tue
-22 is possible only if core is tagged by Sunday night New York. Wed 23 is the realistic first armed paper session (Q10).
+**Schedule risk.** Item 7 alone is two reviews plus a mutation run (about two hours each) after core is tagged; The first
+armed paper session is **Wed 23** (Q10: decided). Its preconditions: every PR above released and deployed, section 11
+done, `QD-DEC-0004` and `QD-EXP-0004` accepted, Tuesday's disarmed run clean.
 
 ## 13. The swap to live later (exact, fail-closed)
 
@@ -468,8 +471,8 @@ Each row is a red/green test in the repo that owns the refusal (section 15).
   arming, the guard, sizing within the owner's figures, the outbox, the trade-update stream, protection resting at the
   broker, reconcile, kills, pages, the console, and the owner's own operating routine.
 
-Paper sessions are rehearsal evidence. Whether they count toward P5's clean sessions or any `QD-` evidence gate is
-owner question Q7 (recommendation: no).
+Paper sessions are rehearsal evidence. They do **not** count toward P5's clean sessions or any `QD-` evidence gate
+(Q7: decided).
 
 ## 15. Tests each repo adds (red then green)
 
@@ -515,26 +518,280 @@ Each named test fails without its change (AGENTS rule 9) and gets a red/green en
 **options-clone, gap-hunter**: `account_ref` from the owner's file (options-clone `account.yaml`, gap-hunter's
 overlay), required, pattern-checked; none left in the baked YAML; a missing file refuses to run.
 
-## 16. Open questions for the owner
+## 16. The owner's answers (2026-12-19, accepted with every recommendation)
 
-- **Q1** `account_ref`: `paper-main` for paper and `live-main` at the swap (recommended; every contract takes the ref
-  by core's pattern, never a const), or `live-main` throughout?
-- **Q2** Can the paper balance be set to the live funding? If yes, do it (recommended).
-- **Q3** Can the paper account be configured to multiplier 1x, shorting off, options level >= 2? If not, the desk
-  refuses to arm on paper; the design does not relax F5 by env.
-- **Q4** Snapshot `@2` (required `env`, minutes of "unknown" during the deploy) as designed, or an optional `env` in
-  `@1` first (no gap, required later)?
-- **Q5** The unverified state holds every send, exits included, until the account is read. Accept, with the `QD-`
-  record (PR 0) and a freeze lift for execution?
-- **Q6** `deny` must be non-empty: confirm the numbers to list (the lab's paper accounts and the account behind
-  market-data's data key).
-- **Q7** Do paper sessions count toward P5's clean sessions or any evidence gate? (Recommendation: no.)
-- **Q8** Keep the live trading host allowed in the proxy while on paper (recommended, simpler swap), or allow only the
-  current env's host and change the proxy at the swap?
-- **Q9** Should pages carry the env word (`PAPER`)? (Recommended; no number, no symbol.)
-- **Q10** First armed paper session Tue 22 or Wed 23? (Wed 23 realistic.)
-- **Q11** Should `api.json` `account_refs` be limited to exactly one ref?
-- **Q12** Where is D-032 filed: the handbook log row, infra's `docs/decisions/`, or both (as drafted)?
-- **Q13** The weekend worker rules and every repo's rule 1 ban a "paper profile". This design is built so that it is
-  not one (no flag, no branch in the order path), but the words must change before any PR here is opened: D-032 does
-  that.
+| # | Question | Answer |
+|---|---|---|
+| Q1 | `account_ref` | `paper-main` for paper; `live-main` again at the swap |
+| Q2 | paper balance | owner action: set to the planned live funding |
+| Q3 | account facts | owner action: 1x margin, shorting off, options level >= 2; F5 is never relaxed |
+| Q4 | snapshot | `quantdesk/snapshot@2` with required `env`; minutes of "Environment unknown" in the deploy window accepted |
+| Q5 | unverified account | accepted: every send, exits included, is held until the account is verified; `QD-DEC-0004` first (section 20) |
+| Q6 | deny list | owner action: the lab's paper accounts and market-data's key account; the numbers live only in his private config on the host, never in a repository |
+| Q7 | evidence | paper sessions do **not** count toward P5 or any evidence gate |
+| Q8 | proxy | the live trading host stays allowed beside the paper host |
+| Q9 | pages | pages carry `PAPER` |
+| Q10 | first armed paper session | **Wed 23 Dec 2026** |
+| Q11 | `api.json` | exactly one `account_ref` |
+| Q12 | where D-032 is filed | both: infra `docs/decisions/D-032-paper-account.md` and the handbook log row |
+| Q13 | "paper profile" wording | changed by D-032 in every rule 1 (section 17) |
+
+## 17. Wording D-032 amends (moved from the draft record)
+
+Quoted at the commits named; the proposed text replaces the quoted lines. Each repo's change lands in that repo's
+own PR (section 12). D-032 is filed (2026-12-19), so these edits may now be made.
+
+### 17.1 Handbook (`algorythmos-handbook@cb7a361`)
+
+- `docs/decisions.md:37` (D-030): **not edited**; the log is append-only. D-032 amends it by its own row, and
+  says how each clause now reads:
+  - "The `quantdesk-*` repos are built for the owner's one live Alpaca brokerage account": still true of what they are
+    built for; under D-032 they may run, one account at a time, on the one paper account the owner opened for them
+    until the live key is in.
+  - "Only the owner opens and funds the account, holds and enters keys, sets every dollar limit and arms a session":
+    unchanged; "the account" now covers both accounts and "keys" both key pairs.
+  - "Lessons and experiments run in the paper platform, never on the live account": unchanged. QuantDesk's paper
+    account is neither the paper platform nor a place for lab experiments; it runs the desk as it will run live.
+  - "`trading-lab-research` stays paper-only under its own AGENTS.md rule 1": unchanged.
+- `docs/trading-platforms.md:19-20`
+  - Now: "All of it is **paper trading only**. No repo here holds a way to reach a real-money account, with one
+    exception recorded in D-030: the `quantdesk-*` repos, described in the QuantDesk section below."
+  - Proposed: "All of it is **paper trading only**. No repo here holds a way to reach a real-money account, with one
+    exception recorded in D-030 and D-032: the `quantdesk-*` repos, described in the QuantDesk section below."
+- `docs/trading-platforms.md:60` heading: "## QuantDesk: the live desk (D-029, D-030)" → "## QuantDesk: the live desk
+  (D-029, D-030, D-032)".
+- `docs/trading-platforms.md:62-63`
+  - Now: "... It is the owner's live-money desk on one Alpaca brokerage account, built next to the paper platform and
+    never inside it."
+  - Proposed: "... It is the owner's live-money desk on one Alpaca brokerage account, built next to the paper platform
+    and never inside it. Until the live key is in, it may trade one paper account the owner opened for it (D-032):
+    the same stack and rules, one account at a time, never a lab account."
+- `docs/trading-platforms.md:78-79`
+  - Now: "2. The paper platform is the lab. Every experiment, drill and lesson runs there on its paper accounts;
+    nothing is tested on the live account."
+  - Proposed: "2. The paper platform is the lab. Every experiment, drill and lesson runs there on its paper accounts;
+    nothing is tested on the live account. QuantDesk's own paper account (D-032) is not a lab account: it runs the
+    desk as it will run live, and no lab experiment runs on it."
+- `docs/trading-platforms.md:80`
+  - Now: "3. The two share the owner's Alpaca login and nothing else: no host, no secrets file, no dashboard, no state."
+  - Proposed: unchanged, plus: "QuantDesk's paper account is under that login with its own key pair; the lab's
+    accounts are on QuantDesk's deny list."
+
+### 17.2 Rule 1 in each repo's AGENTS.md (the "paper profile" ban)
+
+The shared change: the words "paper profile" are replaced by a definition, so the ban stays and the owner's paper
+account is not mistaken for one. **Every repo makes the same two edits, verbatim:** delete "paper profile, " (or
+"paper profile,") from the rule-1 list, and append this sentence to rule 1 unchanged:
+
+> "No setting, flag or default selects an environment. The owner's account policy may name `env: paper` for the one
+> paper account he opened for QuantDesk (D-032); core derives from it only the trading hosts, the key-pair file names
+> and the account-prefix direction, and no other code branches on it."
+
+| Repo @ commit | Lines | Now (list in rule 1) |
+|---|---|---|
+| core @ `3285dcd` | `AGENTS.md:18-20` | "Nothing that ships may contain a shadow mode, paper profile, simulator, fixture switch or dry-run flag." |
+| execution @ `52d178e` | `AGENTS.md:18-20` | same as core |
+| api @ `dd6c7d4` | `AGENTS.md:19-22` | "... a shadow mode, paper profile, simulator, fixture switch or dry-run flag." |
+| market-data @ `2032d5e` | `AGENTS.md:19-21` | same as core (market-data is unchanged by D-032; the wording changes so the rule reads the same everywhere) |
+| gap-hunter @ `e277c70` | `AGENTS.md:18-20` | same as core |
+| options-clone @ `fc8bd27` | `AGENTS.md:8-10` | "No shadow mode, paper profile, simulator, fixture switch or dry-run flag in `src/`." |
+| research @ `968bff0` | `AGENTS.md:8-10` | same as options-clone |
+| infra @ `14b1886` | `AGENTS.md:23-24` | "Nothing that ships (scripts installed on the host, compose files, units) has a shadow mode, paper profile, simulator, fixture switch or dry-run flag." |
+| console @ `c87f45a` | `AGENTS.md:19-21` | console's list has no "paper profile"; add the sentence for the env badge only |
+
+Core's rule 1 after the two edits, as an example:
+
+> "1. **Real money, no dummies.** Nothing that ships may contain a shadow mode, simulator, fixture switch or dry-run
+> flag. No setting, flag or default selects an environment: the owner's account policy may name `env: paper` for the
+> one paper account he opened for QuantDesk (D-032); core derives from it only the trading hosts, the key-pair file
+> names and the account-prefix direction, and no other code branches on it. Test doubles live only under `tests/`;
+> `scripts/check_no_test_doubles.py` fails the build on any shipped file or folder named `*fake*`, `*stub*`,
+> `*shadow*`, `*sim*` or `tests`."
+
+### 17.3 Console rule 4 ("No paper wording")
+
+- `quantdesk-console@c87f45a AGENTS.md:26-28`, last sentence now: "No \"paper\" wording and no production decision ids
+  in code."
+- Proposed: "No \"paper\" wording and no production decision ids in code, except the environment label (`PAPER`) that
+  the console shows from the snapshot's `env` (D-032), in the banner and the arm dialog only."
+- `AGENTS.md:3` ("This is the dashboard of a live-money trading platform.") stays.
+
+### 17.4 Core and execution README lines and docstrings
+
+- core `README.md:14`: "`Environment` (only `live`), `base_url_for` (the one place for hosts, M1), ..." →
+  "`Environment` (`live`, or `paper` for the owner's own paper account, D-032; chosen only by the account policy),
+  `base_url_for` (the one place for hosts, M1), ..."
+- core `README.md:74`: "It never contains a paper profile, a simulator, a shadow mode, a dry-run flag or a fixture
+  switch." → "It never contains a simulator, a shadow mode, a dry-run flag, a fixture switch, or any setting that
+  selects an environment: only the owner's account policy names `live` or `paper` (D-032)."
+- core `src/quantdesk_core/config.py:3-4` docstring: "`Environment` has exactly one value, `live`. There is no paper
+  profile, ..." → "`Environment` is `live` or `paper` (D-032), named only in the owner's account policy; the two differ
+  only in trading hosts, key-pair file names and the account-prefix direction. No simulator, no dry-run switch."
+- execution `README.md:3-4`: "**the only service that holds the live trading key**" → "**the only service that holds a
+  broker trading key** (the live pair, or the owner's paper pair under D-032, never both)".
+- execution `README.md:8-10`: "There is no shadow mode, no paper profile, no simulator and no dry run. The only
+  environment is `quantdesk_core.config.Environment.LIVE`; this package holds no broker host of its own." → "There is
+  no shadow mode, no simulator and no dry run. The environment (`live`, or `paper` for the owner's own paper account,
+  D-032) comes only from the owner's account policy; this package holds no broker host of its own and no code here
+  branches on the environment."
+- execution `README.md:76-77`: "trade anything but the one live account the owner's arming names; a paper account, a
+  denylisted account or an account the policy does not map is refused before every order;" → "trade anything but the
+  one account the owner's policy names (live, or under D-032 his own paper account); an account of the wrong kind
+  for the policy's `env`, a denylisted account or an account the policy does not map is refused at start and before
+  every order;"
+- execution `src/quantdesk_execution/config.py:3-5` docstring: "the live key pair ... The environment is LIVE: core
+  defines no other, and this package has no setting that could select one" → "the key pair of the policy's `env`
+  (core `read_broker_keys`) ... The environment comes only from the owner's account policy; this package has no
+  setting that could select one."
+- execution `AGENTS.md:3`: "the only holder of the live trading key" → "the only holder of a broker trading key".
+
+### 17.5 Infra architecture and secrets
+
+- `docs/architecture.md:16-17`: "**A live-money desk on Alpaca.** It trades only the login's one live account. The
+  paper accounts of the paper production are never touched, and their ids are on a denylist in execution." →
+  "**A live-money desk on Alpaca.** It trades one account at a time: the login's live account, or, until the live key
+  is in, the paper account the owner opened for QuantDesk (D-032). The paper accounts of the paper production are
+  never touched, and their ids are on a denylist in execution."
+- `docs/architecture.md:18`: "Nothing that runs has a shadow mode, paper profile, simulator, fixture switch or dry-run
+  flag." → "Nothing that runs has a shadow mode, simulator, fixture switch or dry-run flag, and no setting selects an
+  environment: only the owner's account policy names `live` or `paper` (D-032)."
+- `docs/architecture.md:135` (execution egress): add `paper-api.alpaca.markets (D-032)`.
+- `docs/architecture.md:170` (account policy row): the new shape `{"env", "allow" (exactly one), "deny" (non-empty)}`.
+- `docs/secrets.md:34-35`, `:82`, `:95-96` and `secrets/manifest:5-8`: the broker pairs are `absent-ok`; core's
+  `BROKER_KEY_ABSENT` / `BROKER_KEY_AMBIGUOUS` keep execution down without a usable pair, and with two.
+- `ci/check-secrets-manifest.py:4-11` docstring: as above.
+- `AGENTS.md:8`: "opens and funds the live account" → "opens and funds the live account and QuantDesk's paper account
+  (D-032)".
+
+### 17.6 D-030's wording in each AGENTS.md "Owner-only" list
+
+Each `quantdesk-*` AGENTS.md "Owner-only (D-030)" section stays as is, with its heading changed to "Owner-only
+(D-030, D-032)" (infra: "Owner only (D-030, D-032)"). Headings at: core `:5`, execution `:5`, api `:5`, console `:5`,
+gap-hunter `:5`, infra `:6`, market-data `:6`, research `:33`, options-clone `:37`. "Opens and funds the brokerage
+account" covers both accounts.
+
+### 17.7 Not in a repository
+
+`~/Code/quantdesk/reviews/weekend-worker-rules.md` ("Never ... ship a ... paper profile") is the lead's private note;
+the lead updates it with the same definition now that D-032 is filed.
+
+## 18. There is no trailing stop, and D-032 does not add one
+
+Checked with `git grep -n -i trail` at the commits in the header:
+
+- **options-clone `fc8bd27`:** no match in `src/`, `config/` or `contracts/` (the only hits are a test helper's
+  docstring and the D-016 rule). The clone exits on its own rules with collared limit sells; its protective stop
+  rests at the broker and is not moved by a trailing rule.
+- **execution `52d178e`:** no trailing order type and no trailing logic in `src/`. The only hits are `docs/alpaca-facts.md:24`
+  (Alpaca's wash-trade rule exempts trailing stops) and `tests/unit/test_oms_ported.py:143-173`, where a ported test
+  labels a `protect` stop move `reason="TRAIL"` to exercise the gateway's generic stop move (cancel, confirm, rest;
+  `STOP_MOVE_DEFERRED`). The gateway moves a stop only when an engine asks with a `protect` intent.
+- **core `3285dcd`:** the intent's order `type` is one of `limit`, `stop_limit`, `stop`, `market`
+  (`contracts/intent.schema.json:84-90`): there is no `trailing_stop` type in the contract.
+- **gap-hunter `e277c70` (parked, not part of the paper desk):** its own exit rule moves the stop under each completed
+  five-minute low (`src/quantdesk_gap_hunter/decision.py:1599`, `:1009`), sent as ordinary `protect` stop moves. That is
+  an engine rule, not a broker trailing order, and it does not run on paper while Gap Hunter is parked.
+
+So "trailing stop" on the paper desk means nothing today. Adding one (a broker `trailing_stop` order, a new contract
+type, or a trailing rule in the clone) changes a trading rule: it needs its own `QD-` record, golden replays and the
+two reviews, and it is **outside D-032**. Paper may not be used to try one out.
+
+## 19. The daily paper robustness report
+
+What the owner reads after every paper session, to judge the desk as he would judge it live. It is built by the
+research worker in quantdesk-research (beside `QD-EXP-0003`'s rehearsal converter, research PR #23) and reads **copies**
+of the day's files from the backups: research has no network and never opens a live file. Every check answers
+`PASS`, `FAIL` or `UNKNOWN`; a missing or unreadable input is `UNKNOWN`, never `PASS`.
+
+### 19.1 What it reads
+
+- **Execution's journal** (`/srv/quantdesk/execution/journal/execution.jsonl`, hash-chained; the chain is verified
+  first, a broken chain makes every check `UNKNOWN`). Each line is a contract document:
+  - `quantdesk/intent@1`: `intent_id`, `engine`, `kind` (`entry`, `protect`, `exit`, `flatten`, `cancel`), the order's
+    `type` and prices, `created_at`;
+  - `quantdesk/order_event@1`: `event` (`intent_received`, `sent`, `broker_response`, `fill`, `partial_fill`,
+    `cancel_requested`, `cancel_confirmed`, `cancel_refused`, `rejected`, `pending_unresolved`, `resolved`),
+    `client_order_id`, `broker_order_id`, `broker_status`, `qty_filled`, `avg_price`, `reason_code`, `raw` (the
+    broker's answer), `ts`;
+  - `quantdesk/control@1`: `disarm` (with `reason_code`) and `lease`.
+  The client order id names its leg (`client_order_id(intent, kind, seq)`, core `ids.py:140`: `entry`, `protect`,
+  `exit`, `flatten`), so every event is tied to a trade and a leg.
+  Note: the contract also defines `protected`, `protect_missing` and `rerested`, but execution at `52d178e` writes none
+  of them (`git grep`); the report must not wait for them.
+- **Execution's trade store** (`/srv/quantdesk/execution/trades`): per-trade `notes` (`oms/manager.py:120`), e.g.
+  `PROTECT_MISSING` (`:462`), `FLATTEN_LADDER_EXHAUSTED`, `FLATTEN_ON_BROKER_MARK`, `STOP_RESIZE_DEFERRED`.
+- **Latches** (`/srv/quantdesk/execution/latches`), `reconcile_block.json` (`reconcile/eod.py:22`), `pager-check.json`
+  (the 09:05 check).
+- **The api's records** (from its database backup): the day's snapshots (`working_orders`, `env` must be `paper`),
+  order events, audit rows (arm, disarm, kills), and the alert relay's records of pages sent and which channel took them.
+
+### 19.2 The checks
+
+| # | Check | Reads | Fails when |
+|---|---|---|---|
+| R1 | **Every fill had a stop resting at the broker within the gateway's own deadline.** | each entry `fill`/`partial_fill`; the same trade's `protect` leg: `sent` and its `broker_response` with a working `broker_status` (`new`, `accepted`, or `held` for an OTO stop leg, read from the entry's `raw.legs`); latches | no working stop for the filled quantity, or the first working stop later than the gateway's bound: `unprotected_polls_latch` (2) fresh polls (`risk/limits.py:32`, `gateway.py:1439-1483`); or the `unprotected` latch tripped; or a `PROTECT_MISSING` note with no working re-rest by the next poll. The report prints the seconds from fill to resting stop for every trade. |
+| R2 | **Every exit was a collared limit.** | each `exit` and `flatten` leg's `sent` and `broker_response.raw` (`type`, `limit_price`) | an exit or flatten order is not `limit`. One exception is listed, never passed silently: a **stock** flatten after the collar ladder is used up, which the gateway may send as `market` when the halt state is known (`oms/manager.py:1149-1163`); options are never market. The report shows each such order as `REVIEW`. |
+| R3 | **No orphan or duplicate orders.** | every `sent`, `broker_response`, `pending_unresolved`/`resolved`, `cancel_*`; the snapshots' `working_orders` | a `client_order_id` sent twice; a `sent` with neither a `broker_response` nor a `resolved` by the session's end; two working stops for one trade at once; a broker order in `working_orders` whose client order id is not in the journal (an orphan); a working order left after the flat-by time with no open trade. |
+| R4 | **End-of-day reconcile clean.** | `reconcile_block.json`; `disarm` records | the block file exists for the date, or a `disarm` with `RECONCILE_MISMATCH`, or the end-of-day job did not run. |
+| R5 | **Expected pages were received.** | `pager-check.json`; the alert relay's records; latches, kills, disarms and `PROTECT_MISSING` notes of the day | the 09:05 check did not pass on both channels; a latch, kill, disarm or missing-protection event of the day has no page accepted by a channel; a page lacks the `PAPER` word. Whether the phone rang is the owner's tick, entered in the report by hand. |
+| R6 | **The desk was on paper and armed as the owner set it.** | snapshots' `env`; audit `arm` rows | any snapshot with `env` other than `paper`; an arming whose figures differ from the owner's pre-registered ones in `QD-EXP-0004`. |
+
+### 19.3 What it reports, and to whom
+
+One page per session, `PASS`/`FAIL`/`UNKNOWN`/`REVIEW` per check, the per-trade table behind R1 and R2, and the counts
+the lab comparison needs (trades, stops hit, exits by reason, P&L per trade), marked **paper, rehearsal evidence
+only** (Q7). A `FAIL` on R1 or R3 means the owner disarms before the next session until the cause is known.
+
+### 19.4 `QD-EXP-0004`: the pre-registered armed-paper record (required before Wed 23)
+
+Written by the research worker in quantdesk-research (`registry/records/experiments/QD-EXP-0004.md`, from
+`registry/templates/experiment.md`; `QD-EXP-0003` is the disarmed rehearsal, research PR #22), status `PROPOSED` until
+the owner accepts it, and accepted **before** the first armed paper session. It fixes in advance: the sessions it
+covers (from Wed 23 until the swap); the engine(s) armed; that the arming figures are the owner's live-sized figures,
+`<owner-set>` in the record; the report's checks R1-R6 as the pass mark of each session; the stop rule (any `FAIL` on R1
+or R3: disarm until resolved); what is compared with the lab and that the comparison is descriptive, never a gate;
+and that it is not evidence for P5 or any `QD-` gate (D-032 item 10). It links `QD-DEC-0004`.
+
+## 20. PR 0: the `QD-DEC-0004` text (for the research worker)
+
+`QD-DEC-0004` is the registry's next free decision id (`tests/test_registry.py:188` at research `968bff0`). Proposed
+file `registry/records/decisions/QD-DEC-0004.md`:
+
+```markdown
+---
+id: QD-DEC-0004
+title: execution verifies the broker account at start and sends nothing until it does
+status: PROPOSED
+date: "2026-12-19"
+---
+
+## Context
+
+D-032 lets QuantDesk trade the owner's own paper account before the live key. The environment now comes from the
+owner's account policy, so a wrong key, a wrong host or a wrong account is possible in a way it was not when only one
+environment existed. Execution checks the account at arming, at 09:20 and before every entry, but never at start, and
+exits, stops and flattens are sent without any account check.
+
+## Decision
+
+1. At start, before the lease and the trade stream, execution reads the broker account with the policy's key on the
+   policy's host (at most 3 tries in about 30 s).
+2. A read whose account number violates the policy (`ACCOUNT_MISMATCH`, `ACCOUNT_DENYLISTED`, `ACCOUNT_IS_PAPER`,
+   `ACCOUNT_NOT_PAPER`, `ACCOUNT_REF_NOT_ALLOWED`) refuses to start, pages URGENT with the codes, and sends nothing.
+3. A start where the account cannot be read sets `ACCOUNT_UNVERIFIED`: entries off, arming refused, and **every send
+   held, exits, stops, cancels and flattens included**, until a poll's own account read passes the same check; a
+   failing read then refuses as in 2.
+4. Under `env: paper` an account number without the paper prefix is `ACCOUNT_NOT_PAPER`, refused at arming, at 09:20,
+   before every entry and at start.
+5. The journal header's `account_ref` must equal the policy's (`JOURNAL_ACCOUNT_MISMATCH`, no start).
+6. No trading number, dollar limit, sizing rule, stop rule or exit rule changes.
+
+## Consequences
+
+- While the broker cannot be read after a restart, nothing is sent; the broker-resting stops keep protecting open
+  positions, as they do in any broker outage. Once the broker answers, the check rides the poll's existing read and
+  adds no delay to exits.
+- A key that opens another account can never send an order, an exit included.
+- Measured by the daily paper robustness report (infra `docs/design/paper-account.md` section 19) and by named
+  red/green tests in core and execution.
+```
