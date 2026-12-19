@@ -299,6 +299,45 @@ clean "$journal" | jq -c 'select(.event as $e | ["armed", "session_end", "no_ses
 # (QD-EXP-0004): type, env, times and a disarm's reason_code, nothing else of the journal leaves execution's folder. A torn last line is skipped; any other line that is not JSON stops
 # here, loudly.
 torn_last "$exec_journal" "execution's journal"
+# Execution's journal hash chain (core's ledger.verify_chain): every line a JSON object whose prev_sha256 is the sha256
+# of the line before (64 zeros on the first), checked on the snapshot with a torn last line skipped. Its verdict is
+# staged as `journal_chain_ok`; research reads R1 to R5 as UNKNOWN unless it is true.
+journal_chain_ok=false
+if clean "$exec_journal" | python3 -I -c '
+import hashlib, json, sys
+data = sys.stdin.buffer.read()
+if not data or not data.endswith(b"\n"):
+    sys.exit(1)
+prev = "0" * 64
+for line in data.split(b"\n")[:-1]:
+    try:
+        r = json.loads(line)
+    except ValueError:
+        sys.exit(1)
+    if not isinstance(r, dict) or r.get("prev_sha256") != prev:
+        sys.exit(1)
+    prev = hashlib.sha256(line).hexdigest()
+' 2>/dev/null; then
+  journal_chain_ok=true
+  qd_log "execution's journal hash chain: verified"
+else
+  qd_log "execution's journal hash chain: BROKEN or not verifiable: research reads R1 to R5 as UNKNOWN"
+fi
+# The session's New York day as UTC bounds [from, to) (America/New_York, so 22:00 New York is still the day): order
+# events, intents and page-ledger lines are taken by it, never by their UTC date. A time that is not UTC is dropped.
+read -r ny_from ny_to < <(python3 -I -c '
+import datetime as d, sys, zoneinfo
+ny, utc = zoneinfo.ZoneInfo("America/New_York"), d.timezone.utc
+day = d.date.fromisoformat(sys.argv[1])
+a, b = (d.datetime.combine(x, d.time(0), ny).astimezone(utc) for x in (day, day + d.timedelta(days=1)))
+print(a.strftime("%Y-%m-%dT%H:%M:%S"), b.strftime("%Y-%m-%dT%H:%M:%S"))
+' "$day" 2>/dev/null) || true
+[[ "${ny_from:-}" =~ ^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-9:]{8}$ && "${ny_to:-}" =~ ^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-9:]{8}$ ]] \
+  || qd_die "the New York day of $day could not be worked out: nothing staged"
+# jq: a UTC time (Z or +00:00, fraction allowed) inside the New York day
+# shellcheck disable=SC2016  # $from and $to are jq's own variables
+inday='def inday: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+]00:00)$")
+  and .[0:19] >= $from and .[0:19] < $to;'
 clean "$exec_journal" | jq -c 'select(.schema == "quantdesk/control@1" and (.type == "arm" or .type == "disarm"))
        | {type, env, issued_at, expires_at, ts, reason_code} | with_entries(select(.value != null))' \
   > "$new/execution-control.jsonl" || qd_die "execution's journal could not be read by jq: nothing staged"
@@ -338,7 +377,7 @@ fi
 fi
 if [[ "$mode" == normal ]]; then
 # QD-EXP-0004's inputs, field-filtered: no account_ref, no raw, no symbol or contract, no price, no figure.
-#   execution-orders.jsonl   order_event@1 rows of the day: event, seq, intent_id, engine, client_order_id, qty_filled,
+#   execution-orders.jsonl   order_event@1 rows of the New York day: event, seq, intent_id, engine, client_order_id, qty_filled,
 #                            reason_code, reason_codes, ts, broker_status (a status word), order_type (a `sent` row's
 #                            order type from `raw`, e.g. limit: R2), and broker_filled_at (the broker's own fill time,
 #                            read from `raw` on a fill or partial_fill; null when raw does not parse or holds none)
@@ -346,19 +385,20 @@ if [[ "$mode" == normal ]]; then
 #                            date, ran_at, compared, mismatches, orphans, code), `reconcile_block` (whether
 #                            reconcile_block.json exists; never its content), `latch_unprotected` (latches/unprotected:
 #                            code and at), `pager_check` (pager-check.json: ny_date and the per-channel verdicts) and
-#                            `pages` (pages.jsonl lines of the day: ts, proc, event, code, priority, channel, outcome).
+#                            `pages` (pages.jsonl lines of the New York day: ts, proc, event, code, priority, channel, outcome).
 #                            `deliveries` (core's per-channel delivery latches in alerts/ and alerts-jobs/ state.json,
 #                            the day's only: code, channel, accepted (sent by that channel) and ts; R5).
+#                            `journal_chain_ok`: execution's journal hash chain verified on the snapshot (R1-R5).
 #                            A file that is absent is null; one of any other shape is "unreadable"; a link refuses.
-#   execution-intents.jsonl  intent@1 rows of the day: intent_id, engine, kind, side, target_intent_id, reason_code,
+#   execution-intents.jsonl  intent@1 rows of the New York day: intent_id, engine, kind, side, target_intent_id, reason_code,
 #                            created_at
 #   clone-plans.jsonl        the clone's plan files of the day (state/plans/plan_<day>-O-*.json), one line each
 #   lab-plans.jsonl          the paper desk's plan files of the day, from the plans folder beside its decisions
 #                            folder (var/options/plans), one line each; not staged when that folder is absent
 # A plan line holds trade_id, root (this run's token, never the ticker), side, setup, signal_bar, state, filled (fill is not null), filled_at, exit_reason,
 # exit_at, expiry (the contract's expiry date read from its OCC name, never the name itself; null if it is not one), and the clone's entry_id, exit_ids and protect_id or the paper desk's broker_stop.
-clean "$exec_journal" | jq -c --arg d "$day" '
-    select(.schema == "quantdesk/order_event@1" and ((.ts // "") | startswith($d)))
+clean "$exec_journal" | jq -c --arg from "$ny_from" --arg to "$ny_to" "$inday"'
+    select(.schema == "quantdesk/order_event@1" and (.ts | inday))
     | {event, seq, intent_id, engine, client_order_id, qty_filled, reason_code, reason_codes, ts,
        broker_status: (.broker_status | if type == "string" and test("^[a-z_]{1,32}$") then . else null end),
        order_type: (if .event == "sent" then ((.raw // "") | try (fromjson | .type // null) catch null
@@ -367,8 +407,8 @@ clean "$exec_journal" | jq -c --arg d "$day" '
                           then ((.raw // "") | try (fromjson | .filled_at // null) catch null) else null end)}
     | with_entries(if .value == "" then .value = null else . end)' \
   > "$new/execution-orders.jsonl" 2>/dev/null || qd_die "execution's order events could not be read: nothing staged"
-clean "$exec_journal" | jq -c --arg d "$day" '
-    select(.schema == "quantdesk/intent@1" and ((.created_at // "") | startswith($d)))
+clean "$exec_journal" | jq -c --arg from "$ny_from" --arg to "$ny_to" "$inday"'
+    select(.schema == "quantdesk/intent@1" and (.created_at | inday))
     | {intent_id, engine, kind, side, target_intent_id, reason_code, created_at}
     | with_entries(if .value == "" then .value = null else . end)' \
   > "$new/execution-intents.jsonl" 2>/dev/null || qd_die "execution's intents could not be read: nothing staged"
@@ -495,7 +535,7 @@ evid() {   # evid <path> <folder> <name> <jq filter>: the kept JSON; null when a
   if [[ ! -e "$p" && ! -L "$p" ]]; then echo null; return 0; fi
   owned "$p" "$2" "execution's $3"
   c=$(snapshot "$p" "evidence.$3")
-  if out=$(jq -R -n -c --arg d "$day" "$4" "$c" 2>/dev/null) && [[ -n "$out" ]]; then printf '%s\n' "$out"; else echo '"unreadable"'; fi
+  if out=$(jq -R -n -c --arg d "$day" --arg from "$ny_from" --arg to "$ny_to" "$inday $4" "$c" 2>/dev/null) && [[ -n "$out" ]]; then printf '%s\n' "$out"; else echo '"unreadable"'; fi
 }
 ts_ok='type == "string" and test("^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-9:.]{8,15}(Z|[+-][0-9]{2}:[0-9]{2})$")'
 code_ok='type == "string" and test("^[A-Z0-9_]{1,40}$")'
@@ -517,7 +557,7 @@ ev_pages=$(evid "$xd/pages.jsonl" "$xd" pages "[inputs | select(test(\"[^[:space
        and (.outcome | type == \"string\" and test(\"^[a-z_]{1,16}$\")) and (.proc | type == \"string\" and test(\"^[a-z_-]{1,16}$\"))
        and (.channel == null or (.channel | type == \"string\" and test(\"^[a-z]{1,16}$\")))
        and (.priority == null or (.priority | type == \"number\" and . >= -2 and . <= 5 and . == floor))
-    then . else error(\"odd\") end | select(.ts | startswith(\$d))]")
+    then . else error(\"odd\") end | select(.ts | inday)]")
 # core's per-channel delivery latches (`<channel>|<code lower>:<day>@<bucket>` -> {via, since}) in execution's two pager
 # folders: per page code of the day, the channel, whether it sent the page, and when. Never a page's text.
 deliv() {
@@ -536,7 +576,9 @@ block=false
 [[ ! -e "$xd/reconcile_block.json" && ! -L "$xd/reconcile_block.json" ]] || block=true
 jq -nc --argjson e "$ev_eod" --argjson b "$block" --argjson l "$ev_latch" --argjson g "$ev_pager" --argjson p "$ev_pages" \
   --argjson ds "$ev_dserve" --argjson dj "$ev_djob" \
-  '{eod: $e, reconcile_block: $b, latch_unprotected: $l, pager_check: $g, pages: $p, deliveries: {serve: $ds, job: $dj}}' > "$new/execution-evidence.json" \
+  --argjson c "$journal_chain_ok" \
+  '{eod: $e, reconcile_block: $b, latch_unprotected: $l, pager_check: $g, pages: $p, deliveries: {serve: $ds, job: $dj},
+    journal_chain_ok: $c}' > "$new/execution-evidence.json" \
   || qd_die "execution's evidence could not be put together: nothing staged"
 src execution-evidence.json "execution evidence"
 if [[ -f "$new/clone-decisions.jsonl" ]]; then src clone-decisions.jsonl "$decisions"; fi
