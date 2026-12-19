@@ -32,6 +32,7 @@ services:
     volumes:
       - /srv/quantdesk/options-clone:/data
       - /srv/quantdesk/control:/control:ro      # kill files (core's kill module)
+      - /srv/quantdesk/owner/options-clone:/data/owner:ro   # D-032: the owner's account.yaml (account_ref)
     stop_grace_period: 30s
     mem_limit: ${QD_JOB_MEMORY_MAX:-512m}
     cpus: 1.0
