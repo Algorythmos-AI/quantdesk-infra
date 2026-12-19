@@ -62,7 +62,7 @@
 # compares only the arm records whose span touches the session's date.
 # For QD-EXP-0004 it also stages execution's order events and intents (field-filtered), the api's arm and disarm
 # audit rows of the day (action, ts, actor kind, reason, an arm's issued_at and env), both desks' plan lines and
-# execution's version for the session (from its health, only when its container started before the session's first
+# execution's version for the session (its running container's image digest, only when its container started before the session's first
 # paper arm; otherwise null). The clone's journal is staged filtered to the rows and fields the scorers read. A root
 # (a ticker) is never staged: in the plan lines, the clone's decision lines and journal, and the paper desk's file it
 # is replaced by an HMAC-SHA256 token under a key drawn for this run and
@@ -499,13 +499,12 @@ else
   qd_log "the api's audit rows could not be read (postgres not running or the query failed): no api-audit.jsonl"
 fi
 # Execution's version for the session (research explains latch codes only on a build that includes execution #48).
-# Neither the arm record nor the journal carries a version, so it is the health document's `version` (health@1: a
-# release or a commit sha), and only when execution's running container started before the session's first paper
-# arm: then the process that served the session is the one whose health it is. A container started after it (a
-# restart or a deploy since), a start time or arm time that cannot be read, no paper arm, or an odd version: null
-# (unknown, so research explains no latch code).
+# Neither the arm record nor the journal carries a build, and health@1's `version` is the package version, the same on
+# every build. So it is the image digest the running container was started from (`sha256:<hex>`, as qd-deploy pins
+# it by digest), and only when that container started before the session's first paper arm: then it is the process
+# that served the session. A container started after it (a restart or a deploy since), a start time or arm time that
+# cannot be read, no paper arm, or an image not pinned by digest: null (unknown, so research explains no latch code).
 execution_version=null
-health="$QD_ROOT/execution/health.json"
 arm_at=$(clean "$exec_journal" | jq -r --arg d "$day" 'select(.schema == "quantdesk/control@1" and .type == "arm"
           and .env == "paper" and (.issued_at // "") < ($d + "T23:59:60") and (.expires_at // "") > $d) | .issued_at' \
           2>/dev/null | sort | head -1 || true)
@@ -515,9 +514,9 @@ started=""
 before=$(jq -nr --arg s "$started" --arg a "$arm_at" '
     def t: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | try fromdateiso8601 catch null;
     ($s | t) as $st | ($a | t) as $at | if $st != null and $at != null and $st < $at then "yes" else "no" end' 2>/dev/null || echo no)
-if [[ "$before" == yes && -f "$health" && ! -L "$health" ]]; then
-  v=$(jq -r '.version // empty' "$health" 2>/dev/null || true)
-  if [[ "$v" =~ ^[A-Za-z0-9._+:-]{1,80}$ ]]; then execution_version=$(jq -nc --arg v "$v" '$v'); fi
+if [[ "$before" == yes ]]; then
+  img=$(docker inspect --format '{{.Config.Image}}' "$cid" 2>/dev/null </dev/null || true)
+  if [[ "$img" =~ @(sha256:[0-9a-f]{64})$ ]]; then execution_version=$(jq -nc --arg v "${BASH_REMATCH[1]}" '$v'); fi
 fi
 qd_log "execution's version for the session: $execution_version (container started ${started:-unknown}, first paper arm ${arm_at:-none})"
 fi
