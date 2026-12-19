@@ -418,7 +418,11 @@ No code changes either way: `equity_fraction` is the same number in both environ
    `api.json` (`env: paper`, `account_refs`), the compose `QD_ACCOUNT_REF` value, and options-clone's `account.yaml`.
 6. Copy the current `accounts.json` and `api.json` aside for a rollback (section 12a). `sudo qd-proxy-check`
    (before execution starts), `sudo qd-render-secrets`, then deploy.
-7. Disarmed check: the console shows `PAPER` on every page; execution's health is ok; no `ACCOUNT_*`, `BROKER_KEY_*`
+7. Before accepting `QD-EXP-0004`: write the arming figures (the fields of section 10's arming row, under `arm`) and
+   the paper balance (`paper_balance_usd`) into `/srv/quantdesk/policy/paper-figures.json` (root-owned, 0600, never
+   in a repository), and write its `sha256sum` into the record. The figures stay out of every repository; R6 reads
+   the file only while its hash matches (section 19.2).
+8. Disarmed check: the console shows `PAPER` on every page; execution's health is ok; no `ACCOUNT_*`, `BROKER_KEY_*`
    or `ENV_*` code anywhere.
 
 ## 12. Release and deploy order
@@ -476,9 +480,9 @@ because the old binaries refuse the new keys):
       sudo qd-deploy execution sha256:<DIGEST>
       sudo systemctl start 'qd-execution-*.timer'
       ```
-      `qd-kill clear` only after section 11 step 7 passes.
+      `qd-kill clear` only after section 11 step 8 passes.
 4. Owner writes `/srv/quantdesk/owner/options-clone/account.yaml`; deploy options-clone.
-5. Section 11 step 7.
+5. Section 11 step 8.
 
 If anything fails, the rollback is section 12a.
 
@@ -874,7 +878,7 @@ Today four checks would read things that do not exist. Execution adds, and until
 | R3 | **No orphan or duplicate orders.** | every `sent`, `broker_response`, `pending_unresolved`/`resolved`, `cancel_*`; the gateway's own open-orders read (an orphan count added to the end-of-day result file, 19.0) | a `client_order_id` sent twice; a `sent` with neither a `broker_response` nor a `resolved` by the session's end; two working stops for one trade at once; any broker order the gateway did not send (the snapshot cannot show one: its `working_order.client_order_id` accepts only `^qd-`, so orphans come only from the end-of-day file); a working order left after the flat-by time with no open trade. |
 | R4 | **End-of-day reconcile clean.** | the end-of-day result file (19.0); `reconcile_block.json`; `disarm` records | no result file for the date (the job did not run: `UNKNOWN` before 7b, `FAIL` after), mismatches > 0, the block file exists, or a `disarm` with `RECONCILE_MISMATCH`. |
 | R5 | **Expected pages were received.** | `pager-check.json`; execution's page ledger (19.0) and the api relay's records (engines and the api); latches, kills, disarms and `protect_missing` events of the day | the 09:05 check did not pass on both channels; a latch, kill, disarm or missing-protection event of the day has no page accepted by a channel; a page lacks the `PAPER` word. Whether the phone rang is the owner's tick, entered in the report by hand. |
-| R6 | **The desk was on paper and armed as the owner set it.** | snapshots' `env`; audit `arm` rows | any snapshot with `env` other than `paper`; an arming whose figures differ from the owner's pre-registered ones in `QD-EXP-0004`. |
+| R6 | **The desk was on paper and armed as the owner set it.** | snapshots' `env`; audit `arm` rows; the owner's private `/srv/quantdesk/policy/paper-figures.json` (root-owned, owner-written, never in a repository), read only when its sha256 equals the one `QD-EXP-0004` records | any snapshot with `env` other than `paper`; an arming whose figures differ from that file's; that file's sha256 differs from the record's (`FAIL`: the figures changed). The file missing or unreadable is `UNKNOWN`. The report names the field, never a figure. |
 
 ### 19.3 What it reports, and to whom
 
@@ -887,9 +891,12 @@ only** (Q7). A `FAIL` on R1 or R3 means the owner disarms before the next sessio
 Written by the research worker in quantdesk-research (`registry/records/experiments/QD-EXP-0004.md`, from
 `registry/templates/experiment.md`; `QD-EXP-0003` is the disarmed rehearsal, research PR #22), status `PROPOSED` until
 the owner accepts it, and accepted **before** the first armed paper session. It fixes in advance: the sessions it
-covers (from Wed 23 until the swap); the engine(s) armed; that the arming figures are the owner's live-sized figures,
-`<owner-set>` in the record; the report's checks R1-R6 as the pass mark of each session; the stop rule (any `FAIL` on R1
-or R3: disarm until resolved); what is compared with the lab and that the comparison is descriptive, never a gate;
+covers (from Wed 23 until the swap); the engine(s) armed; that the arming figures and the paper balance are the
+owner's live-sized figures, kept in his private `paper-figures.json` and named in the record only by its sha256 (no
+dollar figure or account number in any repository); the report's checks R1-R6 as the pass mark of each session; the
+stop rule (any `FAIL` on R1 or R3: disarm until resolved); what is compared with the lab, entries and exits in both
+directions: an entry or exit difference no accepted `QD-DEC` code explains **fails the session** (the owner,
+2026-12-19), while P&L is reported and never changes a verdict;
 and that it is not evidence for P5 or any `QD-` gate (D-032 item 10). It links `QD-DEC-0005`.
 
 ## 20. PR 0: the `QD-DEC-0005` text (for the research worker)
