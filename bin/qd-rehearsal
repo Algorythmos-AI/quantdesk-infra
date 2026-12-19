@@ -108,7 +108,8 @@ snap="" new="" old=""
 cleanup() { [[ -z "$new" ]] || rm -rf "$new"; [[ -z "$old" ]] || rm -rf "$old"; [[ -z "$snap" ]] || rm -rf "$snap"; }
 trap cleanup EXIT
 snapshot() {   # snapshot <path> <name>: prints the snapshot's path (run in a subshell: $snap is made beforehand)
-  cp -- "$1" "$snap/$2" || qd_die "$1 could not be copied: nothing staged"
+  cp -P -- "$1" "$snap/$2" || qd_die "$1 could not be copied: nothing staged"
+  [[ -f "$snap/$2" && ! -L "$snap/$2" ]] || qd_die "the copy of $1 is not a regular file: nothing staged"
   qd_log "read $2: $(wc -c < "$snap/$2" | tr -d ' ') bytes, sha256 $(sha256sum "$snap/$2" | cut -d' ' -f1)"
   printf '%s\n' "$snap/$2"
 }
