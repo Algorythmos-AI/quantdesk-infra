@@ -27,7 +27,7 @@ Each PR is a draft held until Monday's releases are merged. Merge into `integrat
 | 4 | research | #26 (accept QD-DEC-0005), #27 (accept QD-EXP-0004, §0.3), #29, #30, #32, in that order → release | stacked |
 | 5 | execution | #46, then #47 (after its mutation check is green) → release | |
 | 6 | options-clone | #37 → release | |
-| 7 | infra | #144, #146, #151 (it retargets to integration once #146 merges), #141, #142 (only once research #30 is on main), #150 (only once api #36 is in integration) → release | |
+| 7 | infra | #144, #146, #153 (`qd-sm-read`: a disabled newest version reads absent), #151 (it retargets to integration once #146 merges), #141, #142 (only once research #30 is on main), #150 (only once api #36 is in integration) → release | |
 
 On the host you read each release's digest with `sudo qd-main-digest <app>`, as on Monday.
 
@@ -40,7 +40,11 @@ On the host you read each release's digest with `sudo qd-main-digest <app>`, as 
    `max_margin_multiplier` "1", `pdt_check`, `dtbp_check`. Write the two side by side in your private notes.
 4. Create its key pair and put it in Secret Manager as `qd-execution-alpaca-paper-key-id` and
    `qd-execution-alpaca-paper-secret-key`. **Do not disable the live pair yet**; that is step 6.2.
-5. Confirm that the "Alpaca Paper Trading" connector used in your Claude sessions does not hold this new account's key.
+5. Check Google's exact answer for a disabled version once (#153 matches its text; if it differs, the render refuses,
+   which is safe but blocks step 6.2): create a throwaway secret `qd-test-disable` with one version, disable it, run
+   `gcloud secrets versions access latest --secret=qd-test-disable`, and check the error says `is in DISABLED state`.
+   Then delete the throwaway secret. It holds no real value.
+6. Confirm that the "Alpaca Paper Trading" connector used in your Claude sessions does not hold this new account's key.
 
 ### 0.3 Records (owner)
 
@@ -145,8 +149,9 @@ d=$(sudo qd-main-digest research); echo "$d"; sudo qd-deploy research "$d"
    sudo systemctl start qd-secrets.service
    systemctl status qd-secrets.service --no-pager | head -5      # Active: inactive (dead), status=0/SUCCESS
    ```
-   **Before the window, check this once** (infra fix pending): that a disabled newest version reads as absent and does
-   not fail the whole render. Until the infra fix is merged, do not rely on disabling.
+   This needs infra #153 in the release (without it, a disabled version fails the whole render). Disable **every**
+   version of each live secret: `latest` is the newest created version, so one disabled newest version is enough for
+   the reader, but an older enabled one would come back the moment a version is added.
 3. Write the policy and the account ref:
    ```bash
    sudoedit /srv/quantdesk/policy/accounts.json
