@@ -549,6 +549,8 @@ echo '{"code":"OK","compared":4,"date":"2026-12-21","mismatches":0,"orphans":0,"
 echo '{"key":"2026-12-21","code":"UNPROTECTED","at":"2026-12-21T15:10:00+00:00","symbol":"SYMX"}' > "$X/latches/unprotected"
 echo '{"schema":"quantdesk/pager_check@1","ny_date":"2026-12-21","ts":"2026-12-21T14:05:00Z","channels":{"telegram":"accepted","pushover":"refused"}}' > "$X/pager-check.json"
 echo '{"order":"b9","qty":3}' > "$X/reconcile_block.json"
+mkdir -p "$X/alerts"   # core's per-channel delivery latches (state.json); alerts-jobs absent
+echo '{"pushover|latch_unprotected:2026-12-21@987654":{"firing":true,"since":"2026-12-21T15:10:02+00:00","via":"sent"},"telegram|latch_unprotected:2026-12-21@987654":{"firing":true,"since":"2026-12-21T15:10:03+00:00","via":"spooled"},"telegram|disarmed_owner:2026-12-20@987600":{"firing":true,"since":"2026-12-20T15:00:00+00:00","via":"sent"},"qd:channel:telegram:2026-12-21":{"firing":true},"telegram|SYMX buy:2026-12-21@1":{"firing":true,"since":"2026-12-21T15:00:00+00:00","via":"sent"}}' > "$X/alerts/state.json"
 { echo '{"channel":null,"code":"UNPROTECTED","event":"page","outcome":"queued","priority":5,"proc":"serve","ts":"2026-12-21T15:10:01+00:00"}'
   echo '{"channel":null,"code":"PAGER_OK","event":"page","outcome":"queued","priority":4,"proc":"job","ts":"2026-12-20T14:05:00+00:00"}'
 } > "$X/pages.jsonl"
@@ -558,21 +560,24 @@ check "R1-R5: the evidence staged field-filtered, the reconcile block only as pr
   bash -c "test $rc = 0 && jq -e '. == {eod: {date: \"2026-12-21\", ran_at: \"2026-12-21T21:45:02.1Z\", compared: 4, mismatches: 0, orphans: 0, code: \"OK\"},
              reconcile_block: true, latch_unprotected: {code: \"UNPROTECTED\", at: \"2026-12-21T15:10:00+00:00\"},
              pager_check: {ny_date: \"2026-12-21\", channels: {telegram: \"accepted\", pushover: \"refused\"}},
-             pages: [{channel: null, code: \"UNPROTECTED\", event: \"page\", outcome: \"queued\", priority: 5, proc: \"serve\", ts: \"2026-12-21T15:10:01+00:00\"}]}' \
+             pages: [{channel: null, code: \"UNPROTECTED\", event: \"page\", outcome: \"queued\", priority: 5, proc: \"serve\", ts: \"2026-12-21T15:10:01+00:00\"}],
+             deliveries: {serve: [{code: \"LATCH_UNPROTECTED\", channel: \"pushover\", accepted: true, ts: \"2026-12-21T15:10:02+00:00\"},
+                                  {code: \"LATCH_UNPROTECTED\", channel: \"telegram\", accepted: false, ts: \"2026-12-21T15:10:03+00:00\"}], job: null}}' \
        '$STAGE/execution-evidence.json' >/dev/null && ! grep -rqE 'SYMX|\"b9\"|\"order\"|acct-x|1\.55' '$STAGE' \
     && jq -se 'map(select(.event == \"sent\"))[0] | .order_type == \"limit\" and .broker_status == \"accepted\"' '$STAGE/execution-orders.jsonl' >/dev/null"
 rm -rf "$T"
 setup; run "$LAB" "$D"
 check "R1-R5: none of execution's evidence files there: each null, the block absent, nothing refused" \
-  bash -c "test $rc = 0 && jq -e '. == {eod: null, reconcile_block: false, latch_unprotected: null, pager_check: null, pages: null}' '$STAGE/execution-evidence.json' >/dev/null"
+  bash -c "test $rc = 0 && jq -e '. == {eod: null, reconcile_block: false, latch_unprotected: null, pager_check: null, pages: null, deliveries: {serve: null, job: null}}' '$STAGE/execution-evidence.json' >/dev/null"
 rm -rf "$T"
 setup; X="$QD_ROOT/execution"; mkdir -p "$X/eod"
 echo '{"code":"OK","compared":4,"date":"2026-12-21","mismatches":"none","orphans":0,"ran_at":"2026-12-21T21:45:02Z"}' > "$X/eod/$D.json"
 printf '%s\n' '{"channel":null,"code":"X","event":"page","outcome":"queued","priority":5,"proc":"serve","ts":"2026-12-21T15:00:00+00:00","text":"R1"}' > "$X/pages.jsonl"
 echo 'not json' > "$X/pager-check.json"
+mkdir -p "$X/alerts-jobs"; echo '["telegram|x:2026-12-21@1"]' > "$X/alerts-jobs/state.json"
 run "$LAB" "$D"
 check "R1-R5: an evidence file of another shape is staged as unreadable, never as its content" \
-  bash -c "test $rc = 0 && jq -e '.eod == \"unreadable\" and .pages == \"unreadable\" and .pager_check == \"unreadable\"' '$STAGE/execution-evidence.json' >/dev/null \
+  bash -c "test $rc = 0 && jq -e '.eod == \"unreadable\" and .pages == \"unreadable\" and .pager_check == \"unreadable\" and .deliveries.job == \"unreadable\" and .deliveries.serve == null' '$STAGE/execution-evidence.json' >/dev/null \
     && ! grep -q R1 '$STAGE/execution-evidence.json'"
 rm -rf "$T"
 setup; X="$QD_ROOT/execution"; mkdir -p "$X/latches"; ln -s /etc/hostname "$X/latches/unprotected"; run "$LAB" "$D"
