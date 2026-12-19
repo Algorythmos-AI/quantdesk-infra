@@ -273,7 +273,9 @@ rm -rf "$T"
 
 # The owner's figures (QD-EXP-0004 R6): hashed and compared here, never staged.
 FIG='{"nonce":"'"$(printf '%064d' 7)"'","arm":{"budgets":{"options_clone":7},"per_trade_max_loss_usd":1,"per_day_max_loss_usd":2,"per_week_max_loss_usd":3,"max_positions":1,"max_gross_usd":9},"paper_balance_usd":5}'
-setup; mkdir -p "$QD_ROOT/policy"; printf '%s\n' "$FIG" > "$QD_ROOT/policy/paper-figures.json"; run "$LAB" "$D"
+ARM_D='{"schema":"quantdesk/control@1","type":"arm","account_ref":"acct-x","env":"paper","budgets":[{"engine":"options_clone","usd":7}],"per_trade_max_loss_usd":1,"per_day_max_loss_usd":2,"per_week_max_loss_usd":3,"max_positions":1,"max_gross_usd":9,"issued_at":"2026-12-21T14:00:00Z","expires_at":"2026-12-21T21:30:00Z","actor":"owner"}'
+armday() { echo "$ARM_D" >> "$QD_ROOT/execution/journal/execution.jsonl"; }   # the session's own arming; 18 Dec's is not compared
+setup; armday; mkdir -p "$QD_ROOT/policy"; printf '%s\n' "$FIG" > "$QD_ROOT/policy/paper-figures.json"; run "$LAB" "$D"
 sum=$(sha256sum "$QD_ROOT/policy/paper-figures.json" | cut -d' ' -f1)
 check "the owner's figures: the manifest holds their sha256 and one boolean per field, never a figure" bash -c "test $rc = 0 \
   && jq -e --arg h '$sum' '.figures.sha256 == \$h and (.figures.armings | length) == 1
@@ -281,12 +283,12 @@ check "the owner's figures: the manifest holds their sha256 and one boolean per 
   && ! grep -rqE '\"(usd|per_trade_max_loss_usd)\":[0-9]|paper_balance|$(printf '%064d' 7)' '$STAGE'"
 rm -rf "$T"
 
-setup; mkdir -p "$QD_ROOT/policy"; printf '%s\n' "${FIG/\"max_positions\":1/\"max_positions\":2}" > "$QD_ROOT/policy/paper-figures.json"; run "$LAB" "$D"
+setup; armday; mkdir -p "$QD_ROOT/policy"; printf '%s\n' "${FIG/\"max_positions\":1/\"max_positions\":2}" > "$QD_ROOT/policy/paper-figures.json"; run "$LAB" "$D"
 check "an arming that differs from the owner's figures: that field's boolean is false" bash -c "test $rc = 0 \
   && jq -e '.figures.armings[0].equal.max_positions == false and .figures.armings[0].equal.max_gross_usd == true' '$STAGE/manifest.json' >/dev/null"
 rm -rf "$T"
 
-setup; mkdir -p "$QD_ROOT/policy"; jq -c '.arm.budgets = [{engine: "options_clone", usd: 7.0}]' <<<"$FIG" > "$QD_ROOT/policy/paper-figures.json"; run "$LAB" "$D"
+setup; armday; mkdir -p "$QD_ROOT/policy"; jq -c '.arm.budgets = [{engine: "options_clone", usd: 7.0}]' <<<"$FIG" > "$QD_ROOT/policy/paper-figures.json"; run "$LAB" "$D"
 check "budgets written as the arm form's array, a usd as 7.0: equal, every boolean true" bash -c "test $rc = 0 \
   && grep -q 'engine' '$QD_ROOT/policy/paper-figures.json' \
   && jq -e '.figures.armings[0].equal | to_entries | all(.value == true)' '$STAGE/manifest.json' >/dev/null"
@@ -331,6 +333,37 @@ rm -rf "$T"
 setup; mkdir -p "$QD_ROOT/options-clone/state/plans"; echo '{}' > "$T/elsewhere.json"
 ln -s "$T/elsewhere.json" "$QD_ROOT/options-clone/state/plans/plan_$D-O-1.json"; run "$LAB" "$D"
 check "a plan file that is a symbolic link: exit 2, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+# Files another service owns: a symbolic link at the file, or on the way to it, is refused; nothing is staged.
+setup; mv "$QD_ROOT/options-clone/journal/options_clone.jsonl" "$T/cj"; ln -s "$T/cj" "$QD_ROOT/options-clone/journal/options_clone.jsonl"
+run "$LAB" "$D"
+check "the clone's journal is a symbolic link: exit 2, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q 'symbolic link' '$T/out'"
+rm -rf "$T"
+
+setup; mv "$QD_ROOT/execution/journal" "$T/ej"; mkdir "$QD_ROOT/execution/journal"
+ln -s "$T/ej/execution.jsonl" "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
+check "execution's journal is a symbolic link: exit 2, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+
+setup; mv "$QD_ROOT/execution/journal" "$T/ej"; ln -s "$T/ej" "$QD_ROOT/execution/journal"; run "$LAB" "$D"
+check "execution's journal folder is a symbolic link elsewhere: resolves outside, exit 2, nothing staged" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q 'resolves outside' '$T/out'"
+rm -rf "$T"
+
+setup; mv "$QD_ROOT/options-clone/state/decisions/$D.jsonl" "$T/dec"; ln -s "$T/dec" "$QD_ROOT/options-clone/state/decisions/$D.jsonl"
+run "$LAB" "$D"
+check "the clone's decision file is a symbolic link: exit 2, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+
+setup; mkdir -p "$QD_ROOT/policy"; echo '{}' > "$T/fig"; ln -s "$T/fig" "$QD_ROOT/policy/paper-figures.json"; run "$LAB" "$D"
+check "the owner's figures file is a symbolic link: exit 2, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+
+# Each journal is read once, into a root-owned snapshot: its size and sha256 logged, the snapshot removed after.
+setup; run "$LAB" "$D"
+check "each journal is read once into a snapshot, logged by size and sha256, and the snapshot is removed" bash -c "test $rc = 0 \
+  && grep -q \"read execution.jsonl: \$(wc -c < '$QD_ROOT/execution/journal/execution.jsonl' | tr -d ' ') bytes, sha256 \$(sha256sum '$QD_ROOT/execution/journal/execution.jsonl' | cut -d' ' -f1)\" '$T/out' \
+  && grep -q \"read clone-journal.jsonl: .* sha256 \$(sha256sum '$QD_ROOT/options-clone/journal/options_clone.jsonl' | cut -d' ' -f1)\" '$T/out' \
+  && test -z \"\$(ls -A '$QD_ROOT' | grep qd-rehearsal)\""
 rm -rf "$T"
 
 # The ten-day edge: market-data still holds the day, though the window (nine days before the UTC date) starts after it.
