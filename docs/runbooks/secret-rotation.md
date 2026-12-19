@@ -12,7 +12,7 @@ the session, **disarmed**.
 | GHCR read token (classic, `read:packages`) | **before GitHub expires it** (90-day tokens, see the dates below), and when the issuing account changes |
 | healthchecks ping key | when exposed |
 | Telegram bot token | when exposed: @BotFather `/revoke`, then a new version ([telegram-paging.md](telegram-paging.md), "Rotation") |
-| Pushover app token and user key (`qd-pushover-app-token`, `qd-pushover-user-key`) | when exposed: a new application token (or user key) at pushover.net, a new version of each, render, restart api, execution and market-data. Never leave the newest version disabled: that read can refuse the whole render. To turn Pushover off, add a version `__qd_absent__` ([../secrets.md](../secrets.md), "The Pushover pair") |
+| Pushover app token and user key (`qd-pushover-app-token`, `qd-pushover-user-key`) | when exposed: a new application token (or user key) at pushover.net, a new version of each, render, restart api, execution and market-data. Disabling the newest version reads as absent, even with an older one enabled. To turn Pushover off, add a version `__qd_absent__` or disable every version ([../secrets.md](../secrets.md), "The Pushover pair") |
 | database passwords | yearly (also requires `ALTER ROLE`, below) |
 | signing keys (`qd-*-publish-key`, `qd-console-key`, `qd-execution-engine-keys`, the api's `qd-api-ingest-keys`) | yearly; a key changes in its holder's secret and in the verifier's map in the same window, then both restart |
 
@@ -57,8 +57,11 @@ they are public the pull works anonymously). Renew early: a new classic token, a
 then `\password qd_api` (typed, not on a command line), add the same value as a new version, render, and restart
 the api.
 
-**Removing a secret entirely** (for example the live key after closing the account): disable its versions in Secret
-Manager, then remove the rendered file at once, because a missing optional secret leaves the old file in tmpfs
-until reboot: `sudo rm /run/quantdesk/secrets/execution/qd_alpaca_live_*` and stop execution.
+**Removing a secret entirely** (for example a broker key pair at the D-032 swap): disable **every** version in Secret
+Manager. The render reads the newest version only (`latest` is the most recently created one), so a disabled or
+destroyed newest version is "no value": an `absent-ok` secret (the broker pairs, Pushover) is rendered as the marker
+at the next render, and a `required` one refuses the whole render. Disable every version anyway, so that no older
+enabled value is left that could come back. Then `sudo systemctl start qd-secrets.service` and check that the render
+names the files as absent before restarting the app.
 
 **Suspected exposure:** kill state 1, disarm, revoke at the issuer first (that is what stops misuse), then rotate.

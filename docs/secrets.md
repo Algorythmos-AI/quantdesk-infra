@@ -79,7 +79,7 @@ The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI check
 
 `secrets/manifest`'s last column has three values:
 
-| Value | Secret Manager has no value (404) | Used for |
+| Value | Secret Manager has no usable value (MISSING: no version yet, or the newest version disabled or destroyed) | Used for |
 |---|---|---|
 | `required` | the whole render refuses; nothing changes | everything else, Telegram included |
 | `optional` | no file is written (an existing one is left alone), so a compose project that mounts it **cannot start** | none in the manifest today |
@@ -123,10 +123,17 @@ What `absent-ok` does **not** cover:
 - **A new value replaces the marker in the file, not in a running container** (a bind mount): restart api,
   execution and market-data after adding the first version, as for any rotation
   ([runbooks/secret-rotation.md](runbooks/secret-rotation.md)).
-- **Only "no version yet" is known to answer 404.** Rotate by adding a new version. Do not leave the newest version
-  disabled or destroyed: that read is not known to answer 404, and any other answer is an error that refuses the
-  whole render. To turn Pushover off on purpose, add a version whose value is `__qd_absent__`: every reader takes a
-  value that is not 30 letters and digits as "not configured".
+- **What reads as MISSING.** `qd-sm-read` asks for `versions/latest`, and `latest` is the most recently **created**
+  version, not the newest enabled one
+  ([REST reference](https://cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets.versions/access)).
+  So MISSING is: no version at all (404), or a newest version that is disabled or destroyed (400
+  `FAILED_PRECONDITION`, "... is in DISABLED state" or "DESTROYED state"), **even when an older version is still
+  enabled**. Every other answer, any other 400 included, is an error that refuses the whole render. So: rotate by
+  adding a new version and then disabling the old one; to retire a secret (D-032: the paper pair at the swap, or the
+  live pair) disable **every** version; to go back to an older value, add it again as a new version, never by
+  disabling the newest. A `required` secret that reads MISSING still refuses the whole render; only an `absent-ok`
+  one becomes the marker. To turn Pushover off on purpose, add a version whose value is `__qd_absent__` (or disable
+  every version): every reader takes a value that is not 30 letters and digits as "not configured".
 
 **Not secrets** (plain files, set by the owner): `/etc/quantdesk/ghcr-user` (the GitHub account that owns the
 read-only GHCR token).
