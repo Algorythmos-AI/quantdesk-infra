@@ -12,7 +12,8 @@ setup() {
   T=$(mktemp -d)
   export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_INFRA="$HERE/.." QD_RUN="$T/run" QD_PAGING="$T/paging" \
     STUB_LOG="$T/docker.log" STUB_STATE="$T" STUB_PAGES="$T/pages" PATH="$HERE/stubs:$PATH"
-  unset STUB_RUN_RC STUB_RUN_WRITES
+  unset STUB_RUN_RC STUB_RUN_WRITES STUB_MD_TODAY
+  export STUB_UTC_TODAY="$D"   # the evening of the session, UTC
   export STUB_NY_NOW="$D 1800"   # the evening of the session, New York
   # market-data's /calendar body (as tests/test_host_commands.py answers it) and curl's -w code
   CAL='{"covers":{"start":"2026-01-02","end":"2027-12-31"},"fetched_at":"2026-12-21T21:00:00+00:00","sessions":[{"date":"2026-12-21","open":"2026-12-21T09:30:00-05:00","close":"2026-12-21T16:00:00-05:00","half_day":false},{"date":"2026-12-24","open":"2026-12-24T09:30:00-05:00","close":"2026-12-24T13:00:00-05:00","half_day":true},{"date":"2026-12-28","open":"2026-12-28T09:30:00-05:00","close":"2026-12-28T16:00:00-05:00","half_day":false}],"start":"2026-12-21","end":"2026-12-28","quality":{"ok":true,"codes":[]}}'
@@ -45,8 +46,8 @@ check "execution's arm and disarm records: four fields each, no account, no limi
   printf '%s\n' '{\"type\":\"arm\",\"issued_at\":\"2026-12-18T14:00:00Z\",\"expires_at\":\"2026-12-18T21:00:00Z\"}' \
     '{\"type\":\"disarm\",\"ts\":\"2026-12-18T15:00:00Z\"}' | cmp -s - '$STAGE/execution-control.jsonl' \
   && ! grep -q 'acct\|usd\|budget' '$STAGE/execution-control.jsonl'"
-check "the calendar is asked from ten days before to a week after the date and staged as answered" bash -c "
-  grep -q 'http://172.30.0.21:8081/calendar?start=2026-12-11&end=2026-12-28' '$STUB_PAGES.argv' \
+check "the calendar is asked from nine days before today's UTC date (later than ten before the date) to a week after and staged as answered" bash -c "
+  grep -q 'http://172.30.0.21:8081/calendar?start=2026-12-12&end=2026-12-28' '$STUB_PAGES.argv' \
   && printf '%s\n' '$CAL' | cmp -s - '$STAGE/calendar.json'"
 check "the manifest: the date, every staged file's non-blank lines, the paper desk's file name" bash -c "
   test \"\$(jq -c . '$STAGE/manifest.json')\" = '{\"day\":\"$D\",\"counts\":{\"calendar.json\":1,\"clone-decisions.jsonl\":1,\"clone-journal.jsonl\":2,\"execution-control.jsonl\":2,\"lab.jsonl\":2},\"lab\":{\"name\":\"$D.jsonl\"}}'"
@@ -54,6 +55,60 @@ check "the staged folder and files are handed to research's uid" \
   bash -c "grep -q 'chown -h 10040:10040 .*qd-rehearsal\\..*/lab.jsonl' '$T/docker.log'"
 check "research's rehearsal runs on its release, by date" \
   grep -q "compose .*run --rm --no-deps --name qd-research-rehearsal job --data /data/research/in --out /data/research/reports rehearsal --date $D" "$STUB_LOG"
+rm -rf "$T"
+
+# market-data's real range rule (STUB_MD_TODAY: its UTC date at the last refresh, which lags the clock by up to six
+# hours): coverage from ten days before it, 503 for a range that starts earlier.
+addd() { jq -nr --arg d "$1" --argjson n "$2" '$d | strptime("%Y-%m-%d") | mktime + $n * 86400 | strftime("%Y-%m-%d")'; }
+for late in 1 6 12; do
+  for lag in 0 1; do
+    setup; utc=$(addd "$D" "$late"); export STUB_UTC_TODAY="$utc" STUB_MD_TODAY; STUB_MD_TODAY=$(addd "$utc" "-$lag")
+    export STUB_NY_NOW="$utc 1200"; unset STUB_CURL_ANSWER
+    want=$(addd "$utc" -9)   # the later of D-10 and UTC today-9 is always the second on or after D
+    run "$LAB" "$D"
+    check "an evening $late day(s) late (market-data refreshed $lag day(s) ago): its window is served, from $want" \
+      bash -c "test $rc = 0 && test \"\$(jq -r .start '$STAGE/calendar.json')\" = $want"
+    rm -rf "$T"
+  done
+done
+setup; utc=$(addd "$D" 1); export STUB_UTC_TODAY="$utc" STUB_MD_TODAY="$utc"
+check "the old window (ten days before the date) is refused by market-data a day later" bash -c "
+  printf 'url = \"http://172.30.0.21:8081/calendar?start=2026-12-11&end=2026-12-28\"\n' | curl -K - | tail -1 | grep -qx 503"
+rm -rf "$T"
+
+# The owner's calendar records.
+setup; utc=$(addd "$D" 12); export STUB_UTC_TODAY="$utc" STUB_MD_TODAY="$utc" STUB_NY_NOW="$utc 1200"
+unset STUB_CURL_ANSWER
+rm "$QD_ROOT/options-clone/journal/options_clone.jsonl"   # not needed for this record
+run --calendar-unavailable "$D"
+check "--calendar-unavailable: market-data's 503 is real, no archive covers it: the manifest alone, with who and when" \
+  bash -c "test $rc = 0 && test \"\$(ls '$STAGE')\" = manifest.json \
+    && jq -e '.counts == {} and .calendar.unavailable == true and (.calendar.at | endswith(\"Z\")) and (.lab | not)' '$STAGE/manifest.json' >/dev/null \
+    && grep -q 'calendar?start=$D&end=2026-12-28' '$STUB_PAGES.argv'"
+rm -rf "$T"
+
+setup; utc=$(addd "$D" 1); export STUB_UTC_TODAY="$utc" STUB_MD_TODAY="$utc" STUB_NY_NOW="$utc 1200"; unset STUB_CURL_ANSWER
+run --calendar-unavailable "$D"
+check "--calendar-unavailable while market-data still serves the day: exit 2, nothing staged" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q 'not 503' '$T/out'"
+rm -rf "$T"
+
+setup; utc=$(addd "$D" 12); export STUB_UTC_TODAY="$utc" STUB_MD_TODAY="$utc" STUB_NY_NOW="$utc 1200"; unset STUB_CURL_ANSWER
+mkdir -p "$QD_ROOT/research/research/reports/rehearsal/options_clone/calendars"
+echo '{"start":"2026-12-11","end":"2026-12-28"}' > "$QD_ROOT/research/research/reports/rehearsal/options_clone/calendars/2026-12-18.json"
+run --calendar-unavailable "$D"
+check "--calendar-unavailable for a day an archived window covers: exit 2, nothing staged" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q 'covers $D' '$T/out'"
+rm -rf "$T"
+
+setup; export STUB_NY_NOW="2026-12-28 1200"; run --calendar-unavailable 2026-12-26
+check "--calendar-unavailable for a Saturday: exit 2" bash -c "test $rc = 2 && grep -q 'Saturday or a Sunday' '$T/out'"
+rm -rf "$T"
+
+setup; run --calendar-conflict "$D"
+check "--calendar-conflict: today's fresh calendar alone and the manifest, with who and when" \
+  bash -c "test $rc = 0 && test \"\$(ls '$STAGE' | tr '\n' ' ')\" = 'calendar.json manifest.json ' \
+    && jq -e '.counts == {\"calendar.json\": 1} and .calendar.conflict == true and (.lab | not)' '$STAGE/manifest.json' >/dev/null"
 rm -rf "$T"
 
 RESULT="srv/research/research/reports/rehearsal/options_clone/$D.json"

@@ -30,16 +30,25 @@ while the record is `ACCEPTED`, with the figures in its front matter.
 | 3 | insufficient (the reason is printed) | the streak starts again; nothing else |
 | 7 | closed: QD-EXP-0003 is superseded by the armed paper-account record; its closing report is written | nothing more is scored under it |
 | 6 | not a full session by the exchange calendar (a half day, a holiday) | nothing; it is not scored |
-| 2 | refused: the record is not ACCEPTED, the day is already scored or out of order, the experiment has ended, a day in the span has no archived calendar, the session is not over (before 16:30 New York on its day, or no `session_end` in the clone's journal), or the command's own checks failed | read the message |
-| 4 | error: an input is missing or does not match the manifest, the calendar cannot be trusted, or an earlier session has no result | score the session the message names first, then run this one again |
+| 2 | refused: the record is not ACCEPTED, the day is already scored or out of order, the experiment has ended, a day in the span has no archived calendar (see below), the session is not over (before 16:30 New York on its day, or no `session_end` in the clone's journal), or the command's own checks failed | read the message |
+| 4 | error: an input is missing or does not match the manifest, the calendar cannot be trusted, the archived calendars disagree (see below), or an earlier session has no result | score the session the message names first, then run this one again |
 
 Sessions are scored in order, once each. A later evening is refused while an earlier full session has no result.
 The command prints PASS, FAIL, INSUFFICIENT or CLOSED only when research's result file holds that verdict; anything
 else prints `ERROR: exit <n>, no verdict`.
 
-market-data keeps only about ten days of calendar. Each evening stages its own window (ten days before to a week
-after the session), and research keeps each one in an archive. Run every evening, or at least once every ten days.
-If there is a gap, research cannot tell which days in it were sessions, and it refuses and names the day.
+### Run every evening: the calendar cannot be had later
+
+market-data serves the exchange calendar only from ten days before its UTC date (it refreshes every six hours) and
+refuses anything earlier. Each evening stages a window from nine days before today's UTC date to a week after the
+session, and research keeps every window in an archive. What that does and does not catch up:
+
+- An evening run up to **nine days late** still gets a window that holds its own session.
+- Later than that, the session is decided only if the archive already covers it. That is true only when an evening
+  within the **seven days before it** ran, because each window reaches a week past its own session.
+- A Saturday or a Sunday that nothing covers is closed.
+- A weekday that nothing covers cannot be decided any more. Research refuses (exit 2) and names it; see
+  "When a session's calendar can no longer be had" below.
 
 ## When the paper desk's file of a full session does not exist
 
@@ -56,3 +65,41 @@ cases:
 - a paper-desk file for that day is already staged.
 
 There is no undo: a result is written once.
+
+## When a session's calendar can no longer be had
+
+Research names a day (exit 2: "no staged calendar covers <day>") when no archived window covers it and market-data
+no longer serves it. Nothing can recover that calendar, and research never guesses one. Record it:
+
+```
+sudo qd-rehearsal --calendar-unavailable <YYYY-MM-DD>
+```
+
+It is refused unless:
+- the day is a weekday;
+- market-data really answers 503 for it;
+- none of research's archived windows covers it.
+
+It writes your user and the UTC time. Research counts the day as a full session scored `insufficient`
+(`calendar_unavailable`). The streak starts again, and the day counts toward the 20-session limit even if it was in
+fact a holiday, because that is the fail-closed side. Then run the next evening; research may name the next
+uncovered weekday, one at a time.
+
+## When research says the archived calendars disagree
+
+From then on, every evening exits 4 with "the archived calendars disagree". This is what happens after a change to
+the calendar that was announced later (an unscheduled closure), or when an archived window was damaged. On the
+evening it happens, record it:
+
+```
+sudo qd-rehearsal --calendar-conflict <YYYY-MM-DD>
+```
+
+It stages that evening's fresh calendar alone, and research then:
+- moves every archived window that disagrees with the fresh one, or cannot be read, to `calendars/quarantine/`
+  (never deleted);
+- keeps the fresh window;
+- records the day `insufficient` (`calendar_conflict`), or "not a full session" (exit 6) if the fresh calendar says
+  so.
+
+It is refused when nothing conflicts. Results already written are never changed.
