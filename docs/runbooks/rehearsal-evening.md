@@ -115,3 +115,23 @@ read. It stages that evening's fresh calendar alone, and research then:
   so.
 
 It is refused when nothing conflicts. Results already written are never changed.
+
+## The armed paper sessions (QD-EXP-0004): your figures stay private
+
+The arming figures and the paper balance are yours, so no repository holds them. Before you accept QD-EXP-0004:
+
+1. Write them into `/srv/quantdesk/policy/paper-figures.json`, owned by root with mode 0600. Infra
+   `docs/design/paper-account.md` section 11 lists the fields.
+2. Write the file's `sha256sum` into the record.
+
+Only this evening command reads the file, and it runs as root under `sudo`. It hashes the file and compares every
+arming of the session with it, field by field. It then stages for research only two things:
+
+- the hash;
+- one equal or not-equal answer per field and arming.
+
+It never stages a figure. Research's check R6 fails when the hash differs from the record's, because that means the
+figures changed.
+
+That part of the command comes in a later change, together with QD-EXP-0004's scorer. Until then, nothing reads the
+file.
