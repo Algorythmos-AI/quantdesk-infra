@@ -364,8 +364,15 @@ fi
 if [[ "$mode" == normal ]]; then
 # QD-EXP-0004's inputs, field-filtered: no account_ref, no raw, no symbol or contract, no price, no figure.
 #   execution-orders.jsonl   order_event@1 rows of the day: event, seq, intent_id, engine, client_order_id, qty_filled,
-#                            reason_code, reason_codes, ts, and broker_filled_at (the broker's own fill time, read
-#                            from `raw` on a fill or partial_fill; null when raw does not parse or holds none)
+#                            reason_code, reason_codes, ts, broker_status (a status word), order_type (a `sent` row's
+#                            order type from `raw`, e.g. limit: R2), and broker_filled_at (the broker's own fill time,
+#                            read from `raw` on a fill or partial_fill; null when raw does not parse or holds none)
+#   execution-evidence.json  R1-R5's inputs from execution #47 (design 19.0), one object: `eod` (eod/<day>.json:
+#                            date, ran_at, compared, mismatches, orphans, code), `reconcile_block` (whether
+#                            reconcile_block.json exists; never its content), `latch_unprotected` (latches/unprotected:
+#                            code and at), `pager_check` (pager-check.json: ny_date and the per-channel verdicts) and
+#                            `pages` (pages.jsonl lines of the day: ts, proc, event, code, priority, channel, outcome).
+#                            A file that is absent is null; one of any other shape is "unreadable"; a link refuses.
 #   execution-intents.jsonl  intent@1 rows of the day: intent_id, engine, kind, side, target_intent_id, reason_code,
 #                            created_at
 #   clone-plans.jsonl        the clone's plan files of the day (state/plans/plan_<day>-O-*.json), one line each
@@ -376,6 +383,9 @@ if [[ "$mode" == normal ]]; then
 clean "$exec_journal" | jq -c --arg d "$day" '
     select(.schema == "quantdesk/order_event@1" and ((.ts // "") | startswith($d)))
     | {event, seq, intent_id, engine, client_order_id, qty_filled, reason_code, reason_codes, ts,
+       broker_status: (.broker_status | if type == "string" and test("^[a-z_]{1,32}$") then . else null end),
+       order_type: (if .event == "sent" then ((.raw // "") | try (fromjson | .type // null) catch null
+                    | if type == "string" and test("^[a-z_]{1,16}$") then . else null end) else null end),
        broker_filled_at: (if (.event == "fill" or .event == "partial_fill")
                           then ((.raw // "") | try (fromjson | .filled_at // null) catch null) else null end)}
     | with_entries(if .value == "" then .value = null else . end)' \
@@ -501,6 +511,42 @@ src clone-journal.jsonl "$journal"
 src execution-control.jsonl "$exec_journal"
 src execution-orders.jsonl "$exec_journal"
 src execution-intents.jsonl "$exec_journal"
+# R1-R5's inputs (execution #47): each file read once into the snapshot, then cut to the fields above.
+xd="$QD_ROOT/execution"
+evid() {   # evid <path> <folder> <name> <jq filter>: the kept JSON; null when absent; "unreadable" when it does not fit
+  local p="$1" c out
+  if [[ ! -e "$p" && ! -L "$p" ]]; then echo null; return 0; fi
+  owned "$p" "$2" "execution's $3"
+  c=$(snapshot "$p" "evidence.$3")
+  if out=$(jq -R -n -c --arg d "$day" "$4" "$c" 2>/dev/null) && [[ -n "$out" ]]; then printf '%s\n' "$out"; else echo '"unreadable"'; fi
+}
+ts_ok='type == "string" and test("^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-9:.]{8,15}(Z|[+-][0-9]{2}:[0-9]{2})$")'
+code_ok='type == "string" and test("^[A-Z0-9_]{1,40}$")'
+n_ok='. == null or (type == "number" and . >= 0 and . == floor)'
+ev_eod=$(evid "$xd/eod/$day.json" "$xd/eod" eod "[inputs] | join(\"\n\") | fromjson
+  | if type == \"object\" and .date == \$d and (.ran_at | $ts_ok) and (.code | $code_ok)
+       and ([.compared, .mismatches, .orphans] | all($n_ok))
+    then {date, ran_at, compared, mismatches, orphans, code} else error(\"odd\") end")
+ev_latch=$(evid "$xd/latches/unprotected" "$xd/latches" latch "[inputs] | join(\"\n\") | fromjson
+  | if type == \"object\" and (.code | $code_ok) and (.at | $ts_ok) then {code, at} else error(\"odd\") end")
+ev_pager=$(evid "$xd/pager-check.json" "$xd" pager-check "[inputs] | join(\"\n\") | fromjson
+  | if type == \"object\" and (.ny_date | type == \"string\" and test(\"^20[0-9]{2}-[01][0-9]-[0-3][0-9]$\"))
+       and (.channels | type == \"object\" and length >= 1 and (to_entries | all(.key | test(\"^[a-z]{1,16}$\")))
+            and all(.[]; IN(\"accepted\", \"refused\", \"unreachable\", \"not_configured\")))
+    then {ny_date, channels} else error(\"odd\") end")
+ev_pages=$(evid "$xd/pages.jsonl" "$xd" pages "[inputs | select(test(\"[^[:space:]]\")) | fromjson
+  | if type == \"object\" and (keys == [\"channel\", \"code\", \"event\", \"outcome\", \"priority\", \"proc\", \"ts\"])
+       and (.ts | $ts_ok) and (.code == null or (.code | $code_ok)) and (.event | type == \"string\" and test(\"^[a-z_]{1,16}$\"))
+       and (.outcome | type == \"string\" and test(\"^[a-z_]{1,16}$\")) and (.proc | type == \"string\" and test(\"^[a-z_-]{1,16}$\"))
+       and (.channel == null or (.channel | type == \"string\" and test(\"^[a-z]{1,16}$\")))
+       and (.priority == null or (.priority | type == \"number\" and . >= -2 and . <= 5 and . == floor))
+    then . else error(\"odd\") end | select(.ts | startswith(\$d))]")
+block=false
+[[ ! -e "$xd/reconcile_block.json" && ! -L "$xd/reconcile_block.json" ]] || block=true
+jq -nc --argjson e "$ev_eod" --argjson b "$block" --argjson l "$ev_latch" --argjson g "$ev_pager" --argjson p "$ev_pages" \
+  '{eod: $e, reconcile_block: $b, latch_unprotected: $l, pager_check: $g, pages: $p}' > "$new/execution-evidence.json" \
+  || qd_die "execution's evidence could not be put together: nothing staged"
+src execution-evidence.json "execution evidence"
 if [[ -f "$new/clone-decisions.jsonl" ]]; then src clone-decisions.jsonl "$decisions"; fi
 # The api's audit rows of the day for arm and disarm (QD-EXP-0004: the owner's disarms live there, execution's are
 # ingested beside them): action, ts, actor kind (execution, or owner for any other actor: the owner's actor label never
