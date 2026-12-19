@@ -21,8 +21,8 @@
 # order moves on. `--calendar-conflict <date>` is the owner's record that research's archived calendars disagree
 # (exit 4 on every evening, e.g. after an unscheduled closure) or one cannot be read: it stages today's fresh calendar
 # alone; research sets aside (moved, never deleted) every archived window that cannot be read or disagrees with it on
-# a day with no result, and, when the archive disagrees on the date itself and the fresh one does not cover it, every
-# window that covers the date; it keeps the fresh one and records the date `insufficient` (calendar_conflict). Neither needs the paper desk's file,
+# a day with no result (when the fresh one does not cover the date and the archive disagrees on it, nothing more is
+# moved: the result settles the date); it keeps the fresh one and records the date `insufficient` (calendar_conflict). Neither needs the paper desk's file,
 # the clone's journal or execution's records.
 # This command:
 # It refuses the day before its session is over (today in New York before 16:30), and today while the clone's journal

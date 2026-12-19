@@ -51,7 +51,8 @@ session, and research keeps every window in an archive. What that does and does 
 - A Saturday or a Sunday that nothing covers is closed.
 - A session that already has a result is settled: it needs no window, and a later window that says otherwise of it
   is logged, never judged again.
-- An evening that fails (any exit but 0, 1, 3, 6 or 7) archives nothing.
+- An evening archives its window only after its result is written (or the day is not a session): an evening that
+  fails archives nothing.
 - A weekday that nothing covers cannot be decided any more. Research refuses (exit 2) and names it; see
   "When a session's calendar can no longer be had" below.
 
@@ -84,6 +85,7 @@ It is refused unless:
 - the day is a weekday;
 - market-data answers 503 with the code `CALENDAR_NOT_COVERED` for the day, and serves today's window, which starts
   after it. Any other 503 (nothing loaded, not serving, rate-limited) is passing: the command says "retry later";
+- research's archive can be read (an unreadable window: run `--calendar-conflict` first);
 - none of research's archived windows covers it.
 
 It writes your user and the UTC time. Research counts the day as a full session scored `insufficient`
@@ -105,8 +107,9 @@ Give the day research names in the message (the disputed day), or the evening's 
 read. It stages that evening's fresh calendar alone, and research then:
 - moves to `calendars/quarantine/` (never deleted) every archived window that cannot be read or disagrees with the
   fresh one on a day with no result;
-- when the archived windows disagree on the day itself and the fresh one no longer covers it (you are late), moves
-  every window that covers the day there too: neither side can be chosen, so the day is recorded `insufficient`;
+- when the fresh one no longer covers the day (you are late) and the archived windows disagree on it, or none that
+  can be read is left to cover it, moves nothing more: neither side can be chosen, and the day's `insufficient`
+  result settles it (those windows still hold the other days of their span);
 - keeps the fresh window;
 - records the day `insufficient` (`calendar_conflict`), or "not a full session" (exit 6) if the fresh calendar says
   so.
