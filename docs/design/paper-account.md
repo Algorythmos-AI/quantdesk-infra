@@ -262,7 +262,7 @@ level 2, would refuse. A level other than planned is a different account, so F5 
 `options_approved_level` and `options_trading_level` must equal `Limits.account_options_level` (today's
 `account_min_options_level`, renamed, value 2, the go-live checklist's Level 2), with multiplier `"1"` and shorting off
 as today. The figure stays in execution's `Limits`; no core or policy change. Anything else refuses arming and entries with `ACCOUNT_FACTS_MISMATCH`. It is a change to an
-entry gate: it is part of `QD-DEC-0004` (section 20, item 7) and of execution PR 7.
+entry gate: it is part of `QD-DEC-0005` (section 20, item 7) and of execution PR 7.
 
 ### 6.5 Checks that keep it that way
 
@@ -430,7 +430,7 @@ PRs, in dependency order (size: S < 1 day of review, M, L):
 
 | # | Repo | PR | Size | Needs |
 |---|---|---|---|---|
-| 0 | research | `QD-DEC-0004` (section 20): the account gate on every send, `ACCOUNT_NOT_PAPER`, the exact F5 options level | S | owner accepts |
+| 0 | research | `QD-DEC-0005` (section 20): the account gate on every send, `ACCOUNT_NOT_PAPER`, the exact F5 options level | S | owner accepts |
 | 0b | research | `QD-EXP-0004`: the pre-registered armed-paper record (section 19.4), written by the research worker; accepted before Wed 23's session | S | owner accepts |
 | 1 | handbook / infra | D-032 filed (infra `docs/decisions/D-032-paper-account.md`, handbook log row) | S | owner merges |
 | 2 | core | `feat(config,safety,contracts)`: `Environment.PAPER`, paper hosts, `read_broker_keys`, policy `env` + exactly one account + deny non-empty, `ACCOUNT_NOT_PAPER`, control env enum, snapshot `@2` with required `env` and the frozen `snapshot_v1.schema.json` beside it, lock; AGENTS rule 1, README | M-L | two reviews (rule 6) |
@@ -492,7 +492,7 @@ console, research and options-clone run in parallel and are not on the path; inf
 runs beside 7b. If 7b slips, Wed 23 may still arm
 with R1, R3, R4 and R5 reporting `UNKNOWN`; the owner decides. The first
 armed paper session is **Wed 23** (Q10: decided). Its preconditions: every PR above released and deployed, section 11
-done, `QD-DEC-0004` and `QD-EXP-0004` accepted, Tuesday's disarmed run clean.
+done, `QD-DEC-0005` and `QD-EXP-0004` accepted, Tuesday's disarmed run clean.
 
 ## 12a. Rollback of the paper release (H6)
 
@@ -645,7 +645,7 @@ overlay), required, pattern-checked; none left in the baked YAML; a missing file
 | Q2 | paper balance | owner action: set to the planned live funding |
 | Q3 | account facts | owner action: the paper account's whole configuration equal to live's (section 11 step 3, B3); F5 is never relaxed and its options level becomes exact (6.4a) |
 | Q4 | snapshot | `quantdesk/snapshot@2` with required `env`; minutes of "Environment unknown" in the deploy window accepted |
-| Q5 | unverified account | accepted: every send, exits included, is held until the account is verified; `QD-DEC-0004` first (section 20) |
+| Q5 | unverified account | accepted: every send, exits included, is held until the account is verified; `QD-DEC-0005` first (section 20) |
 | Q6 | deny list | owner action: the lab's paper accounts and market-data's key account; the numbers live only in his private config on the host, never in a repository |
 | Q7 | evidence | paper sessions do **not** count toward P5 or any evidence gate |
 | Q8 | proxy | the live trading host stays allowed beside the paper host |
@@ -890,16 +890,17 @@ the owner accepts it, and accepted **before** the first armed paper session. It 
 covers (from Wed 23 until the swap); the engine(s) armed; that the arming figures are the owner's live-sized figures,
 `<owner-set>` in the record; the report's checks R1-R6 as the pass mark of each session; the stop rule (any `FAIL` on R1
 or R3: disarm until resolved); what is compared with the lab and that the comparison is descriptive, never a gate;
-and that it is not evidence for P5 or any `QD-` gate (D-032 item 10). It links `QD-DEC-0004`.
+and that it is not evidence for P5 or any `QD-` gate (D-032 item 10). It links `QD-DEC-0005`.
 
-## 20. PR 0: the `QD-DEC-0004` text (for the research worker)
+## 20. PR 0: the `QD-DEC-0005` text (for the research worker)
 
-`QD-DEC-0004` is the registry's next free decision id (`tests/test_registry.py:188` at research `968bff0`). Proposed
-file `registry/records/decisions/QD-DEC-0004.md`:
+Renumbered 2026-12-19: this record was drafted here as `QD-DEC-0004`; that id went to the lost-page record
+(quantdesk-research #25, `page_lost_fail_closed`), so the account gate is `QD-DEC-0005` (quantdesk-research #26).
+Proposed file `registry/records/decisions/QD-DEC-0005.md`:
 
 ```markdown
 ---
-id: QD-DEC-0004
+id: QD-DEC-0005
 title: execution verifies the broker account at start and sends nothing until it does
 status: PROPOSED
 date: "2026-12-19"
@@ -945,9 +946,9 @@ exits, stops and flattens are sent without any account check.
 
 | Finding | Answer |
 |---|---|
-| B1 DNE gets around the gate | the gate is in `AlpacaBroker._send`; every sending job verifies first (6.2); `QD-DEC-0004` item 3 |
+| B1 DNE gets around the gate | the gate is in `AlpacaBroker._send`; every sending job verifies first (6.2); `QD-DEC-0005` item 3 |
 | B2 the first paper start fails on the live-main journal | section 12 step 3: check flat, move `/srv/quantdesk/execution` aside, `init` for `paper-main` |
-| B3 paper must copy live's account configuration | section 11 step 3 (owner check, every field); F5 exact (6.4a, PR 7a, `QD-DEC-0004` item 6); release #37's condition not settled by paper (14) |
+| B3 paper must copy live's account configuration | section 11 step 3 (owner check, every field); F5 exact (6.4a, PR 7a, `QD-DEC-0005` item 6); release #37's condition not settled by paper (14) |
 | H4 report inputs do not exist | 19.0 (PR 7b); R1, R3, R4, R5 corrected; `UNKNOWN` until they exist |
 | H5 snapshot strict both ways | the api accepts `@1` and `@2` for one release (8); console schemas and `gen/control.ts`; research's control copy (PR 6) |
 | H6 rollback | section 12a; the owner copies both files before the deploy (11 step 6) |
