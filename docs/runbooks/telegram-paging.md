@@ -42,7 +42,7 @@ York. Its body is one `sudo qd-deploy <app> sha256:<digest>` line per app whose 
 built after the image the host runs; the digest is main's. It stays quiet while an app has no `:main` image yet (no
 release), while the host runs the release, and while the host runs a later `integration` build, so a digest that
 merely differs is never a page. It never deploys; run the lines yourself, disarmed and outside the deploy window
-(Mon-Fri 04:00-20:00 New York).
+(Mon-Fri 04:00-20:00 New York). There is no notice on a weekend: `sudo qd-main-digest <app>` reads the same `:main` digest on demand.
 
 Telegram has no priority that breaks through Do Not Disturb. If URGENT pages must reach you during a Focus mode,
 allow Telegram in that Focus (iPhone: Settings → Focus → the mode → Apps → add Telegram), and keep notifications on
