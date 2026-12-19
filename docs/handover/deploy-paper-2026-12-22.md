@@ -1,0 +1,271 @@
+# Deploy runbook: the paper account (D-032), Mon 21 Dec evening / Tue 22 Dec 2026
+
+The owner runs every command here on the host. Agents never run any of it.
+Design: `docs/design/paper-account.md` (§11 pre-flight, §12 order, §12a rollback). This page is the exact sequence as built,
+and it overrides the design where the two differ (the differences are listed at the end).
+
+**Window:** Mon 21 Dec 20:00 New York or later, disarmed, and **finished, rollback included, before Tue 03:45 NY** (from then the api and
+execution deploys, `qd-install-units` and their rollbacks refuse; `--override-window` exists but is not for this). Tuesday's
+session runs disarmed on the paper account as the last check; the first armed paper session is **Wed 23 Dec**.
+
+**Prerequisite:** Monday's deploy (`deploy-2026-12-20.md`) is done, and **Monday's rehearsal has run** (step 1): the
+paper deploy moves the clone's journal aside, and a rehearsal run after that scores 21 Dec insufficient.
+
+---
+
+## 0. Before the window (no host)
+
+### 0.1 Merges (owner), in this order
+
+Each PR is a draft held until Monday's releases are merged. Merge into `integration`, then its release PR into `main`.
+
+| # | Repo | PRs | Notes |
+|---|---|---|---|
+| 1 | core | #15 (merged Monday) | carries v0.4.0; the `v0.4.0` tag on main is your call |
+| 2 | api | #36 → release | `api.json` gains `env` (step 4) |
+| 3 | console | #69 → release | |
+| 4 | research | #26 (accept QD-DEC-0005), #27 (accept QD-EXP-0004, §0.3), #29, #30, #32, in that order → release | stacked |
+| 5 | execution | #46, then #47 (after its mutation check is green) → release | |
+| 6 | options-clone | #37 → release | |
+| 7 | infra | #144, #146, #153 (`qd-sm-read`: a disabled newest version reads absent), #151 (it retargets to integration once #146 merges), #141, #142 (only once research #30 is on main), #150 (only once api #36 is in integration) → release | |
+
+On the host you read each release's digest with `sudo qd-main-digest <app>`, as on Monday.
+
+### 0.2 Alpaca (owner, in the dashboard)
+
+1. Open the **new** paper account under your login. It is not a lab account, and not market-data's data-key account.
+   Its number starts `PA`.
+2. Set its balance to the planned live funding. **A reset can change the account number:** read it again afterwards.
+3. Make its configuration equal to live, field by field: options level **2** on both accounts, `no_shorting` true,
+   `max_margin_multiplier` "1", `pdt_check`, `dtbp_check`. Write the two side by side in your private notes.
+4. Create its key pair and put it in Secret Manager as `qd-execution-alpaca-paper-key-id` and
+   `qd-execution-alpaca-paper-secret-key`. **Do not disable the live pair yet**; that is step 6.2.
+5. Check Google's exact answer for a disabled version once (#153 matches its text; if it differs, the render refuses,
+   which is safe but blocks step 6.2): create a throwaway secret `qd-test-disable` with one version, disable it, run
+   `gcloud secrets versions access latest --secret=qd-test-disable`, and check the error says `is in DISABLED state`.
+   Then delete the throwaway secret. It holds no real value.
+6. Confirm that the "Alpaca Paper Trading" connector used in your Claude sessions does not hold this new account's key.
+
+### 0.3 Records (owner)
+
+1. Write `/srv/quantdesk/policy/paper-figures.json` (root-owned, 0600): the arming figures under `arm`,
+   `paper_balance_usd`, and `nonce` from `openssl rand -hex 32`. Put its `sha256sum` into QD-EXP-0004's
+   `paper_figures_sha256`.
+2. Accept QD-DEC-0005 and QD-EXP-0004 (research #26, #27). In QD-EXP-0003 set `superseded_by: QD-EXP-0004` and
+   `superseded_from: "2026-12-23"`.
+3. Leave `live_from` null. You set it only at the swap to live.
+4. `LATCH_BUILDS` and `EVIDENCE_BUILDS` are code constants in research (`armed.py`). Fill them after step 6 (§10); until
+   then every latch disarm scores as a fault, and R4/R5 read UNKNOWN.
+
+### 0.4 Names are fixed
+
+The paper account's ref is **`paper-main`** everywhere: `accounts.json`, `api.json`,
+`/srv/quantdesk/owner/execution/account.env` and `/srv/quantdesk/owner/options-clone/account.yaml`. Never name the paper
+account `live-main`. Every mismatch refuses; the name and the registry dates are what keep paper evidence out of every
+live gate.
+
+---
+
+## 1. Monday's rehearsal and preflight (host)
+
+After 16:30 NY Monday, run Monday's rehearsal as `deploy-2026-12-20.md` says, before anything below.
+
+```bash
+sudo qd-status | tee ~/paper-before-status.txt          # armed: no
+docker compose version                                    # 2.24 or later (#151's env_file needs it)
+sudo git -C /srv/quantdesk/infra rev-parse HEAD | tee ~/paper-infra-before.txt
+sudo cp -a /srv/quantdesk/policy/accounts.json ~/accounts.json.before
+sudo cp -a /srv/quantdesk/api/config/api.json ~/api.json.before
+```
+
+Check in the console and in the Alpaca dashboard: no open position and no working order on the live account. If either
+is not empty, stop.
+
+`sudo qd-kill 1` (no entries for the whole window). It writes `/srv/quantdesk/control/ROOT`, outside every folder moved
+below.
+
+## 2. Stop execution before anything changes
+
+The infra checkout alone changes the secrets: the 15-minute `qd-secrets.timer` and the install's Docker restart both run
+the new renderer. From then both key pairs hold real values until step 6.2 retires the live pair, and the old execution
+must never start in between.
+
+```bash
+sudo systemctl stop 'qd-execution-*.timer'
+sudo docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml down
+```
+
+## 3. Infra
+
+Not at :05-:10 past the hour (`jwks-refresh`), and not while `qd-backup` runs (from 19:30 NY, up to 2 hours). Pause the URGENT healthchecks with "manual resume" ticked.
+Execution's checks will be red until step 6: expected.
+
+```bash
+sudo git -C /srv/quantdesk/infra fetch
+sudo git -C /srv/quantdesk/infra checkout origin/main
+sudo /srv/quantdesk/infra/bin/qd-install-units
+sudo systemctl stop 'qd-execution-*.timer'      # the install re-enables them; keep them off until step 6
+```
+
+The install's Docker restart renders the secrets: the paper pair (enabled in 0.2.4) renders, and the live files stay as
+they were until you disable the live pair in step 6.2.
+
+## 4. Api, then console
+
+Edit `api.json` and deploy the api **at once**: the old api refuses `env`, the new one refuses its absence.
+
+```bash
+sudoedit /srv/quantdesk/api/config/api.json   # set "env": "paper" and "account_refs": ["paper-main"]
+d=$(sudo qd-main-digest api); echo "$d"; sudo qd-deploy api "$d"
+```
+
+If `qd-deploy` exits non-zero (the old api refuses the new `api.json`, so its automatic rollback fails too): `sudo cp -a ~/api.json.before /srv/quantdesk/api/config/api.json && sudo qd-up`, then
+stop and go to the rollback.
+
+```bash
+d=$(sudo qd-main-digest console); echo "$d"; sudo qd-deploy console "$d"
+```
+
+Until step 6 the console shows "Environment unknown" and the desk reads late. Disarmed, that is expected.
+
+## 5. Research
+
+```bash
+d=$(sudo qd-main-digest research); echo "$d"; sudo qd-deploy research "$d"
+```
+
+## 6. Execution: the paper journal, the secrets, the deploy
+
+1. Move live-main's execution state aside. Nothing is deleted, and it stays in the backups.
+   ```bash
+   sudo docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml down
+   sudo mv /srv/quantdesk/execution /srv/quantdesk/execution.live-main.$(date -u +%Y%m%dT%H%MZ)
+   sudo install -d -o 10020 -g 10020 -m 0700 /srv/quantdesk/execution
+   ```
+2. In Secret Manager, **disable every version** of `qd-execution-alpaca-live-key-id` and
+   `qd-execution-alpaca-live-secret-key` (exactly one pair may be enabled, or execution refuses `BROKER_KEY_AMBIGUOUS`).
+   Then render and check it succeeded:
+   ```bash
+   sudo systemctl start qd-secrets.service
+   systemctl status qd-secrets.service --no-pager | head -5      # Active: inactive (dead), status=0/SUCCESS
+   ```
+   This needs infra #153 in the release (without it, a disabled version fails the whole render). Disable **every**
+   version of each live secret: `latest` is the newest created version, so one disabled newest version is enough for
+   the reader, but an older enabled one would come back the moment a version is added.
+3. Write the policy and the account ref:
+   ```bash
+   sudoedit /srv/quantdesk/policy/accounts.json
+   #   {"env": "paper", "allow": {"paper-main": "<PA number>"},
+   #    "deny": ["<the live account>", "<every lab account>", "<market-data's data-key account>"]}
+   sudo install -d -m 0755 /srv/quantdesk/owner/execution
+   echo 'QD_ACCOUNT_REF=paper-main' | sudo tee /srv/quantdesk/owner/execution/account.env >/dev/null
+   ```
+4. Initialise the paper journal with the digest you are about to deploy, then deploy:
+   ```bash
+   d=$(sudo qd-main-digest execution); echo "$d"
+   sudo env QD_IMAGE_EXECUTION=ghcr.io/algorythmos-ai/quantdesk-execution@$d \
+     docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml \
+     run --rm --no-deps --name qd-execution-init job init
+   sudo qd-deploy execution "$d"
+   sudo systemctl start 'qd-execution-*.timer'
+   echo "$d"    # write it down: it goes into LATCH_BUILDS and EVIDENCE_BUILDS (§10)
+   ```
+   Read: `qd-deploy` exit 0, and `/health` ok. If it fails, its automatic rollback starts the old image on the paper
+   policy, which refuses (`ACCOUNT_POLICY_INVALID`): "deploy and rollback both failed", an URGENT page, execution stopped.
+   That is expected and safe (kill 1, the marker key): go to the rollback. Any `ACCOUNT_*`, `BROKER_KEY_*`, `ENV_*` or `JOURNAL_ACCOUNT_MISMATCH`
+   code: stop and go to the rollback.
+
+## 7. Options-clone
+
+```bash
+sudo install -d -m 0755 /srv/quantdesk/owner/options-clone
+echo 'account_ref: paper-main' | sudo tee /srv/quantdesk/owner/options-clone/account.yaml >/dev/null
+sudo chown 10031 /srv/quantdesk/owner/options-clone/account.yaml
+sudo mv /srv/quantdesk/options-clone /srv/quantdesk/options-clone.live-main.$(date -u +%Y%m%dT%H%MZ)
+sudo install -d -o 10031 -g 10031 -m 0700 /srv/quantdesk/options-clone
+d=$(sudo qd-main-digest options-clone); echo "$d"; sudo qd-deploy options-clone "$d"
+sudo qd-job options-clone init-journal job init-journal
+```
+
+The clone's old state is moved aside because its saved plans carry the `live-main` ref, and its week P&L and drawdown
+latch read every saved plan.
+
+## 8. Proxy check (execution and market-data stopped)
+
+`qd-proxy-check` refuses to run (exit 2) while execution or market-data is attached. It runs last, so that `qd-up`
+afterwards starts execution on its new release (market-data keeps Monday's). Not from 22:30 to 23:00 NY: market-data's
+`tape-prune` runs then, and `down` would kill it.
+
+```bash
+sudo systemctl stop 'qd-execution-*.timer'
+sudo docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml down
+sudo docker compose -p qd-market-data -f /srv/quantdesk/infra/compose/qd-market-data.yaml down
+sudo qd-proxy-check
+sudo qd-up
+sudo systemctl start 'qd-execution-*.timer'
+```
+
+Read: every proxy line `ok` (the paper and live trading hosts allowed for execution, and a denied probe). Any other
+line: stop and go to the rollback. This is also the only check that squid loaded the new `squid.conf`. `qd-up` exit 0.
+
+## 9. Disarmed checks (design §11 step 8)
+
+- The console shows **PAPER** on every page, current (not late).
+- Execution's `/health` is ok. No `ACCOUNT_*`, `BROKER_KEY_*` or `ENV_*` code anywhere (the console's safety panel,
+  `qd-status`).
+- `sudo qd-status` shows the paging lines as on Monday.
+- Resume the URGENT healthchecks.
+
+Then `sudo qd-kill clear` (it takes no reason code). **Do not arm.** Tuesday's session runs disarmed on the paper
+account, and after 16:30 NY Tuesday you run Tuesday's rehearsal exactly as Monday's.
+
+## 10. Before Wednesday's session
+
+1. Put execution's digest from step 6.4 into research's `LATCH_BUILDS` and `EVIDENCE_BUILDS` (one research PR), merge it,
+   release it, and deploy it: `d=$(sudo qd-main-digest research); sudo qd-deploy research "$d"`.
+2. Wed 23 Dec: arm in the console only if Tuesday's disarmed day was clean and the go-live checklist passes. The dialog
+   shows the paper sentence, and it has no default dollar figure.
+3. Wed after 16:30 NY: `sudo qd-rehearsal <decisions file> 2026-12-23` (or `--no-paper-file`), the same evening. It runs
+   QD-EXP-0003's closing report and then the armed command. Core prunes the delivery latches after about two days, so
+   this cannot wait.
+
+---
+
+## Rollback (all of it, disarmed)
+
+1. If the new execution can still trade: kill 3 (flatten) on it and wait until flat, then disarm. A paper position still
+   open after this is closed only by you, in the Alpaca dashboard. Then `sudo qd-kill clear` and `sudo qd-kill 1` (kill
+   will not lower a state directly).
+2. Stop execution and the clone:
+   ```bash
+   sudo systemctl stop 'qd-execution-*.timer' 'qd-options-clone-*.timer'
+   sudo docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml down
+   ```
+3. Api and console together: `sudo cp -a ~/api.json.before /srv/quantdesk/api/config/api.json`, then
+   `sudo qd-rollback api` and `sudo qd-rollback console`.
+
+   **`qd-rollback` only for an app whose deploy in this window ended exit 0.** Otherwise its `.previous` file names the
+   release before Monday's, and rolling back would undo Monday.
+4. `sudo cp -a ~/accounts.json.before /srv/quantdesk/policy/accounts.json` and
+   `sudo rm /srv/quantdesk/owner/execution/account.env`.
+5. Secret Manager: re-enable one version of **each** live secret (`qd-execution-alpaca-live-key-id` and `-secret-key`), and
+   disable both paper secrets, then check the render as in 6.2. Without this the live files stay the marker, and the old image reads the marker as its key.
+6. Infra: `sudo git -C /srv/quantdesk/infra checkout $(cat ~/paper-infra-before.txt)`,
+   `sudo /srv/quantdesk/infra/bin/qd-install-units`, `sudo systemctl start qd-secrets.service`. The install re-enables the
+   execution and clone timers: stop them again (`sudo systemctl stop 'qd-execution-*.timer' 'qd-options-clone-*.timer'`)
+   until step 8.
+7. State: move `/srv/quantdesk/execution` aside as `execution.paper-main.<UTC time>` and move the dated `live-main` folder
+   back. Do the same for `/srv/quantdesk/options-clone`.
+8. (Same rule as step 3: only apps deployed exit 0 tonight.) `sudo qd-rollback execution`, `sudo qd-rollback options-clone` (the old infra has no `/data/owner` mount, so the new
+   clone would stop with `ACCOUNT_FILE_MISSING`), `sudo qd-rollback research`, then `sudo qd-up`.
+9. Research: revert QD-EXP-0003's `superseded_by` and `superseded_from` (one research commit).
+10. Health, `qd-status`, the console. `qd-kill clear` only when the broker view and the journal agree.
+
+## Where this differs from the design
+
+- The account ref comes from `/srv/quantdesk/owner/execution/account.env` (infra #151), not from a compose value.
+- Execution is stopped before the infra checkout, because the checkout and the install render the new secrets.
+- The live pair is disabled in step 6, with execution down, not in the pre-flight.
+- The proxy check runs last (step 8), with market-data stopped too, so that `qd-up` starts only new images.
+- The rollback re-enables the live key versions and rolls back the clone and research; the design's §12a missed these.
+- The api and console deploy opens a short window in which the desk reads late, because api #36 accepts one ref only.
