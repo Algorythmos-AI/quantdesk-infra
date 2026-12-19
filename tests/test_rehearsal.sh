@@ -436,12 +436,12 @@ check "QD-EXP-0004: a root is staged only as this run's token, the same in both 
 check "the decision lines: only the fields the scorers read, so no ticker in clear" \
   bash -c "jq -se '.[-1] == {bar: \"10:02\", root: \"$tok\", action: \"entered\", signals: [{setup: \"s\", side: \"call\",
              gates: {shock: {value: {paused_until: \"10:30\"}}, event: {value: \"other\"}}, contract_miss: {age_s: 3, reason: \"stale-quote\"}, reason: \"g\", failed: [\"g\"], why: {codes: [\"X\"]}}]}' \
-       '$STAGE/lab.jsonl' >/dev/null && ! grep -qE 'R1|SYMX|101' '$STAGE/lab.jsonl' '$STAGE/clone-decisions.jsonl'"
+       '$STAGE/lab.jsonl' >/dev/null && ! sed 's/$tok//g' '$STAGE/lab.jsonl' '$STAGE/clone-decisions.jsonl' | grep -qE 'R1|SYMX|101'"
 check "the clone's journal: only the rows and fields the scorers read, its roots as this run's tokens" \
   bash -c "jq -se 'map(.event) == [\"armed\",\"names\",\"premarket\",\"session_end\"]
              and .[1] == {ts: \"2026-12-21T14:26:00+00:00\", event: \"names\", names: [\"$tok\"], dropped: {\"$tok\": \"levels_bars_quality\"}}
              and .[2] == {ts: \"2026-12-21T14:27:00+00:00\", event: \"premarket\", levels_bars_quality: {\"$tok\": 1}}' \
-       '$STAGE/clone-journal.jsonl' >/dev/null && ! grep -qE 'R1|SYMX|101' '$STAGE/clone-journal.jsonl'"
+       '$STAGE/clone-journal.jsonl' >/dev/null && ! sed 's/$tok//g' '$STAGE/clone-journal.jsonl' | grep -qE 'R1|SYMX|101'"
 check "QD-EXP-0004: an empty field is staged as null, and execution's version is its running container's image digest" \
   bash -c "jq -se '.[0].filled_at == null and .[0].exit_reason == null and .[0].broker_stop == null' '$STAGE/lab-plans.jsonl' >/dev/null \
   && jq -se '.[0].protect_id == null' '$STAGE/clone-plans.jsonl' >/dev/null \
