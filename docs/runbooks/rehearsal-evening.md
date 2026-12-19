@@ -133,5 +133,9 @@ arming of the session with it, field by field. It then stages for research only 
 It never stages a figure. Research's check R6 fails when the hash differs from the record's, because that means the
 figures changed.
 
-That part of the command comes in a later change, together with QD-EXP-0004's scorer. Until then, nothing reads the
-file.
+The file must hold a random `nonce` (64 hex digits, `openssl rand -hex 32`), so the public hash cannot be guessed from
+round figures. Without the file the manifest says `missing`; without a nonce, `unreadable`. Either way R6 is
+`UNKNOWN`.
+
+The evening command also tolerates a torn last line in execution's or the clone's journal (a write cut short): it
+skips that line and says so. A line that is not JSON anywhere else stops the evening, and nothing is staged.

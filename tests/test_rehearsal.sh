@@ -50,7 +50,7 @@ check "the calendar is asked from nine days before today's UTC date (later than 
   grep -q 'http://172.30.0.21:8081/calendar?start=2026-12-12&end=2026-12-28' '$STUB_PAGES.argv' \
   && printf '%s\n' '$CAL' | cmp -s - '$STAGE/calendar.json'"
 check "the manifest: the date, every staged file's non-blank lines, the paper desk's file name" bash -c "
-  test \"\$(jq -c . '$STAGE/manifest.json')\" = '{\"day\":\"$D\",\"counts\":{\"calendar.json\":1,\"clone-decisions.jsonl\":1,\"clone-journal.jsonl\":2,\"execution-control.jsonl\":2,\"lab.jsonl\":2},\"lab\":{\"name\":\"$D.jsonl\"}}'"
+  test \"\$(jq -c . '$STAGE/manifest.json')\" = '{\"day\":\"$D\",\"counts\":{\"calendar.json\":1,\"clone-decisions.jsonl\":1,\"clone-journal.jsonl\":2,\"execution-control.jsonl\":2,\"lab.jsonl\":2},\"lab\":{\"name\":\"$D.jsonl\"},\"figures\":{\"missing\":true}}'"
 check "the staged folder and files are handed to research's uid" \
   bash -c "grep -q 'chown -h 10040:10040 .*qd-rehearsal\\..*/lab.jsonl' '$T/docker.log'"
 check "research's rehearsal runs on its release, by date" \
@@ -192,7 +192,7 @@ check "a second staging replaces the first whole, and leaves no temporary folder
   bash -c "test $rc = 0 && test ! -e '$STAGE/stale.txt' && test -e '$STAGE/manifest.json' && test -z \"\$(ls -A '$QD_ROOT' | grep qd-rehearsal)\""
 rm -rf "$T"
 
-setup; echo '{not json' >> "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
+setup; printf '%s\n' '{not json' '{"event":"after"}' >> "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
 check "a failed staging leaves nothing: no staging folder, no temporary folder" \
   bash -c "test $rc = 2 && test ! -e '$STAGE' && test -z \"\$(ls -A '$QD_ROOT' | grep qd-rehearsal)\""
 rm -rf "$T"
@@ -249,9 +249,59 @@ setup; rm "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
 check "no execution journal: exit 2, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q 'execution' '$T/out'"
 rm -rf "$T"
 
-setup; echo '{not json' >> "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
-check "an execution journal line jq cannot read: exit 2, research not run" bash -c "test $rc = 2 \
-  && ! grep -q 'qd-research-rehearsal' '$STUB_LOG' && test ! -e '$STAGE/execution-control.jsonl'"
+setup; printf '%s\n' '{not json' '{"event":"after"}' >> "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
+check "a torn line in execution's journal that is not the last: exit 2, research not run" bash -c "test $rc = 2 \
+  && ! grep -q 'qd-research-rehearsal' '$STUB_LOG' && test ! -e '$STAGE/execution-control.jsonl' && grep -q 'line 5, not the last' '$T/out'"
+rm -rf "$T"
+
+setup; printf '%s' '{"schema":"quantdesk/control@1","type":"disa' >> "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
+check "a torn last line in execution's journal (no newline): skipped, staged, research runs" bash -c "test $rc = 0 \
+  && test \"\$(wc -l < '$STAGE/execution-control.jsonl' | tr -d ' ')\" = 2 && grep -q 'torn line (line 5): skipped' '$T/out' \
+  && grep -q 'qd-research-rehearsal' '$STUB_LOG'"
+rm -rf "$T"
+
+setup; echo '{"ts":"2026-12-21T21:06:00+00:0' >> "$QD_ROOT/options-clone/journal/options_clone.jsonl"; run "$LAB" "$D"
+check "a torn last line in the clone's journal: skipped, the rest staged, session_end found" bash -c "test $rc = 0 \
+  && test \"\$(grep -c . '$STAGE/clone-journal.jsonl')\" = 2 && ! grep -q '21:06' '$STAGE/clone-journal.jsonl'"
+rm -rf "$T"
+
+setup; { echo '{"ts":"2026-12-21T14:25:00+00:00","event":"armed"}'; echo '{torn'; echo '{"ts":"2026-12-21T21:05:00+00:00","event":"session_end"}'; } \
+  > "$QD_ROOT/options-clone/journal/options_clone.jsonl"; run "$LAB" "$D"
+check "a torn line in the clone's journal that is not the last: exit 2, nothing staged" bash -c "test $rc = 2 \
+  && test ! -e '$STAGE' && grep -q 'not the last' '$T/out'"
+rm -rf "$T"
+
+# The owner's figures (QD-EXP-0004 R6): hashed and compared here, never staged.
+FIG='{"nonce":"'"$(printf '%064d' 7)"'","arm":{"budgets":{"options_clone":7},"per_trade_max_loss_usd":1,"per_day_max_loss_usd":2,"per_week_max_loss_usd":3,"max_positions":1,"max_gross_usd":9},"paper_balance_usd":5}'
+setup; mkdir -p "$QD_ROOT/policy"; printf '%s\n' "$FIG" > "$QD_ROOT/policy/paper-figures.json"; run "$LAB" "$D"
+sum=$(sha256sum "$QD_ROOT/policy/paper-figures.json" | cut -d' ' -f1)
+check "the owner's figures: the manifest holds their sha256 and one boolean per field, never a figure" bash -c "test $rc = 0 \
+  && jq -e --arg h '$sum' '.figures.sha256 == \$h and (.figures.armings | length) == 1
+       and (.figures.armings[0].equal | to_entries | all(.value == true)) and (.figures.armings[0].equal | length) == 6' '$STAGE/manifest.json' >/dev/null \
+  && ! grep -rqE '\"(usd|per_trade_max_loss_usd)\":[0-9]|paper_balance|$(printf '%064d' 7)' '$STAGE'"
+rm -rf "$T"
+
+setup; mkdir -p "$QD_ROOT/policy"; printf '%s\n' "${FIG/\"max_positions\":1/\"max_positions\":2}" > "$QD_ROOT/policy/paper-figures.json"; run "$LAB" "$D"
+check "an arming that differs from the owner's figures: that field's boolean is false" bash -c "test $rc = 0 \
+  && jq -e '.figures.armings[0].equal.max_positions == false and .figures.armings[0].equal.max_gross_usd == true' '$STAGE/manifest.json' >/dev/null"
+rm -rf "$T"
+
+setup; mkdir -p "$QD_ROOT/policy"; echo '{"arm":{}}' > "$QD_ROOT/policy/paper-figures.json"; run "$LAB" "$D"
+check "a figures file with no nonce: recorded unreadable, no hash staged" bash -c "test $rc = 0 \
+  && jq -e '.figures == {\"unreadable\":true}' '$STAGE/manifest.json' >/dev/null"
+rm -rf "$T"
+
+# The ten-day edge: market-data still holds the day, though the window (nine days before the UTC date) starts after it.
+setup; utc=$(addd "$D" 10); export STUB_UTC_TODAY="$utc" STUB_MD_TODAY="$utc" STUB_NY_NOW="$utc 1200"; unset STUB_CURL_ANSWER
+run "$LAB" "$D"
+check "the ten-day edge: the window is asked from the day itself and starts there" bash -c "test $rc = 0 \
+  && grep -q 'calendar?start=$D&end=' '$STUB_PAGES.argv' && jq -e --arg d '$D' '.start == \$d' '$STAGE/calendar.json' >/dev/null"
+rm -rf "$T"
+
+setup; utc=$(addd "$D" 11); export STUB_UTC_TODAY="$utc" STUB_MD_TODAY="$utc" STUB_NY_NOW="$utc 1200"; unset STUB_CURL_ANSWER
+run "$LAB" "$D"
+check "a day past the edge: market-data's CALENDAR_NOT_COVERED, and the window from nine days before the UTC date" \
+  bash -c "test $rc = 0 && jq -e --arg s '$(addd "$utc" -9)' '.start == \$s' '$STAGE/calendar.json' >/dev/null"
 rm -rf "$T"
 
 setup; rm "$QD_ROOT/options-clone/journal/options_clone.jsonl"; run "$LAB" "$D"
