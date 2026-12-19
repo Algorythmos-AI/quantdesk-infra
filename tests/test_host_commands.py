@@ -778,7 +778,7 @@ def condition_argv(helper: str) -> list[str]:
     """The rendered ExecCondition= of arm-window-check, as systemd runs it: `$$` is a literal `$`, then the words."""
     job = next(
         j
-        for j in yaml.safe_load((ROOT / "jobs" / "parked" / "execution.yaml").read_text())["jobs"]
+        for j in yaml.safe_load((ROOT / "jobs" / "execution.yaml").read_text())["jobs"]
         if j["name"] == "arm-window-check"
     )
     line = next(

@@ -103,7 +103,10 @@ case "$1" in
         # The start check of a jobs-only app (qd_apply): `run ... job --help` exits 0 unless the release names a bad ref.
         ref=$(cat ${envs[@]+"${envs[@]}"} 2>/dev/null | sed -n 's/^QD_IMAGE_[A-Z_]*=//p' | tail -1)
         for b in ${STUB_BAD_REFS:-}; do [[ "$ref" == *"$b"* ]] && exit 1; done
-        exit 0 ;;
+        # a job's own exit code (qd-rehearsal passes research's verdict on); STUB_RUN_WRITES="<path>=<text>" is a file
+        # the job writes before it exits (research's session result)
+        if [[ -n "${STUB_RUN_WRITES:-}" ]]; then mkdir -p "$(dirname "${STUB_RUN_WRITES%%=*}")"; printf '%s\n' "${STUB_RUN_WRITES#*=}" > "${STUB_RUN_WRITES%%=*}"; fi
+        exit "${STUB_RUN_RC:-0}" ;;
       ps) { [[ "$*" == *postgres* || -e "$STUB_STATE/running" ]] && echo cid0123; } || true; exit 0 ;;   # a stopped service lists nothing
       stop) [[ "${STUB_STOP_FAIL:-}" == 1 ]] || rm -f "$STUB_STATE/running"; exit 0 ;;   # STUB_STOP_FAIL: stop does nothing
       config) exit 0 ;;

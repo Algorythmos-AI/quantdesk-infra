@@ -285,11 +285,11 @@ def test_only_the_arm_window_check_is_skipped_on_a_day_with_no_session(tmp_path:
 
 
 def test_the_pager_check_runs_at_09_05_new_york_every_weekday_and_pings_its_result(tmp_path: Path) -> None:
-    """A9b: execution's 09:05 pager check, parked with the arm-window check. Its unit pings
+    """A9b: execution's 09:05 pager check, unparked with the arm-window check. Its unit pings
     `qd-execution-pager-check` by exit status (`/fail` on exit 3: a channel did not accept). It has no
     ExecCondition: healthchecks.io expects the ping every weekday (`5 9 * * 1-5`), holidays included."""
-    parked = ROOT / "jobs" / "parked" / "execution.yaml"
-    assert ru.main(["--out", str(tmp_path), str(parked)]) == 0
+    jobs = ROOT / "jobs" / "execution.yaml"
+    assert ru.main(["--out", str(tmp_path), str(jobs)]) == 0
     timer = (tmp_path / "qd-execution-pager-check.timer").read_text()
     assert "OnCalendar=Mon..Fri 09:05 America/New_York\n" in timer
     lines = (tmp_path / "qd-execution-pager-check.service").read_text().splitlines()
@@ -297,8 +297,8 @@ def test_the_pager_check_runs_at_09_05_new_york_every_weekday_and_pings_its_resu
     assert "ExecStopPost=-/usr/local/sbin/qd-hc-ping qd-execution-pager-check exit" in lines
     assert not [x for x in lines if x.startswith("ExecCondition=")]
     assert ru.PINGS[("execution", "pager-check")] == ("qd-execution-pager-check", "exit")
-    assert not (ROOT / "jobs" / "execution.yaml").exists()  # parked with the arm-window check, unparked together
-    names = [j["name"] for j in yaml.safe_load(parked.read_text())["jobs"]]
+    assert not (ROOT / "jobs" / "parked" / "execution.yaml").exists()  # unparked with the arm-window check
+    names = [j["name"] for j in yaml.safe_load(jobs.read_text())["jobs"]]
     assert {"pager-check", "arm-window-check"} <= set(names)
 
 
