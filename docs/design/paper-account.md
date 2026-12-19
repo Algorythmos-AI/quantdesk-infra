@@ -40,7 +40,7 @@ stay denied), and not two accounts at once (the policy holds exactly one).
 | control `arm.env` is `{"const": "live"}` | true | core `contracts/control.schema.json:22` |
 | the snapshot has no `env` | true | core `contracts/snapshot.schema.json:8` (`required`), closed object |
 | execution hard-wires `Environment.LIVE` | true | execution `runtime.py:214`, `__main__.py:171-173`, `gateway.py:811`, `:1931` |
-| account facts check: multiplier "1", shorting off, options level >= 2 | true, at `guard.py:221-230` (`account_fact_codes`), limits at `risk/limits.py:15-17` | becomes "equal to the policy's level" (6.4a, B3) |
+| account facts check: multiplier "1", shorting off, options level >= 2 | true, at `guard.py:221-230` (`account_fact_codes`), limits at `risk/limits.py:15-17` | becomes "equal to `Limits.account_options_level`" (6.4a, B3) |
 | `check_no_paper_host.py` runs in CI | true (`make hosts`, scans `src docs README.md`) | execution `Makefile:41`, `scripts/check_no_paper_host.py` |
 | api writes `env: "live"` | true | api `control.py:283` |
 | console arm dialog says real money | true: "You are arming real-money trading on {account_ref}" | console `src/components/client/control-bar.tsx:453` |
@@ -234,7 +234,8 @@ The unverified state adds no delay to exits once the broker answers (the check r
 read), and while the broker cannot be read nothing could be sent anyway. It is still a new gate in front of exits:
 see PR 0 in section 12 and its text in section 20 (Q5: accepted).
 
-**Jobs.** Every job (`build(job=True)`) does steps 1-6. A job that can send (today `expiry-sweep`; any future job
+**Jobs.** Every job (`build(job=True)`) does steps 1-6. A job that can send (at `52d178e` only `expiry-sweep`: no other job in `jobs.py` reaches `place`, `cancel` or DNE;
+any future job
 that calls `place`, `cancel` or DNE) calls `verify_account()` first and exits `REFUSED` with the codes on a violation
 or on an unreadable account (a job has no later poll to retry on; the serve process's own DNE path at `:1580` still
 runs). Read-only jobs (`arm-window-check`, `eod-reconcile`, `deliveries-read`, `account-fields`, `pager-check`,
@@ -254,12 +255,13 @@ outside the wiring compares against an environment value.
 
 ### 6.4a F5 becomes exact (B3), the same for live and paper
 
-Today F5 requires options level `>= 2` (`risk/limits.py:17`, `risk/guard.py:224`). A paper account may default to
-level 3, where a second sell-stop on the same contracts could open a short put or call that live, at level 2, would
-refuse. A level higher than planned is a different account, so F5 becomes **equal to** the owner's figure:
-`options_approved_level == options_trading_level == account_options_level` (the policy file gains the required
-integer `options_level`, the owner's figure; `ACCOUNT_POLICY_INVALID` when missing), with multiplier `"1"` and
-shorting off as today. Anything else refuses arming and entries with `ACCOUNT_FACTS_MISMATCH`. It is a change to an
+Today F5 requires options level `>= 2` (`risk/limits.py:17`, `risk/guard.py:224`). If the paper account is at a
+higher level than live (unverified: what level a new paper account starts at is not documented in
+`docs/alpaca-facts.md`), a second sell-stop on the same contracts could open a short option there that live, at
+level 2, would refuse. A level other than planned is a different account, so F5 becomes **equal**: both
+`options_approved_level` and `options_trading_level` must equal `Limits.account_options_level` (today's
+`account_min_options_level`, renamed, value 2, the go-live checklist's Level 2), with multiplier `"1"` and shorting off
+as today. The figure stays in execution's `Limits`; no core or policy change. Anything else refuses arming and entries with `ACCOUNT_FACTS_MISMATCH`. It is a change to an
 entry gate: it is part of `QD-DEC-0004` (section 20, item 7) and of execution PR 7.
 
 ### 6.5 Checks that keep it that way
@@ -289,7 +291,7 @@ entry gate: it is part of `QD-DEC-0004` (section 20, item 7) and of execution PR
   and `api -> paper-api.alpaca.markets` denied.
 - During the paper period both hosts are allowed (Q8): the key only authenticates on its own host, and the account
   check refuses a wrong account.
-- **At the swap, `paper-api.alpaca.markets` is removed from squid** (section 13 step 4a). This narrows Q8's answer,
+- **At the swap, `paper-api.alpaca.markets` is removed from squid** (section 13 step 4). This narrows Q8's answer,
   which was about the paper period: once live, the proxy is again an independent layer that only the live host passes,
   as before D-032. **Flagged for the owner** to confirm.
 
@@ -342,7 +344,9 @@ name `alpaca_live` today) gain the paper pair and the `absent-ok` kind.
   audited refusal like the others) when `req.env != cfg.env`.
 - `control.py:283`: `"env": cfg.env.value` — never a literal, never a default.
 - Ingest (H5): for **one release** the api accepts both `quantdesk/snapshot@1` and `@2` (`ingest.py:65` becomes a
-  set; each validated against its own schema, core v0.4.0 ships both files). `@1` rows are stored and served with no
+  set; each validated against its own schema: core v0.4.0 keeps the current file, frozen, as
+  `contracts/snapshot_v1.schema.json` beside the new `snapshot.schema.json` (`@2`), both in the lock, so api and
+  console vendor both verbatim). `@1` rows are stored and served with no
   `env`, which readers show as "Environment unknown". The next api release drops `@1`. This removes the deploy-window
   gap in which the old execution's snapshots would be refused.
 - Re-vendor core v0.4.0 contracts and pin.
@@ -400,7 +404,7 @@ No code changes either way: `equity_fraction` is the same number in both environ
 1. Open the new paper account under the owner's login; it is not a lab account and not the account of market-data's
    data key. Read its number in the Alpaca dashboard (it must start with `PA`).
 2. Q2: set the paper balance to the planned live funding (owner action). **A balance reset may give the account a new
-   number: read the number again after any reset** and use that one in step 6.
+   number: read the number again after any reset** and use that one in step 5.
 3. **Copy live's whole account configuration (B3).** In `/v2/account/configurations` (the dashboard's account
    settings) the paper account must equal what the live account has, or is planned to have, field by field:
    `max_options_trading_level` (the live level), `no_shorting` (true), `max_margin_multiplier` ("1"), `pdt_check`,
@@ -429,17 +433,19 @@ PRs, in dependency order (size: S < 1 day of review, M, L):
 | 0 | research | `QD-DEC-0004` (section 20): the account gate on every send, `ACCOUNT_NOT_PAPER`, the exact F5 options level | S | owner accepts |
 | 0b | research | `QD-EXP-0004`: the pre-registered armed-paper record (section 19.4), written by the research worker; accepted before Wed 23's session | S | owner accepts |
 | 1 | handbook / infra | D-032 filed (infra `docs/decisions/D-032-paper-account.md`, handbook log row) | S | owner merges |
-| 2 | core | `feat(config,safety,contracts)`: `Environment.PAPER`, paper hosts, `read_broker_keys`, policy `env` + exactly one account + deny non-empty, `ACCOUNT_NOT_PAPER`, control env enum, snapshot `@2` with required `env`, lock; AGENTS rule 1, README | M-L | two reviews (rule 6) |
+| 2 | core | `feat(config,safety,contracts)`: `Environment.PAPER`, paper hosts, `read_broker_keys`, policy `env` + exactly one account + deny non-empty, `ACCOUNT_NOT_PAPER`, control env enum, snapshot `@2` with required `env` and the frozen `snapshot_v1.schema.json` beside it, lock; AGENTS rule 1, README | M-L | two reviews (rule 6) |
 | 3 | core | tag `v0.4.0` on `integration`; release PR to `main` | S | owner merges |
-| 4 | api | core v0.4.0 + re-vendor; `api.json` `env`; arm `env` from config and request check; ingest `@2`; isolation test; AGENTS rule 1 | M | 3 |
-| 5 | console | re-vendor + gen; env badge; arm dialog by env; request `env`; e2e with mock `@2` (paper, live, missing); visual snapshots; AGENTS rules 1 and 4 | M | 3, 4 (request shape) |
+| 4 | api | core v0.4.0 + re-vendor; `api.json` `env`; arm `env` from config and request check; ingest accepts `@1` and `@2` (H5); isolation test; AGENTS rule 1 | M | 3 |
+| 5 | console | re-vendor + gen; env badge; arm dialog by env; request `env`; `schemas.ts` both snapshot schemas + top-level env check; e2e with mock `@2` (paper, live) and `@1` (Environment unknown); visual snapshots; AGENTS rules 1 and 4 | M | 3, 4 (request shape) |
 | 6 | research | re-vendor the snapshot **and control** schema copies (`src/quantdesk_research/schemas/core/`); label rows by `account_ref`/`env` so paper never feeds a live evidence gate | S | 3 |
 | 7a | execution | core v0.4.0 + re-vendor; wiring 6.1; `QD_ACCOUNT_REF` required; the send gate in `_send` and `verify_account()` in serve and every sending job (6.2, B1); F5 options level equal to the policy (6.4a, B3); `JOURNAL_ACCOUNT_MISMATCH`; snapshot `env`; isolation test; `check_no_paper_host` word rule; `red_green.py` entries; AGENTS rule 1, README; mutation gate | L | 0, 3; freeze lift |
 | 7b | execution | the report's inputs (19.0, H4): `protected` / `protect_missing` / `rerested` order events, an end-of-day result file every run, a page ledger; red/green; mutation gate | M | 7a |
 | 8 | options-clone | `account_ref` from the owner file `/data/owner/account.yaml`, required; out of the baked YAML | S | none |
-| 9 | infra | squid (+ the swap's removal as a later, separate PR), `qd-proxy-check`, `tests/proxy`; manifest (4 lines `absent-ok`); checker and its tests; render test; stack/fullstack composes; compose mounts, `QD_ACCOUNT_REF`, options-clone owner folder; docs; runbooks (pre-flight, first start, rollback 12a, swap); AGENTS rule 1 | M | 7a (secret names), 8 |
+| 9 | infra | squid, `qd-proxy-check`, `tests/proxy`; manifest (4 lines `absent-ok`); checker and its tests; render test; stack/fullstack composes; compose mounts, `QD_ACCOUNT_REF`, options-clone owner folder; docs; runbooks (pre-flight, first start, rollback 12a, swap); AGENTS rule 1 | M | 7a (secret names), 8 |
 | 10 | gap-hunter | `account_ref` settable (and required) in the owner overlay | S | before it is unparked |
 | 11 | all | release PRs `integration` → `main` | S each | owner merges |
+| 12 | api, console | drop snapshot `@1` (next release, after execution sends `@2`) | S | 7a deployed |
+| 13 | infra | at the swap: remove `paper-api.alpaca.markets` from squid and `qd-proxy-check` | S | the swap |
 
 Deploy, one disarmed window, in this order (the policy and `api.json` edits are part of the step that reads them,
 because the old binaries refuse the new keys):
@@ -453,16 +459,24 @@ because the old binaries refuse the new keys):
    The host may already hold a `live-main` journal from the rehearsals. On the host, as the owner:
    1. Check first, and stop if either is not empty: the console and `sudo qd-status` show no open position and no
       working order for `live-main`; the live account in the Alpaca dashboard shows no position and no open order.
-   2. `sudo qd-kill 1`, then stop execution and its job timers (`sudo systemctl stop 'qd-execution-*.timer'` (units from `bin/qd-render-units`),
-      then `sudo docker compose -p qd-execution down`).
+   2. `sudo qd-kill 1` (it writes `/srv/quantdesk/control/ROOT`, outside the folder moved below, so the kill
+      survives the move). Stop the job timers and the gateway:
+      `sudo systemctl stop 'qd-execution-*.timer'` (unit names from `bin/qd-render-units`), then
+      `sudo docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml down`.
    3. `sudo mv /srv/quantdesk/execution /srv/quantdesk/execution.live-main.$(date -u +%Y%m%dT%H%MZ)` and
       `sudo install -d -o 10020 -g 10020 -m 0750 /srv/quantdesk/execution` (the old folder stays, and stays in the
       backups; nothing is deleted).
-   4. Write `accounts.json` (`env: paper`, `options_level`, the one ref and number, the deny list).
-   5. Deploy the new execution image, run `init` once for `paper-main`
-      (through the compose `jobs` profile's runner, as `qd-job` does), start execution, start the timers,
-      `sudo qd-kill clear` with its reason code.
-   The exact commands are written and tested in infra PR 9's runbook before Monday.
+   4. Write `accounts.json` (`env: paper`, the one ref and number, the deny list).
+   5. Initialise the `paper-main` journal with the digest about to be deployed, then deploy (the order and command
+      of `docs/runbooks/owner-p1-checklist.md` "Journals first"):
+      ```bash
+      sudo env QD_IMAGE_EXECUTION=ghcr.io/algorythmos-ai/quantdesk-execution@sha256:<DIGEST> \
+        docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml \
+        run --rm --no-deps --name qd-execution-init job init
+      sudo qd-deploy execution sha256:<DIGEST>
+      sudo systemctl start 'qd-execution-*.timer'
+      ```
+      `qd-kill clear` only after section 11 step 7 passes.
 4. Owner writes `/srv/quantdesk/owner/options-clone/account.yaml`; deploy options-clone.
 5. Section 11 step 7.
 
@@ -473,8 +487,9 @@ If anything fails, the rollback is section 12a.
 (2-3) → two reviews (3) → 7b (4) → mutation and review (3) → release PRs and owner merges (2) → deploy window with
 section 12 step 3 (2): **about 33 hours**. Execution is serial behind its weekend queue (#42, #43, `sell_to_close`, the
 stale-calendar refusal: about 8-10 hours of mutation runs), so the realistic elapsed time is **about 41-45 hours**
-from now (Sat 2026-12-19 about 02:00 UTC), which still lands inside Monday's deploy window (from Tue 01:00 UTC). api,
-console, research, options-clone and infra run in parallel and are not on the path. If 7b slips, Wed 23 may still arm
+from now (Sat 2026-12-19 about 01:40 UTC), which still lands inside Monday's deploy window (from Tue 01:00 UTC). api,
+console, research and options-clone run in parallel and are not on the path; infra PR 9 needs 7a's secret names and
+runs beside 7b. If 7b slips, Wed 23 may still arm
 with R1, R3, R4 and R5 reporting `UNKNOWN`; the owner decides. The first
 armed paper session is **Wed 23** (Q10: decided). Its preconditions: every PR above released and deployed, section 11
 done, `QD-DEC-0004` and `QD-EXP-0004` accepted, Tuesday's disarmed run clean.
@@ -486,17 +501,21 @@ The old binaries refuse the new files: an old execution refuses to **start** on 
 api refuses `env` in `api.json` (`_Strict`). So a rollback restores the files **with** the images, in this order,
 disarmed:
 
-1. `sudo qd-kill 1`; disarm if armed. Note any open position and working order: **from here until step 4, open
-   positions rely only on the stops resting at the broker** (no exits, no flatten, no DNE from QuantDesk).
+1. If the new execution still runs and can trade, flatten on it first (the owner's kill 3), so nothing is left open.
+   Then `sudo qd-kill 1`; disarm if armed. **Any paper position still open stays only on the stops resting at the
+   broker until the owner closes it in the Alpaca dashboard or rolls forward**: the old image has neither the paper
+   host nor the paper key, so no QuantDesk exit, flatten or DNE reaches it.
 2. Stop execution and its job timers; stop options-clone's timers.
 3. Restore `accounts.json` and `api.json` from the owner's copies taken before the deploy (the two-key policy and the
    api file without `env`), and the compose `QD_ACCOUNT_REF` value.
-4. `sudo qd-rollback execution` (its previous digest); start it. It reads the restored policy. If the paper
-   journal is in place and the old binary rejects it, move it aside as in section 12 step 3 and put the previous
-   folder back.
-5. `sudo qd-rollback api` (it steps the schema down itself if needed), then `console`; then infra's previous checkout (proxy, manifest, compose), then
-   `qd-render-secrets`.
-6. Check health, `qd-status`, the console; `qd-kill clear` only when the broker view and the journal agree.
+4. Infra's previous checkout (proxy, manifest, compose), then `sudo qd-render-secrets`, so the old image finds the
+   live key files and not the absent marker.
+5. Always move the `paper-main` folder aside and put the `live-main` folder back (`mv /srv/quantdesk/execution
+   /srv/quantdesk/execution.paper-main.<UTC time>`, then `mv` the dated `live-main` folder back): the old image has no
+   journal-account check and would append to the paper journal.
+6. `sudo qd-rollback execution`, then `sudo qd-rollback api` (it steps the schema down itself if needed), then
+   `sudo qd-rollback console`.
+7. Check health, `qd-status`, the console; `qd-kill clear` only when the broker view and the journal agree.
 
 The owner keeps a copy of both files from before the deploy (section 11 step 6 makes the copies).
 
@@ -509,10 +528,9 @@ console agree); the day's end-of-day reconcile clean; no kill or latch pending a
 2. Stop execution and its jobs, options-clone (and gap-hunter if running).
 3. Move `/srv/quantdesk/execution` aside whole to a dated folder (journal, trades, latches, deliveries, markers); keep
    its backup. Nothing is deleted.
-4. Secret Manager: disable every version of the paper pair; add the live pair.
-4a. Infra: the release that removes `paper-api.alpaca.markets` from `squid.conf` (and from `qd-proxy-check`'s allowed
+4. Secret Manager: disable every version of the paper pair; add the live pair. Infra: the release that removes `paper-api.alpaca.markets` from `squid.conf` (and from `qd-proxy-check`'s allowed
    list, turning it into a denied check) is checked out; `sudo qd-proxy-check` shows execution denied the paper host.
-5. `accounts.json`: `env: live`, `options_level` (the live level), `allow: {"live-main": "<live number>"}`,
+5. `accounts.json`: `env: live`, `allow: {"live-main": "<live number>"}`,
    `deny` += the QuantDesk paper account.
 6. `api.json`: `env: live`, `account_refs: ["live-main"]`. Compose `QD_ACCOUNT_REF=live-main` for execution;
    `live-main` in options-clone's `account.yaml` and gap-hunter's overlay.
@@ -593,7 +611,7 @@ Each named test fails without its change (AGENTS rule 9) and gets a red/green en
   `test_d032_unverified_refuses_every_send` (entry, exit, cancel, protect), `test_d032_first_good_read_verifies`.
 - `test_d032_snapshot_carries_env`; `test_d032_env_isolation` (6.5); `test_d032_no_paper_word_in_src_but_provenance`.
 - `test_d032_f5_not_relaxed_on_paper` (a paper account with multiplier "4" refuses `ACCOUNT_FACTS_MISMATCH`).
-- `test_b3_f5_options_level_must_equal_policy` (level 3 with policy 2 refuses; level 2 with policy 2 passes).
+- `test_b3_f5_options_level_must_equal_policy` (level 3 refuses; level 2 passes; level 1 refuses).
 - `test_b1_send_refused_until_verified` (place, cancel, DNE each refused by `_send` before any request),
   `test_b1_expiry_sweep_verifies_first` (an unreadable or wrong account: the job exits `REFUSED`, no DNE sent),
   `test_b1_verified_flag_is_per_process`.
@@ -816,7 +834,10 @@ Today four checks would read things that do not exist. Execution adds, and until
   trade's whole held quantity, with the poll's time; `protect_missing` where it notes `PROTECT_MISSING`
   (`oms/manager.py:462`); `rerested` when a missing stop rests again. Each carries the trade's `intent_id` and the
   stop's ids. These also journal the polls' protection view, which R1 needs.
-- **An end-of-day result file every run** (`<data>/eod/<date>.json`: ran at, fills compared, mismatches, code), not
+  Core's `order_event@1` already has every field they need (`intent_id`, `client_order_id`, `broker_order_id`,
+  `broker_status`, `reason_code`, `ts`): no contract change.
+- **An end-of-day result file every run** (`<data>/eod/<date>.json`: ran at, fills compared, mismatches, the count of
+  open broker orders whose client order id the journal does not hold (orphans), code), not
   only `reconcile_block.json` on a mismatch (`reconcile/eod.py:5`, `:22`).
 - **A page ledger** (`<data>/pages.jsonl`): one line per page the gateway or a job sent (time, code, priority, which
   channel accepted it, or lost), never a symbol, price or number. Execution pages directly through core's pager, so
@@ -905,7 +926,7 @@ exits, stops and flattens are sent without any account check.
 4. Under `env: paper` an account number without the paper prefix is `ACCOUNT_NOT_PAPER`, refused at arming, at 09:20,
    before every entry and at start.
 5. The journal header's `account_ref` must equal the policy's (`JOURNAL_ACCOUNT_MISMATCH`, no start).
-6. The policy file gains the owner's `options_level`; F5 requires both of the account's options levels to **equal** it
+6. F5 requires both of the account's options levels to **equal** execution's `Limits.account_options_level` (2)
    (today: at least 2), so a paper or live account with a higher level than planned refuses arming and entries
    (`ACCOUNT_FACTS_MISMATCH`).
 7. No trading number, dollar limit, sizing rule, stop rule or exit rule changes.
@@ -931,7 +952,7 @@ exits, stops and flattens are sent without any account check.
 | H5 snapshot strict both ways | the api accepts `@1` and `@2` for one release (8); console schemas and `gen/control.ts`; research's control copy (PR 6) |
 | H6 rollback | section 12a; the owner copies both files before the deploy (11 step 6) |
 | rule-1 wording | "no code in the order path branches on env" (17.2) |
-| squid at the swap | section 7.1 and 13 step 4a; narrows Q8 to the paper period; flagged for the owner |
+| squid at the swap | section 7.1 and 13 step 4; narrows Q8 to the paper period; flagged for the owner |
 | market-data's relays | section 14 |
 | re-read the number after a reset | section 11 step 2 |
 

@@ -39,7 +39,7 @@
 6. **Verified before anything is sent.** The broker adapter refuses every send (orders, cancels and do-not-exercise
    instructions, from the server or any job) until that process has checked the broker's account against the policy.
    A proven mismatch refuses to start; an account it cannot read yet holds **every** send, exits included, until a
-   read passes. The account-facts check requires the options level to **equal** the owner's figure in the policy. A `QD-` record in quantdesk-research is written and accepted before that change is built.
+   read passes. The account-facts check requires the options level to **equal** the planned level (2), not at least it. A `QD-` record in quantdesk-research is written and accepted before that change is built.
 7. **The lab stays apart.** Nothing is imported from the lab; anything copied follows each repo's port rule at
    `trading-lab-research@96b66c09`. The lab's paper accounts stay on the deny list. Deny-list numbers live only in the
    owner's private config on the host, never in a repository.
