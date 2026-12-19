@@ -317,6 +317,15 @@ echo '{"trade_id":"2026-12-21-O-1","root":"R1","symbol":"SYMX","side":"call","se
 echo '{"bar":"10:02","root":"R1","action":"entered"}' >> "$LAB"
 echo '{"bar":"10:02","root":"R1","action":"entered"}' >> "$QD_ROOT/options-clone/state/decisions/$D.jsonl"
 echo '{"schema":"quantdesk/health@1","service":"execution","version":"exec-48ab","status":"ok"}' > "$QD_ROOT/execution/health.json"
+cj="$QD_ROOT/options-clone/journal/options_clone.jsonl"
+{ head -1 "$cj"
+  echo '{"ts":"2026-12-21T14:26:00+00:00","event":"names","names":["R1"],"dropped":{"R1":"levels_bars_quality"},"note":"R1 dropped"}'
+  echo '{"ts":"2026-12-21T14:27:00+00:00","event":"premarket","levels_bars_quality":{"R1":1},"spot":{"R1":101.5}}'
+  echo '{"ts":"2026-12-21T15:04:00+00:00","event":"order_sent","root":"R1","symbol":"SYMX261221C00001000"}'
+  tail -1 "$cj"; } > "$cj.new" && mv "$cj.new" "$cj"
+export STUB_EXEC_STARTED="2026-12-21T13:00:00.123456789Z"   # execution's container started before the session's arm
+echo '{"schema":"quantdesk/control@1","type":"arm","account_ref":"acct-x","env":"paper","issued_at":"2026-12-21T14:00:00Z","expires_at":"2026-12-21T21:30:00Z","actor":"owner"}' \
+  >> "$QD_ROOT/execution/journal/execution.jsonl"
 run "$LAB" "$D"
 tok=$(jq -r '.root' "$STAGE/clone-plans.jsonl" 2>/dev/null)
 check "QD-EXP-0004: every staged file's own bytes hashed, execution's orders and intents each with their own entry" \
@@ -329,6 +338,11 @@ check "QD-EXP-0004: a root is staged only as this run's token, the same in both 
   && test \"\$(jq -r .root '$STAGE/lab-plans.jsonl')\" = '$tok' \
   && grep -q '\"root\":\"$tok\"' '$STAGE/lab.jsonl' && grep -q '\"root\":\"$tok\"' '$STAGE/clone-decisions.jsonl' \
   && grep -qx '{\"bar\":\"10:04\"}' '$STAGE/lab.jsonl'"
+check "the clone's journal: only the rows and fields the scorers read, its roots as this run's tokens" \
+  bash -c "jq -se 'map(.event) == [\"armed\",\"names\",\"premarket\",\"session_end\"]
+             and .[1] == {ts: \"2026-12-21T14:26:00+00:00\", event: \"names\", names: [\"$tok\"], dropped: {\"$tok\": \"levels_bars_quality\"}}
+             and .[2] == {ts: \"2026-12-21T14:27:00+00:00\", event: \"premarket\", levels_bars_quality: {\"$tok\": 1}}' \
+       '$STAGE/clone-journal.jsonl' >/dev/null && ! grep -qE 'R1|SYMX|101' '$STAGE/clone-journal.jsonl'"
 check "QD-EXP-0004: an empty field is staged as null, and execution's version from its health" \
   bash -c "jq -se '.[0].filled_at == null and .[0].exit_reason == null and .[0].broker_stop == null' '$STAGE/lab-plans.jsonl' >/dev/null \
   && jq -se '.[0].protect_id == null' '$STAGE/clone-plans.jsonl' >/dev/null \
@@ -336,6 +350,13 @@ check "QD-EXP-0004: an empty field is staged as null, and execution's version fr
 rm -rf "$STAGE"; run "$LAB" "$D"
 check "QD-EXP-0004: the key is drawn per run, so a root's token differs from one run to the next" \
   bash -c "test $rc = 0 && test \"\$(jq -r .root '$STAGE/clone-plans.jsonl')\" != '$tok'"
+# execution restarted after the close: its health now describes another process than the session's
+rm -rf "$STAGE"; export STUB_EXEC_STARTED="2026-12-21T21:40:00Z"; run "$LAB" "$D"
+check "execution restarted after the session's arm: its version is unknown (null), never the evening's" \
+  bash -c "test $rc = 0 && jq -e '.execution_version == null' '$STAGE/manifest.json' >/dev/null"
+rm -rf "$STAGE"; unset STUB_EXEC_STARTED; run "$LAB" "$D"
+check "execution's start time unreadable: its version is unknown (null)" \
+  bash -c "test $rc = 0 && jq -e '.execution_version == null' '$STAGE/manifest.json' >/dev/null"
 check "QD-EXP-0004's inputs: the day's order events with the broker's fill time, intents, both desks' plans, no account, raw, symbol or price" \
   bash -c "test $rc = 0 \
   && jq -se 'length == 3 and .[0].broker_filled_at == \"2026-12-21T15:04:01.5Z\" and .[1].broker_filled_at == null
