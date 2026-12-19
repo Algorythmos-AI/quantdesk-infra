@@ -61,7 +61,8 @@
 # once each into a root-owned snapshot (size and sha256 logged), and every later pass reads only the snapshot. R6
 # compares only the arm records whose span touches the session's date.
 # For QD-EXP-0004 it also stages execution's order events and intents (field-filtered), the api's arm and disarm
-# audit rows of the day (action, ts, actor kind, reason, an arm's issued_at and env), both desks' plan lines and
+# audit rows of the day (action, ts, actor kind, reason, an arm's issued_at and env), a count of the day's api
+# snapshots per env (R6), both desks' plan lines and
 # execution's version for the session (its running container's image digest, only when its container started before the session's first
 # paper arm; otherwise null). The clone's journal is staged filtered to the rows and fields the scorers read. A root
 # (a ticker) is never staged: in the plan lines, the clone's decision lines and journal, and the paper desk's file it
@@ -497,6 +498,22 @@ if [[ -n "$pg" ]] && rows=$(docker exec "$pg" psql -U qd_admin -d quantdesk -At 
   src api-audit.jsonl "api audit"
 else
   qd_log "the api's audit rows could not be read (postgres not running or the query failed): no api-audit.jsonl"
+fi
+# R6's snapshot part: every snapshot of the session must say `env: paper`. The snapshots live in the api's postgres
+# table `snapshots` (quantdesk-api models.py Snapshot, the document in `doc`), ingested from execution's signed
+# POST /ingest/snapshot (execution api_client.py). Staged only as a count per `env` value of the session's New York
+# day (an @1 snapshot has no env: null); no account, engine, figure or time leaves postgres. A row of any other shape
+# refuses; postgres not running or the query failing stages no file (research reads R6 as UNKNOWN).
+snap_sql="SELECT json_build_object('env', doc ->> 'env', 'n', count(*)) FROM snapshots
+  WHERE (as_of AT TIME ZONE 'America/New_York')::date = DATE '$day' GROUP BY doc ->> 'env' ORDER BY doc ->> 'env'"
+if [[ -n "$pg" ]] && rows=$(docker exec "$pg" psql -U qd_admin -d quantdesk -At -v ON_ERROR_STOP=1 -c "$snap_sql" </dev/null 2>/dev/null); then
+  printf '%s\n' "$rows" | { grep . || true; } | jq -c 'if type == "object" and (keys == ["env", "n"])
+        and (.env == null or .env == "live" or .env == "paper") and (.n | type == "number" and . >= 1 and . == floor)
+      then . else error("odd") end' > "$new/api-snapshots.jsonl" 2>/dev/null \
+    || qd_die "the api's snapshot rows are not in the expected shape: nothing staged"
+  src api-snapshots.jsonl "api snapshots"
+else
+  qd_log "the api's snapshots could not be read (postgres not running or the query failed): no api-snapshots.jsonl"
 fi
 # Execution's version for the session (research explains latch codes only on a build that includes execution #48).
 # Neither the arm record nor the journal carries a build, and health@1's `version` is the package version, the same on

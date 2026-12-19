@@ -13,7 +13,7 @@ setup() {
   T=$(mktemp -d)
   export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_INFRA="$HERE/.." QD_RUN="$T/run" QD_PAGING="$T/paging" \
     STUB_LOG="$T/docker.log" STUB_STATE="$T" STUB_PAGES="$T/pages" PATH="$HERE/stubs:$PATH"
-  unset STUB_RUN_RC STUB_RUN_WRITES STUB_MD_TODAY STUB_PSQL_ROWS STUB_EXEC_STARTED STUB_EXEC_IMAGE
+  unset STUB_RUN_RC STUB_RUN_WRITES STUB_MD_TODAY STUB_PSQL_ROWS STUB_PSQL_SNAP STUB_EXEC_STARTED STUB_EXEC_IMAGE
   export STUB_UTC_TODAY="$D"   # the evening of the session, UTC
   export STUB_NY_NOW="$D 1800"   # the evening of the session, New York
   # market-data's /calendar body (as tests/test_host_commands.py answers it) and curl's -w code
@@ -504,6 +504,32 @@ rm -rf "$T"
 setup; unset STUB_PSQL_ROWS; run "$LAB" "$D"
 check "postgres not running: no api-audit.jsonl staged (research reads the owner's disarms as unknown), logged" \
   bash -c "test $rc = 0 && test ! -e '$STAGE/api-audit.jsonl' && grep -q 'audit rows could not be read' '$T/out'"
+rm -rf "$T"
+
+# R6: the api's snapshots of the day (its `snapshots` table, ingested from execution's signed POST /ingest/snapshot),
+# staged as a count per `env` value only: no account, engine, figure or time leaves postgres.
+setup; export STUB_PSQL_SNAP='{"env":"paper","n":412}
+{"env":null,"n":3}'
+run "$LAB" "$D"
+check "R6: the day's snapshots staged as a count per env, nothing else" \
+  bash -c "test $rc = 0 && jq -se '. == [{env: \"paper\", n: 412}, {env: null, n: 3}]' '$STAGE/api-snapshots.jsonl' >/dev/null \
+    && grep -q \"doc ->> 'env'\" '$STUB_LOG' && grep -q 'America/New_York' '$STUB_LOG' \
+    && jq -e '.sources | map(.staged) | index(\"api-snapshots.jsonl\")' '$STAGE/manifest.json' >/dev/null \
+    && jq -e '.counts[\"api-snapshots.jsonl\"] == 2' '$STAGE/manifest.json' >/dev/null"
+rm -rf "$T"
+setup; export STUB_PSQL_SNAP='{"env":"paper","n":4,"account_ref":"paper-main"}'; run "$LAB" "$D"
+check "R6: a snapshot row with any other field: refused, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+setup; export STUB_PSQL_SNAP='{"env":"paper","n":0}'; run "$LAB" "$D"
+check "R6: a snapshot count that is not a positive integer: refused, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+setup; touch "$T/psql-up"; run "$LAB" "$D"
+check "R6: postgres up, no snapshot that day: an empty api-snapshots.jsonl staged (research reads R6 as UNKNOWN)" \
+  bash -c "test $rc = 0 && test -f '$STAGE/api-snapshots.jsonl' && test ! -s '$STAGE/api-snapshots.jsonl'"
+rm -rf "$T"
+setup; run "$LAB" "$D"
+check "R6: postgres not running: no api-snapshots.jsonl staged, logged" \
+  bash -c "test $rc = 0 && test ! -e '$STAGE/api-snapshots.jsonl' && grep -q 'snapshots could not be read' '$T/out'"
 rm -rf "$T"
 
 setup; run
