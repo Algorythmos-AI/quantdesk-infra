@@ -501,7 +501,7 @@ audit_sql="SELECT json_build_object('action', action, 'ts', ts,
   'reason', CASE WHEN action = 'disarm' THEN coalesce(payload::json #>> '{record,reason_code}', payload::json ->> 'reason_code') END)
   FROM audit WHERE action IN ('arm', 'disarm') AND substr(ts, 1, 10) = '$day' ORDER BY seq"
 if [[ -n "$pg" ]] && rows=$(docker exec "$pg" psql -U qd_admin -d quantdesk -At -v ON_ERROR_STOP=1 -c "$audit_sql" </dev/null 2>/dev/null); then
-  printf '%s\n' "$rows" | grep . | jq -c 'if type == "object" and (keys == ["action", "actor_kind", "reason", "ts"])
+  printf '%s\n' "$rows" | { grep . || true; } | jq -c 'if type == "object" and (keys == ["action", "actor_kind", "reason", "ts"])
         and (.action == "arm" or .action == "disarm") and (.actor_kind == "owner" or .actor_kind == "execution")
       then . else error("odd") end' > "$new/api-audit.jsonl" 2>/dev/null \
     || qd_die "the api's audit rows are not in the expected shape: nothing staged"
@@ -544,9 +544,9 @@ for f in "$new"/*; do
   counts=$(jq -c --arg k "$name" --argjson v "${n:-0}" '. + {($k): $v}' <<<"$counts")
 done
 if $no_paper; then
-  lab_doc=$(jq -nc --arg by "${SUDO_USER:-root}" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  lab_doc=$(jq -nc --arg by owner --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     '{missing: true, by: $by, at: $at}')
-  qd_log "the owner records that the paper desk's file of $day does not exist (by ${SUDO_USER:-root})"
+  qd_log "the owner records that the paper desk's file of $day does not exist"
 else
   lab_doc=$(jq -nc --arg n "$day.jsonl" '{name: $n}')
 fi
@@ -555,10 +555,10 @@ if [[ "$mode" == normal ]]; then
     --argjson v "$execution_version" '{day: $d, counts: $c, lab: $l, figures: $g, sources: $s, execution_version: $v}' \
     > "$new/manifest.json"
 else
-  jq -nc --arg d "$day" --argjson c "$counts" --arg m "$mode" --arg by "${SUDO_USER:-root}" \
+  jq -nc --arg d "$day" --argjson c "$counts" --arg m "$mode" --arg by owner \
     --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{day: $d, counts: $c, calendar: {($m): true, by: $by, at: $at}}' \
     > "$new/manifest.json"
-  qd_log "the owner records the calendar of $day as $mode (by ${SUDO_USER:-root})"
+  qd_log "the owner records the calendar of $day as $mode"
 fi
 chmod 0640 "$new"/*
 chmod 0750 "$new"
