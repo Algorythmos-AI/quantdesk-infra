@@ -314,7 +314,7 @@ echo '{"trade_id":"2026-12-21-O-1","date":"2026-12-21","root":"R1","symbol":"SYM
 echo '{"trade_id":"2026-12-18-O-1","root":"R1"}' > "$QD_ROOT/options-clone/state/plans/plan_2026-12-18-O-1.json"
 echo '{"trade_id":"2026-12-21-O-1","root":"R1","symbol":"SYMX","side":"call","setup":"s","signal_bar":"10:02","state":"cancelled","fill":null,"filled_at":"","exit_reason":"","exit_at":"","broker_stop":"","limit":1.6}' \
   > "$T/plans/plan_2026-12-21-O-1.json"
-echo '{"bar":"10:02","root":"R1","action":"entered"}' >> "$LAB"
+echo '{"bar":"10:02","root":"R1","action":"entered","word":"R1 above","event":"earnings R1","signals":[{"setup":"s","side":"call","gates":{"g":{"value":1,"note":"R1"}},"contract_miss":{"age_s":3,"occ":"SYMX261221C00001000"},"reason":"g","failed":["g"],"why":{"codes":["X"],"text":"R1"},"strike":101}]}' >> "$LAB"
 echo '{"bar":"10:02","root":"R1","action":"entered"}' >> "$QD_ROOT/options-clone/state/decisions/$D.jsonl"
 echo '{"schema":"quantdesk/health@1","service":"execution","version":"exec-48ab","status":"ok"}' > "$QD_ROOT/execution/health.json"
 cj="$QD_ROOT/options-clone/journal/options_clone.jsonl"
@@ -338,6 +338,10 @@ check "QD-EXP-0004: a root is staged only as this run's token, the same in both 
   && test \"\$(jq -r .root '$STAGE/lab-plans.jsonl')\" = '$tok' \
   && grep -q '\"root\":\"$tok\"' '$STAGE/lab.jsonl' && grep -q '\"root\":\"$tok\"' '$STAGE/clone-decisions.jsonl' \
   && grep -qx '{\"bar\":\"10:04\"}' '$STAGE/lab.jsonl'"
+check "the decision lines: only the fields the scorers read, so no ticker in clear" \
+  bash -c "jq -se '.[-1] == {bar: \"10:02\", root: \"$tok\", action: \"entered\", signals: [{setup: \"s\", side: \"call\",
+             gates: {g: {value: 1}}, contract_miss: {age_s: 3}, reason: \"g\", failed: [\"g\"], why: {codes: [\"X\"]}}]}' \
+       '$STAGE/lab.jsonl' >/dev/null && ! grep -qE 'R1|SYMX|101' '$STAGE/lab.jsonl' '$STAGE/clone-decisions.jsonl'"
 check "the clone's journal: only the rows and fields the scorers read, its roots as this run's tokens" \
   bash -c "jq -se 'map(.event) == [\"armed\",\"names\",\"premarket\",\"session_end\"]
              and .[1] == {ts: \"2026-12-21T14:26:00+00:00\", event: \"names\", names: [\"$tok\"], dropped: {\"$tok\": \"levels_bars_quality\"}}
@@ -456,5 +460,8 @@ done
 
 setup; run
 check "no argument: usage, exit 2" bash -c "test $rc = 2 && grep -q usage '$T/out'"
+rm -rf "$T"
+setup; echo 'not json R1' >> "$LAB"; run "$LAB" "$D"
+check "a decision line that is not JSON: exit 2, nothing staged (it could hold a ticker)" bash -c "test $rc = 2 && test ! -e '$STAGE'"
 rm -rf "$T"
 exit "$fails"

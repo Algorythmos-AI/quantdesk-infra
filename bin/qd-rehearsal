@@ -403,6 +403,29 @@ while IFS= read -r r; do
 done < <({ for n in "${rooted[@]}"; do [[ -f "$new/$n" ]] && jq -R -r 'try (fromjson | objects | .root | strings) catch empty' "$new/$n"; done
           jq -r '(.names // [] | .[]? | strings), (.dropped // {} | keys[]?), (.levels_bars_quality // {} | keys[]?)' \
             "$new/clone-journal.jsonl" 2>/dev/null; } | sort -u)
+# The two desks' decision lines keep only the fields the scorers read: bar, root, action and signals, each signal its
+# setup, side, already, gates (each gate's value), contract_miss (its age_s), reason, failed and why (its codes). A
+# non-blank line that is not a JSON object refuses: it could hold a ticker. Blank lines stay (they are not counted).
+for n in lab.jsonl clone-decisions.jsonl; do
+  [[ -f "$new/$n" ]] || continue
+  jq -R -r '
+      def pick($ks): with_entries(select(.key as $k | $ks | index($k)));
+      if test("^\\s*$") then .
+      else (try fromjson catch error("not json")) as $x
+        | if ($x | type) != "object" then error("not an object") else $x end
+        | pick(["bar", "root", "action", "signals"])
+        | if .signals | type == "array" then .signals |= map(
+            if type == "object" then
+              pick(["setup", "side", "already", "gates", "contract_miss", "reason", "failed", "why"])
+              | (if .gates | type == "object"
+                 then .gates |= with_entries(.value |= (if type == "object" then pick(["value"]) else . end)) else . end)
+              | (if .contract_miss | type == "object" then .contract_miss |= pick(["age_s"]) else . end)
+              | (if .why | type == "object" then .why |= pick(["codes"]) else . end)
+            else . end) else . end
+        | tojson end' "$new/$n" > "$new/$n.tmp" 2>/dev/null \
+    || qd_die "a line of $n is not a JSON object (it could hold a ticker): nothing staged"
+  mv -f "$new/$n.tmp" "$new/$n"
+done
 for n in "${rooted[@]}"; do
   [[ -f "$new/$n" ]] || continue
   jq -R -r --argjson m "$map" '
