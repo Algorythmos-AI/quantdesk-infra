@@ -27,6 +27,21 @@ see the `quantdesk` project is in the wrong account.
 - **Slugs are lower-case `qd-…`** and are created by the owner exactly as below. Schedules use the Cron kind, time
   zone **America/New_York**. A grace covers the latest normal ping, early closes included.
 
+## The plan's limit: 20 checks
+
+The `quantdesk` project is on healthchecks.io's free plan, which holds **20 checks**; the table below names 23. The
+owner decided on 2026-12-20 to stay on the free plan and to leave these three out, because something else tells the
+owner when each job fails. Their jobs run as before: a ping to a check that does not exist is ignored.
+
+| Left out | What still tells the owner |
+|---|---|
+| `qd-execution-pager-check` | arming refuses `PAGER_UNVERIFIED` until a check passes; a crash or timeout pages through `qd-alert@` |
+| `qd-api-health-digest` | a digest that cannot be built fails its unit, and `qd-alert@` pages; the api and Postgres have their own live checks |
+| `qd-market-data-prune` | a failed or timed-out prune pages through `qd-alert@`; `qd-disk` pages when space runs low |
+
+**What is lost:** for these three, a job that never starts is silent. The project is then full: a new check needs one
+of the 20 to go, or a bigger plan.
+
 ## The checks
 
 Only slugs something pings, or that a release about to be deployed will ping, are created. Read from the code at the
