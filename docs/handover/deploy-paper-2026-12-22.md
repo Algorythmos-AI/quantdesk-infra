@@ -30,7 +30,7 @@ Already merged into `integration` (19 and 20 Dec):
 | api | #36 | `api.json` gains `env` (step 4) |
 | console | #69 | |
 | research | #24, #26 (QD-DEC-0005, **PROPOSED**), #27 (QD-EXP-0004, **PROPOSED**), #29, #30, #32 | merging #26 and #27 did **not** accept the records: acceptance is your own commit (§0.3) |
-| execution | #46, #47 (both `mutation` checks green) | every build from here on sends `position_intent`: see §10 item 1 |
+| execution | #46, #47 (both `mutation` checks green) | sends `position_intent`, as Monday's release #49 already does: see §10 item 1 |
 | options-clone | #37 | |
 | infra | #141, #150 | |
 
@@ -40,7 +40,7 @@ Still to do, in this order:
 |---|---|---|
 | 1 | You accept QD-DEC-0005 and QD-EXP-0004 on research `integration` (§0.3) | your figures file and `r1_protect_ceiling_s` |
 | 2 | Release PRs into `main`: api → console → research → execution → options-clone | Monday's deploy finished; research's only after row 1; your go-ahead before each merge |
-| 3 | Infra into `integration`: #144, #146, #153 (`qd-sm-read`: a disabled newest version reads absent), #151 (retargets to `integration` once #146 merges), then #142 | #142 only once research #30 is on `main` (row 2) |
+| 3 | Infra into `integration`: #144, #146, #153 (`qd-sm-read`: a disabled newest version reads absent), #151, then #142. #153 and #151 are based on #146's branch: retarget each to `integration` once #146 merges | #142 only once research #30 is on `main` (row 2) |
 | 4 | Infra release PR into `main` | row 3; your go-ahead |
 | 5 | This runbook (#152) into `integration` | row 3, so it describes what was released |
 
@@ -67,7 +67,8 @@ On the host you read each release's digest with `sudo qd-main-digest <app>`, as 
    `paper_balance_usd`, and `nonce` from `openssl rand -hex 32`. Put its `sha256sum` into QD-EXP-0004's
    `paper_figures_sha256`.
 2. Accept QD-DEC-0005 and QD-EXP-0004: your own commit on research `integration` setting each `status:` to
-   `ACCEPTED` (#26 and #27 merged them as PROPOSED), before research's release in §0.1. In the same commit set
+   `ACCEPTED` (#26 and #27 merged them as PROPOSED) and QD-EXP-0004's `r1_protect_ceiling_s` (research's check
+   refuses QD-EXP-0004 as accepted while it is null), before research's release in §0.1. In the same commit set
    QD-EXP-0003's `superseded_by: QD-EXP-0004` and `superseded_from: "2026-12-23"`.
 3. Leave `live_from` null. You set it only at the swap to live.
 4. `LATCH_BUILDS` and `EVIDENCE_BUILDS` are code constants in research (`armed.py`). Fill them after step 6 (§10); until
@@ -240,9 +241,13 @@ account, and after 16:30 NY Tuesday you run Tuesday's rehearsal exactly as Monda
 1. **P4 Stage 1's second-stop probe must have run with `with_sell_to_close` and passed, or Wednesday does not arm.**
    Every execution build after execution release #37 sends `position_intent`, the paper builds included, so this gates any arm
    at all. Read it in the run's `summary.json`, never the terminal: `second_stop_probe.with_sell_to_close.outcome` is
-   `refused` **and** `about_qty` is `true` (Alpaca refused a second sell-to-close stop beyond the position). `accepted`
-   fails. `skipped`, `error`, `unknown`, a refusal with `about_qty: false`, no result on file, or a run that did not
-   get that far are not an answer, so they also mean no arm. Stage 1 needs an open session (its checklist aims for
+   `refused`, `about_qty` is `true`, **and** the recorded `error` body says the sell exceeds the quantity held or
+   available (Alpaca refused a second sell-to-close stop beyond the position). `about_qty` is only a word match: a
+   refusal about `position_intent` itself, the options level or buying power can set it too, so the `error` text
+   decides; if it names anything but the quantity held, it is not a pass. `accepted` fails. `skipped`, `error`,
+   `unknown`, a refusal with `about_qty: false`, no result on file, or a run that did not get that far are not an
+   answer, so they also mean no arm. Stage 1 runs on market-data's data-key paper account, not `paper-main`; if the
+   two accounts' options levels differ, the answer may not carry over: check that they match before relying on it. Stage 1 needs an open session (its checklist aims for
    03:00 Sydney / 11:00 New York), never during a deploy, so Monday's or Tuesday's session is the last chance. The
    live path's fallback (execution release #37) has no paper support, so it is no way to arm on paper. If the probe
    fails or is missing, the slip date is Mon 28 Dec.
