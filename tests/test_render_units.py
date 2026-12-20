@@ -91,6 +91,7 @@ BAD: list[tuple[str, str, Any]] = [
     ("calendar with its own zone", "calendar", "Mon..Fri 07:30 UTC"),
     ("calendar with a New York zone", "calendar", "Mon..Fri 07:30 America/New_York"),
     ("calendar with shell characters", "calendar", "Mon..Fri 07:30;$(id)"),
+    ("calendar joining whole times with a comma", "calendar", "Mon..Fri 11:55,14:55"),
     ("unknown project", "project", "broker"),
     ("timeout too short", "timeout_s", 5),
     ("timeout too long", "timeout_s", 86400),
@@ -313,3 +314,11 @@ def test_a_failed_pager_check_is_a_warn_ping_never_an_urgent_unit_page() -> None
     assert ru.CHECK_FAILED == {("execution", "pager-check"): (3,)}
     for name in ("expiry-sweep", "eod-reconcile", "arm-window-check"):  # nothing else gains a quiet failure
         assert not [x for x in named_job("execution", name).splitlines() if x.startswith("SuccessExitStatus=")]
+
+
+def test_the_expiry_sweep_renders_at_11_55_and_14_55_new_york(tmp_path: Path) -> None:
+    """On 20 Dec the host's timer read `Mon..Fri 11:55,14:55`, which systemd runs at 11:14:55 and 11:55:55 New York:
+    the 14:55 do-not-exercise backstop never ran. The hours are listed in one field."""
+    assert ru.main(["--out", str(tmp_path), str(ROOT / "jobs" / "execution.yaml")]) == 0
+    timer = (tmp_path / "qd-execution-expiry-sweep.timer").read_text()
+    assert "OnCalendar=Mon..Fri 11,14:55 America/New_York\n" in timer
