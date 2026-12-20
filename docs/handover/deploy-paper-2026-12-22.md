@@ -15,19 +15,34 @@ paper deploy moves the clone's journal aside, and a rehearsal run after that sco
 
 ## 0. Before the window (no host)
 
-### 0.1 Merges (owner), in this order
+### 0.1 Merges and releases, in this order
 
-Each PR is a draft held until Monday's releases are merged. Merge into `integration`, then its release PR into `main`.
+State on Mon 21 Dec 07:00 Sydney (Sun 20 Dec 15:00 New York). Monday's live-path releases are on `main`; the paper
+code below is merged into `integration` and **not released**. Nothing here goes into any `main` until you confirm
+Monday's deploy is finished: `qd-deploy` takes whatever `:main` names at that moment. Each release is a PR
+`integration` → `main`, merged with a merge commit, and **only on your go-ahead, one at a time**.
 
-| # | Repo | PRs | Notes |
-|---|---|---|---|
-| 1 | core | #15 (merged Monday) | carries v0.4.0; the `v0.4.0` tag on main is your call |
-| 2 | api | #36 → release | `api.json` gains `env` (step 4) |
-| 3 | console | #69 → release | |
-| 4 | research | #26 (accept QD-DEC-0005), #27 (accept QD-EXP-0004, §0.3), #29, #30, #32, in that order → release | stacked |
-| 5 | execution | #46, then #47 (after its mutation check is green) → release | |
-| 6 | options-clone | #37 → release | |
-| 7 | infra | #144, #146, #153 (`qd-sm-read`: a disabled newest version reads absent), #151 (it retargets to integration once #146 merges), #141, #142 (only once research #30 is on main), #150 (only once api #36 is in integration) → release | |
+Already merged into `integration` (19 and 20 Dec):
+
+| Repo | PRs | Notes |
+|---|---|---|
+| core | #16 (v0.4.0) | on `main` through release #15 with Monday's releases; the `v0.4.0` tag is your call |
+| api | #36 | `api.json` gains `env` (step 4) |
+| console | #69 | |
+| research | #24, #26 (QD-DEC-0005, **PROPOSED**), #27 (QD-EXP-0004, **PROPOSED**), #29, #30, #32 | merging #26 and #27 did **not** accept the records: acceptance is your own commit (§0.3) |
+| execution | #46, #47 (both `mutation` checks green) | every build from here on sends `position_intent`: see §10 item 1 |
+| options-clone | #37 | |
+| infra | #141, #150 | |
+
+Still to do, in this order:
+
+| # | What | Waits for |
+|---|---|---|
+| 1 | You accept QD-DEC-0005 and QD-EXP-0004 on research `integration` (§0.3) | your figures file and `r1_protect_ceiling_s` |
+| 2 | Release PRs into `main`: api → console → research → execution → options-clone | Monday's deploy finished; research's only after row 1; your go-ahead before each merge |
+| 3 | Infra into `integration`: #144, #146, #153 (`qd-sm-read`: a disabled newest version reads absent), #151 (retargets to `integration` once #146 merges), then #142 | #142 only once research #30 is on `main` (row 2) |
+| 4 | Infra release PR into `main` | row 3; your go-ahead |
+| 5 | This runbook (#152) into `integration` | row 3, so it describes what was released |
 
 On the host you read each release's digest with `sudo qd-main-digest <app>`, as on Monday.
 
@@ -51,8 +66,9 @@ On the host you read each release's digest with `sudo qd-main-digest <app>`, as 
 1. Write `/srv/quantdesk/policy/paper-figures.json` (root-owned, 0600): the arming figures under `arm`,
    `paper_balance_usd`, and `nonce` from `openssl rand -hex 32`. Put its `sha256sum` into QD-EXP-0004's
    `paper_figures_sha256`.
-2. Accept QD-DEC-0005 and QD-EXP-0004 (research #26, #27). In QD-EXP-0003 set `superseded_by: QD-EXP-0004` and
-   `superseded_from: "2026-12-23"`.
+2. Accept QD-DEC-0005 and QD-EXP-0004: your own commit on research `integration` setting each `status:` to
+   `ACCEPTED` (#26 and #27 merged them as PROPOSED), before research's release in §0.1. In the same commit set
+   QD-EXP-0003's `superseded_by: QD-EXP-0004` and `superseded_from: "2026-12-23"`.
 3. Leave `live_from` null. You set it only at the swap to live.
 4. `LATCH_BUILDS` and `EVIDENCE_BUILDS` are code constants in research (`armed.py`). Fill them after step 6 (§10); until
    then every latch disarm scores as a fault, and R4/R5 read UNKNOWN.
@@ -221,11 +237,20 @@ account, and after 16:30 NY Tuesday you run Tuesday's rehearsal exactly as Monda
 
 ## 10. Before Wednesday's session
 
-1. Put execution's digest from step 6.4 into research's `LATCH_BUILDS` and `EVIDENCE_BUILDS` (one research PR), merge it,
+1. **P4 Stage 1's second-stop probe must have run with `with_sell_to_close` and passed, or Wednesday does not arm.**
+   Every execution build after execution release #37 sends `position_intent`, the paper builds included, so this gates any arm
+   at all. Read it in the run's `summary.json`, never the terminal: `second_stop_probe.with_sell_to_close.outcome` is
+   `refused` **and** `about_qty` is `true` (Alpaca refused a second sell-to-close stop beyond the position). `accepted`
+   fails. `skipped`, `error`, `unknown`, a refusal with `about_qty: false`, no result on file, or a run that did not
+   get that far are not an answer, so they also mean no arm. Stage 1 needs an open session (its checklist aims for
+   03:00 Sydney / 11:00 New York), never during a deploy, so Monday's or Tuesday's session is the last chance. The
+   live path's fallback (execution release #37) has no paper support, so it is no way to arm on paper. If the probe
+   fails or is missing, the slip date is Mon 28 Dec.
+2. Put execution's digest from step 6.4 into research's `LATCH_BUILDS` and `EVIDENCE_BUILDS` (one research PR), merge it,
    release it, and deploy it: `d=$(sudo qd-main-digest research); sudo qd-deploy research "$d"`.
-2. Wed 23 Dec: arm in the console only if Tuesday's disarmed day was clean and the go-live checklist passes. The dialog
-   shows the paper sentence, and it has no default dollar figure.
-3. Wed after 16:30 NY: `sudo qd-rehearsal <decisions file> 2026-12-23` (or `--no-paper-file`), the same evening. It runs
+3. Wed 23 Dec: arm in the console only if item 1 passed, Tuesday's disarmed day was clean and the go-live checklist
+   passes. The dialog shows the paper sentence, and it has no default dollar figure.
+4. Wed after 16:30 NY: `sudo qd-rehearsal <decisions file> 2026-12-23` (or `--no-paper-file`), the same evening. It runs
    QD-EXP-0003's closing report and then the armed command. Core prunes the delivery latches after about two days, so
    this cannot wait.
 
