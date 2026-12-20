@@ -5,4 +5,8 @@
 if [[ "${STUB_DATE_FAIL:-}" == 1 ]]; then exit 1; fi
 if [[ "$*" == "+%u %H%M %Z" ]]; then n="$STUB_NOW"; [[ -s "${STUB_STATE:-/nonexistent}/now" ]] && n=$(cat "$STUB_STATE/now"); echo "$n ${STUB_TZ:-EDT}"; exit 0; fi
 if [[ "$*" == "+%F" && "${TZ:-}" == America/New_York && -n "${STUB_TODAY:-}" ]]; then echo "$STUB_TODAY"; exit 0; fi
+# STUB_NY_NOW="YYYY-MM-DD HHMM" answers `+%F %H%M` asked in America/New_York (qd-rehearsal)
+if [[ "$*" == "+%F %H%M" && "${TZ:-}" == America/New_York && -n "${STUB_NY_NOW:-}" ]]; then echo "$STUB_NY_NOW"; exit 0; fi
+# STUB_UTC_TODAY answers `-u +%F` (qd-rehearsal's window start)
+if [[ "$*" == "-u +%F" && -n "${STUB_UTC_TODAY:-}" ]]; then echo "$STUB_UTC_TODAY"; exit 0; fi
 exec /bin/date "$@"

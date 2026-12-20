@@ -226,6 +226,8 @@ final refusal; any 429 halves it and pages. Details and the rules for the lent k
 - **The digest is the release.** `qd-deploy` asks the registry which digest the app's `:main` tag names and refuses
   any other, and refuses when it cannot ask or the app has no `:main` image yet. `--allow-non-main` is the owner's
   explicit word for another build (an `integration` build, an older release); it is written to the deploy record.
+  `sudo qd-main-digest <app>` (read-only) prints that same `:main` digest, and on stderr the commit whose commit tag
+  names it, so the owner can read it on any day, not only from `qd-deploy-notify`'s weekday notice.
 - **Refusals:** any app while the armed marker exists; the jobs-only engines while one of their jobs runs;
   execution, market-data, api and `base` inside the deploy window and in the 15 minutes before it opens (Mon–Fri 04:00–20:00 New York, one constant in
   `bin/qd-lib.sh`; holidays count as window days; an unreadable clock counts as inside); a second deploy while one

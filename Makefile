@@ -52,9 +52,11 @@ test:
 	tests/test_md_live.sh
 	tests/test_deploy_notify.sh
 	tests/test_sm_read.sh
+	tests/test_main_digest.sh
 	tests/test_status.sh
 	tests/test_disk_check.sh
 	tests/test_backup.sh
+	tests/test_rehearsal.sh
 	@if [ "$$(uname -s)" = Linux ] && sudo -n true 2>/dev/null; then sudo env "PATH=$$PATH" tests/test_render_secrets.sh; \
 	else tests/test_render_secrets.sh; fi
 	PY=$(PY) ci/units-verify.sh
