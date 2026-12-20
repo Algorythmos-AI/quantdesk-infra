@@ -75,6 +75,37 @@ if [[ "$host" == api.pushover.net ]]; then
   exit "${STUB_PO_EXIT:-0}"
 fi
 
+# market-data's /calendar under its real range rule, when STUB_MD_TODAY (its UTC date at the last refresh) is set:
+# coverage starts ten days before it (calendar_source.py), a range starting earlier is a 503 whose body is api.py's
+# {"error":{"codes":["CALENDAR_NOT_COVERED"],"detail":...}} (core's Calendar.session_for), and an answer is a /calendar
+# body whose sessions are the weekdays of the range (no holidays), then curl's -w code. STUB_MD_503=<code> answers
+# every /calendar call 503 with that code alone (nothing loaded, not serving, rate-limited).
+mdurl="$url"
+for a in "$@"; do [[ "$a" == http://172.30.0.21:8081/calendar\?* ]] && mdurl="$a"; done
+if [[ "$mdurl" == http://172.30.0.21:8081/calendar\?* && -n "${STUB_MD_503:-}" ]]; then
+  printf '{"error":{"codes":["%s"],"detail":""}}\n503' "$STUB_MD_503"
+  exit 0
+fi
+if [[ "$mdurl" == http://172.30.0.21:8081/calendar\?* && -n "${STUB_MD_TODAY:-}" ]]; then
+  q="${mdurl#*\?}"; s="${q#start=}"; s="${s%%&*}"; e="${q#*end=}"
+  python3 - "$s" "$e" "$STUB_MD_TODAY" <<'PY'
+import datetime as dt, json, sys
+s, e, today = (dt.date.fromisoformat(x) for x in sys.argv[1:4])
+if s < today - dt.timedelta(days=10):
+    print(json.dumps({"error": {"codes": ["CALENDAR_NOT_COVERED"], "detail": f"{s} is outside the held calendar"}}))
+    print(503); sys.exit(0)
+rows, d = [], s
+while d <= e:
+    if d.weekday() < 5:
+        rows.append({"date": d.isoformat(), "open": f"{d}T09:30:00-05:00", "close": f"{d}T16:00:00-05:00", "half_day": False})
+    d += dt.timedelta(days=1)
+cov = {"start": (today - dt.timedelta(days=10)).isoformat(), "end": (today + dt.timedelta(days=400)).isoformat()}
+print(json.dumps({"covers": cov, "sessions": rows, "start": s.isoformat(), "end": e.isoformat(),
+                  "quality": {"ok": True, "codes": []}}))
+print(200)
+PY
+  exit 0
+fi
 text=""; silent=""
 while (( $# )); do
   case "$1" in
