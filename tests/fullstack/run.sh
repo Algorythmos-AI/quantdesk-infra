@@ -50,8 +50,10 @@ openssl genrsa -out "$W/secrets/access_owner_key.pem" 2048 2>/dev/null
 chmod 0644 "$W"/secrets/*   # test values; on the host they are 0400 and owned by the app's uid
 
 # ---- the api's policy and scopes: test values, one probe key ------------------------------------------------------
+# `env` (D-032): required by the api from quantdesk-api #36 on (no default); an api before it refuses the key.
 cat >"$W/api/config/api.json" <<JSON
 {
+  "env": "paper",
   "access": {
     "team_domain": "qd-fullstack-test.cloudflareaccess.com",
     "audience": "$(hex 16)",
