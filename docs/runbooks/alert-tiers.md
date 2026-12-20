@@ -6,16 +6,31 @@ page ([telegram-paging.md](telegram-paging.md)); the helpers set it with the pri
 
 | Tier | Word in the page (priority) | Reaches the owner as | Means | Answer within |
 |---|---|---|---|---|
-| **URGENT** | `URGENT` (5) | Telegram, with sound | money, protection or the gateway may be affected now | minutes, at any hour of a session |
-| **WARN** | `ALERT` (4), `NOTICE` (3) | Telegram, with sound | something failed or was refused; the desk protected itself or nothing is at risk yet | before the next session |
+| **URGENT** | `URGENT` (5) | Pushover at emergency priority (repeats until acknowledged) and Telegram, with sound | money, protection or the gateway may be affected now | minutes, at any hour of a session |
+| **WARN** | `ALERT` (4), `NOTICE` (3) | `ALERT`: Pushover at high priority and Telegram, with sound; `NOTICE`: Telegram, with sound | something failed or was refused; the desk protected itself or nothing is at risk yet | before the next session |
 | **INFO** | `INFO` (1-2) | Telegram, silent; the 07:00 health digest | a summary, a notice or a "cleared"; nothing failed | when convenient |
 
-**Routing: the standard and today.** The operations standard is: URGENT reaches the phone so that it is heard at any
-hour, WARN goes to Telegram, INFO goes to the daily digest. Today all three go to the same Telegram chat; URGENT and
-WARN differ only in the word, INFO is sent at once but silently, and the 07:00 digest (the api's `health-digest` job)
-summarises service health, not the INFO pages of the day. Telegram has no priority that passes Do Not Disturb, so
-URGENT is heard only if Telegram is allowed in every Focus mode ([telegram-paging.md](telegram-paging.md)). Closing
-that difference is an owner decision (the last section).
+**Routing: the standard and today ([D-031](../decisions/D-031-second-pager.md)).** The operations standard is: URGENT
+reaches the phone so that it is heard at any hour, WARN goes to Telegram, INFO goes to the daily digest. Since D-031
+(2026-12-18) Pushover sits beside Telegram, routed by priority in one table, the same in core's pager and in the host's
+`qd_page`:
+
+| Priority | Word | Telegram | Pushover |
+|---|---|---|---|
+| 5 | URGENT | yes | emergency priority (2): repeats every 60 s for up to 50 minutes until acknowledged, through silent and Focus modes |
+| 4 | ALERT | yes | high priority (1) |
+| 3 and below | NOTICE, INFO | yes (INFO silent) | no |
+
+A priority-5 page counts as delivered when either channel took it; each channel has its own spool and dedupe; when one
+channel fails and the other works, the working one carries "Pushover did not accept a page" or "Telegram did not accept
+a page" (once a New York day per failed channel). **Pushover applies only where it is configured and the code that
+routes to it is released and deployed**: the host's `qd_page` and an app's pager use Pushover only when both Pushover
+secrets hold a value. While a secret has no value (its file holds the absent marker), or on a host or app release that
+predates D-031, every page goes to Telegram alone, as before: URGENT and WARN then differ only in the word, and URGENT
+is heard only if Telegram is allowed in every Focus mode ([telegram-paging.md](telegram-paging.md)). `sudo qd-status`,
+section "paging", shows whether Pushover is configured on the host (never a value). INFO is sent at once but silently,
+and the 07:00 digest (the api's `health-digest` job) summarises service health, not the INFO pages of the day; folding
+INFO into the digest is still an owner decision (the last section).
 
 A dead-man alert from healthchecks.io ([../../monitoring/healthchecks.md](../../monitoring/healthchecks.md)) does not
 carry these words: it is sent by healthchecks.io's own Telegram integration and names the check. Its tier is in the
@@ -75,6 +90,7 @@ and job pings added with #57. A check added there gets its row here in the same 
 |---|---|---|
 | `qd-execution` | URGENT | Alpaca app: positions and their stops (the broker-side stops are the backstop); then the host. Once [execution #41](https://github.com/Algorythmos-AI/quantdesk-execution/pull/41) is released, read the reason word in healthchecks.io, the body of the check's last `/fail` ping: the first failing condition of the fit rule (`JOURNAL_FAILURE`, `LEASE_NOT_HELD`, `BROKER_VIEW_STALE`, `RECONCILE_MISMATCH`, `BROKER_CLOCK_STALE`, `CALENDAR_NOT_COVERED`, `TRADE_STREAM_DOWN`, `UNPROTECTED_LATCH`, `POSITION_UNPROTECTED`, `ENTITLEMENT_LOST`, `PAGE_LOST`, `PAGER_UNAVAILABLE`, or `FIT_UNREADABLE`): [../../monitoring/healthchecks.md](../../monitoring/healthchecks.md), "the fit rule" |
 | `qd-api-desk-watch` (created for [api #30](https://github.com/Algorythmos-AI/quantdesk-api/pull/30)) | URGENT | the word is the body of the check's last `/fail` ping, in healthchecks.io. `SNAPSHOT_STALE`: execution's snapshots stopped reaching the api, so treat it as `qd-execution` above; `POSITION_UNPROTECTED`: Alpaca app, is the position protected? If not, [kill-and-flatten.md](kill-and-flatten.md) state 1 at least; `DB_UNREADABLE`: `sudo qd-status`, Postgres |
+| `qd-api-page-lost` (created for [api #34](https://github.com/Algorythmos-AI/quantdesk-api/pull/34); reaches you by email or SMS from healthchecks.io, not Pushover or Telegram) | URGENT | a priority-5 page reached neither Pushover nor Telegram, so you may have missed an URGENT page. Alpaca app: positions and their stops; then each engine's journal and `sudo docker compose -p qd-platform logs --since 1h api` (`page_lost`) to see what was lost. Then fix the channel ("Pushover did not accept a page" above). `PAGER_UNAVAILABLE` (no loss yet): the api cannot build its pager, so no page can go out; `sudo qd-status`, section "paging". Clear a loss with `sudo qd-job api clear-page-lost job clear-page-lost --through <last_at>`, with `<last_at>` copied exactly as the command without `--through` prints it (`...Z`): [../../monitoring/healthchecks.md](../../monitoring/healthchecks.md), "`qd-api-page-lost`" |
 | `qd-api-clone-heartbeat` (created for api #30) | URGENT | the word as above. `HEARTBEAT_STALE`: the clone's session may have stopped; Alpaca app: positions and their stops, then `journalctl -u qd-options-clone-session`; `DB_UNREADABLE`: as above |
 | `qd-market-data-live` (04:00-19:55 New York) | URGENT | no data means no entries: `sudo qd-status`, then market-data's log |
 | `qd-anchor` | URGENT | as `qd-anchor failed` above |
@@ -172,6 +188,8 @@ Every code is sent as `market data` with the code, once per key while it keeps f
 | `STREAM_INTERNAL_ERROR`, `STREAM_SYMBOL_LIMIT` | 4 (WARN) | a stream error the service recovers from, or too many symbols asked for | market-data's log before the next session |
 | `ARCHIVE_NOT_CONFIGURED`, `ARCHIVE_UPLOAD_FAILED` | 4 (WARN) | the day's tape did not reach R2 | `journalctl -u qd-market-data-tape-archive`; the next run uploads what is due |
 | `TAPE_LOCKED` (key `md-archive-locked`) | 4 (WARN) | the archive run found the tape lock held (a prune run by hand was running) and did nothing; it is not retried before the next scheduled run, which resolves the page | `journalctl -u qd-market-data-tape-archive`; do not run a prune by hand between 17:00 and 19:00 |
+| `TAPE_HEADROOM_LOW` (key `md-tape-headroom`; once market-data's tape-headroom change is released) | 4 (WARN) | the tape's buffer reached half its bound: no row is lost yet, but a burst twice as long would have been. Resolved once the buffer is back under a tenth; `/health` check `tape_headroom` is degraded meanwhile | `/health` header `x-qd-tape-buffer-pct`; that night's `p2-report` `tape_headroom` line. The margin is gone: [postmortems/2026-12-tape-row-loss.md](../postmortems/2026-12-tape-row-loss.md), and market-data's `docs/tape-capacity.md`, "How we will know" |
+| `TAPE_SESSION_INCOMPLETE` (key `md-tape-incomplete-<date>`; once that change is released) | 4 (WARN) | the service sealed a session with dropped rows (17:00:15 New York); the page names the date and the cause that dropped the most: `backlog`, `write`, `stop`, `late`, `disk` | `p2-report` for that date (`complete=no`, the drop counts by cause); `backlog` is a capacity shortfall: the post-mortem above |
 | `CALENDAR_STALE`, `CALENDAR_NOT_COVERED` (keys `md-calendar-stale`, `md-calendar-uncovered`; once [market-data #48](https://github.com/Algorythmos-AI/quantdesk-market-data/pull/48) is released) | 4 (WARN) | the held calendar is over 24 h old, or does not reach today and the next three sessions; sent once when it goes bad, and once more if it worsens from stale to not covered. market-data keeps serving | `/calendar`: `age_s` and `quality.codes` (with the last refresh failure); then market-data's log. Do not arm until `quality.ok` is true ([go-live-checklist.md](go-live-checklist.md), "Start order", step 5) |
 | the same codes, key `md-calendar-0900` (once #48 is released) | 5 (URGENT) from 09:00 to 09:30 New York; 4 (WARN) if first checked later, up to 16:00 | the calendar is still not sound on the morning of a session day (a weekend, or a holiday the calendar holds, is not one; an uncovered weekday is); once per New York day | the same; do not arm today until `quality.ok` is true |
 
@@ -214,7 +232,8 @@ Each of these can reach the phone and has no row above. Until it has one, treat 
 1. **Routing.** Whether URGENT gets a channel that passes Do Not Disturb (a phone call or a second app), and whether
    INFO pages are folded into the 07:00 digest instead of being sent one by one. Both are changes in core's pager and
    the host's `qd_page`, not here. **The first half is decided: [D-031](../decisions/D-031-second-pager.md)
-   (2026-12-18)**, Pushover beside Telegram for URGENT (emergency priority) and ALERT (high priority). That change is in
-   progress; until it is released the table above describes what happens. The INFO digest stays open.
+   (2026-12-18)**, Pushover beside Telegram for URGENT (emergency priority) and ALERT (high priority), routed as
+   "Routing" above says, with Telegram alone wherever Pushover is not configured or not yet released. The INFO digest
+   stays open.
 2. **Execution's tiers.** Execution sends every code at priority 5. The codes with a lower "standard tier" above would
    then be heard as WARN or INFO. That is a change in quantdesk-execution's `runtime.py`.
