@@ -63,6 +63,8 @@ PROJECTS = ("api", "console", "execution", "market-data", "gap-hunter", "options
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,30}[a-z0-9]$")
 CALENDAR = re.compile(r"^[A-Za-z0-9 ,.:*/~-]{3,80}$")
 ZONE_WORDS = re.compile(r"UTC|America|Europe|Asia|Australia|Etc|GMT")
+# systemd reads "11:55,14:55" as hour 11, minute 55 or 14, second 55 (11:14:55 and 11:55:55): a list goes in one field
+WHOLE_TIMES_LISTED = re.compile(r"\d:\d\d,\d")
 ARG = re.compile(r"^[A-Za-z0-9._=:/-]{1,64}$")
 MEMORY = re.compile(r"^[1-9][0-9]{0,5}[MG]$")
 DESCRIPTION = re.compile(r"^[A-Za-z0-9 ,.:;()/'_-]{0,120}$")
@@ -130,6 +132,8 @@ def validate(doc: Any, source: str) -> list[dict[str, Any]]:
             raise Invalid(f"{where}: project must be one of {', '.join(PROJECTS)}")
         if not isinstance(cal, str) or not CALENDAR.match(cal) or ZONE_WORDS.search(cal):
             raise Invalid(f"{where}: calendar must be an OnCalendar expression without a time zone")
+        if WHOLE_TIMES_LISTED.search(cal):
+            raise Invalid(f"{where}: calendar joins whole times with a comma; list the hours instead (11,14:55)")
         t = job["timeout_s"]
         if not isinstance(t, int) or isinstance(t, bool) or not 30 <= t <= 43200:
             raise Invalid(f"{where}: timeout_s must be an integer from 30 to 43200")
