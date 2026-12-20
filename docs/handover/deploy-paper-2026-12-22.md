@@ -242,7 +242,8 @@ account, and after 16:30 NY Tuesday you run Tuesday's rehearsal exactly as Monda
    Every execution build after execution release #37 sends `position_intent`, the paper builds included, so this gates any arm
    at all. Read it in the run's `summary.json`, never the terminal: `second_stop_probe.with_sell_to_close.outcome` is
    `refused`, `about_qty` is `true`, **and** the recorded `error` body says the sell exceeds the quantity held or
-   available (Alpaca refused a second sell-to-close stop beyond the position). `about_qty` is only a word match: a
+   available, or that the account may not sell uncovered options (either way Alpaca refused a second sell-to-close
+   stop beyond the position). The top-level `second_stop_probe.outcome` is the plain probe's, not this gate. `about_qty` is only a word match: a
    refusal about `position_intent` itself, the options level or buying power can set it too, so the `error` text
    decides; if it names anything but the quantity held, it is not a pass. `accepted` fails. `skipped`, `error`,
    `unknown`, a refusal with `about_qty: false`, no result on file, or a run that did not get that far are not an
