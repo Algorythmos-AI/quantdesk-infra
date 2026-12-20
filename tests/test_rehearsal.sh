@@ -576,6 +576,17 @@ check "the api's arm and disarm audit rows of the day: action, ts, actor kind, r
     && grep -q \"ts::timestamptz <= '2026-12-21T16:00:00-05:00'::timestamptz\" '$STUB_LOG' && ! grep -q 'substr(ts' '$STUB_LOG' \
     && jq -e '.sources | map(.staged) | index(\"api-audit.jsonl\")' '$STAGE/manifest.json' >/dev/null"
 rm -rf "$T"
+# a half day never ends a span: with 18 Dec a half day, 21 Dec's span opens at 17 Dec's close (fourth audit)
+setup; export STUB_PSQL_ROWS='{"action":"arm","ts":"2026-12-21T14:00:00.734512Z","actor_kind":"owner","reason":null,"issued_at":"2026-12-21T14:00:00Z","env":"paper"}'
+CAL=$(jq -c '.sessions |= ([{date: "2026-12-17", open: "2026-12-17T09:30:00-05:00", close: "2026-12-17T16:00:00-05:00", half_day: false}]
+  + map(if .date == "2026-12-18" then .close = "2026-12-18T13:00:00-05:00" | .half_day = true else . end))' <<<"$CAL")
+export STUB_CURL_ANSWER="$CAL"$'\n'200
+run "$LAB" "$D"
+check "a half day never ends a span: the audit window opens at the previous full session's close" \
+  bash -c "test $rc = 0 && test -s '$STAGE/api-audit.jsonl' \
+    && grep -q \"ts::timestamptz > '2026-12-17T16:00:00-05:00'::timestamptz\" '$STUB_LOG' \
+    && ! grep -q '2026-12-18T13:00:00-05:00' '$STUB_LOG'"
+rm -rf "$T"
 # the window opens at the previous session's close by the staged calendar: with none in it, nothing can say when
 setup; export STUB_PSQL_ROWS='{"action":"arm","ts":"2026-12-21T00:30:00Z","actor_kind":"owner","reason":null,"issued_at":"2026-12-21T00:30:00Z","env":"paper"}'
 CAL=$(jq -c '.sessions |= map(select(.date != "2026-12-18"))' <<<"$CAL"); export STUB_CURL_ANSWER="$CAL"$'\n'200
