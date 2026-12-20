@@ -498,6 +498,7 @@ check "the api's arm and disarm audit rows of the day: action, ts, actor kind, r
     && grep -q \"WHEN payload::json ->> 'via' = 'access' AND actor <> 'execution' THEN 'owner'\" '$STUB_LOG' \
     && grep -q \"WHEN payload::json ->> 'via' = 'gateway-1' AND actor = 'execution' THEN 'execution'\" '$STUB_LOG' \
     && grep -q \"ELSE 'unknown' END\" '$STUB_LOG' \
+    && grep -q \"WHEN action = 'disarm' THEN payload::json #>> '{record,ts}' END\" '$STUB_LOG' \
     && grep -q \"ts::timestamptz > '2026-12-18T16:00:00-05:00'::timestamptz\" '$STUB_LOG' \
     && grep -q \"ts::timestamptz <= '2026-12-21T16:00:00-05:00'::timestamptz\" '$STUB_LOG' && ! grep -q 'substr(ts' '$STUB_LOG' \
     && jq -e '.sources | map(.staged) | index(\"api-audit.jsonl\")' '$STAGE/manifest.json' >/dev/null"

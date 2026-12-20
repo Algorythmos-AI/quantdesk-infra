@@ -615,7 +615,8 @@ if [[ -f "$new/clone-decisions.jsonl" ]]; then src clone-decisions.jsonl "$decis
 # `unknown` for anything else (another key, or a key whose record names another actor): research never matches an
 # `unknown` row to an owner's arm. The owner's actor label never leaves postgres. Then a disarm's reason_code, and an
 # arm's record issued_at and env (the api writes issued_at to the second and execution journals it unchanged, so
-# research matches an owner's arm to execution's by it; no other payload field), read through docker exec into
+# research matches an owner's arm to execution's by it), and a disarm's record ts as its issued_at (execution sends
+# the record it journals, so research reads a disarm in both places once; no other payload field), read through docker exec into
 # postgres as qd-backup does. A row with any other shape refuses; postgres not running or the query failing stages no file (research reads it as unknown).
 # The rows are those from the previous session's close to this session's close, both from the staged calendar (New
 # York times with their offset: an owner arm issued the evening before, e.g. 19:00-20:00 New York, is in it). With no
@@ -628,7 +629,8 @@ audit_sql="SELECT json_build_object('action', action, 'ts', ts,
                      WHEN payload::json ->> 'via' = '$exec_kid' AND actor = 'execution' THEN 'execution'
                      ELSE 'unknown' END,
   'reason', CASE WHEN action = 'disarm' THEN coalesce(payload::json #>> '{record,reason_code}', payload::json ->> 'reason_code') END,
-  'issued_at', CASE WHEN action = 'arm' THEN payload::json #>> '{record,issued_at}' END,
+  'issued_at', CASE WHEN action = 'arm' THEN payload::json #>> '{record,issued_at}'
+                    WHEN action = 'disarm' THEN payload::json #>> '{record,ts}' END,
   'env', CASE WHEN action = 'arm' THEN payload::json #>> '{record,env}' END)
   FROM audit WHERE action IN ('arm', 'disarm')
     AND ts::timestamptz > '$prev_close'::timestamptz AND ts::timestamptz <= '$day_close'::timestamptz ORDER BY seq"
