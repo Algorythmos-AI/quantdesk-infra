@@ -6,16 +6,31 @@ page ([telegram-paging.md](telegram-paging.md)); the helpers set it with the pri
 
 | Tier | Word in the page (priority) | Reaches the owner as | Means | Answer within |
 |---|---|---|---|---|
-| **URGENT** | `URGENT` (5) | Telegram, with sound | money, protection or the gateway may be affected now | minutes, at any hour of a session |
-| **WARN** | `ALERT` (4), `NOTICE` (3) | Telegram, with sound | something failed or was refused; the desk protected itself or nothing is at risk yet | before the next session |
+| **URGENT** | `URGENT` (5) | Pushover at emergency priority (repeats until acknowledged) and Telegram, with sound | money, protection or the gateway may be affected now | minutes, at any hour of a session |
+| **WARN** | `ALERT` (4), `NOTICE` (3) | `ALERT`: Pushover at high priority and Telegram, with sound; `NOTICE`: Telegram, with sound | something failed or was refused; the desk protected itself or nothing is at risk yet | before the next session |
 | **INFO** | `INFO` (1-2) | Telegram, silent; the 07:00 health digest | a summary, a notice or a "cleared"; nothing failed | when convenient |
 
-**Routing: the standard and today.** The operations standard is: URGENT reaches the phone so that it is heard at any
-hour, WARN goes to Telegram, INFO goes to the daily digest. Today all three go to the same Telegram chat; URGENT and
-WARN differ only in the word, INFO is sent at once but silently, and the 07:00 digest (the api's `health-digest` job)
-summarises service health, not the INFO pages of the day. Telegram has no priority that passes Do Not Disturb, so
-URGENT is heard only if Telegram is allowed in every Focus mode ([telegram-paging.md](telegram-paging.md)). Closing
-that difference is an owner decision (the last section).
+**Routing: the standard and today ([D-031](../decisions/D-031-second-pager.md)).** The operations standard is: URGENT
+reaches the phone so that it is heard at any hour, WARN goes to Telegram, INFO goes to the daily digest. Since D-031
+(2026-12-18) Pushover sits beside Telegram, routed by priority in one table, the same in core's pager and in the host's
+`qd_page`:
+
+| Priority | Word | Telegram | Pushover |
+|---|---|---|---|
+| 5 | URGENT | yes | emergency priority (2): repeats every 60 s for up to 50 minutes until acknowledged, through silent and Focus modes |
+| 4 | ALERT | yes | high priority (1) |
+| 3 and below | NOTICE, INFO | yes (INFO silent) | no |
+
+A priority-5 page counts as delivered when either channel took it; each channel has its own spool and dedupe; when one
+channel fails and the other works, the working one carries "Pushover did not accept a page" or "Telegram did not accept
+a page" (once a New York day per failed channel). **Pushover applies only where it is configured and the code that
+routes to it is released and deployed**: the host's `qd_page` and an app's pager use Pushover only when both Pushover
+secrets hold a value. While a secret has no value (its file holds the absent marker), or on a host or app release that
+predates D-031, every page goes to Telegram alone, as before: URGENT and WARN then differ only in the word, and URGENT
+is heard only if Telegram is allowed in every Focus mode ([telegram-paging.md](telegram-paging.md)). `sudo qd-status`,
+section "paging", shows whether Pushover is configured on the host (never a value). INFO is sent at once but silently,
+and the 07:00 digest (the api's `health-digest` job) summarises service health, not the INFO pages of the day; folding
+INFO into the digest is still an owner decision (the last section).
 
 A dead-man alert from healthchecks.io ([../../monitoring/healthchecks.md](../../monitoring/healthchecks.md)) does not
 carry these words: it is sent by healthchecks.io's own Telegram integration and names the check. Its tier is in the
@@ -217,7 +232,8 @@ Each of these can reach the phone and has no row above. Until it has one, treat 
 1. **Routing.** Whether URGENT gets a channel that passes Do Not Disturb (a phone call or a second app), and whether
    INFO pages are folded into the 07:00 digest instead of being sent one by one. Both are changes in core's pager and
    the host's `qd_page`, not here. **The first half is decided: [D-031](../decisions/D-031-second-pager.md)
-   (2026-12-18)**, Pushover beside Telegram for URGENT (emergency priority) and ALERT (high priority). That change is in
-   progress; until it is released the table above describes what happens. The INFO digest stays open.
+   (2026-12-18)**, Pushover beside Telegram for URGENT (emergency priority) and ALERT (high priority), routed as
+   "Routing" above says, with Telegram alone wherever Pushover is not configured or not yet released. The INFO digest
+   stays open.
 2. **Execution's tiers.** Execution sends every code at priority 5. The codes with a lower "standard tier" above would
    then be heard as WARN or INFO. That is a change in quantdesk-execution's `runtime.py`.

@@ -208,7 +208,13 @@ sudo qd-deploy console sha256:<CONSOLE_DIGEST>
 sudo qd-status
 ```
 Digests come from each repository's CI job summary (`main` from the first release; `integration` in P1, see step
-3). The api's container health check is `/livez`, so a deploy before `serve --init` passes but `/readyz` stays 503,
+3). On the host, `sudo qd-main-digest <app>` prints the digest the app's `:main` tag names now, alone on stdout, read
+with the host's GHCR read token the same way `qd-deploy` checks it; on stderr it names the commit whose `sha-<commit>`
+tag (the bare `<commit>` for options-clone and research) names the same digest, so you can compare it with the
+release's merge commit, or says "commit not known". It deploys nothing. It exits 1 with nothing on stdout when the app
+has no `:main` image yet or the registry does not answer, so
+`sudo qd-deploy <app> "$(sudo qd-main-digest <app>)"` then refuses instead of deploying something else. Read the
+digest again after any release merge: a new `:main` makes the old one refused as "not the :main digest". The api's container health check is `/livez`, so a deploy before `serve --init` passes but `/readyz` stays 503,
 `/health` shows the journals down and the 16:50 `audit-anchor` job exits 1 and pages: hence the order above.
 
 ## 5b. Engines, market-data and execution (when their phase comes)
