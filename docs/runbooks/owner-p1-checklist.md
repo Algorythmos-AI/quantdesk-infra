@@ -50,7 +50,8 @@ gcloud compute ssh <VM_NAME> --zone=<ZONE> --tunnel-through-iap -- \
      hardware-key or one-time-PIN method; session duration short (e.g. 8 h). Copy the application's AUD tag for the
      api's configuration (not a secret).
    - Optionally a second Access application for the api's ingest path, with a service token for the cloud
-     routines' second target → `qd-api-ingest-keys` as the api's README describes.
+     routines' second target → `qd-api-ingest-keys` as the api's README describes. The full steps (hostname, path
+     rule, Access, key, restart, test, rollback): [routine-ingest.md](routine-ingest.md).
    - Notifications → tunnel health alert to the owner's email.
 
 6. **The api's step-up secret** (`qd-api-totp-secret`): generate a base32 TOTP seed on a trusted machine, e.g.
