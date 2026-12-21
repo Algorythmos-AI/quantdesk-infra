@@ -32,7 +32,7 @@ Already merged into `integration` (19 and 20 Dec):
 | research | #24, #26 (QD-DEC-0005, **PROPOSED**), #27 (QD-EXP-0004, **PROPOSED**), #29, #30, #32 | merging #26 and #27 did **not** accept the records: acceptance is your own commit (§0.3) |
 | execution | #46, #47 (both `mutation` checks green) | sends `position_intent`, as Monday's release #49 already does: see §10 item 1 |
 | options-clone | #37 | |
-| infra | #141, #150 | |
+| infra | #141, #150, #160 (21 Dec) | #160: `qd-install-units` runs `qd-egress-reset` after its Docker restart (step 3) |
 
 Still to do, in this order:
 
@@ -126,6 +126,13 @@ sudo systemctl stop 'qd-execution-*.timer'      # the install re-enables them; k
 
 The install's Docker restart renders the secrets: the paper pair (enabled in 0.2.4) renders, and the live files stay as
 they were until you disable the live pair in step 6.2.
+
+Read: the install ends `exit 0`, and its output has `qd-egress-reset: egress-proxy restarted, healthy`,
+`cloudflared restarted, healthy` and `proxy -> api.telegram.org: tunnel opened (200)`. The console drops for under a
+minute while cloudflared restarts. Why: Docker runs with live-restore, so the daemon restart leaves the containers
+running, and on 21 Dec the proxy then answered 503 to every new connection for two hours (pages lost, execution blind
+to the broker) until it was restarted (infra #160). If the install exits 1 naming "the way out", run
+`sudo qd-egress-reset` once; if that still does not print `tunnel opened (200)`, stop and go to the rollback.
 
 ## 4. Api, then console
 
@@ -284,7 +291,10 @@ account, and after 16:30 NY Tuesday you run Tuesday's rehearsal exactly as Monda
 6. Infra: `sudo git -C /srv/quantdesk/infra checkout $(cat ~/paper-infra-before.txt)`,
    `sudo /srv/quantdesk/infra/bin/qd-install-units`, `sudo systemctl start qd-secrets.service`. The install re-enables the
    execution and clone timers: stop them again (`sudo systemctl stop 'qd-execution-*.timer' 'qd-options-clone-*.timer'`)
-   until step 8.
+   until step 8. The infra you go back to predates #160, so its install does not reset the way out: do it by hand,
+   `sudo docker restart qd-platform-egress-proxy-1 qd-platform-cloudflared-1`, and after two minutes
+   `sudo docker logs --since 2m qd-platform-egress-proxy-1 2>&1 | grep -c '"status":200'` must print more than 0
+   (any 503 there: restart the proxy again).
 7. State: move `/srv/quantdesk/execution` aside as `execution.paper-main.<UTC time>` and move the dated `live-main` folder
    back. Do the same for `/srv/quantdesk/options-clone`.
 8. (Same rule as step 3: only apps deployed exit 0 tonight.) `sudo qd-rollback execution`, `sudo qd-rollback options-clone` (the old infra has no `/data/owner` mount, so the new
@@ -298,5 +308,7 @@ account, and after 16:30 NY Tuesday you run Tuesday's rehearsal exactly as Monda
 - Execution is stopped before the infra checkout, because the checkout and the install render the new secrets.
 - The live pair is disabled in step 6, with execution down, not in the pre-flight.
 - The proxy check runs last (step 8), with market-data stopped too, so that `qd-up` starts only new images.
+- The install's own egress reset (infra #160, after the 21 Dec outage) is read in step 3, and done by hand in rollback
+  step 6; the design predates it.
 - The rollback re-enables the live key versions and rolls back the clone and research; the design's §12a missed these.
 - The api and console deploy opens a short window in which the desk reads late, because api #36 accepts one ref only.
