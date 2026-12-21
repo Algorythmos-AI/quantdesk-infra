@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# After Docker's daemon restarts (qd-install-units): restart the two containers that leave the host, the egress proxy
+# and cloudflared, then prove one CONNECT through the proxy reaches the internet.
+#
+# Why: the daemon runs with live-restore (gcp/vm/cloud-init.yaml), so a `systemctl restart docker` leaves every
+# container running, and qd-firewall re-applies its chains under them. On 21 Dec 2026 the proxy then answered 503 to
+# every new CONNECT (Telegram, Pushover, hc-ping, Alpaca, Cloudflare Access) for two hours, while it read healthy and
+# connections opened before the restart carried on: pages were lost, execution lost its broker view, and nothing said
+# so but the lost pages. A restart of the proxy ended it. Nothing else here restarts: the apps reach the internet only
+# through the proxy.
+#
+# The probe is a throwaway curl container at api's job address (172.30.0.14, allowed to the paging hosts) asking the
+# proxy for a tunnel to api.telegram.org: 200 means the proxy reached it. Nothing is sent through the tunnel.
+#   sudo qd-egress-reset        exit 0: both healthy and the probe passed; 1: not (the output says which)
+set -uo pipefail
+QD_PROG=qd-egress-reset
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+[[ "$(id -u)" -eq 0 ]] || qd_die "run with sudo"
+
+CURL=curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+PROBE_IP=172.30.0.14
+PROBE_URL=https://api.telegram.org/
+WAIT_S="${QD_EGRESS_WAIT_S:-60}"
+TRIES="${QD_EGRESS_TRIES:-3}"
+fail=0
+
+for svc in egress-proxy cloudflared; do
+  cid=$(qd_compose qd-platform ps -q "$svc" 2>/dev/null </dev/null | head -1)
+  if [[ -z "$cid" ]]; then
+    qd_log "$svc is not running: start it with sudo qd-up"
+    fail=1
+    continue
+  fi
+  qd_docker_quick restart "$cid" >/dev/null || { qd_log "$svc: restart failed"; fail=1; continue; }
+  state=unknown
+  for (( i = 0; i < WAIT_S; i += 2 )); do
+    state=$(docker inspect --format '{{.State.Status}}/{{if .State.Health}}{{.State.Health.Status}}{{else}}no-check{{end}}' "$cid" 2>/dev/null </dev/null) || state=unknown
+    [[ "$state" == running/healthy ]] && break
+    sleep 2
+  done
+  if [[ "$state" == running/healthy ]]; then echo "$QD_PROG: $svc restarted, healthy"; else qd_log "$svc restarted but reads $state"; fail=1; fi
+done
+
+if docker network inspect qd-internal --format '{{range .Containers}}{{.IPv4Address}} {{end}}' 2>/dev/null </dev/null \
+  | grep -q "$PROBE_IP/"; then
+  qd_log "probe skipped: $PROBE_IP is in use (an api job is running); run sudo qd-egress-reset again after it ends"
+  exit 1
+fi
+answer=""
+for (( t = 1; t <= TRIES; t++ )); do
+  answer=$(timeout -k 5 30 docker run --rm --network qd-internal --ip "$PROBE_IP" --read-only --cap-drop ALL \
+    --security-opt no-new-privileges "$CURL" -s -o /dev/null --max-time 10 -x http://172.30.0.2:3128 \
+    -w '%{http_connect}' "$PROBE_URL" 2>/dev/null </dev/null) || true
+  [[ "$answer" == 200 ]] && break
+  (( t < TRIES )) && sleep 5
+done
+if [[ "$answer" == 200 ]]; then
+  echo "$QD_PROG: proxy -> api.telegram.org: tunnel opened (200)"
+else
+  qd_log "proxy -> api.telegram.org: answered '${answer:-nothing}' (want 200): pages and the broker cannot leave the host; sudo docker logs qd-platform-egress-proxy-1 --since 5m"
+  fail=1
+fi
+exit "$fail"
