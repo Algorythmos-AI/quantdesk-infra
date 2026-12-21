@@ -1,6 +1,6 @@
 # Routine ingest: the cloud routines' second target (owner steps)
 
-The owner's cloud routines (Claude cloud scheduled tasks) send their radar and options editions, and the journal, to
+The owner's cloud routines (scheduled tasks in the owner's hosted workspace) send their radar and options editions, and the journal, to
 the api's `POST /ingest/{doc}` as a second target. This runbook sets up the path. The owner does every step. An agent
 never sees, types or stores any value named here, never reaches the host or the GCP project, and never changes
 Cloudflare.
@@ -210,7 +210,7 @@ The environment's **Network secrets** feature keeps a value out of the session (
 hosts you list). It would suit the two Access headers, but not the HMAC key, which the sender must read to sign.
 Moving the Access pair there needs a sender that does not require `QD_ACCESS_*`: a later change, not this runbook.
 
-claude.ai/code → the routine's **Cloud environment** → the settings icon → **Edit cloud environment**:
+The routine's settings page → **Cloud environment** → the settings icon → **Edit cloud environment**:
 
 - **Environment variables** (`.env` style, one per line; paste each value from the clipboard or from the Cloudflare
   page, then clear the clipboard: `pbcopy </dev/null`):
