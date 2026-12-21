@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Is today, in New York, a day with no session? Run by the ExecCondition of qd-execution-arm-window-check
-# (bin/qd-render-units, CONDITIONS):
-#   ExecCondition=/bin/sh -c 'test "$$(/usr/local/sbin/qd-session-today)" != closed'
+# Is today, in New York, a day with no session? Run by the ExecCondition of each job in bin/qd-render-units CONDITIONS,
+# with the job's name as its one argument (it only names the job in the notice; any other word reads as arm-window-check):
+#   ExecCondition=/bin/sh -c 'test "$$(/usr/local/sbin/qd-session-today arm-window-check)" != closed'
 # Audit C3: on a full market holiday the 09:20 check finds NO_SESSION_TODAY, exits 3 and pages URGENT twice
-# (execution's ARM_WINDOW_NOT_READY and qd-alert@). A half day has a session and is checked as any other day.
+# (execution's ARM_WINDOW_NOT_READY and qd-alert@). Audit of 21 Dec 2026: options-clone's 08:55 pre-open pipeline check
+# looks, on a holiday, for the next session's radar edition, which is built only on that session's morning, so it
+# pages on every holiday. A half day has a session and is checked as any other day.
 #
 # Contract: this prints exactly `closed` on stdout on a positive answer, and nothing on stdout otherwise; everything
 # else goes to stderr (the journal). The exit status means nothing. systemd skips a unit whose ExecCondition exits
@@ -19,6 +21,14 @@
 # Each skip is logged with the calendar's covers, fetched_at and row counts, and sent as one silent INFO notice.
 URL=http://172.30.0.21:8081/calendar     # market-data's fixed address (compose/qd-market-data.yaml), as in qd-md-live
 QD_PROG=qd-session-today
+case "${1:-}" in
+  pipeline-check-pre-open)
+    JOB=pipeline-check-pre-open
+    WHAT="options-clone's 08:55 pre-open pipeline check did not run (on a closed day it would look for the next session's editions, built that morning)." ;;
+  *)
+    JOB=arm-window-check
+    WHAT="The 09:20 arming-window check did not run. If the market is open today after all, the check was skipped in error: do not arm today." ;;
+esac
 
 say() { echo "qd-session-today: $*" >&2 2>/dev/null || true; }
 
@@ -30,8 +40,8 @@ notice() {
   # shellcheck source=bin/qd-lib.sh
   { . "$lib"; } >/dev/null 2>&1 || { say "qd-lib.sh not loaded; no notice sent"; return 0; }
   declare -F qd_page >/dev/null || { say "qd_page missing; no notice sent"; return 0; }
-  qd_page "arm-window-check skipped: market closed today" \
-    "$1: market-data's calendar has no session today and sessions on both sides ($2). The 09:20 arming-window check did not run. If the market is open today after all, the check was skipped in error: do not arm today." 2 >/dev/null || true
+  qd_page "$JOB skipped: market closed today" \
+    "$1: market-data's calendar has no session today and sessions on both sides ($2). $WHAT" 2 >/dev/null || true
   return 0
 }
 
@@ -78,7 +88,7 @@ decide() {
   fi
   case "$verdict" in
     "closed "*)
-      say "$day: no session today (${verdict#closed }); arm-window-check skipped"
+      say "$day: no session today (${verdict#closed }); $JOB skipped"
       notice "$day" "${verdict#closed }"
       echo closed ;;
     "open "*) say "$day: not a confirmed closed day (${verdict#open }); the check runs" ;;

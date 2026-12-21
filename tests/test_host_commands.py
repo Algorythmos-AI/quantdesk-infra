@@ -778,13 +778,9 @@ TG = (
 )
 
 
-def condition_argv(helper: str) -> list[str]:
-    """The rendered ExecCondition= of arm-window-check, as systemd runs it: `$$` is a literal `$`, then the words."""
-    job = next(
-        j
-        for j in yaml.safe_load((ROOT / "jobs" / "execution.yaml").read_text())["jobs"]
-        if j["name"] == "arm-window-check"
-    )
+def condition_argv(helper: str, app: str = "execution", name: str = "arm-window-check") -> list[str]:
+    """The rendered ExecCondition= of a conditioned job, as systemd runs it: `$$` is a literal `$`, then the words."""
+    job = next(j for j in yaml.safe_load((ROOT / "jobs" / f"{app}.yaml").read_text())["jobs"] if j["name"] == name)
     line = next(
         x for x in _ru.service(_ru.validate({"jobs": [job]}, "t")[0]).splitlines() if x.startswith("ExecCondition=")
     )
@@ -814,9 +810,14 @@ def answer(days: list[str], code: int = 200, start: str = ASK_START, end: str = 
     return f"{json.dumps(body)}\n{code}"
 
 
-def decide(tmp_path: Path, helper: str = str(ROOT / "bin" / "qd-session-today"), **env: str) -> tuple[str, str, str]:
+def decide(
+    tmp_path: Path,
+    helper: str = str(ROOT / "bin" / "qd-session-today"),
+    job: tuple[str, str] = ("execution", "arm-window-check"),
+    **env: str,
+) -> tuple[str, str, str]:
     """Run the unit's condition against the doubles: ("run" | "skip" | "fail", the pages, curl's argv)."""
-    rc, pages, argv = run_host(tmp_path, condition_argv(helper), **{"STUB_TODAY": TODAY, **env})
+    rc, pages, argv = run_host(tmp_path, condition_argv(helper, *job), **{"STUB_TODAY": TODAY, **env})
     return ("run" if rc == 0 else "skip" if 1 <= rc <= 254 else "fail"), pages, argv
 
 
@@ -834,6 +835,23 @@ def test_a_genuine_holiday_skips_the_check_and_says_so(tmp_path: Path) -> None:
     assert "--max-time 5" in argv
     notices = [p for p in pages.splitlines() if "arm-window-check skipped" in p]
     assert len(notices) == 1 and notices[0].endswith("silent=true"), "one silent INFO notice per skip"
+
+
+def test_the_pre_open_pipeline_check_is_skipped_on_a_holiday_and_its_notice_names_it(tmp_path: Path) -> None:
+    """Audit of 21 Dec 2026: on 25 Dec and 1 Jan the 08:55 pre-open check looked for the next session's radar,
+    built only that morning, and paged. It now has the same condition; its notice names it, not the 09:20 check."""
+    paging = tmp_path / "tg"
+    paging.write_text(TG)
+    job = ("options-clone", "pipeline-check-pre-open")
+    verdict, pages, _ = decide(
+        tmp_path, job=job, STUB_CURL_ANSWER=HOLIDAY, QD_PAGING=str(paging), STUB_TG_ANSWER='{"ok":true,"result":{}}'
+    )
+    assert verdict == "skip"
+    notices = [p for p in pages.splitlines() if "skipped: market closed today" in p]
+    assert len(notices) == 1 and "pipeline-check-pre-open skipped" in notices[0]
+    assert "arm" not in notices[0], "the pre-open notice says nothing about arming"
+    assert decide(tmp_path, job=job, STUB_CURL_ANSWER=answer([*BEFORE, TODAY, *AFTER]))[0] == "run"
+    assert decide(tmp_path, job=job, STUB_CURL_ANSWER=HOLIDAY, STUB_CURL_EXIT="28")[0] == "run"
 
 
 @pytest.mark.parametrize("half_day", [False, True], ids=["normal-day", "half-day"])
