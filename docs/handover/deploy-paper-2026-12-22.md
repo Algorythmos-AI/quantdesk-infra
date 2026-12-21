@@ -51,7 +51,13 @@ On the host you read each release's digest with `sudo qd-main-digest <app>`, as 
 1. Open the **new** paper account under your login. It is not a lab account, and not market-data's data-key account.
    Its number starts `PA`.
 2. Set its balance to the planned live funding. **A reset can change the account number:** read it again afterwards.
-3. Make its configuration equal to live, field by field: options level **2** on both accounts, `no_shorting` true,
+   Do it **before Monday's close (21:00 UTC)**, so Monday's close sets the broker's `last_equity` to the new balance and
+   Tuesday records about 0. Execution's loss latches count each day as equity minus `last_equity` (less deposits and
+   withdrawals); a change after Monday's close is recorded as Tuesday's result and trips `WEEK_LOSS` at Wednesday's
+   first armed poll (see §10 item 5).
+3. Make its configuration equal to live, field by field: options level **2** on both accounts (read **both**
+   `options_approved_level` and `options_trading_level`: execution refuses `ACCOUNT_FACTS_MISMATCH` unless each is
+   exactly 2, and a new paper account's starting level is not known), `no_shorting` true,
    `max_margin_multiplier` "1", `pdt_check`, `dtbp_check`. Write the two side by side in your private notes.
 4. Create its key pair and put it in Secret Manager as `qd-execution-alpaca-paper-key-id` and
    `qd-execution-alpaca-paper-secret-key`. **Do not disable the live pair yet**; that is step 6.2.
@@ -59,7 +65,7 @@ On the host you read each release's digest with `sudo qd-main-digest <app>`, as 
    which is safe but blocks step 6.2): create a throwaway secret `qd-test-disable` with one version, disable it, run
    `gcloud secrets versions access latest --secret=qd-test-disable`, and check the error says `is in DISABLED state`.
    Then delete the throwaway secret. It holds no real value.
-6. Confirm that the "Alpaca Paper Trading" connector used in your Claude sessions does not hold this new account's key.
+6. Confirm that no third-party connector or tool you have linked to Alpaca holds this new account's key.
 
 ### 0.3 Records (owner)
 
@@ -259,11 +265,39 @@ account, and after 16:30 NY Tuesday you run Tuesday's rehearsal exactly as Monda
    03:00 Sydney / 11:00 New York), never during a deploy, so Monday's or Tuesday's session is the last chance. The
    live path's fallback (execution release #37) has no paper support, so it is no way to arm on paper. If the probe
    fails or is missing, the slip date is Mon 28 Dec.
-2. Put execution's digest from step 6.4 into research's `LATCH_BUILDS` and `EVIDENCE_BUILDS` (one research PR), merge it,
+2. **Pushover must work, or Wednesday does not arm.** Arming refuses `PAGER_UNVERIFIED` for two separate reasons,
+   and both must be clear:
+   - the serving execution process must have been **started** with both pager channels (Pushover and Telegram). It
+     reads them once, at start: if the two Pushover secrets get their values after step 6.4, render them
+     (`sudo systemctl start qd-secrets.service`) and restart execution, disarmed and not during a New York session:
+     `sudo docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml --env-file /srv/quantdesk/releases/execution.env restart execution`
+     (as `docs/runbooks/secret-rotation.md` step 4; `qd-deploy` with the same digest does nothing), then `sudo qd-status`;
+   - today's pager check (`<execution data>/pager-check.json`, written by the 09:05 NY `qd-execution-pager-check` job)
+     must show **both** channels `accepted` for that New York date. On Wednesday, arm only after that job has run and
+     passed; a Pushover failure that morning means no arm.
+   While the Pushover secrets have no version, keep `qd-execution-arm-window-check.timer` disabled (every
+   `qd-install-units`, step 3 included, re-enables it: disable it again after the install). Once Pushover has values,
+   re-enable it: `sudo systemctl enable --now qd-execution-arm-window-check.timer`.
+3. **Read Tuesday's 09:20 NY `arm-window-check` as a dry run** (only if its timer is enabled, item 2). It applies most of
+   an arm's refusals and prints nothing: read its `arm_window_check` log line (`codes`; it also pages
+   `ARM_WINDOW_NOT_READY` and exits 3). Every code there (for example `ACCOUNT_FACTS_MISMATCH`, `PAGER_UNVERIFIED`,
+   `LATCHED`, `RECONCILE_BLOCK`, `CALENDAR_NOT_COVERED`) must be fixed before Wednesday; `ready: true` is the pass. It
+   cannot show the arm-only refusals (`ENV_MISMATCH`, `ACCOUNT_UNVERIFIED`, `LEASE_NOT_HELD`).
+4. **The P4 result: one more check.** In the same `summary.json`, a top-level `position_intent_refused` means Alpaca
+   refused the `position_intent` field itself. The script then sends its own later sells without the field, while the
+   `with_sell_to_close` probe still sends it, so its refusal may be about the field, not the quantity; execution always
+   sends it, so its sells would be refused the same way. That is a fail and no arm,
+   whatever item 1's block says.
+5. **The paper balance and the loss latches.** After Tuesday's 16:45 NY end-of-day job, read
+   `<execution data>/latches/days.json`: Tuesday's entry must be about 0, and no latch file may exist. That job sets no
+   latch; a loss is only acted on once armed, so a large negative Tuesday would let Wednesday arm and then trip
+   `WEEK_LOSS` at the first armed poll, disarming for the rest of the week. If Tuesday's entry reads as a loss,
+   Wednesday does not arm. Never edit a latch file or `days.json` by hand: stop and ask.
+6. Put execution's digest from step 6.4 into research's `LATCH_BUILDS` and `EVIDENCE_BUILDS` (one research PR), merge it,
    release it, and deploy it: `d=$(sudo qd-main-digest research); sudo qd-deploy research "$d"`.
-3. Wed 23 Dec: arm in the console only if item 1 passed, Tuesday's disarmed day was clean and the go-live checklist
+7. Wed 23 Dec: arm in the console only if items 1 to 5 passed, Tuesday's disarmed day was clean and the go-live checklist
    passes. The dialog shows the paper sentence, and it has no default dollar figure.
-4. Wed after 16:30 NY: `sudo qd-rehearsal <decisions file> 2026-12-23` (or `--no-paper-file`), the same evening. It runs
+8. Wed after 16:30 NY: `sudo qd-rehearsal <decisions file> 2026-12-23` (or `--no-paper-file`), the same evening. It runs
    QD-EXP-0003's closing report and then the armed command. Core prunes the delivery latches after about two days, so
    this cannot wait.
 
