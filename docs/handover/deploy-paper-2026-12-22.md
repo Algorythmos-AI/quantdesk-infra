@@ -114,7 +114,7 @@ sudo docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution
 
 ## 3. Infra
 
-Not at :05-:10 past the hour (`jwks-refresh`), and not while `qd-backup` runs (from 19:30 NY, up to 2 hours). Pause the URGENT healthchecks with "manual resume" ticked.
+Start the install between :10 and :55 past the hour (its egress reset can take about 4 minutes, and its probe uses the address of `jwks-refresh`, which runs at :07), not from 22:30 to 23:00 NY (market-data's `tape-prune` uploads through the proxy, which the install restarts), and not while `qd-backup` runs (from 19:30 NY, up to 2 hours). Pause the URGENT healthchecks with "manual resume" ticked.
 Execution's checks will be red until step 6: expected.
 
 ```bash
@@ -230,7 +230,7 @@ sudo systemctl start 'qd-execution-*.timer'
 ```
 
 Read: every proxy line `ok` (the paper and live trading hosts allowed for execution, and a denied probe). Any other
-line: stop and go to the rollback. This is also the only check that squid loaded the new `squid.conf`. `qd-up` exit 0.
+line: stop and go to the rollback. Step 3's egress reset loaded the new `squid.conf`; this is the only check of its new rules. `qd-up` exit 0.
 
 ## 9. Disarmed checks (design §11 step 8)
 
@@ -291,10 +291,10 @@ account, and after 16:30 NY Tuesday you run Tuesday's rehearsal exactly as Monda
 6. Infra: `sudo git -C /srv/quantdesk/infra checkout $(cat ~/paper-infra-before.txt)`,
    `sudo /srv/quantdesk/infra/bin/qd-install-units`, `sudo systemctl start qd-secrets.service`. The install re-enables the
    execution and clone timers: stop them again (`sudo systemctl stop 'qd-execution-*.timer' 'qd-options-clone-*.timer'`)
-   until step 8. The infra you go back to predates #160, so its install does not reset the way out: do it by hand,
-   `sudo docker restart qd-platform-egress-proxy-1 qd-platform-cloudflared-1`, and after two minutes
-   `sudo docker logs --since 2m qd-platform-egress-proxy-1 2>&1 | grep -c '"status":200'` must print more than 0
-   (any 503 there: restart the proxy again).
+   until step 8. The infra you go back to predates #160, so its install does not reset the way out (it also leaves the
+   proxy on the new `squid.conf` until a restart): run `sudo qd-egress-reset` by hand (the step 3 install left it in
+   `/usr/local/sbin`; the old install deletes no helper) and read `proxy -> api.telegram.org: tunnel opened (200)`, exit
+   0. Not between :05 and :10 past the hour. If it is missing or fails twice, stop and tell me before step 7.
 7. State: move `/srv/quantdesk/execution` aside as `execution.paper-main.<UTC time>` and move the dated `live-main` folder
    back. Do the same for `/srv/quantdesk/options-clone`.
 8. (Same rule as step 3: only apps deployed exit 0 tonight.) `sudo qd-rollback execution`, `sudo qd-rollback options-clone` (the old infra has no `/data/owner` mount, so the new
