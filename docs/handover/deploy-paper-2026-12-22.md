@@ -60,7 +60,19 @@ On the host you read each release's digest with `sudo qd-main-digest <app>`, as 
    exactly 2, and a new paper account's starting level is not known), `no_shorting` true,
    `max_margin_multiplier` "1", `pdt_check`, `dtbp_check`. Write the two side by side in your private notes.
 4. Create its key pair and put it in Secret Manager as `qd-execution-alpaca-paper-key-id` and
-   `qd-execution-alpaca-paper-secret-key`. **Do not disable the live pair yet**; that is step 6.2.
+   `qd-execution-alpaca-paper-secret-key`. **Do not disable the live pair yet**; that is step 6.2. Create each secret
+   as the live pair was made (`gcp/project-bootstrap.md`), and **grant the VM's account on each one**. The account is
+   granted secret by secret, so without the binding Secret Manager answers 403, the whole render refuses, and every
+   15-minute run pages:
+   ```bash
+   for s in qd-execution-alpaca-paper-key-id qd-execution-alpaca-paper-secret-key; do
+     gcloud secrets create "$s" --replication-policy=user-managed --locations=us-east1
+     gcloud secrets add-iam-policy-binding "$s" --member="serviceAccount:${SA}" \
+       --role=roles/secretmanager.secretAccessor --format=none
+   done
+   ```
+   (`SA` is the VM's account, as in `project-bootstrap.md`.) If you already created the two secrets, run only the
+   `add-iam-policy-binding` line for each. Then add each value as the secret's first version.
 5. Check Google's exact answer for a disabled version once (#153 matches its text; if it differs, the render refuses,
    which is safe but blocks step 6.2): create a throwaway secret `qd-test-disable` with one version, disable it, run
    `gcloud secrets versions access latest --secret=qd-test-disable`, and check the error says `is in DISABLED state`.
@@ -109,6 +121,9 @@ below.
 
 ## 2. Stop execution before anything changes
 
+First pause the URGENT healthchecks, with "manual resume" ticked. `qd-execution` is a 1-minute check, so stopping
+execution would page URGENT within 3 minutes.
+
 The infra checkout alone changes the secrets: the 15-minute `qd-secrets.timer` and the install's Docker restart both run
 the new renderer. From then both key pairs hold real values until step 6.2 retires the live pair, and the old execution
 must never start in between.
@@ -120,7 +135,7 @@ sudo docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution
 
 ## 3. Infra
 
-Start the install between :10 and :55 past the hour (its egress reset can take about 4 minutes, and its probe uses the address of `jwks-refresh`, which runs at :07), not from 22:30 to 23:00 NY (market-data's `tape-prune` uploads through the proxy, which the install restarts), and not while `qd-backup` runs (from 19:30 NY, up to 2 hours). Pause the URGENT healthchecks with "manual resume" ticked.
+Start the install between :10 and :55 past the hour (its egress reset can take about 4 minutes, and its probe uses the address of `jwks-refresh`, which runs at :07), not from 22:30 to 23:00 NY (market-data's `tape-prune` uploads through the proxy, which the install restarts), and not while `qd-backup` runs (from 19:30 NY, up to 2 hours). The URGENT healthchecks stay paused from step 2.
 Execution's checks will be red until step 6: expected.
 
 ```bash
@@ -128,6 +143,7 @@ sudo git -C /srv/quantdesk/infra fetch
 sudo git -C /srv/quantdesk/infra checkout origin/main
 sudo /srv/quantdesk/infra/bin/qd-install-units
 sudo systemctl stop 'qd-execution-*.timer'      # the install re-enables them; keep them off until step 6
+sudo systemctl disable qd-execution-arm-window-check.timer   # while Pushover has no value (§10 item 2)
 ```
 
 The install's Docker restart renders the secrets: the paper pair (enabled in 0.2.4) renders, and the live files stay as
@@ -198,6 +214,7 @@ d=$(sudo qd-main-digest research); echo "$d"; sudo qd-deploy research "$d"
      run --rm --no-deps --name qd-execution-init job init
    sudo qd-deploy execution "$d"
    sudo systemctl start 'qd-execution-*.timer'
+   sudo systemctl disable --now qd-execution-arm-window-check.timer   # while Pushover has no value (§10 item 2)
    echo "$d"    # write it down: it goes into LATCH_BUILDS and EVIDENCE_BUILDS (§10)
    ```
    Read: `qd-deploy` exit 0, and `/health` ok. If it fails, its automatic rollback starts the old image on the paper
@@ -233,6 +250,7 @@ sudo docker compose -p qd-market-data -f /srv/quantdesk/infra/compose/qd-market-
 sudo qd-proxy-check
 sudo qd-up
 sudo systemctl start 'qd-execution-*.timer'
+sudo systemctl disable --now qd-execution-arm-window-check.timer   # while Pushover has no value (§10 item 2)
 ```
 
 Read: every proxy line `ok` (the paper and live trading hosts allowed for execution, and a denied probe). Any other
@@ -241,8 +259,10 @@ line: stop and go to the rollback. Step 3's egress reset loaded the new `squid.c
 ## 9. Disarmed checks (design §11 step 8)
 
 - The console shows **PAPER** on every page, current (not late).
-- Execution's `/health` is ok. No `ACCOUNT_*`, `BROKER_KEY_*` or `ENV_*` code anywhere (the console's safety panel,
-  `qd-status`).
+- Execution's `/health` is ok. No `ACCOUNT_*`, `BROKER_KEY_*` or `ENV_*` code anywhere: read the console's safety
+  panel, and execution's log (`qd-status` shows only container state and health):
+  `sudo docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml logs --since 30m execution | grep -E 'ACCOUNT_|BROKER_KEY_|ENV_|JOURNAL_ACCOUNT'`
+  prints nothing.
 - `sudo qd-status` shows the paging lines as on Monday.
 - Resume the URGENT healthchecks.
 
@@ -320,7 +340,8 @@ account, and after 16:30 NY Tuesday you run Tuesday's rehearsal exactly as Monda
    release before Monday's, and rolling back would undo Monday.
 4. `sudo cp -a ~/accounts.json.before /srv/quantdesk/policy/accounts.json` and
    `sudo rm /srv/quantdesk/owner/execution/account.env`.
-5. Secret Manager: re-enable one version of **each** live secret (`qd-execution-alpaca-live-key-id` and `-secret-key`), and
+5. Secret Manager: re-enable the **newest** version of **each** live secret (the render reads `latest`, the most
+   recently created version: re-enabling an older one leaves the file the marker; or add the old value again as a new version) (`qd-execution-alpaca-live-key-id` and `-secret-key`), and
    disable both paper secrets, then check the render as in 6.2. Without this the live files stay the marker, and the old image reads the marker as its key.
 6. Infra: `sudo git -C /srv/quantdesk/infra checkout $(cat ~/paper-infra-before.txt)`,
    `sudo /srv/quantdesk/infra/bin/qd-install-units`, `sudo systemctl start qd-secrets.service`. The install re-enables the
@@ -332,7 +353,10 @@ account, and after 16:30 NY Tuesday you run Tuesday's rehearsal exactly as Monda
 7. State: move `/srv/quantdesk/execution` aside as `execution.paper-main.<UTC time>` and move the dated `live-main` folder
    back. Do the same for `/srv/quantdesk/options-clone`.
 8. (Same rule as step 3: only apps deployed exit 0 tonight.) `sudo qd-rollback execution`, `sudo qd-rollback options-clone` (the old infra has no `/data/owner` mount, so the new
-   clone would stop with `ACCOUNT_FILE_MISSING`), `sudo qd-rollback research`, then `sudo qd-up`.
+   clone would stop with `ACCOUNT_FILE_MISSING`), `sudo qd-rollback research`, then `sudo qd-up`, then
+   `sudo systemctl start 'qd-execution-*.timer' 'qd-options-clone-*.timer'` and
+   `sudo systemctl disable --now qd-execution-arm-window-check.timer` (while Pushover has no value). Without the start,
+   Tuesday has no clone session, pager check, expiry sweep or end-of-day reconcile.
 9. Research: revert QD-EXP-0003's `superseded_by` and `superseded_from` (one research commit).
 10. Health, `qd-status`, the console. `qd-kill clear` only when the broker view and the journal agree.
 
