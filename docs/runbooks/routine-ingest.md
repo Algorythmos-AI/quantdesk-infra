@@ -205,7 +205,10 @@ On failure:
 ### 8. The cloud environment
 
 Use a cloud environment that serves **only** these routines. Environment variables there can be read by anyone and
-anything that uses the environment, so do not share it with other work.
+anything that uses the environment, including the routine's own agent session, so do not share it with other work.
+The environment's **Network secrets** feature keeps a value out of the session (the proxy adds it as a header for the
+hosts you list). It would suit the two Access headers, but not the HMAC key, which the sender must read to sign.
+Moving the Access pair there needs a sender that does not require `QD_ACCESS_*`: a later change, not this runbook.
 
 claude.ai/code → the routine's **Cloud environment** → the settings icon → **Edit cloud environment**:
 
