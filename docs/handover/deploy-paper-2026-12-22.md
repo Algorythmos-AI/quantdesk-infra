@@ -30,7 +30,7 @@ Already merged into `integration` (19 and 20 Dec):
 | api | #36 | `api.json` gains `env` (step 4) |
 | console | #69, #70 (21 Dec) | release PR #71. #70 changes only the words of the Options focus empty state |
 | research | #24, #26 (QD-DEC-0005, **PROPOSED**), #27 (QD-EXP-0004, **PROPOSED**), #29, #30, #32 | merging #26 and #27 did **not** accept the records: acceptance is your own commit (§0.3) |
-| execution | #46, #47 (both `mutation` checks green) | sends `position_intent`, as Monday's release #49 already does: see §10 item 1 |
+| execution | #46, #47 (both `mutation` checks green), #53 (options level, holiday deliveries) | sends `position_intent`, as Monday's release #49 already does: see §10 item 1 |
 | options-clone | #37, #38 (21 Dec) | release PR #39. #38: the session job asks market-data for a calendar window it holds; on 21 Dec it stopped at 09:05 New York on a 503 and sent no heartbeat |
 | infra | #141, #150, #160 (21 Dec) | #160: `qd-install-units` runs `qd-egress-reset` after its Docker restart (step 3) |
 
@@ -55,10 +55,13 @@ On the host you read each release's digest with `sudo qd-main-digest <app>`, as 
    Tuesday records about 0. Execution's loss latches count each day as equity minus `last_equity` (less deposits and
    withdrawals); a change after Monday's close is recorded as Tuesday's result and trips `WEEK_LOSS` at Wednesday's
    first armed poll (see §10 item 5).
-3. Make its configuration equal to live, field by field: options level **2** on both accounts (read **both**
-   `options_approved_level` and `options_trading_level`: execution refuses `ACCOUNT_FACTS_MISMATCH` unless each is
-   exactly 2, and a new paper account's starting level is not known), `no_shorting` true,
+3. Make its configuration equal to live, field by field: options **trading** level **2** (the account setting
+   `max_options_trading_level` 2, then read `options_trading_level`: it must be exactly 2), `no_shorting` true,
    `max_margin_multiplier` "1", `pdt_check`, `dtbp_check`. Write the two side by side in your private notes.
+   `options_approved_level` may read 3 (an existing paper account read approved 3, trading 3, 2x margin, shorting on), and
+   no setting lowers the approval. Execution #46, #47 alone still refuse `ACCOUNT_FACTS_MISMATCH` unless **both** levels
+   are exactly 2; execution #53 (owner's decision, 21 Dec) accepts approved 2 or more with trading exactly 2, so it must
+   be in the execution release (row 2) before the first arm. Read both levels again after a balance reset.
 4. Create its key pair and put it in Secret Manager as `qd-execution-alpaca-paper-key-id` and
    `qd-execution-alpaca-paper-secret-key`. **Do not disable the live pair yet**; that is step 6.2. Create each secret
    as the live pair was made (`gcp/project-bootstrap.md`), and **grant the VM's account on each one**. The account is
