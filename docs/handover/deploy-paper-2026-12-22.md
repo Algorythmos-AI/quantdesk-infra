@@ -31,7 +31,7 @@ Already merged into `integration` (19 and 20 Dec):
 | console | #69 | |
 | research | #24, #26 (QD-DEC-0005, **PROPOSED**), #27 (QD-EXP-0004, **PROPOSED**), #29, #30, #32 | merging #26 and #27 did **not** accept the records: acceptance is your own commit (§0.3) |
 | execution | #46, #47 (both `mutation` checks green) | sends `position_intent`, as Monday's release #49 already does: see §10 item 1 |
-| options-clone | #37 | |
+| options-clone | #37, #38 (21 Dec) | release PR #39. #38: the session job asks market-data for a calendar window it holds; on 21 Dec it stopped at 09:05 New York on a 503 and sent no heartbeat |
 | infra | #141, #150, #160 (21 Dec) | #160: `qd-install-units` runs `qd-egress-reset` after its Docker restart (step 3) |
 
 Still to do, in this order:
