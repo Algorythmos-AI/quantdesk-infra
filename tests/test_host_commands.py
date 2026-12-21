@@ -1150,7 +1150,7 @@ def test_egress_reset_restarts_the_proxy_and_cloudflared_and_proves_a_tunnel(tmp
     assert [c.split()[-1] for c in calls if c.startswith("docker restart ")] == ["cid-egress-proxy", "cid-cloudflared"]
     probe = next(c for c in calls if c.startswith("docker run "))
     assert "--network qd-internal --ip 172.30.0.14 " in probe and "-x http://172.30.0.2:3128" in probe
-    assert probe.endswith("https://api.telegram.org/") and "--cap-drop ALL" in probe
+    assert probe.split()[-1] == "https://api.telegram.org/" and "--cap-drop ALL" in probe
     assert "tunnel opened (200)" in out
 
 
