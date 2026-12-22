@@ -27,5 +27,7 @@ expect "market-data -> api.alpaca.markets"      denied  "$(code 172.30.0.21 http
 expect "market-data -> data.alpaca.markets"     allowed "$(code 172.30.0.21 https://data.alpaca.markets/v2/stocks/bars)"
 expect "market-data -> stream.data.alpaca.markets" allowed "$(code 172.30.0.21 https://stream.data.alpaca.markets/v2/sip)"
 expect "execution -> api.alpaca.markets"        allowed "$(code 172.30.0.20 https://api.alpaca.markets/v2/account)"
+expect "execution -> paper-api.alpaca.markets"  allowed "$(code 172.30.0.20 https://paper-api.alpaca.markets/v2/account)"
+expect "market-data -> paper-api.alpaca.markets" denied "$(code 172.30.0.21 https://paper-api.alpaca.markets/v2/account)"
 expect "execution -> data.alpaca.markets"       denied  "$(code 172.30.0.20 https://data.alpaca.markets/v2/stocks/bars)"
 exit "$fail"

@@ -40,6 +40,15 @@ expect_denied  "market-data -> r2.cloudflarestorage.com.evil.example" "$(connect
 expect_denied  "market-data -> api.cloudflare.com:443"            "$(connect_code as-market-data https://api.cloudflare.com/)"
 # Positive control for the trading host: a dead or deny-all proxy cannot pass this file.
 expect_allowed "execution -> api.alpaca.markets:443"              "$(connect_code as-execution https://api.alpaca.markets/v2/account)"
+# D-032 (docs/design/paper-account.md 7.1): while QuantDesk trades the owner's paper account, execution and its job
+# reach the paper trading host beside the live one; no other source does.
+expect_allowed "execution -> paper-api.alpaca.markets:443"        "$(connect_code as-execution https://paper-api.alpaca.markets/v2/account)"
+expect_allowed "execution job -> paper-api.alpaca.markets:443"    "$(connect_code as-execution-job https://paper-api.alpaca.markets/v2/account)"
+for client in as-api as-api-job as-market-data-job as-unknown; do
+  expect_denied "${client#as-} -> paper-api.alpaca.markets:443"   "$(connect_code "$client" https://paper-api.alpaca.markets/v2/account)"
+done
+expect_denied  "execution -> paper-api.alpaca.markets:80 (plain http)" "$(http_code as-execution http://paper-api.alpaca.markets/)"
+expect_denied  "execution -> alpaca.markets:443 (only the two trading hosts)" "$(connect_code as-execution https://alpaca.markets/)"
 # Core's QD_PROXY_URL names the proxy by its service name: it must resolve on qd-internal and behave the same.
 by_name=$(dc exec -T as-execution curl -s -o /dev/null --max-time 8 -x http://egress-proxy:3128 -w '%{http_connect}' https://api.alpaca.markets/v2/account 2>/dev/null || true)
 expect_allowed "execution via http://egress-proxy:3128 -> api.alpaca.markets" "$by_name"

@@ -132,7 +132,7 @@ fails to start and pages).
 
   | Client | Allowed |
   |---|---|
-  | execution (and its job) | `api.alpaca.markets` (REST and the trade_updates stream); `api.telegram.org`, `api.pushover.net`, `hc-ping.com` |
+  | execution (and its job) | `api.alpaca.markets` (REST and the trade_updates stream); `paper-api.alpaca.markets` (D-032: during the paper period only, removed at the swap to live); `api.telegram.org`, `api.pushover.net`, `hc-ping.com` |
   | market-data (and its job) | `data.alpaca.markets`, `stream.data.alpaca.markets`; `<account>.r2.cloudflarestorage.com` (the tape); `api.telegram.org`, `api.pushover.net`, `hc-ping.com` |
   | research | nothing: it has no network |
   | api (and its job) | `api.telegram.org`, `api.pushover.net`, `hc-ping.com` (its own pages and the engines' relayed ones); `<team>.cloudflareaccess.com` (the Access JWKS) |
