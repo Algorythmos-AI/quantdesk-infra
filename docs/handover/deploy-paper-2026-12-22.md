@@ -136,6 +136,29 @@ sudo cp -a /srv/quantdesk/api/config/api.json ~/api.json.before
 Check in the console and in the Alpaca dashboard: no open position and no working order on the live account. If either
 is not empty, stop.
 
+**Execution's order events have all reached the api** (execution still running, before step 2). Step 4 makes the api
+refuse `live-main` (422 `UNKNOWN_ACCOUNT_REF`) and step 6 moves execution's journal aside, so an event the api has not
+taken by then never reaches it: the journal keeps it, the api's order history does not. Execution publishes each
+journalled order event until the api answers 200, and nothing on the host shows how many still wait, so compare the two
+records:
+
+```bash
+sudo jq -r 'select(.schema == "quantdesk/order_event@1") | "\(.engine)|\(.intent_id)|\(.seq)"' \
+  /srv/quantdesk/execution/journal/execution.jsonl | sort -u > ~/paper-journal-events.txt
+pg=$(sudo docker ps -q --filter label=com.docker.compose.project=qd-platform --filter label=com.docker.compose.service=postgres | head -1)
+sudo docker exec "$pg" psql -U qd_admin -d quantdesk -At -v ON_ERROR_STOP=1 \
+  -c "SELECT engine || '|' || intent_id || '|' || seq FROM order_events" | sort -u > ~/paper-api-events.txt
+wc -l ~/paper-journal-events.txt ~/paper-api-events.txt
+comm -23 ~/paper-journal-events.txt ~/paper-api-events.txt | tee ~/paper-events-missing.txt | wc -l      # 0
+```
+
+Read: `$pg` is not empty, both files were written without an error, and the last line prints `0`: every order event in
+the journal is in the api. The api's file may be longer (it also holds events of earlier journals). Not 0: wait two
+minutes and run it again (the publisher sends at its next tick). Still not 0: read execution's log for
+`order_events_refused`, `order_events_undelivered` or a skipped event, keep `~/paper-events-missing.txt`, and tell me
+before step 2; nothing is lost from the journal, which step 6 keeps, but the api cannot take those events once it serves
+`paper-main`. Run the same comparison before any later change of the account ref, the swap to live included.
+
 `sudo qd-kill 1` (no entries for the whole window). It writes `/srv/quantdesk/control/ROOT`, outside every folder moved
 below.
 
