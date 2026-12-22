@@ -26,6 +26,12 @@ and the owner decides which system keeps it.
 - **Never regenerate that pair while it is lent.** Regenerating it in the Alpaca dashboard revokes the old secret,
   and the paper production (which trades with it) stops at once. A new pair is copied to QuantDesk only when the
   owner rotates it for production's own reasons, and then both systems change together, outside both sessions.
+- **Options trading level: 2 since 2026-12-22 about 20:21 UTC (it was 3), set by the owner's decision** in Alpaca's
+  Configure page and read back after a reload; its key pair and other settings were not changed. It now matches the
+  account ending JU0, so the repeat of the broker stop test (gate 1 of
+  [../handover/deploy-paper-2026-12-22.md](../handover/deploy-paper-2026-12-22.md)) can run there from 09:45 New York
+  on Wed 23 Dec. The test still reads the level itself: check that its line says level 2 before typing `yes`. The
+  level limits option orders, not market data. Leave it at 2 until the owner says otherwise.
 - QuantDesk never places an order on any paper account. The paper accounts' ids are on execution's denylist.
 
 ## 429s: production treats them as fatal
