@@ -27,6 +27,21 @@ see the `quantdesk` project is in the wrong account.
 - **Slugs are lower-case `qd-…`** and are created by the owner exactly as below. Schedules use the Cron kind, time
   zone **America/New_York**. A grace covers the latest normal ping, early closes included.
 
+## The plan's limit: 20 checks
+
+The `quantdesk` project is on healthchecks.io's free plan, which holds **20 checks**; the table below names 23. The
+owner decided on 2026-12-20 to stay on the free plan and to leave these three out, because something else tells the
+owner when each job fails. Their jobs run as before: a ping to a check that does not exist is ignored.
+
+| Left out | What still tells the owner |
+|---|---|
+| `qd-execution-pager-check` | arming refuses `PAGER_UNVERIFIED` until a check passes; a crash or timeout pages through `qd-alert@` |
+| `qd-api-health-digest` | a digest that cannot be built fails its unit, and `qd-alert@` pages; the api and Postgres have their own live checks |
+| `qd-market-data-prune` | a failed or timed-out prune pages through `qd-alert@`; `qd-disk` pages when space runs low |
+
+**What is lost:** for these three, a job that never starts is silent. The project is then full: a new check needs one
+of the 20 to go, or a bigger plan.
+
 ## The checks
 
 Only slugs something pings, or that a release about to be deployed will ping, are created. Read from the code at the
@@ -39,7 +54,7 @@ final heads (2026-11-29; market-data's three from `ec1c2d2`, 2026-12-05; `qd-mar
 |---|---|---|---|---|
 | `qd-execution` | execution, once a minute (`quantdesk-execution` `jobs.HC_SLUG`). Today: a success ping while its journal is healthy, nothing otherwise. **Once execution #41 is released:** the fit rule below, a success ping while fit and `/fail` with one reason word while not | period 1 min (Simple) | 1 min today; **2 min once #41 is released** | **the gateway went silent or its journal is unhealthy: paged within 2 minutes (3 once the grace is 2).** Once #41 is released, also: armed or holding and not fit to manage positions; the reason word is the last ping's body, on the check's page in healthchecks.io. The broker-side stops are the backstop; see kill-and-flatten.md |
 | `qd-api-audit-anchor` | api's `audit-anchor` job (`/fail` on a broken chain) | `50 16 * * 1-5` | 30 min | the control audit chain was not verified and anchored |
-| `qd-api-health-digest` | api's `health-digest` job: a success ping every time the digest is built, whatever it found (`quantdesk-api` `jobs.run_digest`). It never sends `/fail`: a degraded desk is told by the digest's own priority-4 page. A digest that cannot be built exits non-zero and pings nothing, so this check pages after its grace and `qd-alert@` pages the unit | `0 7 * * 1-5` | 30 min | the morning digest did not run or could not be built. It never means a service was found down: the digest's own page says that |
+| `qd-api-health-digest` (**left out**, see "The plan's limit": the job runs, its pings are ignored) | api's `health-digest` job: a success ping every time the digest is built, whatever it found (`quantdesk-api` `jobs.run_digest`). It never sends `/fail`: a degraded desk is told by the digest's own priority-4 page. A digest that cannot be built exits non-zero and pings nothing, so this check pages after its grace and `qd-alert@` pages the unit | `0 7 * * 1-5` | 30 min | the morning digest did not run or could not be built. It never means a service was found down: the digest's own page says that |
 | `qd-api-desk-watch` | **once api #30 is released:** the api's desk watch, a thread in `serve`, every 60 s, all week: success while the desk is not watched or is fine, `/fail` with `SNAPSHOT_STALE`, `POSITION_UNPROTECTED` or `DB_UNREADABLE` (below). **Create it before deploying the api release that carries #30**: a ping to a slug not yet created is refused and nothing pages | period 1 min (Simple) | 2 min | **armed or holding, and execution's snapshots have stopped reaching the api, or a position has had no stop at the broker for over 60 s in the session**; or the api cannot read its database |
 | `qd-api-clone-heartbeat` | **once api #30 is released:** the same watcher: success outside its window, `/fail` with `HEARTBEAT_STALE` or `DB_UNREADABLE` (below). **Create it with the one above** | period 1 min (Simple) | 2 min | **options_clone is armed or holding in the session and its heartbeat is lost** (over 30 s old, missing, or its snapshot over 120 s old) |
 | `qd-api-page-lost` | **once [api #34](https://github.com/Algorythmos-AI/quantdesk-api/pull/34) is released:** the same watcher, every 60 s, all week, whether or not the desk is watched: `/fail` with `PAGE_LOST` while the api holds a record of a priority-5 page it could not deliver, `/fail` with `PAGER_UNAVAILABLE` while it cannot build its pager, success (`none_lost`) otherwise (below). **Create it before deploying the api release that carries #34** | period 1 min (Simple) | 2 min | **a priority-5 page (an engine's, relayed by the api, or the api's own) reached neither Pushover nor Telegram.** It stays down until the owner clears it on the host: it never heals by itself |

@@ -27,11 +27,15 @@ DOCKER_DOUBLE = """#!/usr/bin/env bash
 # STUB_ABSENT; `inspect ... cid-<service>` prints the state STUB_STATES names for it ("api=running/healthy
 # console=running/unhealthy"); `compose ... up ... <service>` fails for a service in STUB_UP_FAIL; `exec ... pg_restore`
 # reads the head of the dump on stdin only (as pg_restore --list does: it stops once it has the table of contents) and
-# prints STUB_PG_LIST ("\\n" separated), or fails with STUB_PG_FAIL=1.
+# prints STUB_PG_LIST ("\\n" separated), or fails with STUB_PG_FAIL=1. `network inspect` prints STUB_NET_IPS
+# ("a.b.c.d/24 ..."); `run` prints STUB_RUN_OUT; `restart` fails with STUB_RESTART_FAIL=1.
 echo "docker $*" >> "${STUB_DOCKER_LOG:-/dev/null}"
 svc="${@: -1}"
 case " $* " in
   *" pg_restore "*) head -c 100 >/dev/null; [[ "${STUB_PG_FAIL:-}" == 1 ]] && exit 1; printf '%b' "${STUB_PG_LIST:-}" ;;
+  *" network inspect "*) printf '%s' "${STUB_NET_IPS:-}" ;;
+  *" run "*) printf '%s' "${STUB_RUN_OUT:-}" ;;
+  *" restart "*) [[ "${STUB_RESTART_FAIL:-}" == 1 ]] && exit 1 ;;
   *" ps -q "*) [[ " ${STUB_ABSENT:-} " == *" $svc "* ]] || echo "cid-$svc" ;;
   *" inspect "*) for kv in ${STUB_STATES:-}; do [[ "cid-${kv%%=*}" == "$svc" ]] && echo "${kv#*=}"; done ;;
   *" up "*) [[ " ${STUB_UP_FAIL:-} " == *" $svc "* ]] && exit 1 ;;
@@ -774,13 +778,9 @@ TG = (
 )
 
 
-def condition_argv(helper: str) -> list[str]:
-    """The rendered ExecCondition= of arm-window-check, as systemd runs it: `$$` is a literal `$`, then the words."""
-    job = next(
-        j
-        for j in yaml.safe_load((ROOT / "jobs" / "execution.yaml").read_text())["jobs"]
-        if j["name"] == "arm-window-check"
-    )
+def condition_argv(helper: str, app: str = "execution", name: str = "arm-window-check") -> list[str]:
+    """The rendered ExecCondition= of a conditioned job, as systemd runs it: `$$` is a literal `$`, then the words."""
+    job = next(j for j in yaml.safe_load((ROOT / "jobs" / f"{app}.yaml").read_text())["jobs"] if j["name"] == name)
     line = next(
         x for x in _ru.service(_ru.validate({"jobs": [job]}, "t")[0]).splitlines() if x.startswith("ExecCondition=")
     )
@@ -810,9 +810,14 @@ def answer(days: list[str], code: int = 200, start: str = ASK_START, end: str = 
     return f"{json.dumps(body)}\n{code}"
 
 
-def decide(tmp_path: Path, helper: str = str(ROOT / "bin" / "qd-session-today"), **env: str) -> tuple[str, str, str]:
+def decide(
+    tmp_path: Path,
+    helper: str = str(ROOT / "bin" / "qd-session-today"),
+    job: tuple[str, str] = ("execution", "arm-window-check"),
+    **env: str,
+) -> tuple[str, str, str]:
     """Run the unit's condition against the doubles: ("run" | "skip" | "fail", the pages, curl's argv)."""
-    rc, pages, argv = run_host(tmp_path, condition_argv(helper), **{"STUB_TODAY": TODAY, **env})
+    rc, pages, argv = run_host(tmp_path, condition_argv(helper, *job), **{"STUB_TODAY": TODAY, **env})
     return ("run" if rc == 0 else "skip" if 1 <= rc <= 254 else "fail"), pages, argv
 
 
@@ -830,6 +835,23 @@ def test_a_genuine_holiday_skips_the_check_and_says_so(tmp_path: Path) -> None:
     assert "--max-time 5" in argv
     notices = [p for p in pages.splitlines() if "arm-window-check skipped" in p]
     assert len(notices) == 1 and notices[0].endswith("silent=true"), "one silent INFO notice per skip"
+
+
+def test_the_pre_open_pipeline_check_is_skipped_on_a_holiday_and_its_notice_names_it(tmp_path: Path) -> None:
+    """Audit of 21 Dec 2026: on 25 Dec and 1 Jan the 08:55 pre-open check looked for the next session's radar,
+    built only that morning, and paged. It now has the same condition; its notice names it, not the 09:20 check."""
+    paging = tmp_path / "tg"
+    paging.write_text(TG)
+    job = ("options-clone", "pipeline-check-pre-open")
+    verdict, pages, _ = decide(
+        tmp_path, job=job, STUB_CURL_ANSWER=HOLIDAY, QD_PAGING=str(paging), STUB_TG_ANSWER='{"ok":true,"result":{}}'
+    )
+    assert verdict == "skip"
+    notices = [p for p in pages.splitlines() if "skipped: market closed today" in p]
+    assert len(notices) == 1 and "pipeline-check-pre-open skipped" in notices[0]
+    assert "arm" not in notices[0], "the pre-open notice says nothing about arming"
+    assert decide(tmp_path, job=job, STUB_CURL_ANSWER=answer([*BEFORE, TODAY, *AFTER]))[0] == "run"
+    assert decide(tmp_path, job=job, STUB_CURL_ANSWER=HOLIDAY, STUB_CURL_EXIT="28")[0] == "run"
 
 
 @pytest.mark.parametrize("half_day", [False, True], ids=["normal-day", "half-day"])
@@ -1126,3 +1148,83 @@ def test_install_units_checks_the_timers_last_with_every_one_it_enabled() -> Non
     assert text.index("/etc/quantdesk/installed.sha256") < check and text.index("systemctl list-timers") < check
     assert 'rendered_timers+=("$t")' in text[:check]
     assert 'qd_units_inactive "${static_timers[@]##*/}" ${rendered_timers[@]+"${rendered_timers[@]}"}' in text[check:]
+
+
+# ---- qd-egress-reset: after Docker's daemon restarts, the way out is reset and proven (21 Dec 2026) ------------------
+EGRESS = {"QD_EGRESS_WAIT_S": "2", "QD_EGRESS_TRIES": "1"}
+
+
+def egress_reset(tmp_path: Path, **env: str) -> tuple[int, str, list[str]]:
+    rc, _, _ = run_host(tmp_path, ["qd-egress-reset"], **{**EGRESS, **env})
+    log = tmp_path / "docker.log"
+    return rc, (tmp_path / "out").read_text(), log.read_text().splitlines() if log.exists() else []
+
+
+def test_egress_reset_restarts_the_proxy_and_cloudflared_and_proves_a_tunnel(tmp_path: Path) -> None:
+    rc, out, calls = egress_reset(
+        tmp_path, STUB_STATES="egress-proxy=running/healthy cloudflared=running/healthy", STUB_RUN_OUT="200"
+    )
+    assert rc == 0, out
+    assert [c.split()[-1] for c in calls if c.startswith("docker restart ")] == ["cid-egress-proxy", "cid-cloudflared"]
+    probe = next(c for c in calls if c.startswith("docker run "))
+    assert "--network qd-internal --ip 172.30.0.14 " in probe and "-x http://172.30.0.2:3128" in probe
+    assert probe.split()[-1] == "https://api.telegram.org/" and "--cap-drop ALL" in probe
+    assert "tunnel opened (200)" in out
+
+
+@pytest.mark.parametrize("answer", ["503", "403", ""])
+def test_egress_reset_fails_when_the_proxy_does_not_open_the_tunnel(tmp_path: Path, answer: str) -> None:
+    rc, out, _ = egress_reset(
+        tmp_path, STUB_STATES="egress-proxy=running/healthy cloudflared=running/healthy", STUB_RUN_OUT=answer
+    )
+    assert rc == 1
+    assert f"answered '{answer or 'nothing'}' (want 200)" in out
+
+
+def test_egress_reset_fails_for_a_container_that_is_missing_or_not_healthy(tmp_path: Path) -> None:
+    rc, out, calls = egress_reset(
+        tmp_path, STUB_ABSENT="cloudflared", STUB_STATES="egress-proxy=running/starting", STUB_RUN_OUT="200"
+    )
+    assert rc == 1
+    assert "cloudflared is not running" in out and "egress-proxy restarted but reads running/starting" in out
+    assert not [c for c in calls if c.startswith("docker restart ") and c.endswith("cid-cloudflared")]
+
+
+def test_egress_reset_never_probes_from_an_address_in_use(tmp_path: Path) -> None:
+    rc, out, calls = egress_reset(
+        tmp_path,
+        STUB_STATES="egress-proxy=running/healthy cloudflared=running/healthy",
+        STUB_NET_IPS="172.30.0.11/24 172.30.0.14/24 ",
+        STUB_RUN_OUT="200",
+    )
+    assert rc == 1 and "172.30.0.14 is in use" in out
+    assert not [c for c in calls if c.startswith("docker run ")]
+
+
+def test_install_units_resets_the_way_out_after_docker_restarts_and_says_so() -> None:
+    text = (ROOT / "bin" / "qd-install-units").read_text()
+    restart = text.index("systemctl restart docker.service")
+    reset = text.index("/usr/local/sbin/qd-egress-reset")
+    assert restart < reset < text.index(TIMERS_CHECK), "after the daemon restart, before the final checks"
+    assert text.index("docker_was_up=yes") < restart, "only when containers ran before the restart"
+    proxy = (ROOT / "egress-proxy" / "squid.conf").read_text()
+    assert re.search(r"^acl c_api\s+src .*172\.30\.0\.14/32", proxy, re.M), "the probe's address must be api's"
+    assert re.search(r"^acl d_paging\s+dstdomain -n api\.telegram\.org", proxy, re.M)
+    assert "http_access allow c_api        d_paging" in proxy
+
+
+def test_install_units_exits_1_when_the_way_out_is_not_proven() -> None:
+    text = (ROOT / "bin" / "qd-install-units").read_text()
+    section = text[text.index(TIMERS_CHECK) :]
+    script = (
+        'set -euo pipefail; PATH="$1:$PATH"; . "$2"; QD_PROG=qd-install-units; cd "$3"\n'
+        "static_timers=(systemd/*.timer); rendered_timers=(); egress=failed\n" + section
+    )
+    r = subprocess.run(
+        ["bash", "-c", script, "_", str(STUBS), str(ROOT / "bin" / "qd-lib.sh"), str(ROOT)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={"PATH": "/usr/bin:/bin", "STUB_ACTIVE_UNITS": STATIC_TIMERS},
+    )
+    assert r.returncode == 1 and "the way out is not proven" in r.stderr
