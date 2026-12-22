@@ -165,7 +165,7 @@ check "paper pair present: the values, 0400 owned by execution's uid" bash -c "t
 check "paper pair present: rendered for no other app" bash -c "! ls '$S'/*/qd_alpaca_paper_* 2>/dev/null | grep -v '/execution/'"
 check "paper pair present: no value printed" bash -c "! grep -q 'test-paper-' '$T/out'"
 answers OK test-data-2; paper MISSING MISSING >> "$STUB_ANSWERS"; rc=$(run)
-check "paper pair disabled (no enabled version): rendered (exit 0)" test "$rc" = 0
+check "paper pair disabled (qd-sm-read: MISSING for a disabled newest version, tests/test_sm_read.sh): rendered (exit 0)" test "$rc" = 0
 check "paper pair disabled: the marker replaces both values, never the old key" \
   bash -c "cmp -s '$S/execution/qd_alpaca_paper_key_id' <(printf '__qd_absent__\\n') && cmp -s '$S/execution/qd_alpaca_paper_secret_key' <(printf '__qd_absent__\\n')"
 
