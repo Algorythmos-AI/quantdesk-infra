@@ -3,6 +3,8 @@
 - **Date:** 2026-12-19
 - **Decided by:** the owner (accepted in the lead's session, about 01:10 UTC, with every recommended answer of the
   design's open questions)
+- **Amended:** 22 Dec 2026 New York, by the owner (the section at the end: an armed Wed 23 Dec behind gates, an
+  existing account as `paper-main`, no balance reset).
 - **Status:** decided. The code does not follow it yet: until the pull requests in
   [../design/paper-account.md](../design/paper-account.md) section 12 are released and deployed, QuantDesk knows only
   the live environment and cannot reach a paper account.
@@ -73,3 +75,25 @@
   rules on the live account (design section 14).
 - Not changed: every trading rule. In particular QuantDesk has no trailing stop (design section 18); adding one is a
   trading-rule change that needs its own `QD-` record and is outside this decision.
+
+## Amendment, 22 Dec 2026 New York (23 Dec Sydney): the owner's decisions
+
+Decided by the owner. The text above is left as it was written on 19 Dec; where it differs from the three points
+below, these stand. The runbook that follows them is
+[../handover/deploy-paper-2026-12-22.md](../handover/deploy-paper-2026-12-22.md).
+
+1. **Wed 23 Dec 2026 (New York) is armed on the paper account if every gate of that runbook passes** ("Arming on
+   Wed 23 Dec: the gates"). If any gate is not met, that session runs disarmed and the first armed session is
+   Mon 28 Dec. This keeps item 10's date and replaces the interim plan of 22 Dec, under which Wednesday was to be a
+   disarmed first day.
+2. **`paper-main` is an existing paper account, not a new one** (amends items 1 and 7): the account ending JU0,
+   formerly the Trading Lab's stock bot account. No account is opened. That bot is paused, only QuantDesk may trade
+   in the account, and the owner regenerates its key pair so that no other tool holds it. In the policy file it is
+   the one allowed account and is therefore not on the deny list; every other lab account, the live account and
+   the account behind market-data's data key stay denied. Nothing of the lab's code or rules is used, as before.
+3. **Its balance is not reset to the planned live funding** (amends item 9). The owner's arming figures limit the
+   risk instead. The rest of item 9 stands: the owner sets every dollar figure and the account's configuration,
+   holds and enters the keys, and arms each session.
+
+Not changed: every other item, and every trading rule. No account number, balance or dollar figure is written in
+this repository.

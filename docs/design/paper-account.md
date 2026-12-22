@@ -9,6 +9,13 @@
   in the live key. Monday 21 stays a disarmed rehearsal. These changes ship as a **separate release after this
   weekend's live-path releases**, deployed Monday 20:00 New York or later. No flag and no mode switch in the order path.
   Nothing is imported from the lab.
+- **Amended by the owner, 22 Dec 2026 New York (23 Dec Sydney).** This design is left as written. Three points of it
+  no longer hold, by the amendment at the end of [D-032](../decisions/D-032-paper-account.md): the paper account is
+  an **existing** one (the account ending JU0, formerly the Trading Lab's stock bot account), not a new one, so
+  section 11 step 1 and the deny-list wording do not apply to it; its balance is **not** reset to the planned live
+  funding (section 11 step 2 and Q2 are dropped); and Wed 23 Dec is armed only if every gate of
+  [../handover/deploy-paper-2026-12-22.md](../handover/deploy-paper-2026-12-22.md) passes, otherwise that session runs
+  disarmed and the first armed session is Mon 28 Dec.
 - **Read against:** core `3285dcd`, execution `52d178e`, api `dd6c7d4`, console `c87f45a`, infra `14b1886`,
   options-clone `fc8bd27`, gap-hunter `e277c70`, research `968bff0` (all `origin/integration`, 2026-12-19), handbook
   `cb7a361` (`origin/main`). Every `file:line` below is at those commits.

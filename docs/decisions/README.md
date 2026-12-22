@@ -31,4 +31,4 @@ D-016 and D-030). Each record has:
 | Id | Date | Decision | Status |
 |---|---|---|---|
 | [D-031](D-031-second-pager.md) | 2026-12-18 | Pushover joins Telegram for URGENT and ALERT pages (supersedes the 2026-12-05 paging decision) | decided |
-| [D-032](D-032-paper-account.md) | 2026-12-19 | QuantDesk trades the owner's own paper account before the live key (amends D-030) | decided |
+| [D-032](D-032-paper-account.md) | 2026-12-19 | QuantDesk trades the owner's own paper account before the live key (amends D-030) | decided; amended 22 Dec 2026 New York (its last section) |
