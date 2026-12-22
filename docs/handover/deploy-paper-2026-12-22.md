@@ -144,20 +144,35 @@ records:
 
 ```bash
 sudo jq -r 'select(.schema == "quantdesk/order_event@1") | "\(.engine)|\(.intent_id)|\(.seq)"' \
-  /srv/quantdesk/execution/journal/execution.jsonl | sort -u > ~/paper-journal-events.txt
+  /srv/quantdesk/execution/journal/execution.jsonl | LC_ALL=C sort -u > ~/paper-journal-events.txt
 pg=$(sudo docker ps -q --filter label=com.docker.compose.project=qd-platform --filter label=com.docker.compose.service=postgres | head -1)
 sudo docker exec "$pg" psql -U qd_admin -d quantdesk -At -v ON_ERROR_STOP=1 \
-  -c "SELECT engine || '|' || intent_id || '|' || seq FROM order_events" | sort -u > ~/paper-api-events.txt
+  -c "SELECT engine || '|' || intent_id || '|' || seq FROM order_events" | LC_ALL=C sort -u > ~/paper-api-events.txt
 wc -l ~/paper-journal-events.txt ~/paper-api-events.txt
-comm -23 ~/paper-journal-events.txt ~/paper-api-events.txt | tee ~/paper-events-missing.txt | wc -l      # 0
+LC_ALL=C comm -23 ~/paper-journal-events.txt ~/paper-api-events.txt | tee ~/paper-events-missing.txt | wc -l      # 0
 ```
 
-Read: `$pg` is not empty, both files were written without an error, and the last line prints `0`: every order event in
-the journal is in the api. The api's file may be longer (it also holds events of earlier journals). Not 0: wait two
-minutes and run it again (the publisher sends at its next tick). Still not 0: read execution's log for
-`order_events_refused`, `order_events_undelivered` or a skipped event, keep `~/paper-events-missing.txt`, and tell me
-before step 2; nothing is lost from the journal, which step 6 keeps, but the api cannot take those events once it serves
-`paper-main`. Run the same comparison before any later change of the account ref, the swap to live included.
+Read: `$pg` is not empty, neither command printed an error, and the last line prints `0`: every order event in the
+journal is in the api. The first `wc -l` count is the journal's: if the journal holds order events and it reads 0, jq
+did not read the journal, and the final `0` proves nothing (a desk that has never journalled an order event reads 0
+truthfully; `sudo ls -l /srv/quantdesk/execution/journal/` shows whether the file is there and not empty). The api's
+file may be longer (it also holds events of earlier journals).
+
+Not 0: wait two minutes and run it again (the publisher's tick is 60 s). Still not 0:
+
+```bash
+cut -d'|' -f1 ~/paper-events-missing.txt | sort | uniq -c
+sort -t'|' -k3,3n ~/paper-events-missing.txt | head -1
+sudo docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml logs execution | grep -E 'order_events?_'
+```
+
+If the lowest-seq missing line's engine is `execution` (the gateway's own event for a delivery or its close), the api
+on the host, which predates api #40, refuses it as `UNKNOWN_ENGINE` and execution holds every event after it: waiting
+does not help, and no step tonight delivers them, because the api that takes that engine arrives in step 4 together
+with the refusal of `live-main`. Whatever the cause, keep `~/paper-events-missing.txt` and tell me before step 2.
+Nothing is lost from the journal, which step 6 keeps; going on means the api's order history of `live-main` lacks
+those events, and that is your decision. Run the same comparison before any later change of the account ref, the swap
+to live included.
 
 `sudo qd-kill 1` (no entries for the whole window). It writes `/srv/quantdesk/control/ROOT`, outside every folder moved
 below.
