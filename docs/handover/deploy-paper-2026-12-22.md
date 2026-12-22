@@ -118,7 +118,7 @@ On the host you read each release's digest with `sudo qd-main-digest <app>`, as 
    `gcloud secrets versions access latest --secret=qd-test-disable`, and check the error says `is in DISABLED state`.
    Then delete the throwaway secret. It holds no real value.
 6. Confirm that no third-party connector or tool you have linked to Alpaca holds this account's **new** key. That includes
-   the "Alpaca Paper Trading" connector in your assistant app, which has order tools: one fill from outside execution
+   the "Alpaca Paper Trading" connector, which has order tools: one fill from outside execution
    is a reconcile mismatch at 16:45 NY. On 22 Dec that connector's account showed stock orders from another program
    (client ids starting `wt-S-`), options trading level 3, shorting on and 2x margin. If that is the account ending
    JU0, item 3 was not done then: do it. After regenerating the pair (item 4), check that the connector and the bot
@@ -279,6 +279,7 @@ Edit `api.json` and deploy the api **at once**: the old api refuses `env`, the n
 ```bash
 sudoedit /srv/quantdesk/api/config/api.json   # set "env": "paper", "account_refs": ["paper-main"], and the ceilings (below)
 sudo python3 -m json.tool /srv/quantdesk/api/config/api.json >/dev/null && echo ok
+sudo jq -e '(.ceilings|keys) == ["max_arm_hours","max_gross_usd","max_positions","per_day_max_loss_usd","per_engine_budget_usd","per_trade_max_loss_usd","per_week_max_loss_usd","total_budget_usd"] and (.ceilings|all(.[]; type=="number")) and .ceilings.max_arm_hours>0 and .ceilings.max_arm_hours<=24 and (.ceilings.max_positions|.==floor and .<=100) and .env=="paper" and .account_refs==["paper-main"]' /srv/quantdesk/api/config/api.json   # true; false or an error: fix the file before the deploy
 d=$(sudo qd-main-digest api); echo "$d"; sudo qd-deploy api "$d"
 ```
 
@@ -362,8 +363,8 @@ d=$(sudo qd-main-digest research); echo "$d"; sudo qd-deploy research "$d"
    #             "<every OTHER lab account: never the one ending JU0>"]}
    sudo install -d -m 0755 /srv/quantdesk/owner/execution
    echo 'QD_ACCOUNT_REF=paper-main' | sudo tee /srv/quantdesk/owner/execution/account.env >/dev/null
-   sudo jq -r '.allow["paper-main"] as $n | "env \(.env); allowed number also in deny: \(.deny | index($n) != null); deny entries: \(.deny | length)"' \
-     /srv/quantdesk/policy/accounts.json        # env paper; allowed number also in deny: false; deny entries: 1 or more
+   sudo jq -e 'def n: gsub("^\\s+|\\s+$";"")|ascii_upcase; (keys==["allow","deny","env"]) and .env=="paper" and (.allow|keys==["paper-main"]) and (.deny|type=="array" and length>0) and ((.allow["paper-main"]|n) as $a | .deny|map(n)|index($a)==null)' \
+     /srv/quantdesk/policy/accounts.json        # true: the three keys, env paper, one allowed account, a deny list that does not hold it
    ```
    **The account ending JU0 was a lab account, and it must not be in `deny` now.** The rule is core's
    (`AccountPolicy`, at the commit execution pins): a policy whose allowed number is also denied does not load,
@@ -384,7 +385,8 @@ d=$(sudo qd-main-digest research); echo "$d"; sudo qd-deploy research "$d"
    echo "$d"    # write it down: it goes into LATCH_BUILDS and EVIDENCE_BUILDS (§10)
    ```
    Case B only (the first line read `OFF`): `sudo systemctl disable --now qd-execution-arm-window-check.timer`.
-   Case A (it read `configured` before the deploy): leave it enabled; execution reads the pair once, when it starts,
+   Case A (it read `configured` before the deploy): `sudo systemctl enable --now qd-execution-arm-window-check.timer`
+   (it does nothing if the timer is already enabled; step 3 disabled it if Pushover was `OFF` then); execution reads the pair once, when it starts,
    so this start has it. A pair that turns `configured` only **after** execution has started (the render runs every
    15 minutes) is not in the running process: that is case B until §10 item 2's restart is done.
    Read: `qd-deploy` exit 0, and `/health` ok. If it fails, its automatic rollback starts the old image on the paper
@@ -449,10 +451,10 @@ sudo docker compose -p qd-market-data -f /srv/quantdesk/infra/compose/qd-market-
 sudo qd-proxy-check
 sudo qd-up
 sudo systemctl start 'qd-execution-*.timer'
-sudo qd-status | grep '^pushover'    # case A or B, as in step 3
+sudo qd-status | grep '^pushover'    # use step 6.4's reading: a `configured` first seen here is still case B until §10 item 2's restart
 ```
 
-Case B only: `sudo systemctl disable --now qd-execution-arm-window-check.timer`. Case A: leave it enabled.
+Case B only: `sudo systemctl disable --now qd-execution-arm-window-check.timer`. Case A: `sudo systemctl enable --now qd-execution-arm-window-check.timer` (it does nothing if already enabled).
 
 Read: every proxy line `ok` (the paper and live trading hosts allowed for execution, and a denied probe). Any other
 line: stop and go to the rollback. Step 3's egress reset loaded the new `squid.conf`; this is the only check of its new rules. `qd-up` exit 0.
@@ -530,7 +532,7 @@ the first armed session is Mon 28 Dec, with the same gates read again that morni
 
 | # | Gate | Where it is read | Passes when |
 |---|---|---|---|
-| 1 | The broker stop test passed **on an account at options trading level 2** | the test run's `summary.json`, by §10 items 1 and 4, and the run's check line `options level >= 2: level N` | every criterion of both items holds and N is 2. A missing or unanswered result is a fail. The run of 22 Dec (14:19 New York, the account ending Y7I) met every criterion of the probe, but that account read level 3 and the account ending JU0 reads 2, so by your decision the gate is open until a repeat at level 2: set the account ending Y7I to level 2 and run it again on Wednesday from 09:45 New York, the script's earliest start. Its answer comes seconds after the fill; arm only after it |
+| 1 | The broker stop test passed **on an account at options trading level 2** | the test run's `summary.json`, by §10 items 1 and 4, and the run's check line `options level >= 2: level N` | every criterion of both items holds and N is 2. A missing or unanswered result is a fail. The run of 22 Dec (14:19 New York, the account ending Y7I) met every criterion of the probe, but that account read level 3 and the account ending JU0 reads 2, so by your decision the gate is open until a repeat at level 2: set the account ending Y7I to level 2 and run it again on Wednesday from 09:45 New York, the script's earliest start. The script passes its own check at level 3 too, so read N by eye before typing `yes`. Run it with `--wait-min 1`: the terminal shows the probe seconds after the fill, but `summary.json` is written only when the run ends, a few minutes later, and the gate is read from the file. Arm only after it. Research scores the day `armed` only if the arming was issued at or before 10:00 New York (the first entry time); an arming after 10:00 is accepted by the api but scores `partial` that evening |
 | 2 | The lab bot is paused; the account ending JU0 holds no position and no open order; the broker-side suspension is lifted | by you, in the Alpaca dashboard with that account selected, on Wednesday morning (§0.2 items 1 and 7) | all three are true **by 09:20 New York**, and no order has filled in the account on Wednesday's date (a fill that is not execution's, a closing sale of the bot's leftovers included, is `RECONCILE_MISMATCH` at 16:45 and blocks the next arming). No check of ours reads the suspension setting. A position or order that is not execution's shows as `RECONCILE_UNCLEAN` in gate 5, and the clone, at its own start at 09:25, turns its entries off for the session when the gateway's account view is not clean or holds a position no plan knows |
 | 3 | The deploy finished: every step of this page exit 0, execution's `/health` ok, no refusal code | step 9 | step 9 read as written, the proxy check of step 8 all `ok`, the timers of step 8 each with a next run |
 | 4 | `qd-execution-pager-check`, 09:05 New York, accepted on **both** channels | `journalctl -u qd-execution-pager-check --since today`, and `sudo jq -c . /srv/quantdesk/execution/pager-check.json` | the `pager_check` log line has `"passed": true`, `"pushover": "accepted"` and `"telegram": "accepted"`; the file's `ny_date` is today in New York. See below for its exits |
@@ -627,8 +629,8 @@ with other figures than the file's is an R6 fail that evening.
    `unknown`, a refusal with `about_qty: false`, no result on file, or a run that did not get that far are not an
    answer, so they also mean no arm. Stage 1 runs on market-data's data-key paper account, not `paper-main`; if the
    two accounts' options levels differ, the answer may not carry over: check that they match before relying on it. Stage 1 needs an open session (its checklist aims for
-   03:00 Sydney / 11:00 New York), never during a deploy, and it must have passed before any arm: for an armed Wednesday that means
-   in Tuesday's session, before the deploy. The
+   03:00 Sydney / 11:00 New York), never during a deploy, and it must have passed before any arm: for an armed Wednesday that is
+   the repeat at level 2 on Wednesday morning (gate 1). The
    live path's fallback (execution release #37) has no paper support, so it is no way to arm on paper. If the probe
    fails or is missing, Wednesday runs disarmed and the first armed session is Mon 28 Dec at the earliest.
 2. **Pushover must work, or there is no arm.** Arming refuses `PAGER_UNVERIFIED` for two separate reasons,
@@ -680,8 +682,9 @@ with other figures than the file's is an R6 fail that evening.
      `/srv/quantdesk/execution/latches/days.json`, armed or not, and sets no latch itself. That entry counts in the
      week's sum on Thu 24 Dec (the same ISO week) and not on Mon 28 Dec (a new one). Before any later arming read
      it: `sudo cat /srv/quantdesk/execution/latches/days.json`, and `sudo ls -la /srv/quantdesk/execution/latches/`
-     shows no latch file (`day`, `week`, `correlated`, `unprotected`, `stop_slippage`, `engine_*`). A latch file in
-     force refuses the arming `LATCHED`, in the 09:20 check too.
+     shows no latch file (`day`, `week`, `correlated`, `unprotected`, `stop_slippage`; `days.json` and
+     `stop_slips.json` are records, not latches, and the folder does not exist before the first 16:45 run). A latch
+     file in force refuses the arming `LATCHED`, in the 09:20 check too.
    - Never edit a latch file or `days.json` by hand: stop and ask.
 6. **The records and the builds, then a research release, before any arm (gate 7).** Research `main` (#34, b764e6f) has QD-DEC-0005 and
    QD-EXP-0004 as PROPOSED and `LATCH_BUILDS` and `EVIDENCE_BUILDS` empty. In this order: your acceptance commit
