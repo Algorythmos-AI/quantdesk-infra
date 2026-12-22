@@ -7,8 +7,8 @@ and it overrides the design where the two differ (the differences are listed at 
 **Moved by one day (22 Dec).** The window first written here, Monday evening to Tue 03:45 New York, passed with the
 releases unmerged. The owner's decision, 22 Dec: **Wed 23 Dec is a disarmed first day.**
 
-**Window:** Tue 22 Dec 20:00 New York or later, disarmed, and **finished, rollback included, before Wed 03:45 NY** (from then the api and
-execution deploys, `qd-install-units` and their rollbacks refuse; `--override-window` exists but is not for this). Wednesday's
+**Window:** Tue 22 Dec 20:00 New York or later, disarmed, and **finished, rollback included, before Wed 03:45 NY** (from then the api,
+execution and market-data deploys, `qd-install-units` and their rollbacks refuse; `--override-window` exists but is not for this). Wednesday's
 session runs disarmed on the paper account as the last check. **The first armed paper session is the owner's call after
 that day, never Wed 23 Dec.** Thu 24 Dec is listed as an early close and Fri 25 Dec as closed (read the calendar on the
 host, which is what arming goes by); the next full session is Mon 28 Dec.
@@ -104,7 +104,7 @@ On the host you read each release's digest with `sudo qd-main-digest <app>`, as 
    `paper_figures_sha256`.
 2. Accept QD-DEC-0005 and QD-EXP-0004: your own commit on research `integration` setting each `status:` to
    `ACCEPTED` (#26 and #27 merged them as PROPOSED) and QD-EXP-0004's `r1_protect_ceiling_s` (research's check
-   refuses QD-EXP-0004 as accepted while it is null), before research's release in §0.1. In the same commit set
+   refuses QD-EXP-0004 as accepted while it is null), before the second research release (§10 item 6). In the same commit set
    QD-EXP-0003's `superseded_by: QD-EXP-0004` and `superseded_from:` the New York date of the **first armed paper
    session** (the superseding record's first session; it was written here as `"2026-12-23"` while Wednesday was to be
    armed, and that date is now wrong). It must be set before that session.
@@ -188,10 +188,12 @@ d=$(sudo qd-main-digest api); echo "$d"; sudo qd-deploy api "$d"
 **Exit 2 is a refusal and nothing changed** (`qd-deploy`'s own header: 0 deployed, 1 failed, 2 refused or misused): the
 lock, an api job running (`jwks-refresh` runs at :07 past each hour), or a digest that is not `:main`'s. Read the line
 it printed and run the same command again, not between :05 and :10. If you cannot retry within a few minutes, put the
-file back (`sudo cp -a ~/api.json.before /srv/quantdesk/api/config/api.json`) so the running api's next restart does
-not refuse it, and decide from there; that is not a failed deploy.
+file back (`sudo cp -a ~/api.json.before /srv/quantdesk/api/config/api.json`) before the next :07: on the old image the
+hourly `jwks-refresh` refuses the new file and pages, and so would the api at its next restart. Edit it again before
+you retry. That is not a failed deploy.
 
-If `qd-deploy` exits 1 (the old api refuses the new `api.json`, so its automatic rollback fails too): `sudo cp -a ~/api.json.before /srv/quantdesk/api/config/api.json && sudo qd-up`, then
+If `qd-deploy` exits 1 and its line says the pull failed and nothing changed, nothing changed: treat it as exit 2.
+Any other exit 1 (the old api refuses the new `api.json`, so its automatic rollback fails too): `sudo cp -a ~/api.json.before /srv/quantdesk/api/config/api.json && sudo qd-up`, then
 stop and go to the rollback. `qd-up` starts every released app that is not running, the old execution included (down
 since step 2, its release still Monday's image, the live pair still rendered until step 6.2). Stop it again at once:
 `sudo docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml down`.
@@ -279,14 +281,13 @@ sudo find /srv/quantdesk/market-data/alerts/spool -type f -name '*.json' -ls
 d=$(sudo qd-main-digest market-data); echo "$d"
 sudo qd-deploy market-data "$d"
 sudo qd-status
-curl -s --max-time 5 http://172.30.0.21:8081/health -o /tmp/md-health.json
-jq -r '.status, (.checks[] | "\(.name) \(.status) \(.code // "")")' /tmp/md-health.json
+curl -sS --max-time 5 http://172.30.0.21:8081/health | jq -r '.ts, .status, (.checks[] | "\(.name) \(.status) \(.code // "")")'
 ```
 
-Read: `qd-deploy` exit 0 (exit 2 is a refusal with nothing changed, as in step 4), HEALTH `running/healthy`, and
-`calendar` is `ok`. If `calendar` is not ok, market-data started before the relay answered; restart it once:
+Read: `qd-deploy` exit 0 (exit 2 is a refusal with nothing changed, as in step 4), HEALTH `running/healthy`, the
+first line printed (`ts`) is now, and `calendar` is `ok`. If `calendar` is not ok, market-data started before the relay answered; restart it once:
 `sudo docker compose -p qd-market-data -f /srv/quantdesk/infra/compose/qd-market-data.yaml --env-file /srv/quantdesk/releases/market-data.env restart market-data`.
-After this the console's Host page reads market-data ok, not `CONTRACT_MISMATCH`.
+After this the console's Host page no longer reads market-data as `CONTRACT_MISMATCH`.
 
 This deploy and its rollback are window-gated: if it is skipped tonight, the next chance is Wed 20:00 NY, and
 Wednesday's Host page reads market-data down all session and the 07:00 digest pages.
@@ -312,7 +313,8 @@ line: stop and go to the rollback. Step 3's egress reset loaded the new `squid.c
 
 Then read the timers back, because `systemctl start` with a pattern says nothing when it matches no unit:
 `systemctl list-timers 'qd-execution-*' 'qd-options-clone-*' 'qd-market-data-*' --all`. Every execution, clone and
-market-data job timer has a next run, and `qd-execution-arm-window-check.timer` has none. A missing execution timer
+market-data job timer has a next run, and `qd-execution-arm-window-check.timer` is not listed or has no next run
+(`systemctl is-enabled qd-execution-arm-window-check.timer` says `disabled`). A missing execution timer
 means no pager check, expiry sweep or end-of-day reconcile on Wednesday. Read market-data's `calendar` check once
 more, as in step 7a: this `qd-up` started it again.
 
@@ -331,7 +333,7 @@ account (the owner's decision, 22 Dec), and after 16:30 NY Wednesday you run Wed
 command as Monday's. It is the first run of the new `qd-rehearsal` (#142) on the host: it first asks research to close
 QD-EXP-0003 and logs `QD-EXP-0003 does not close on <day> (research's line above says why); nothing of it written`,
 which is expected while `superseded_from` is null, and then scores the day under QD-EXP-0003 as before. The moved
-journals (steps 6 and 7) may make that score insufficient. `ERROR: exit <n>, no verdict` is not expected: keep the
+journals (steps 6 and 7) may make that score insufficient. Any line with `ERROR` is not expected: keep the
 output and tell me.
 
 ## 10. Before the first armed session
