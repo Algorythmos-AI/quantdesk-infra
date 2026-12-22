@@ -17,6 +17,14 @@ case "$1" in
     done
     exit 1 ;;
   exec)
+    # docker exec <postgres> psql ...: STUB_PSQL_ROWS are the rows the query prints (set and empty with
+    # $STUB_STATE/psql-up: postgres up, zero rows, nothing printed); unset, postgres is not there
+    # (a query FROM snapshots prints STUB_PSQL_SNAP instead, the same way)
+    if [[ "$*" == *psql* ]]; then
+      rows=${STUB_PSQL_ROWS:-}; [[ "$*" != *"FROM snapshots"* ]] || rows=${STUB_PSQL_SNAP:-}
+      if [[ -e "$STUB_STATE/psql-up" && -z "$rows" ]]; then exit 0; fi
+      [[ -n "$rows" ]] || exit 1; printf '%s\n' "$rows"; exit 0
+    fi
     # docker exec <cid> pg_dump ...: STUB_GROUP_SIG_ON_DUMP=<SIG> sends that signal to qd-rollback's process group, as
     # the terminal's Ctrl-C does (this stub dies of it too when it is in that group).
     if [[ -n "${STUB_GROUP_SIG_ON_DUMP:-}" ]]; then
@@ -44,6 +52,13 @@ case "$1" in
     [[ -n "${STUB_RUNNING_JOB:-}" && "$*" == *"com.docker.compose.oneoff=True"* ]] && echo cid-job
     exit 0 ;;
   inspect)
+    # docker inspect --format '{{.State.StartedAt}}' <cid>: STUB_EXEC_STARTED, the execution container's start; unset fails
+    # docker inspect --format '{{.Config.Image}}' cid-exec: STUB_EXEC_IMAGE, the image reference execution's container
+    # runs (qd-rehearsal); unset, it fails. Other containers fall through to the state file, as qd-deploy reads it.
+    if [[ "$*" == *Config.Image*cid-exec* ]]; then
+      [[ -n "${STUB_EXEC_IMAGE:-}" ]] || exit 1; printf '%s\n' "$STUB_EXEC_IMAGE"; exit 0
+    fi
+    if [[ "$*" == *StartedAt* ]]; then [[ -n "${STUB_EXEC_STARTED:-}" ]] || exit 1; printf '%s\n' "$STUB_EXEC_STARTED"; exit 0; fi
     cat "$STUB_STATE/running" 2>/dev/null; exit 0 ;;
   image)
     # docker image inspect <ref>: found when the ref contains one of STUB_CACHED (space-separated); it then prints the
@@ -107,7 +122,8 @@ case "$1" in
         # the job writes before it exits (research's session result)
         if [[ -n "${STUB_RUN_WRITES:-}" ]]; then mkdir -p "$(dirname "${STUB_RUN_WRITES%%=*}")"; printf '%s\n' "${STUB_RUN_WRITES#*=}" > "${STUB_RUN_WRITES%%=*}"; fi
         exit "${STUB_RUN_RC:-0}" ;;
-      ps) { [[ "$*" == *postgres* || -e "$STUB_STATE/running" ]] && echo cid0123; } || true; exit 0 ;;   # a stopped service lists nothing
+      ps) { [[ "$*" == *postgres* || -e "$STUB_STATE/running" ]] && echo cid0123; } || true
+          { [[ "$*" == *execution* && -n "${STUB_EXEC_STARTED:-}" ]] && echo cid-exec; } || true; exit 0 ;;   # a stopped service lists nothing
       stop) [[ "${STUB_STOP_FAIL:-}" == 1 ]] || rm -f "$STUB_STATE/running"; exit 0 ;;   # STUB_STOP_FAIL: stop does nothing
       config) exit 0 ;;
       pull)   # the base images: the same slow-pull doubles as `docker pull`

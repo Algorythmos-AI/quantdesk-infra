@@ -8,15 +8,16 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 fails=0
 check() { local n="$1"; shift; if "$@"; then echo "ok   $n"; else echo "FAIL $n"; sed 's/^/     | /' "$T/out"; fails=$((fails+1)); fi; }
 D=2026-12-21
+echo "bash ${BASH_VERSION}: the staging tests run the key loop and every jq filter on this bash"
 setup() {
   T=$(mktemp -d)
   export QD_TEST_PATHS=1 QD_ROOT="$T/srv" QD_INFRA="$HERE/.." QD_RUN="$T/run" QD_PAGING="$T/paging" \
     STUB_LOG="$T/docker.log" STUB_STATE="$T" STUB_PAGES="$T/pages" PATH="$HERE/stubs:$PATH"
-  unset STUB_RUN_RC STUB_RUN_WRITES STUB_MD_TODAY
+  unset STUB_RUN_RC STUB_RUN_WRITES STUB_MD_TODAY STUB_PSQL_ROWS STUB_PSQL_SNAP STUB_EXEC_STARTED STUB_EXEC_IMAGE
   export STUB_UTC_TODAY="$D"   # the evening of the session, UTC
   export STUB_NY_NOW="$D 1800"   # the evening of the session, New York
   # market-data's /calendar body (as tests/test_host_commands.py answers it) and curl's -w code
-  CAL='{"covers":{"start":"2026-01-02","end":"2027-12-31"},"fetched_at":"2026-12-21T21:00:00+00:00","sessions":[{"date":"2026-12-21","open":"2026-12-21T09:30:00-05:00","close":"2026-12-21T16:00:00-05:00","half_day":false},{"date":"2026-12-24","open":"2026-12-24T09:30:00-05:00","close":"2026-12-24T13:00:00-05:00","half_day":true},{"date":"2026-12-28","open":"2026-12-28T09:30:00-05:00","close":"2026-12-28T16:00:00-05:00","half_day":false}],"start":"2026-12-21","end":"2026-12-28","quality":{"ok":true,"codes":[]}}'
+  CAL='{"covers":{"start":"2026-01-02","end":"2027-12-31"},"fetched_at":"2026-12-21T21:00:00+00:00","sessions":[{"date":"2026-12-18","open":"2026-12-18T09:30:00-05:00","close":"2026-12-18T16:00:00-05:00","half_day":false},{"date":"2026-12-21","open":"2026-12-21T09:30:00-05:00","close":"2026-12-21T16:00:00-05:00","half_day":false},{"date":"2026-12-24","open":"2026-12-24T09:30:00-05:00","close":"2026-12-24T13:00:00-05:00","half_day":true},{"date":"2026-12-28","open":"2026-12-28T09:30:00-05:00","close":"2026-12-28T16:00:00-05:00","half_day":false}],"start":"2026-12-21","end":"2026-12-28","quality":{"ok":true,"codes":[]}}'
   export STUB_CURL_ANSWER="$CAL"$'\n'200
   mkdir -p "$QD_ROOT/releases" "$QD_ROOT/options-clone/journal" "$QD_ROOT/options-clone/state/decisions"
   printf 'QD_IMAGE_RESEARCH=ghcr.io/algorythmos-ai/quantdesk-research@sha256:%064d\n' 1 > "$QD_ROOT/releases/research.env"
@@ -42,15 +43,15 @@ check "a full evening: exit 0" test "$rc" = 0
 check "the clone's and the paper desk's inputs are staged, as copies" bash -c "cmp -s '$LAB' '$STAGE/lab.jsonl' \
   && cmp -s '$QD_ROOT/options-clone/journal/options_clone.jsonl' '$STAGE/clone-journal.jsonl' \
   && cmp -s '$QD_ROOT/options-clone/state/decisions/$D.jsonl' '$STAGE/clone-decisions.jsonl'"
-check "execution's arm and disarm records: type, env and times only, no account, no limit" bash -c "
+check "execution's arm and disarm records: type, env, times and a disarm's reason_code only, no account, no limit" bash -c "
   printf '%s\n' '{\"type\":\"arm\",\"env\":\"live\",\"issued_at\":\"2026-12-18T14:00:00Z\",\"expires_at\":\"2026-12-18T21:00:00Z\"}' \
-    '{\"type\":\"disarm\",\"ts\":\"2026-12-18T15:00:00Z\"}' | cmp -s - '$STAGE/execution-control.jsonl' \
+    '{\"type\":\"disarm\",\"ts\":\"2026-12-18T15:00:00Z\",\"reason_code\":\"OWNER\"}' | cmp -s - '$STAGE/execution-control.jsonl' \
   && ! grep -q 'acct\|usd\|budget' '$STAGE/execution-control.jsonl'"
 check "the calendar is asked from nine days before today's UTC date (later than ten before the date) to a week after and staged as answered" bash -c "
   grep -q 'http://172.30.0.21:8081/calendar?start=2026-12-12&end=2026-12-28' '$STUB_PAGES.argv' \
   && printf '%s\n' '$CAL' | cmp -s - '$STAGE/calendar.json'"
 check "the manifest: the date, every staged file's non-blank lines, the paper desk's file name" bash -c "
-  test \"\$(jq -c . '$STAGE/manifest.json')\" = '{\"day\":\"$D\",\"counts\":{\"calendar.json\":1,\"clone-decisions.jsonl\":1,\"clone-journal.jsonl\":2,\"execution-control.jsonl\":2,\"lab.jsonl\":2},\"lab\":{\"name\":\"$D.jsonl\"},\"figures\":{\"missing\":true}}'"
+  test \"\$(jq -c 'del(.sources)' '$STAGE/manifest.json')\" = '{\"day\":\"$D\",\"counts\":{\"calendar.json\":1,\"clone-decisions.jsonl\":1,\"clone-journal.jsonl\":2,\"clone-plans.jsonl\":0,\"execution-control.jsonl\":2,\"execution-evidence.json\":1,\"execution-intents.jsonl\":0,\"execution-orders.jsonl\":0,\"lab.jsonl\":2},\"lab\":{\"name\":\"$D.jsonl\"},\"figures\":{\"missing\":true},\"execution_version\":null}'"
 check "the staged folder and files are handed to research's uid" \
   bash -c "grep -q 'chown -h 10040:10040 .*qd-rehearsal\\..*/lab.jsonl' '$T/docker.log'"
 check "research's rehearsal runs on its release, by date" \
@@ -80,10 +81,11 @@ rm -rf "$T"
 setup; utc=$(addd "$D" 12); export STUB_UTC_TODAY="$utc" STUB_MD_TODAY="$utc" STUB_NY_NOW="$utc 1200"
 unset STUB_CURL_ANSWER
 rm "$QD_ROOT/options-clone/journal/options_clone.jsonl"   # not needed for this record
-run --calendar-unavailable "$D"
-check "--calendar-unavailable: market-data's 503 is real, no archive covers it: the manifest alone, with who and when" \
+SUDO_USER=label-of-owner run --calendar-unavailable "$D"
+check "--calendar-unavailable: market-data's 503 is real, no archive covers it: the manifest alone, by owner (never a login) and when" \
   bash -c "test $rc = 0 && test \"\$(ls '$STAGE')\" = manifest.json \
-    && jq -e '.counts == {} and .calendar.unavailable == true and (.calendar.at | endswith(\"Z\")) and (.lab | not)' '$STAGE/manifest.json' >/dev/null \
+    && jq -e '.counts == {} and .calendar.unavailable == true and .calendar.by == \"owner\" and (.calendar.at | endswith(\"Z\")) and (.lab | not)' '$STAGE/manifest.json' >/dev/null \
+    && ! grep -rq label-of-owner '$STAGE' '$T/out' \
     && grep -q 'calendar?start=$D&end=$D' '$STUB_PAGES.argv'"
 rm -rf "$T"
 
@@ -192,6 +194,18 @@ check "a second staging replaces the first whole, and leaves no temporary folder
   bash -c "test $rc = 0 && test ! -e '$STAGE/stale.txt' && test -e '$STAGE/manifest.json' && test -z \"\$(ls -A '$QD_ROOT' | grep qd-rehearsal)\""
 rm -rf "$T"
 
+# An empty journal is its own case, never pipefail's silent 1 (1 is FAIL): the clone's (a past day: never ended) is
+# staged and research scores it insufficient; execution's always starts with its genesis disarm, so empty refuses.
+setup; utc=$(addd "$D" 1); export STUB_UTC_TODAY="$utc" STUB_MD_TODAY="$utc" STUB_NY_NOW="$utc 1200"; unset STUB_CURL_ANSWER
+: > "$QD_ROOT/options-clone/journal/options_clone.jsonl"; run "$LAB" "$D"
+check "an empty clone journal of a past day: staged, logged as empty, exit 0 (research: clone_not_ended)" \
+  bash -c "test $rc = 0 && test -f '$STAGE/clone-journal.jsonl' && grep -q \"the clone's journal is empty\" '$T/out'"
+rm -rf "$T"
+setup; : > "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
+check "an empty execution journal: refused (exit 2, never 1), named, nothing staged" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q \"execution's journal is empty\" '$T/out'"
+rm -rf "$T"
+
 setup; printf '%s\n' '{not json' '{"event":"after"}' >> "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
 check "a failed staging leaves nothing: no staging folder, no temporary folder" \
   bash -c "test $rc = 2 && test ! -e '$STAGE' && test -z \"\$(ls -A '$QD_ROOT' | grep qd-rehearsal)\""
@@ -217,10 +231,10 @@ check "the calendar does not answer 200: exit 2, nothing staged, nothing run" \
   bash -c "test $rc = 2 && test ! -e '$STAGE' && ! grep -q compose '$STUB_LOG' && grep -q \"answered '503'\" '$T/out'"
 rm -rf "$T"
 
-setup; run --no-paper-file "$D"
-check "--no-paper-file: no paper file staged, the owner and the time in the manifest, research runs" bash -c "
-  test $rc = 0 && test ! -e '$STAGE/lab.jsonl' \
-  && jq -e '.lab.missing == true and (.lab.by | length > 0) and (.lab.at | test(\"Z\$\")) and (.counts | has(\"lab.jsonl\") | not)' '$STAGE/manifest.json' >/dev/null \
+setup; SUDO_USER=label-of-owner run --no-paper-file "$D"
+check "--no-paper-file: no paper file staged, by owner (never a login) and the time in the manifest, research runs" bash -c "
+  test $rc = 0 && test ! -e '$STAGE/lab.jsonl' && ! grep -rq label-of-owner '$STAGE' '$T/out' \
+  && jq -e '.lab.missing == true and .lab.by == \"owner\" and (.lab.at | test(\"Z\$\")) and (.counts | has(\"lab.jsonl\") | not)' '$STAGE/manifest.json' >/dev/null \
   && grep -q 'rehearsal --date $D' '$STUB_LOG'"
 rm -rf "$T"
 
@@ -299,6 +313,98 @@ check "a figures file with no nonce: recorded unreadable, no hash staged" bash -
   && jq -e '.figures == {\"unreadable\":true}' '$STAGE/manifest.json' >/dev/null"
 rm -rf "$T"
 
+# QD-EXP-0004's inputs: field-filtered order events, intents and both desks' plans, each source hashed.
+setup
+{
+  echo '{"schema":"quantdesk/order_event@1","event":"fill","seq":7,"intent_id":"i1","engine":"options_clone","account_ref":"acct-x","client_order_id":"c1","broker_order_id":"b1","broker_status":"filled","qty_filled":1,"avg_price":1.5,"reason_code":null,"raw":"{\"filled_at\":\"2026-12-21T15:04:01.5Z\",\"symbol\":\"SYMX\"}","ts":"2026-12-21T15:04:03Z"}'
+  echo '{"schema":"quantdesk/order_event@1","event":"fill","seq":8,"intent_id":"i2","engine":"options_clone","account_ref":"acct-x","client_order_id":"c2","broker_order_id":"b2","broker_status":"filled","qty_filled":1,"avg_price":1.5,"reason_code":null,"raw":"not json","ts":"2026-12-21T15:06:03Z"}'
+  echo '{"schema":"quantdesk/order_event@1","event":"rejected","seq":9,"intent_id":"i3","engine":"options_clone","account_ref":"acct-x","client_order_id":null,"broker_order_id":null,"broker_status":null,"qty_filled":null,"avg_price":null,"reason_code":"MAX_POSITIONS","reason_codes":["MAX_POSITIONS","LATCH_DAY"],"raw":null,"ts":"2026-12-21T15:08:00Z"}'
+  echo '{"schema":"quantdesk/order_event@1","event":"fill","seq":1,"intent_id":"i0","engine":"options_clone","account_ref":"acct-x","client_order_id":"c0","broker_order_id":"b0","broker_status":"filled","qty_filled":1,"avg_price":1.5,"reason_code":null,"raw":null,"ts":"2026-12-18T15:00:00Z"}'
+  echo '{"schema":"quantdesk/intent@1","intent_id":"i1","engine":"options_clone","account_ref":"acct-x","asset_class":"option","symbol":"SYMX","occ":"SYMX261221C00001000","side":"buy","kind":"entry","risk":{"max_loss_usd":5},"reason_code":"ENTRY","created_at":"2026-12-21T15:04:00Z"}'
+  # the New York day, not the UTC date: 22:00 New York on the 21st is the 22nd in UTC (staged); 22:00 on the 20th is
+  # the 21st in UTC (not staged)
+  echo '{"schema":"quantdesk/order_event@1","event":"cancel_confirmed","seq":10,"intent_id":"i1","engine":"options_clone","account_ref":"acct-x","client_order_id":"c1","broker_order_id":"b1","broker_status":"canceled","qty_filled":0,"avg_price":null,"reason_code":null,"raw":null,"ts":"2026-12-22T03:00:00.250000+00:00"}'
+  echo '{"schema":"quantdesk/order_event@1","event":"cancel_confirmed","seq":2,"intent_id":"i0","engine":"options_clone","account_ref":"acct-x","client_order_id":"c0","broker_order_id":"b0","broker_status":"canceled","qty_filled":0,"avg_price":null,"reason_code":null,"raw":null,"ts":"2026-12-21T03:00:00Z"}'
+} >> "$QD_ROOT/execution/journal/execution.jsonl"
+mkdir -p "$QD_ROOT/options-clone/state/plans" "$T/plans"   # the paper desk's var/options/plans beside var/options/decisions
+echo '{"trade_id":"2026-12-21-O-1","date":"2026-12-21","root":"R1","symbol":"SYMX261221C00001000","side":"call","setup":"s","signal_bar":"10:02","state":"closed","fill":1.5,"filled_at":"2026-12-21T10:04:03-05:00","exit_reason":"time","exit_at":"2026-12-21T10:30:00-05:00","entry_id":"i1","exit_ids":["i4"],"protect_id":"","limit":1.6}' \
+  > "$QD_ROOT/options-clone/state/plans/plan_2026-12-21-O-1.json"
+echo '{"trade_id":"2026-12-18-O-1","root":"R1"}' > "$QD_ROOT/options-clone/state/plans/plan_2026-12-18-O-1.json"
+echo '{"trade_id":"2026-12-21-O-1","root":"R1","symbol":"SYMX","side":"call","setup":"s","signal_bar":"10:02","state":"cancelled","fill":null,"filled_at":"","exit_reason":"","exit_at":"","broker_stop":"","limit":1.6}' \
+  > "$T/plans/plan_2026-12-21-O-1.json"
+echo '{"bar":"10:02","root":"R1","action":"entered","word":"R1 above","event":"earnings R1","signals":[{"setup":"s","side":"call","gates":{"g":{"value":1,"note":"R1"},"spy_vs_vwap":{"value":"R1 above"},"name_vs_vwap":{"value":1},"remaining_move":{"value":2},"shock":{"value":{"paused_until":"10:30","move":"R1 3%"}},"event":{"value":"earnings R1"}},"contract_miss":{"age_s":3,"reason":"stale-quote","occ":"SYMX261221C00001000"},"reason":"g","failed":["g"],"why":{"codes":["X"],"text":"R1"},"strike":101}]}' >> "$LAB"
+echo '{"bar":"10:02","root":"R1","action":"entered"}' >> "$QD_ROOT/options-clone/state/decisions/$D.jsonl"
+# health@1's version is execution's package version, the same on every build: never the build's identity
+echo '{"schema":"quantdesk/health@1","service":"execution","version":"0.1.0","status":"ok"}' > "$QD_ROOT/execution/health.json"
+EXEC_DIGEST="sha256:$(printf '%064d' 48)"
+export STUB_EXEC_IMAGE="ghcr.io/algorythmos-ai/quantdesk-execution@$EXEC_DIGEST"   # the running container's image
+cj="$QD_ROOT/options-clone/journal/options_clone.jsonl"
+{ head -1 "$cj"
+  echo '{"ts":"2026-12-21T14:26:00+00:00","event":"names","names":["R1"],"dropped":{"R1":"levels_bars_quality"},"note":"R1 dropped"}'
+  echo '{"ts":"2026-12-21T14:27:00+00:00","event":"premarket","levels_bars_quality":{"R1":1},"spot":{"R1":101.5}}'
+  echo '{"ts":"2026-12-21T15:04:00+00:00","event":"order_sent","root":"R1","symbol":"SYMX261221C00001000"}'
+  tail -1 "$cj"; } > "$cj.new" && mv "$cj.new" "$cj"
+export STUB_EXEC_STARTED="2026-12-21T13:00:00.123456789Z"   # execution's container started before the session's arm
+echo '{"schema":"quantdesk/control@1","type":"arm","account_ref":"acct-x","env":"paper","issued_at":"2026-12-21T14:00:00Z","expires_at":"2026-12-21T21:30:00Z","actor":"owner"}' \
+  >> "$QD_ROOT/execution/journal/execution.jsonl"
+run "$LAB" "$D"
+tok=$(jq -r '.root' "$STAGE/clone-plans.jsonl" 2>/dev/null)
+check "QD-EXP-0004: every staged file's own bytes hashed, execution's orders and intents each with their own entry" \
+  bash -c "test $rc = 0 \
+  && for n in lab.jsonl clone-journal.jsonl clone-decisions.jsonl execution-control.jsonl execution-orders.jsonl execution-intents.jsonl; do \
+       test \"\$(jq -r --arg n \$n '[.sources[] | select(.staged == \$n)] | if length == 1 then .[0].sha256 else \"none\" end' '$STAGE/manifest.json')\" \
+         = \"\$(sha256sum '$STAGE'/\$n | cut -d' ' -f1)\" || exit 1; done"
+check "QD-EXP-0004: a root is staged only as this run's token, the same in both desks' plans, the decision lines and the paper desk's file" \
+  bash -c "[[ '$tok' =~ ^r[0-9a-f]{16}$ ]] && ! grep -rq '\"R1\"' '$STAGE' \
+  && test \"\$(jq -r .root '$STAGE/lab-plans.jsonl')\" = '$tok' \
+  && grep -q '\"root\":\"$tok\"' '$STAGE/lab.jsonl' && grep -q '\"root\":\"$tok\"' '$STAGE/clone-decisions.jsonl' \
+  && grep -qx '{\"bar\":\"10:04\"}' '$STAGE/lab.jsonl'"
+check "the decision lines: only the fields the scorers read, so no ticker in clear" \
+  bash -c "jq -se '.[-1] == {bar: \"10:02\", root: \"$tok\", action: \"entered\", signals: [{setup: \"s\", side: \"call\",
+             gates: {shock: {value: {paused_until: \"10:30\"}}, event: {value: \"other\"}}, contract_miss: {age_s: 3, reason: \"stale-quote\"}, reason: \"g\", failed: [\"g\"], why: {codes: [\"X\"]}}]}' \
+       '$STAGE/lab.jsonl' >/dev/null && ! sed 's/$tok//g' '$STAGE/lab.jsonl' '$STAGE/clone-decisions.jsonl' | grep -qE 'R1|SYMX|101'"
+check "the clone's journal: only the rows and fields the scorers read, its roots as this run's tokens" \
+  bash -c "jq -se 'map(.event) == [\"armed\",\"names\",\"premarket\",\"session_end\"]
+             and .[1] == {ts: \"2026-12-21T14:26:00+00:00\", event: \"names\", names: [\"$tok\"], dropped: {\"$tok\": \"levels_bars_quality\"}}
+             and .[2] == {ts: \"2026-12-21T14:27:00+00:00\", event: \"premarket\", levels_bars_quality: {\"$tok\": 1}}' \
+       '$STAGE/clone-journal.jsonl' >/dev/null && ! sed 's/$tok//g' '$STAGE/clone-journal.jsonl' | grep -qE 'R1|SYMX|101'"
+check "QD-EXP-0004: an empty field is staged as null, and execution's version is its running container's image digest" \
+  bash -c "jq -se '.[0].filled_at == null and .[0].exit_reason == null and .[0].broker_stop == null' '$STAGE/lab-plans.jsonl' >/dev/null \
+  && jq -se '.[0].protect_id == null' '$STAGE/clone-plans.jsonl' >/dev/null \
+  && jq -e --arg v \"$EXEC_DIGEST\" '.execution_version == \$v' '$STAGE/manifest.json' >/dev/null"
+rm -rf "$STAGE"; run "$LAB" "$D"
+check "QD-EXP-0004: the key is drawn per run, so a root's token differs from one run to the next" \
+  bash -c "test $rc = 0 && test \"\$(jq -r .root '$STAGE/clone-plans.jsonl')\" != '$tok'"
+# execution restarted after the close: its health now describes another process than the session's
+rm -rf "$STAGE"; export STUB_EXEC_STARTED="2026-12-21T21:40:00Z"; run "$LAB" "$D"
+check "execution restarted after the session's arm: its version is unknown (null), never the evening's" \
+  bash -c "test $rc = 0 && jq -e '.execution_version == null' '$STAGE/manifest.json' >/dev/null"
+rm -rf "$STAGE"; export STUB_EXEC_STARTED="2026-12-21T13:00:00Z" STUB_EXEC_IMAGE="ghcr.io/algorythmos-ai/quantdesk-execution:main"
+run "$LAB" "$D"
+check "execution's container runs an image by tag, not by digest: its version is unknown (null)" \
+  bash -c "test $rc = 0 && jq -e '.execution_version == null' '$STAGE/manifest.json' >/dev/null"
+rm -rf "$STAGE"; unset STUB_EXEC_STARTED STUB_EXEC_IMAGE; run "$LAB" "$D"
+check "execution's start time unreadable: its version is unknown (null)" \
+  bash -c "test $rc = 0 && jq -e '.execution_version == null' '$STAGE/manifest.json' >/dev/null"
+check "QD-EXP-0004's inputs: the day's order events with the broker's fill time, intents, both desks' plans, no account, raw, symbol or price" \
+  bash -c "test $rc = 0 \
+  && jq -se 'length == 4 and .[0].broker_filled_at == \"2026-12-21T15:04:01.5Z\" and .[1].broker_filled_at == null
+             and .[2].reason_codes == [\"MAX_POSITIONS\",\"LATCH_DAY\"] and .[3].seq == 10' '$STAGE/execution-orders.jsonl' >/dev/null \
+  && jq -se 'length == 1 and .[0].kind == \"entry\"' '$STAGE/execution-intents.jsonl' >/dev/null \
+  && jq -se 'length == 1 and .[0].filled == true and .[0].entry_id == \"i1\" and .[0].expiry == \"2026-12-21\"' '$STAGE/clone-plans.jsonl' >/dev/null \
+  && jq -se '.[0].expiry == null' '$STAGE/lab-plans.jsonl' >/dev/null \
+  && jq -se '.[0].filled == false' '$STAGE/lab-plans.jsonl' >/dev/null \
+  && ! grep -rqE 'acct-x|SYMX|:1\\.[56][,}]|avg_price|\"raw\"|\"limit\"' '$STAGE' \
+  && jq -e '(.sources | map(.sha256 | test(\"^[0-9a-f]{64}$\")) | all) and (.sources | length) == 9' '$STAGE/manifest.json' >/dev/null"
+rm -rf "$T"
+
+setup; mkdir -p "$QD_ROOT/options-clone/state/plans"; echo '{torn' > "$QD_ROOT/options-clone/state/plans/plan_$D-O-1.json"; run "$LAB" "$D"
+check "a plan file that cannot be read: exit 2, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+
+setup; mkdir -p "$QD_ROOT/options-clone/state/plans"; echo '{}' > "$T/elsewhere.json"
+ln -s "$T/elsewhere.json" "$QD_ROOT/options-clone/state/plans/plan_$D-O-1.json"; run "$LAB" "$D"
+check "a plan file that is a symbolic link: exit 2, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
 # Files another service owns: a symbolic link at the file, or on the way to it, is refused; nothing is staged.
 setup; mv "$QD_ROOT/options-clone/journal/options_clone.jsonl" "$T/cj"; ln -s "$T/cj" "$QD_ROOT/options-clone/journal/options_clone.jsonl"
 run "$LAB" "$D"
@@ -377,7 +483,190 @@ for bad in 21-12-2026 "2026-12-21;x" ""; do
   rm -rf "$T"
 done
 
+# The api's audit rows for arm and disarm of the day (the owner's disarms live there): action, ts (the api's own, with
+# microseconds), actor kind, a disarm's reason, and an arm's record issued_at and env (the api writes issued_at to the
+# second, execution journals it unchanged: research matches the two by it), read from postgres through docker exec;
+# the owner's actor label and every other payload field never leave it.
+setup; export STUB_PSQL_ROWS='{"action":"arm","ts":"2026-12-21T14:00:00.734512Z","actor_kind":"owner","reason":null,"issued_at":"2026-12-21T14:00:00Z","env":"paper"}
+{"action":"disarm","ts":"2026-12-21T16:00:00.120000Z","actor_kind":"owner","reason":"OWNER","issued_at":null,"env":null}'
+run "$LAB" "$D"
+check "the api's arm and disarm audit rows of the day: action, ts, actor kind, reason, issued_at and env only" \
+  bash -c "test $rc = 0 && jq -se 'length == 2 and .[0].issued_at == \"2026-12-21T14:00:00Z\" and .[0].env == \"paper\"
+             and .[1] == {action: \"disarm\", ts: \"2026-12-21T16:00:00.120000Z\", actor_kind: \"owner\", reason: \"OWNER\", issued_at: null, env: null}
+             and all(.[]; keys == [\"action\",\"actor_kind\",\"env\",\"issued_at\",\"reason\",\"ts\"])' '$STAGE/api-audit.jsonl' >/dev/null \
+    && grep -q '{record,issued_at}' '$STUB_LOG' && grep -q '{record,env}' '$STUB_LOG' \
+    && grep -q \"WHEN payload::json ->> 'via' = 'access' AND actor <> 'execution' THEN 'owner'\" '$STUB_LOG' \
+    && grep -q \"WHEN payload::json ->> 'via' = 'gateway-1' AND actor = 'execution' THEN 'execution'\" '$STUB_LOG' \
+    && grep -q \"ELSE 'unknown' END\" '$STUB_LOG' \
+    && grep -q \"WHEN action = 'disarm' THEN payload::json #>> '{record,ts}' END\" '$STUB_LOG' \
+    && grep -q \"ts::timestamptz > '2026-12-18T16:00:00-05:00'::timestamptz\" '$STUB_LOG' \
+    && grep -q \"ts::timestamptz <= '2026-12-21T16:00:00-05:00'::timestamptz\" '$STUB_LOG' && ! grep -q 'substr(ts' '$STUB_LOG' \
+    && jq -e '.sources | map(.staged) | index(\"api-audit.jsonl\")' '$STAGE/manifest.json' >/dev/null"
+rm -rf "$T"
+# a half day never ends a span: with 18 Dec a half day, 21 Dec's span opens at 17 Dec's close (fourth audit)
+setup; export STUB_PSQL_ROWS='{"action":"arm","ts":"2026-12-21T14:00:00.734512Z","actor_kind":"owner","reason":null,"issued_at":"2026-12-21T14:00:00Z","env":"paper"}'
+CAL=$(jq -c '.sessions |= ([{date: "2026-12-17", open: "2026-12-17T09:30:00-05:00", close: "2026-12-17T16:00:00-05:00", half_day: false}]
+  + map(if .date == "2026-12-18" then .close = "2026-12-18T13:00:00-05:00" | .half_day = true else . end))' <<<"$CAL")
+export STUB_CURL_ANSWER="$CAL"$'\n'200
+run "$LAB" "$D"
+check "a half day never ends a span: the audit window opens at the previous full session's close" \
+  bash -c "test $rc = 0 && test -s '$STAGE/api-audit.jsonl' \
+    && grep -q \"ts::timestamptz > '2026-12-17T16:00:00-05:00'::timestamptz\" '$STUB_LOG' \
+    && ! grep -q '2026-12-18T13:00:00-05:00' '$STUB_LOG'"
+rm -rf "$T"
+# the window opens at the previous session's close by the staged calendar: with none in it, nothing can say when
+setup; export STUB_PSQL_ROWS='{"action":"arm","ts":"2026-12-21T00:30:00Z","actor_kind":"owner","reason":null,"issued_at":"2026-12-21T00:30:00Z","env":"paper"}'
+CAL=$(jq -c '.sessions |= map(select(.date != "2026-12-18"))' <<<"$CAL"); export STUB_CURL_ANSWER="$CAL"$'\n'200
+run "$LAB" "$D"
+check "no previous session in the staged calendar: no api-audit.jsonl staged (research reads it as missing), logged" \
+  bash -c "test $rc = 0 && test ! -e '$STAGE/api-audit.jsonl' && grep -q 'previous session' '$T/out'"
+rm -rf "$T"
+setup; X="$QD_ROOT/execution"; mkdir -p "$X/alerts"; echo '{}' > "$X/alerts/state.json"
+printf '%s\n' '{"channel":null,"code":"X","event":"page","outcome":"queued","priority":5,"proc":"serve","ts":"2026-12-21T15:00:00+00:00"}' > "$X/pages.jsonl"
+CAL=$(jq -c '.sessions |= map(select(.date != "2026-12-18"))' <<<"$CAL"); export STUB_CURL_ANSWER="$CAL"$'\n'200
+run "$LAB" "$D"
+check "no previous session in the staged calendar: the page ledger and delivery latches have no span, staged as unreadable" \
+  bash -c "test $rc = 0 && jq -e '.pages == \"unreadable\" and .deliveries.serve == \"unreadable\"' '$STAGE/execution-evidence.json' >/dev/null"
+rm -rf "$T"
+setup; export STUB_PSQL_ROWS='{"action":"disarm","ts":"2026-12-21T16:00:00Z","actor_kind":"owner","reason":"OWNER","issued_at":null,"env":null,"actor":"label"}'
+run "$LAB" "$D"
+check "an audit row with any other field: refused, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+# the actor as the row came in: neither execution's gateway key nor the owner's route is `unknown`, staged as such
+setup; export STUB_PSQL_ROWS='{"action":"arm","ts":"2026-12-21T14:00:00.734512Z","actor_kind":"unknown","reason":null,"issued_at":"2026-12-21T14:00:00Z","env":"paper"}'
+run "$LAB" "$D"
+check "an audit row from any other key: staged with actor kind unknown (research never takes it for the owner's)" \
+  bash -c "test $rc = 0 && jq -se 'length == 1 and .[0].actor_kind == \"unknown\"' '$STAGE/api-audit.jsonl' >/dev/null"
+rm -rf "$T"
+setup; export STUB_PSQL_ROWS='{"action":"arm","ts":"2026-12-21T14:00:00Z","actor_kind":"admin","reason":null,"issued_at":"2026-12-21T14:00:00Z","env":"paper"}'
+run "$LAB" "$D"
+check "an audit row with an actor kind outside owner, execution, unknown: refused, nothing staged" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+setup; export STUB_PSQL_ROWS=''; touch "$T/psql-up"; export QD_EXECUTION_KEY_ID="x'; DROP TABLE audit; --"; run "$LAB" "$D"; unset QD_EXECUTION_KEY_ID
+check "an execution key id that is not a key id: refused before any query, nothing staged" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE' && ! grep -q 'DROP' '$STUB_LOG'"
+rm -rf "$T"
+setup; export STUB_PSQL_ROWS=''; touch "$T/psql-up"; run "$LAB" "$D"
+check "postgres up, no arm or disarm that day (zero rows): an empty api-audit.jsonl staged, exit 0" \
+  bash -c "test $rc = 0 && test -f '$STAGE/api-audit.jsonl' && test ! -s '$STAGE/api-audit.jsonl'"
+rm -rf "$T"
+setup; unset STUB_PSQL_ROWS; run "$LAB" "$D"
+check "postgres not running: no api-audit.jsonl staged (research reads the owner's disarms as unknown), logged" \
+  bash -c "test $rc = 0 && test ! -e '$STAGE/api-audit.jsonl' && grep -q 'audit rows could not be read' '$T/out'"
+rm -rf "$T"
+
+# R6: the api's snapshots of the day (its `snapshots` table, ingested from execution's signed POST /ingest/snapshot),
+# staged as a count per `env` value only: no account, engine, figure or time leaves postgres.
+setup; export STUB_PSQL_SNAP='{"env":"paper","n":412}
+{"env":null,"n":3}'
+run "$LAB" "$D"
+check "R6: the day's snapshots staged as a count per env, nothing else" \
+  bash -c "test $rc = 0 && jq -se '. == [{env: \"paper\", n: 412}, {env: null, n: 3}]' '$STAGE/api-snapshots.jsonl' >/dev/null \
+    && grep -q \"doc ->> 'env'\" '$STUB_LOG' && grep -q 'America/New_York' '$STUB_LOG' \
+    && jq -e '.sources | map(.staged) | index(\"api-snapshots.jsonl\")' '$STAGE/manifest.json' >/dev/null \
+    && jq -e '.counts[\"api-snapshots.jsonl\"] == 2' '$STAGE/manifest.json' >/dev/null"
+rm -rf "$T"
+setup; export STUB_PSQL_SNAP='{"env":"paper","n":4,"account_ref":"paper-main"}'; run "$LAB" "$D"
+check "R6: a snapshot row with any other field: refused, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+setup; export STUB_PSQL_SNAP='{"env":"paper","n":0}'; run "$LAB" "$D"
+check "R6: a snapshot count that is not a positive integer: refused, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+setup; touch "$T/psql-up"; run "$LAB" "$D"
+check "R6: postgres up, no snapshot that day: an empty api-snapshots.jsonl staged (research reads R6 as UNKNOWN)" \
+  bash -c "test $rc = 0 && test -f '$STAGE/api-snapshots.jsonl' && test ! -s '$STAGE/api-snapshots.jsonl'"
+rm -rf "$T"
+setup; run "$LAB" "$D"
+check "R6: postgres not running: no api-snapshots.jsonl staged, logged" \
+  bash -c "test $rc = 0 && test ! -e '$STAGE/api-snapshots.jsonl' && grep -q 'snapshots could not be read' '$T/out'"
+rm -rf "$T"
+
+# R1-R5 (execution #47, PR 7b): the end-of-day result, the reconcile block's presence, the standing unprotected latch,
+# the 09:05 pager check and the day's page ledger, each field-filtered and shape-checked; no figure, ticker or account.
+setup
+X="$QD_ROOT/execution"; mkdir -p "$X/eod" "$X/latches"
+echo '{"code":"OK","compared":4,"date":"2026-12-21","mismatches":0,"orphans":0,"ran_at":"2026-12-21T21:45:02.1Z"}' > "$X/eod/$D.json"
+echo '{"key":"2026-12-21","code":"UNPROTECTED","at":"2026-12-21T15:10:00+00:00","symbol":"SYMX"}' > "$X/latches/unprotected"
+echo '{"schema":"quantdesk/pager_check@1","ny_date":"2026-12-21","ts":"2026-12-21T14:05:00Z","channels":{"telegram":"accepted","pushover":"refused"}}' > "$X/pager-check.json"
+echo '{"order":"b9","qty":3}' > "$X/reconcile_block.json"
+mkdir -p "$X/alerts"   # core's per-channel delivery latches (state.json); alerts-jobs absent
+echo '{"pushover|latch_unprotected:2026-12-21@987654":{"firing":true,"since":"2026-12-21T15:10:02+00:00","via":"sent"},"telegram|latch_unprotected:2026-12-21@987654":{"firing":true,"since":"2026-12-21T15:10:03+00:00","via":"spooled"},"telegram|disarmed_owner:2026-12-20@987600":{"firing":true,"since":"2026-12-20T15:00:00+00:00","via":"sent"},"telegram|disarmed_latch:2026-12-17@987000":{"firing":true,"since":"2026-12-17T15:00:00+00:00","via":"sent"},"qd:channel:telegram:2026-12-21":{"firing":true},"telegram|SYMX buy:2026-12-21@1":{"firing":true,"since":"2026-12-21T15:00:00+00:00","via":"sent"}}' > "$X/alerts/state.json"
+{ echo '{"channel":null,"code":"UNPROTECTED","event":"page","outcome":"queued","priority":5,"proc":"serve","ts":"2026-12-21T15:10:01+00:00"}'
+  echo '{"channel":null,"code":"PAGER_OK","event":"page","outcome":"queued","priority":4,"proc":"job","ts":"2026-12-20T14:05:00+00:00"}'
+  echo '{"channel":null,"code":"DISARMED_RECONCILE_MISMATCH","event":"page","outcome":"queued","priority":5,"proc":"job","ts":"2026-12-22T02:00:00.5+00:00"}'
+  echo '{"channel":null,"code":"LATE","event":"page","outcome":"queued","priority":5,"proc":"job","ts":"2026-12-21T02:00:00+00:00"}'
+  echo '{"channel":null,"code":"FRIDAY","event":"page","outcome":"queued","priority":5,"proc":"job","ts":"2026-12-18T20:59:00+00:00"}'
+  echo '{"channel":null,"code":"NEXT","event":"page","outcome":"queued","priority":5,"proc":"job","ts":"2026-12-22T05:00:00+00:00"}'
+} > "$X/pages.jsonl"
+echo '{"schema":"quantdesk/order_event@1","event":"sent","seq":11,"intent_id":"i1","engine":"options_clone","account_ref":"acct-x","client_order_id":"i1-x1","broker_order_id":"b5","broker_status":"accepted","qty_filled":0,"avg_price":null,"reason_code":null,"raw":"{\"type\":\"limit\",\"limit_price\":\"1.55\",\"symbol\":\"SYMX\"}","ts":"2026-12-21T15:30:00Z"}' >> "$X/journal/execution.jsonl"
+run "$LAB" "$D"
+check "R1-R5: the evidence staged field-filtered, the reconcile block only as present, the span's pages only" \
+  bash -c "test $rc = 0 && jq -e '. == {eod: {date: \"2026-12-21\", ran_at: \"2026-12-21T21:45:02.1Z\", compared: 4, mismatches: 0, orphans: 0, code: \"OK\"},
+             reconcile_block: true, latch_unprotected: {code: \"UNPROTECTED\", at: \"2026-12-21T15:10:00+00:00\"},
+             pager_check: {ny_date: \"2026-12-21\", channels: {telegram: \"accepted\", pushover: \"refused\"}},
+             pages: [{channel: null, code: \"UNPROTECTED\", event: \"page\", outcome: \"queued\", priority: 5, proc: \"serve\", ts: \"2026-12-21T15:10:01+00:00\"},
+                     {channel: null, code: \"PAGER_OK\", event: \"page\", outcome: \"queued\", priority: 4, proc: \"job\", ts: \"2026-12-20T14:05:00+00:00\"},
+                     {channel: null, code: \"DISARMED_RECONCILE_MISMATCH\", event: \"page\", outcome: \"queued\", priority: 5, proc: \"job\", ts: \"2026-12-22T02:00:00.5+00:00\"},
+                     {channel: null, code: \"LATE\", event: \"page\", outcome: \"queued\", priority: 5, proc: \"job\", ts: \"2026-12-21T02:00:00+00:00\"}],
+             deliveries: {serve: [{code: \"LATCH_UNPROTECTED\", channel: \"pushover\", accepted: true, ts: \"2026-12-21T15:10:02+00:00\", date: \"2026-12-21\"},
+                                  {code: \"DISARMED_OWNER\", channel: \"telegram\", accepted: true, ts: \"2026-12-20T15:00:00+00:00\", date: \"2026-12-20\"},
+                                  {code: \"LATCH_UNPROTECTED\", channel: \"telegram\", accepted: false, ts: \"2026-12-21T15:10:03+00:00\", date: \"2026-12-21\"}], job: null},
+             journal_chain_ok: false}' \
+       '$STAGE/execution-evidence.json' >/dev/null && ! grep -rqE 'SYMX|\"b9\"|\"order\"|acct-x|1\.55' '$STAGE' \
+    && jq -se 'map(select(.event == \"sent\"))[0] | .order_type == \"limit\" and .broker_status == \"accepted\"' '$STAGE/execution-orders.jsonl' >/dev/null"
+rm -rf "$T"
+setup; run "$LAB" "$D"
+check "R1-R5: none of execution's evidence files there: each null, the block absent, nothing refused" \
+  bash -c "test $rc = 0 && jq -e '. == {eod: null, reconcile_block: false, latch_unprotected: null, pager_check: null, pages: null, deliveries: {serve: null, job: null}, journal_chain_ok: false}' '$STAGE/execution-evidence.json' >/dev/null"
+rm -rf "$T"
+setup; X="$QD_ROOT/execution"; mkdir -p "$X/eod"
+echo '{"code":"OK","compared":4,"date":"2026-12-21","mismatches":"none","orphans":0,"ran_at":"2026-12-21T21:45:02Z"}' > "$X/eod/$D.json"
+printf '%s\n' '{"channel":null,"code":"X","event":"page","outcome":"queued","priority":5,"proc":"serve","ts":"2026-12-21T15:00:00+00:00","text":"R1"}' > "$X/pages.jsonl"
+echo 'not json' > "$X/pager-check.json"
+mkdir -p "$X/alerts-jobs"; echo '["telegram|x:2026-12-21@1"]' > "$X/alerts-jobs/state.json"
+run "$LAB" "$D"
+check "R1-R5: an evidence file of another shape is staged as unreadable, never as its content" \
+  bash -c "test $rc = 0 && jq -e '.eod == \"unreadable\" and .pages == \"unreadable\" and .pager_check == \"unreadable\" and .deliveries.job == \"unreadable\" and .deliveries.serve == null' '$STAGE/execution-evidence.json' >/dev/null \
+    && ! grep -q R1 '$STAGE/execution-evidence.json'"
+rm -rf "$T"
+# execution's journal hash chain (core's ledger: each line's prev_sha256 is the sha256 of the line before, genesis 64
+# zeros), verified on the whole snapshot: a torn last line is a break there, while the rest of staging skips it.
+chain() {
+  python3 -I - "$QD_ROOT/execution/journal/execution.jsonl" <<'PY'
+import hashlib, json, sys
+p = sys.argv[1]
+prev, out = "0" * 64, []
+for line in open(p, encoding="utf-8").read().splitlines():
+    r = json.loads(line)
+    r["prev_sha256"] = prev
+    b = json.dumps(r, sort_keys=True, separators=(",", ":"))
+    out.append(b)
+    prev = hashlib.sha256(b.encode()).hexdigest()
+open(p, "w", encoding="utf-8").write("\n".join(out) + "\n")
+PY
+}
+setup; chain; printf '%s' '{"schema":"quantdesk/control@1","ty' >> "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
+check "R1-R5: a torn last line breaks the chain (as core's verify_chain reports it): journal_chain_ok false, the rest staged" \
+  bash -c "test $rc = 0 && jq -e '.journal_chain_ok == false' '$STAGE/execution-evidence.json' >/dev/null \
+    && grep -q 'BROKEN' '$T/out' && test -s '$STAGE/execution-control.jsonl'"
+rm -rf "$T"
+setup; chain; run "$LAB" "$D"
+check "R1-R5: execution's whole journal chains: journal_chain_ok true" \
+  bash -c "test $rc = 0 && jq -e '.journal_chain_ok == true' '$STAGE/execution-evidence.json' >/dev/null"
+rm -rf "$T"
+setup; chain; J="$QD_ROOT/execution/journal/execution.jsonl"; sed 's/"actor":"owner"/"actor":"x"/' "$J" > "$J.e" && mv "$J.e" "$J"; run "$LAB" "$D"
+check "R1-R5: an edited line breaks the chain: journal_chain_ok false, logged" \
+  bash -c "test $rc = 0 && jq -e '.journal_chain_ok == false' '$STAGE/execution-evidence.json' >/dev/null && grep -q 'chain' '$T/out'"
+rm -rf "$T"
+setup; X="$QD_ROOT/execution"; mkdir -p "$X/latches"; ln -s /etc/hostname "$X/latches/unprotected"; run "$LAB" "$D"
+check "R1-R5: an evidence file that is a symbolic link refuses, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+
 setup; run
 check "no argument: usage, exit 2" bash -c "test $rc = 2 && grep -q usage '$T/out'"
+rm -rf "$T"
+setup; echo 'not json R1' >> "$LAB"; run "$LAB" "$D"
+check "a decision line that is not JSON: exit 2, nothing staged (it could hold a ticker)" bash -c "test $rc = 2 && test ! -e '$STAGE'"
 rm -rf "$T"
 exit "$fails"

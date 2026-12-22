@@ -91,6 +91,7 @@ BAD: list[tuple[str, str, Any]] = [
     ("calendar with its own zone", "calendar", "Mon..Fri 07:30 UTC"),
     ("calendar with a New York zone", "calendar", "Mon..Fri 07:30 America/New_York"),
     ("calendar with shell characters", "calendar", "Mon..Fri 07:30;$(id)"),
+    ("calendar joining whole times with a comma", "calendar", "Mon..Fri 11:55,14:55"),
     ("unknown project", "project", "broker"),
     ("timeout too short", "timeout_s", 5),
     ("timeout too long", "timeout_s", 86400),
@@ -267,19 +268,30 @@ def test_the_vendored_market_data_tape_prune_renders_at_2230_new_york_and_pings_
     assert "| `qd-market-data-prune` |" in (ROOT / "monitoring" / "healthchecks.md").read_text()
 
 
-def test_only_the_arm_window_check_is_skipped_on_a_day_with_no_session(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("unit", "job"),
+    [
+        ("qd-execution-arm-window-check", "arm-window-check"),
+        ("qd-options-clone-pipeline-check-pre-open", "pipeline-check-pre-open"),
+    ],
+)
+def test_only_the_closed_day_jobs_are_skipped_on_a_day_with_no_session(tmp_path: Path, unit: str, job: str) -> None:
     """Audit C3: on a full market holiday the 09:20 arm-window-check finds NO_SESSION_TODAY, exits 3 and pages twice
-    (execution's ARM_WINDOW_NOT_READY and qd-alert@). Its ExecCondition skips it only when qd-session-today prints
-    `closed`; a skipped unit is not failed, so OnFailure does not page. No other job gets the condition. In a unit
-    file `$$` is a literal `$`."""
+    (execution's ARM_WINDOW_NOT_READY and qd-alert@). Audit of 21 Dec 2026: options-clone's 08:55 pre-open pipeline
+    check looks for the next session's radar edition on a holiday and pages. Each one's ExecCondition skips it only
+    when qd-session-today, given the job's name, prints `closed`; a skipped unit is not failed, so OnFailure does not
+    page. No other job gets the condition. In a unit file `$$` is a literal `$`."""
     files = sorted((ROOT / "jobs").glob("*.yaml")) + sorted((ROOT / "jobs" / "parked").glob("*.yaml"))
     assert ru.main(["--out", str(tmp_path), *map(str, files)]) == 0
     with_condition = sorted(p.name for p in tmp_path.glob("*.service") if "ExecCondition=" in p.read_text())
-    assert with_condition == ["qd-execution-arm-window-check.service"]
-    lines = (tmp_path / "qd-execution-arm-window-check.service").read_text().splitlines()
-    cond = "ExecCondition=/bin/sh -c 'test \"$$(/usr/local/sbin/qd-session-today)\" != closed'"
+    assert with_condition == [
+        "qd-execution-arm-window-check.service",
+        "qd-options-clone-pipeline-check-pre-open.service",
+    ]
+    lines = (tmp_path / f"{unit}.service").read_text().splitlines()
+    cond = f"ExecCondition=/bin/sh -c 'test \"$$(/usr/local/sbin/qd-session-today {job})\" != closed'"
     assert lines.count(cond) == 1, "skip only when the helper says `closed`; any error or crash runs the check"
-    assert lines.index(cond) < lines.index("ExecStartPre=-/usr/bin/docker rm -f qd-execution-arm-window-check")
+    assert lines.index(cond) < lines.index(f"ExecStartPre=-/usr/bin/docker rm -f {unit}")
     assert "OnFailure=qd-alert@%n.service" in lines, "a failure that is not a skip still pages"
     assert (ROOT / "bin" / "qd-session-today").is_file()
 
@@ -313,3 +325,11 @@ def test_a_failed_pager_check_is_a_warn_ping_never_an_urgent_unit_page() -> None
     assert ru.CHECK_FAILED == {("execution", "pager-check"): (3,)}
     for name in ("expiry-sweep", "eod-reconcile", "arm-window-check"):  # nothing else gains a quiet failure
         assert not [x for x in named_job("execution", name).splitlines() if x.startswith("SuccessExitStatus=")]
+
+
+def test_the_expiry_sweep_renders_at_11_55_and_14_55_new_york(tmp_path: Path) -> None:
+    """On 20 Dec the host's timer read `Mon..Fri 11:55,14:55`, which systemd runs at 11:14:55 and 11:55:55 New York:
+    the 14:55 do-not-exercise backstop never ran. The hours are listed in one field."""
+    assert ru.main(["--out", str(tmp_path), str(ROOT / "jobs" / "execution.yaml")]) == 0
+    timer = (tmp_path / "qd-execution-expiry-sweep.timer").read_text()
+    assert "OnCalendar=Mon..Fri 11,14:55 America/New_York\n" in timer
