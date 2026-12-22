@@ -247,6 +247,13 @@ in place), so the job runner can use the pinned image straight away:
 sudo qd-deploy options-clone sha256:<DIGEST> && sudo qd-job options-clone init-journal job init-journal
 # next phase only (not now): sudo qd-deploy gap-hunter sha256:<DIGEST> && sudo qd-job gap-hunter init-journal job init-journal
 ```
+Execution's account ref comes from one owner file, read by both its services and by `init` (D-032; there is no
+default, so without it every command refuses `ACCOUNT_REF_NOT_ALLOWED`). It must equal the one ref in `accounts.json`; write that ref in place of `<ACCOUNT_REF>`, before the init below:
+```bash
+sudo install -d -m 0755 /srv/quantdesk/owner/execution
+printf 'QD_ACCOUNT_REF=%s\n' '<ACCOUNT_REF>' | sudo install -m 0644 /dev/stdin /srv/quantdesk/owner/execution/account.env
+```
+
 Execution: **the first `qd-deploy execution` must come after this init.** Execution's healthcheck fails until its
 journal exists, so a deploy before the init fails its health check and, with nothing to roll back to, stops the
 gateway and pages. `qd-deploy` starts the gateway, which needs its journal, so initialise it with the digest you are about to

@@ -30,6 +30,10 @@ services:
     restart: unless-stopped
     image: ${QD_IMAGE_EXECUTION:-ghcr.io/algorythmos-ai/quantdesk-execution:not-deployed}
     user: "10020:10020"
+    # D-032: QD_ACCOUNT_REF (the account policy's one ref) comes from the owner's file, never from this
+    # repository; execution has no default, so with no file it refuses to start (ACCOUNT_REF_NOT_ALLOWED).
+    env_file:
+      - {path: /srv/quantdesk/owner/execution/account.env, required: false}
     environment:
       TZ: UTC
       QD_DATA: /data                           # the policy is read from <QD_DATA>/policy/accounts.json
@@ -79,6 +83,10 @@ services:
     restart: "no"
     image: ${QD_IMAGE_EXECUTION:-ghcr.io/algorythmos-ai/quantdesk-execution:not-deployed}
     user: "10020:10020"
+    # D-032: QD_ACCOUNT_REF (the account policy's one ref) comes from the owner's file, never from this
+    # repository; execution has no default, so with no file it refuses to start (ACCOUNT_REF_NOT_ALLOWED).
+    env_file:
+      - {path: /srv/quantdesk/owner/execution/account.env, required: false}
     environment:
       TZ: UTC
       QD_DATA: /data                           # the policy is read from <QD_DATA>/policy/accounts.json
