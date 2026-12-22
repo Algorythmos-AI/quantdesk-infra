@@ -59,7 +59,7 @@ Every repo's `ci` on `main` is green. `integration` equals `main` except:
 - **execution** `integration` 243488c is ahead by one docs file (the canary runbook).
 - **console** `integration` 587b635 is ahead by #78 (wording). Not for tonight.
 
-Open pull requests, all to be left alone: execution #55, market-data #45, options-clone #17 (draft).
+Open pull requests, all to be left alone: execution #55, market-data #45, options-clone #17 (draft), console #79.
 
 ### Not deployed (read from the record of the last deploy, 20 Dec)
 
@@ -85,8 +85,9 @@ owner's deploy. So until the runbook's step 3, the host's own `bin/qd-rehearsal`
 ### Open, in the order it blocks
 
 1. **The new pair is not confirmed to work, and version 1 of the secret key is not confirmed disabled.** The host
-   reads `versions/latest` of each secret (`secrets/qd-sm-read`), so it takes version 2 as long as that is the
-   newest enabled version. Disable version 1 anyway, so a later mistake cannot bring it back. The pair is confirmed
+   reads `versions/latest` of each secret (`secrets/qd-sm-read`), so it takes version 2 while that is the
+   most recently created version (a disabled newest version reads as missing; it never falls back to an older
+   one). Disable version 1, so it can never be read by number or enabled again by mistake. The pair is confirmed
    at the runbook's step 6.4 and step 9: the `account-fields` job prints numbers and execution's log shows no
    `BROKER_KEY_*` code. Never by a test order.
 2. **The old access to the account ending JU0 is not dead.** After the pair was regenerated, the "Alpaca Paper
@@ -195,7 +196,9 @@ sudo jq -e '(.nonce | test("^[0-9a-f]{64}$")) and (.arm | keys == ["budgets","ma
 sudo sha256sum /srv/quantdesk/policy/paper-figures.json
 ```
 
-Read: `-rw------- 1 root root`, then `true`, then 64 hex digits. The owner pastes back only `true` and the hash,
+Read: `-rw------- 1 root root`, then `true`, then 64 hex digits. If the check does not print `true` (a
+placeholder left in makes `jq` fail and leaves an empty file), the file is not valid: `sudo rm` it and write it
+again; the hash is not yet used anywhere. The owner pastes back only `true` and the hash,
 never the file or the nonce. The hash is public by design. The file is never edited afterwards: the evening's check
 R6 fails when its hash differs from the record's.
 
@@ -244,13 +247,13 @@ Fail: gate 7 stays open, no arm.
 | 09:05 | 01:05 | `qd-execution-pager-check`: gate 4 | timer; owner reads `journalctl` |
 | before 09:20 | 01:20 | the connector is disconnected, the account ending JU0 is flat with no open order, the suspension is off: gate 2 | owner, Alpaca dashboard |
 | 09:20 | 01:20 | `qd-execution-arm-window-check`: gate 5 | timer; owner reads `journalctl` |
-| 09:25 | 01:25 | the clone starts | timer |
+| 09:00, 09:25 | 01:00, 01:25 | the clone's session job starts (timer, 09:00); its own start is 09:25 | timer |
 | 09:45 | 01:45 | the stop test at level 2: gate 1 | owner, his Mac |
 | by 10:00 | 02:00 | the owner arms in the console, if all eight gates are YES | owner |
 | 10:00 to 14:30 | 02:00 to 06:30 | the clone's entry window | |
 | 15:10 | 07:10 | the clone closes anything open | |
 | 16:45 | 08:45 | end-of-day reconcile; it must be clean | timer |
-| after 16:30 | 08:30 | `sudo qd-rehearsal` for 2026-12-23 | owner, host |
+| after the 16:45 reconcile has ended | after 08:45 | `sudo qd-rehearsal /path/to/2026-12-23.jsonl 2026-12-23` (or `--no-paper-file 2026-12-23`). Not before: once the build constants are filled, a missing end-of-day result is R4 `FAIL`, and a result is written once | owner, host |
 
 Exact job names, `journalctl` lines and what each exit means are in the runbook's gates section and section 10.
 
@@ -307,14 +310,16 @@ None is passed. None is unknown in the sense of unreadable: each has a named rea
 Checked on 22 Dec by running research's own commands at `integration` e41ee00 on a copy of the registry with exactly
 the changes of step G2, and inputs staged in the shape the evening command writes. Not run on the host.
 
-- **It is safe to commit and deploy the acceptance before knowing whether Wednesday is armed.** A disarmed
-  Wednesday is then scored by the `armed` command as `not_armed` (exit 8). It counts against nothing, and Mon 28
-  Dec scored `pass` after it in the same run. Thu 24 Dec is a half day: exit 6, nothing written, and the evening
-  command prints `ERROR: exit 6, no verdict`, which is expected.
+- **It is safe to commit and deploy the acceptance before knowing whether Wednesday is armed**, in the sense
+  that a disarmed Wednesday holds nothing back: it is scored by the `armed` command, and Mon 28 Dec scored `pass`
+  after it in the same run. Its verdict is `not_armed` (exit 8) only if no disarm of execution lies in its span;
+  after step 6.4's `init` it is `fail` (exit 1), see below. Thu 24 Dec is a half day: exit 6, nothing written, and
+  the evening command prints `ERROR: exit 6, no verdict`, which is expected.
 - **The acceptance acts only once it is in the deployed research image**: the registry is copied into the image.
   A commit that is not released and deployed leaves the host answering exit 2, "QD-EXP-0004 is not ACCEPTED".
-  Nothing is written then, so the day can be scored later, but a late run stages the host's state of that later
-  moment.
+  On an armed day nothing is written then, so the day can be scored later, but a late run stages the host's
+  state of that later moment. On a disarmed day without the deployed acceptance the evening command scores the day
+  under QD-EXP-0003 and writes that result.
 - **Wed 23 Dec must be scored before any later day**: without its result, 24 and 28 Dec answer exit 4 and name it.
 - **Mon 21 and Tue 22 Dec must have their QD-EXP-0003 results first** (step E). Without them the closing run of
   QD-EXP-0003 answers exit 4, the evening command prints "QD-EXP-0003's closing run exited 4; nothing scored", and
