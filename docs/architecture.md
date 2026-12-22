@@ -132,7 +132,7 @@ fails to start and pages).
 
   | Client | Allowed |
   |---|---|
-  | execution (and its job) | `api.alpaca.markets` (REST and the trade_updates stream); `api.telegram.org`, `api.pushover.net`, `hc-ping.com` |
+  | execution (and its job) | `api.alpaca.markets` (REST and the trade_updates stream); `paper-api.alpaca.markets` (D-032: during the paper period only, removed at the swap to live); `api.telegram.org`, `api.pushover.net`, `hc-ping.com` |
   | market-data (and its job) | `data.alpaca.markets`, `stream.data.alpaca.markets`; `<account>.r2.cloudflarestorage.com` (the tape); `api.telegram.org`, `api.pushover.net`, `hc-ping.com` |
   | research | nothing: it has no network |
   | api (and its job) | `api.telegram.org`, `api.pushover.net`, `hc-ping.com` (its own pages and the engines' relayed ones); `<team>.cloudflareaccess.com` (the Access JWKS) |
@@ -180,7 +180,7 @@ fails to start and pages).
 | Armed marker | execution writes `/data/armed` (= `/srv/quantdesk/execution/armed`) while a session is armed and removes it on disarm; every deploy and unit install refuses while it exists |
 | Secrets | files under `/run/secrets/`, names as in [secrets.md](secrets.md); read at start (a rotation needs a restart) |
 | Egress | `HTTPS_PROXY=http://<egress-proxy address>:3128` is set for the clients that have an allowlist; streams must use it too |
-| Jobs | `jobs.yaml` per [../jobs.schema.json](../jobs.schema.json) (`jobs:` list of `name`, `calendar` (New York, no zone), `project`, `service`, `timeout_s`, `memory_max`, optional `args`, `description`), vendored here as `jobs/<app>.yaml` by pull request and rendered by `qd-render-units`. A unit's extra rules (a dead-man ping, a restart, an ExecCondition) are the renderer's constants, never jobs.yaml fields: execution's `arm-window-check` is skipped (not failed, so not paged) only when `qd-session-today` prints `closed`: market-data's calendar has no session today and sessions before and after it. Any error, or a missing helper, runs the check |
+| Jobs | `jobs.yaml` per [../jobs.schema.json](../jobs.schema.json) (`jobs:` list of `name`, `calendar` (New York, no zone), `project`, `service`, `timeout_s`, `memory_max`, optional `args`, `description`), vendored here as `jobs/<app>.yaml` by pull request and rendered by `qd-render-units`. A unit's extra rules (a dead-man ping, a restart, an ExecCondition) are the renderer's constants, never jobs.yaml fields: execution's `arm-window-check` and options-clone's `pipeline-check-pre-open` are skipped (not failed, so not paged) only when `qd-session-today` prints `closed`: market-data's calendar has no session today and sessions before and after it. Any error, or a missing helper, runs the check |
 | Ports | api 8000, execution 8000, market-data 8081 (its `docs/api.md`), console 3000, inside the networks only (nothing is published on the host). Checked across projects: market-data reaches `execution:8000` on qd-internal; an engine reaches `api:8000` and `execution:8000` on qd-engines and cannot reach a qd-internal address |
 
 ## 6. The execution gateway (owned by quantdesk-execution; summary)

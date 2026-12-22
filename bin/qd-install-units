@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Ported from trading-lab-research@96b66c09 deploy/oci/bin/wt-install-units; changes: QuantDesk paths, job units rendered from jobs/*.yaml, no Webull or per-desk branches.
 # OWNER ONLY (sudo), from the infra checkout at /srv/quantdesk/infra: install everything the host runs from this
-# repository, then enable the timers. It restarts Docker and with it every container, so it refuses while armed and
-# inside the deploy window (Mon-Fri 04:00-20:00 New York, QD_WINDOW_* in qd-lib.sh).
+# repository, then enable the timers. It restarts Docker's daemon, so it refuses while armed and inside the deploy
+# window (Mon-Fri 04:00-20:00 New York, QD_WINDOW_* in qd-lib.sh). With live-restore the containers keep running
+# through that restart; the two that leave the host (the egress proxy and cloudflared) are then restarted and one
+# CONNECT through the proxy must reach the internet (qd-egress-reset: a proxy left as it was answered 503 to every
+# new connection for two hours on 21 Dec 2026).
 #   * the helpers (bin/, secrets/qd-render-secrets, secrets/qd-sm-read) -> /usr/local/sbin, so a changed helper
 #     (qd-deploy itself included) is never left stale;
 #   * the static units (systemd/) -> /etc/systemd/system, and docker.service's drop-in;
@@ -31,7 +34,9 @@ qd_window_check units || exit 2
 # Docker is restarted below: never under a deploy, a rollback (an api schema step-down) or qd-up (the lock), nor while
 # a job runs (qd-job's `compose run` containers). Docker not running yet (first boot) runs nothing.
 qd_lock || exit 2
+docker_was_up=no
 if systemctl is-active --quiet docker.service; then
+  docker_was_up=yes
   jobs_running=$(docker ps -q --filter label=com.docker.compose.oneoff=True 2>/dev/null) \
     || qd_die "refused: cannot list running jobs; nothing changed"
   [[ -z "$jobs_running" ]] || qd_die "refused: a job is running (sudo qd-status); install the units after it ends."
@@ -78,6 +83,11 @@ systemctl enable --now qd-firewall.service
 systemctl enable containerd.service docker.socket docker.service
 systemctl restart docker.service
 /usr/local/sbin/qd-networks
+# Containers that ran before the restart still run (live-restore): reset the way out. Not on a first boot (none ran).
+egress=ok
+if [[ "$docker_was_up" == yes ]]; then
+  /usr/local/sbin/qd-egress-reset || egress=failed
+fi
 systemctl enable qd-secrets.service
 # Every static timer of systemd/ (a new timer file needs no line here).
 static_timers=(systemd/*.timer)
@@ -97,7 +107,13 @@ systemctl list-timers 'qd-*' --no-pager
 # ---- the timers check: tests/test_host_commands.py runs from this line to the end alone, with a systemctl double ----
 # Every timer enabled above must be active now: one that is not never starts its job, and nothing else says so. The
 # install is done and recorded either way; exit 1 (not 2, a refusal that changed nothing) so the owner sees it.
+rc=0
+if [[ "${egress:-ok}" != ok ]]; then
+  qd_log "installed, but the way out is not proven (output of qd-egress-reset above): run sudo qd-egress-reset"
+  rc=1
+fi
 if ! inactive=$(qd_units_inactive "${static_timers[@]##*/}" ${rendered_timers[@]+"${rendered_timers[@]}"}); then
   qd_log "installed, but these timers are not active (systemctl status <timer>): ${inactive//$'\n'/ }"
   exit 1
 fi
+exit "$rc"

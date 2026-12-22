@@ -26,7 +26,7 @@ egress-proxy/squid.conf  the per-container egress allowlist
 secrets/                 qd-render-secrets, qd-sm-read and the manifest
 systemd/                 quantdesk.slice, the qd-* services and timers, docker.service's drop-ins
 bin/                     qd-deploy, qd-rollback, qd-status, qd-render-units, qd-job, qd-hc-ping, qd-stack-live,
-                         qd-secrets-after, qd-up, qd-install-units,
+                         qd-secrets-after, qd-up, qd-install-units, qd-egress-reset,
                          qd-firewall, qd-networks, qd-backup, qd-restore-test, qd-anchor, qd-alert,
                          qd-clock-check, qd-disk-check, qd-md-live, qd-deploy-notify, qd-proxy-check, qd-kill,
                          qd-session-today, qd-main-digest,
