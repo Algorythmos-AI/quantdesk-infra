@@ -32,6 +32,7 @@ Already merged into `integration` (19 and 20 Dec):
 | research | #24, #26 (QD-DEC-0005, **PROPOSED**), #27 (QD-EXP-0004, **PROPOSED**), #29, #30, #32 | merging #26 and #27 did **not** accept the records: acceptance is your own commit (§0.3) |
 | execution | #46, #47 (both `mutation` checks green), #53 (options level, holiday deliveries), #56 (`ENTRY_STOP_AT_BID`: an option stop, as sent, at or above the bid is refused before any send) | release PR #54. Sends `position_intent`, as Monday's release #49 already does: see §10 item 1 |
 | options-clone | #37, #38 (21 Dec), #40 (`ENTRY_STOP_AT_BID` counts as refused before send; pairs with execution #56) | release PR #39. #38: the session job asks market-data for a calendar window it holds; on 21 Dec it stopped at 09:05 New York on a 503 and sent no heartbeat |
+| market-data | #58 (21 Dec), #60 (22 Dec, if you take it) | release PR #59. #60 moves it to core v0.4.0 and that contract bundle. **Deploy it after the api (step 4), never before:** the api marks a service whose bundle differs from its own `down (CONTRACT_MISMATCH)`. So between the api's deploy and market-data's the Host page reads market-data as not known and `/health` reads down: expected, not a fault. Without #60 it stays so for the whole paper period and the 07:00 digest pages each weekday |
 | infra | #141, #150, #160, #164 (21 Dec) | #164: the 08:55 pre-open check is skipped on a holiday. #160: `qd-install-units` runs `qd-egress-reset` after its Docker restart (step 3) |
 
 Still to do, in this order:
@@ -40,7 +41,7 @@ Still to do, in this order:
 |---|---|---|
 | 1 | You accept QD-DEC-0005 and QD-EXP-0004 on research `integration` (§0.3) | your figures file and `r1_protect_ceiling_s` |
 | 2 | Release PRs into `main`: api → console → research → execution → options-clone | Monday's deploy finished; research's only after row 1; your go-ahead before each merge |
-| 3 | Infra into `integration`: #144, #146, #153 (`qd-sm-read`: a disabled newest version reads absent), #151, then #142. #153 and #151 are based on #146's branch: retarget each to `integration` once #146 merges | #142 only once research #30 is on `main` (row 2) |
+| 3 | Infra into `integration`: #144, #146, #151, #153 (`qd-sm-read`: a disabled newest version reads absent), then #142. #153 and #151 are based on #146's branch: retarget each to `integration` once #146 merges. #153 then conflicts with the squashed #146 on one line of `tests/test_render_secrets.sh` (checked 22 Dec by squashing each in turn onto `integration`; #151 is clean): rebase it and keep #153's own line | #142 only once research is on `main` (row 2) **and** QD-EXP-0004 is ACCEPTED: its `qd-rehearsal` runs research's `armed` command, which older research does not have (exit 2) and which refuses while the record is PROPOSED ("ERROR: exit 2, no verdict" on a paper-armed day) |
 | 4 | Infra release PR into `main` | row 3; your go-ahead |
 | 5 | This runbook (#152) into `integration` | row 3, so it describes what was released |
 
@@ -169,7 +170,9 @@ d=$(sudo qd-main-digest api); echo "$d"; sudo qd-deploy api "$d"
 ```
 
 If `qd-deploy` exits non-zero (the old api refuses the new `api.json`, so its automatic rollback fails too): `sudo cp -a ~/api.json.before /srv/quantdesk/api/config/api.json && sudo qd-up`, then
-stop and go to the rollback.
+stop and go to the rollback. `qd-up` starts every released app that is not running, the old execution included (down
+since step 2, its release still Monday's image, the live pair still rendered until step 6.2). Stop it again at once:
+`sudo docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml down`.
 
 ```bash
 d=$(sudo qd-main-digest console); echo "$d"; sudo qd-deploy console "$d"
@@ -231,6 +234,9 @@ d=$(sudo qd-main-digest research); echo "$d"; sudo qd-deploy research "$d"
 sudo install -d -m 0755 /srv/quantdesk/owner/options-clone
 echo 'account_ref: paper-main' | sudo tee /srv/quantdesk/owner/options-clone/account.yaml >/dev/null
 sudo chown 10031 /srv/quantdesk/owner/options-clone/account.yaml
+# Both owner files must name the same ref: a different one arms, and every intent is then refused
+# ACCOUNT_REF_MISMATCH before execution's journal, with no order event and no page.
+sudo cat /srv/quantdesk/owner/execution/account.env /srv/quantdesk/owner/options-clone/account.yaml
 sudo mv /srv/quantdesk/options-clone /srv/quantdesk/options-clone.live-main.$(date -u +%Y%m%dT%H%MZ)
 sudo install -d -o 10031 -g 10031 -m 0700 /srv/quantdesk/options-clone
 d=$(sudo qd-main-digest options-clone); echo "$d"; sudo qd-deploy options-clone "$d"
