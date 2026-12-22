@@ -103,10 +103,12 @@ done
 ```
 - Database passwords: generate them, e.g. `openssl rand -hex 32`, typed into the prompt; keep none elsewhere.
 - **The live trading key** is added only at go-live (phase P5): leave the two `qd-execution-alpaca-live-*` names
-  out of the loop above, and never store a placeholder value. They are `optional` in the manifest. **Create them now
+  out of the loop above, and never store a placeholder value. They are `absent-ok` in the manifest, as are the two `qd-execution-alpaca-paper-*` names of the paper period
+  (D-032). **Create all four now
   as empty secrets, with no version, and grant the VM's account on them**:
   ```bash
-  for s in qd-execution-alpaca-live-key-id qd-execution-alpaca-live-secret-key; do
+  for s in qd-execution-alpaca-live-key-id qd-execution-alpaca-live-secret-key \
+           qd-execution-alpaca-paper-key-id qd-execution-alpaca-paper-secret-key; do
     gcloud secrets create "$s" --replication-policy=user-managed --locations=us-east1
     gcloud secrets add-iam-policy-binding "$s" --member="serviceAccount:${SA}" \
       --role=roles/secretmanager.secretAccessor --format=none

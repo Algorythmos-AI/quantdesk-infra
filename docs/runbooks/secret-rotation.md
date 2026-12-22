@@ -57,8 +57,10 @@ they are public the pull works anonymously). Renew early: a new classic token, a
 then `\password qd_api` (typed, not on a command line), add the same value as a new version, render, and restart
 the api.
 
-**Removing a secret entirely** (for example a broker key pair at the D-032 swap): disable **every** version in Secret
-Manager. The render reads the newest version only (`latest` is the most recently created one), so a disabled or
+**Removing a secret entirely** (for example a broker key pair at the D-032 swap): first make sure the host has the
+reader that knows a disabled version (`sudo qd-install-units` from a checkout that has it; the reader is a copy in
+`/usr/local/sbin`, and the older one refuses every render on a disabled newest version). Then disable **every** version
+in Secret Manager. The render reads the newest version only (`latest` is the most recently created one), so a disabled or
 destroyed newest version is "no value": an `absent-ok` secret (the broker pairs, Pushover) is rendered as the marker
 at the next render, and a `required` one refuses the whole render. Disable every version anyway, so that no older
 enabled value is left that could come back. Then `sudo systemctl start qd-secrets.service` and check that the render

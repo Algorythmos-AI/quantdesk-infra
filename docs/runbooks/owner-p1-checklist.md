@@ -16,7 +16,8 @@ VM from `gcp/vm/cloud-init.yaml`, the snapshot schedule). Leave the live-key sec
 **Section 4 (the secrets loop) waits for step 2**: its values (topic, ping key, tokens, signing keys) do not exist
 yet. Do sections 0–3 and 5–7 now, then step 2 below, then section 4 with every value in hand. `qd-render-secrets`
 (step 4) renders nothing until every `required` name of `secrets/manifest` has a version, the engines' and
-execution's signing keys included; only the two `qd-execution-alpaca-live-*` names stay absent until P5.
+execution's signing keys included; only the broker key pairs (`qd-execution-alpaca-live-*` and, in the paper period, `qd-execution-alpaca-paper-*`) may
+have no version: they are `absent-ok`, but each name must exist with the VM's binding (section 4), or the render refuses.
 
 Check: `cloud-init status` is `done` and Docker is disabled:
 ```bash
@@ -253,6 +254,19 @@ default, so without it every command refuses `ACCOUNT_REF_NOT_ALLOWED`). It must
 sudo install -d -m 0755 /srv/quantdesk/owner/execution
 printf 'QD_ACCOUNT_REF=%s\n' '<ACCOUNT_REF>' | sudo install -m 0644 /dev/stdin /srv/quantdesk/owner/execution/account.env
 ```
+The gateway reads this file when its container is created, the jobs at each run. After changing it, recreate the
+gateway while disarmed (`qd-deploy` on the same digest and `qd-up` leave a running container as it is), or the gateway
+and the jobs disagree on the account.
+
+The options clone reads the same ref from its own owner file, mounted read-only at `/data/owner`. Both files must
+name the same ref: a different one arms, and every intent is then refused `ACCOUNT_REF_MISMATCH`.
+```bash
+sudo install -d -m 0755 /srv/quantdesk/owner/options-clone
+echo 'account_ref: <ACCOUNT_REF>' | sudo tee /srv/quantdesk/owner/options-clone/account.yaml >/dev/null
+sudo chown 10031 /srv/quantdesk/owner/options-clone/account.yaml
+sudo cat /srv/quantdesk/owner/execution/account.env /srv/quantdesk/owner/options-clone/account.yaml
+```
+The order these land in during the paper period, and how to go back: [d032-install-order.md](d032-install-order.md).
 
 Execution: **the first `qd-deploy execution` must come after this init.** Execution's healthcheck fails until its
 journal exists, so a deploy before the init fails its health check and, with nothing to roll back to, stops the
