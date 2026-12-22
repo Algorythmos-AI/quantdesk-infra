@@ -1,5 +1,6 @@
 # qd-execution: the order gateway, the ONLY holder of the live trading key. Its egress is the proxy, which lets
-# its source IP reach api.alpaca.markets:443, api.telegram.org, api.pushover.net and hc-ping.com, and nothing else. It serves GET /calendar
+# its source IP reach api.alpaca.markets:443 (and paper-api.alpaca.markets:443 during the paper period, D-032),
+# api.telegram.org, api.pushover.net and hc-ping.com, and nothing else. It serves GET /calendar
 # and GET /clock (a read-only relay of the trading API) on :8000 for market-data. Never deployed inside the deploy window or while armed.
 name: qd-execution
 
@@ -29,6 +30,10 @@ services:
     restart: unless-stopped
     image: ${QD_IMAGE_EXECUTION:-ghcr.io/algorythmos-ai/quantdesk-execution:not-deployed}
     user: "10020:10020"
+    # D-032: QD_ACCOUNT_REF (the account policy's one ref) comes from the owner's file, never from this
+    # repository; execution has no default, so with no file it refuses to start (ACCOUNT_REF_NOT_ALLOWED).
+    env_file:
+      - {path: /srv/quantdesk/owner/execution/account.env, required: false}
     environment:
       TZ: UTC
       QD_DATA: /data                           # the policy is read from <QD_DATA>/policy/accounts.json
@@ -45,6 +50,8 @@ services:
     secrets:
       - {source: qd_alpaca_live_key_id, target: qd_alpaca_live_key_id}
       - {source: qd_alpaca_live_secret_key, target: qd_alpaca_live_secret_key}
+      - {source: qd_alpaca_paper_key_id, target: qd_alpaca_paper_key_id}
+      - {source: qd_alpaca_paper_secret_key, target: qd_alpaca_paper_secret_key}
       - {source: qd_execution_db_password, target: qd_execution_db_password}
       - {source: qd_engine_keys, target: qd_engine_keys}
       - {source: qd_publish_key, target: qd_publish_key}
@@ -76,6 +83,10 @@ services:
     restart: "no"
     image: ${QD_IMAGE_EXECUTION:-ghcr.io/algorythmos-ai/quantdesk-execution:not-deployed}
     user: "10020:10020"
+    # D-032: QD_ACCOUNT_REF (the account policy's one ref) comes from the owner's file, never from this
+    # repository; execution has no default, so with no file it refuses to start (ACCOUNT_REF_NOT_ALLOWED).
+    env_file:
+      - {path: /srv/quantdesk/owner/execution/account.env, required: false}
     environment:
       TZ: UTC
       QD_DATA: /data                           # the policy is read from <QD_DATA>/policy/accounts.json
@@ -92,6 +103,8 @@ services:
     secrets:
       - {source: qd_alpaca_live_key_id, target: qd_alpaca_live_key_id}
       - {source: qd_alpaca_live_secret_key, target: qd_alpaca_live_secret_key}
+      - {source: qd_alpaca_paper_key_id, target: qd_alpaca_paper_key_id}
+      - {source: qd_alpaca_paper_secret_key, target: qd_alpaca_paper_secret_key}
       - {source: qd_execution_db_password, target: qd_execution_db_password}
       - {source: qd_engine_keys, target: qd_engine_keys}
       - {source: qd_publish_key, target: qd_publish_key}
@@ -119,6 +132,8 @@ networks:
 secrets:
   qd_alpaca_live_key_id: {file: /run/quantdesk/secrets/execution/qd_alpaca_live_key_id}
   qd_alpaca_live_secret_key: {file: /run/quantdesk/secrets/execution/qd_alpaca_live_secret_key}
+  qd_alpaca_paper_key_id: {file: /run/quantdesk/secrets/execution/qd_alpaca_paper_key_id}
+  qd_alpaca_paper_secret_key: {file: /run/quantdesk/secrets/execution/qd_alpaca_paper_secret_key}
   qd_execution_db_password: {file: /run/quantdesk/secrets/execution/qd_execution_db_password}
   qd_engine_keys: {file: /run/quantdesk/secrets/execution/qd_engine_keys}
   qd_publish_key: {file: /run/quantdesk/secrets/execution/qd_publish_key}

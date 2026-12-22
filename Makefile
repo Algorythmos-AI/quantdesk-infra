@@ -17,7 +17,7 @@ shellcheck:
 	shellcheck -x $(SHELL_SCRIPTS)
 	@echo "shellcheck: $(words $(SHELL_SCRIPTS)) scripts clean"
 
-PY_FILES := bin/qd-render-units ci/check-compose-hardening.py ci/check-secrets-manifest.py ci/check-no-prod-secret-names.py tests/test_render_units.py tests/test_compose_hardening.py tests/test_host_commands.py tests/test_secrets_manifest.py tests/test_release_workflow.py \
+PY_FILES := bin/qd-render-units ci/check-compose-hardening.py ci/check-secrets-manifest.py ci/check-no-prod-secret-names.py tests/test_render_units.py tests/test_compose_hardening.py tests/test_host_commands.py tests/test_secrets_manifest.py tests/test_release_workflow.py tests/test_d032_compose.py \
             tests/fullstack/fullstack_driver.py tests/fullstack/test_fullstack_driver.py
 
 python-lint:
@@ -51,6 +51,7 @@ test:
 	tests/test_kill.sh
 	tests/test_md_live.sh
 	tests/test_deploy_notify.sh
+	tests/test_sm_read.sh
 	tests/test_main_digest.sh
 	tests/test_status.sh
 	tests/test_disk_check.sh

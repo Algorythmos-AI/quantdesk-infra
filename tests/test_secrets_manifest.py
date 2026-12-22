@@ -1,8 +1,9 @@
-"""ci/check-secrets-manifest.py: the manifest's last column, and the Pushover pair's absent-ok rows.
+"""ci/check-secrets-manifest.py: the manifest's last column; the Pushover pair's and broker key pairs' absent-ok rows.
 
-absent-ok (rendered as a fixed marker while Secret Manager has no value) is for the Pushover pair only. The live
-trading key stays optional (its missing file is what keeps execution from starting before go-live), and Telegram
-stays required."""
+absent-ok (rendered as a fixed marker while Secret Manager has no value) is for the Pushover pair and the two broker
+key pairs only (D-032, docs/design/paper-account.md 7.2). Both broker pairs, live and paper, are absent-ok and rendered
+for execution only: core's read_broker_keys refuses with neither pair (BROKER_KEY_ABSENT) and with both
+(BROKER_KEY_AMBIGUOUS). Telegram stays required."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -71,17 +73,40 @@ def test_the_pushover_pair_is_absent_ok_for_each_paging_app_and_the_host() -> No
     assert got == want
 
 
-def test_the_live_key_is_still_optional() -> None:
-    live = [r for r in rows(ROOT) if "alpaca_live" in r[1]]
-    assert live and all(r[4] == "optional" for r in live)
+def test_both_broker_key_pairs_are_absent_ok_for_execution_only() -> None:
+    got = {(r[0], r[1], r[2], r[3], r[4]) for r in rows(ROOT) if "alpaca_live" in r[1] or "alpaca_paper" in r[1]}
+    want = {
+        (
+            "execution",
+            f"qd_alpaca_{env}_{part}",
+            f"qd-execution-alpaca-{env}-{part.replace('_', '-')}",
+            "10020",
+            "absent-ok",
+        )
+        for env in ("live", "paper")
+        for part in ("key_id", "secret_key")
+    }
+    assert got == want
+
+
+def test_execution_mounts_both_broker_key_pairs_in_both_services() -> None:
+    doc = yaml.safe_load((ROOT / "compose" / "qd-execution.yaml").read_text())
+    files = {f"qd_alpaca_{env}_{part}" for env in ("live", "paper") for part in ("key_id", "secret_key")}
+    for f in files:
+        assert doc["secrets"][f]["file"] == f"/run/quantdesk/secrets/execution/{f}"
+    for name in ("execution", "job"):
+        mounted = {s["source"] if isinstance(s, dict) else s for s in doc["services"][name]["secrets"]}
+        assert files <= mounted, name
 
 
 @pytest.mark.parametrize(
     ("app", "file", "req", "says"),
     [
-        ("api", "qd_api_db_password", "absent-ok", "absent-ok is for the Pushover pair only"),
-        ("execution", "qd_alpaca_live_key_id", "absent-ok", "the live trading key must stay optional"),
-        ("execution", "qd_alpaca_live_key_id", "required", "the live trading key must stay optional"),
+        ("api", "qd_api_db_password", "absent-ok", "absent-ok is for the Pushover pair and the broker key pairs only"),
+        ("execution", "qd_alpaca_live_key_id", "optional", "a broker key file must be absent-ok"),
+        ("execution", "qd_alpaca_live_key_id", "required", "a broker key file must be absent-ok"),
+        ("execution", "qd_alpaca_paper_key_id", "optional", "a broker key file must be absent-ok"),
+        ("execution", "qd_alpaca_paper_secret_key", "required", "a broker key file must be absent-ok"),
         ("api", "qd_telegram_bot_token", "absent-ok", "Telegram must stay required"),
         ("host", "telegram_chat_id", "optional", "Telegram must stay required"),
         ("api", "qd_pushover_user_key", "maybe", "is not one of required, optional, absent-ok"),
@@ -104,3 +129,25 @@ def test_a_pushover_mount_without_its_manifest_line_fails(tmp_path: Path, capsys
     )
     assert checker().main(root) == 1
     assert "market-data/qd_pushover_app_token has no manifest line" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("env", ["live", "paper"])
+def test_a_broker_key_rendered_for_another_app_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], env: str
+) -> None:
+    root = copy_repo(tmp_path)
+    path = root / "secrets" / "manifest"
+    line = f"market-data qd_alpaca_{env}_key_id qd-execution-alpaca-{env}-key-id 10021 absent-ok\n"
+    path.write_text(path.read_text() + line)
+    assert checker().main(root) == 1
+    assert f"the {env} trading key is rendered for market-data: only execution may have it" in capsys.readouterr().err
+
+
+def test_a_paper_key_under_a_live_secret_name_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = copy_repo(tmp_path)
+    path = root / "secrets" / "manifest"
+    path.write_text(path.read_text().replace("qd-execution-alpaca-paper-key-id", "qd-execution-alpaca-live-key-id", 1))
+    assert checker().main(root) == 1
+    assert "execution/qd_alpaca_paper_key_id: its Secret Manager name must be qd-execution-alpaca-paper-key-id" in (
+        capsys.readouterr().err
+    )

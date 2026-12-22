@@ -38,7 +38,9 @@ Design (from the production renderer, adapted to containers):
     in a unit file). systemd skips a unit whose ExecCondition exits 1 to 254 and does not mark it failed, so
     OnFailure does not page (ExecStopPost still runs: only the container removal, for these). The helper's own exit
     status is never the decision: a missing, unexecutable or crashing helper prints no `closed`, and the job runs.
-    Today only execution's arm-window-check: qd-session-today says `closed` only on a day market-data's calendar
+    Execution's arm-window-check and options-clone's pipeline-check-pre-open (audit 21 Dec 2026: on a holiday it
+    looks for the next session's radar, built only that morning, and pages). qd-session-today, given the job's name
+    for its notice, says `closed` only on a day market-data's calendar
     confirms has no session (a full market holiday), and nothing on any other answer (audit C3). Not a jobs.yaml
     field: the jobs files are vendored from the apps.
   * Every field is checked here with strict patterns as well as by jobs.schema.json: this text becomes root's
@@ -63,6 +65,8 @@ PROJECTS = ("api", "console", "execution", "market-data", "gap-hunter", "options
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,30}[a-z0-9]$")
 CALENDAR = re.compile(r"^[A-Za-z0-9 ,.:*/~-]{3,80}$")
 ZONE_WORDS = re.compile(r"UTC|America|Europe|Asia|Australia|Etc|GMT")
+# systemd reads "11:55,14:55" as hour 11, minute 55 or 14, second 55 (11:14:55 and 11:55:55): a list goes in one field
+WHOLE_TIMES_LISTED = re.compile(r"\d:\d\d,\d")
 ARG = re.compile(r"^[A-Za-z0-9._=:/-]{1,64}$")
 MEMORY = re.compile(r"^[1-9][0-9]{0,5}[MG]$")
 DESCRIPTION = re.compile(r"^[A-Za-z0-9 ,.:;()/'_-]{0,120}$")
@@ -88,7 +92,10 @@ PINGS = {
 # that cannot run or write its verdict (any other code) still fails the unit and pages.
 CHECK_FAILED = {("execution", "pager-check"): (3,)}
 # (project, job) -> the ExecCondition helper (see CONDITIONS above).
-CONDITIONS = {("execution", "arm-window-check"): "/usr/local/sbin/qd-session-today"}
+CONDITIONS = {
+    ("execution", "arm-window-check"): "/usr/local/sbin/qd-session-today arm-window-check",
+    ("options-clone", "pipeline-check-pre-open"): "/usr/local/sbin/qd-session-today pipeline-check-pre-open",
+}
 # (project, job) -> the exit codes that are never restarted (the job refused to run).
 RESTART_WINDOW_S = 28800  # 8 h: longer than any session, so at most 3 starts a session
 RESTART = {("options-clone", "session"): (2, 3)}
@@ -130,6 +137,8 @@ def validate(doc: Any, source: str) -> list[dict[str, Any]]:
             raise Invalid(f"{where}: project must be one of {', '.join(PROJECTS)}")
         if not isinstance(cal, str) or not CALENDAR.match(cal) or ZONE_WORDS.search(cal):
             raise Invalid(f"{where}: calendar must be an OnCalendar expression without a time zone")
+        if WHOLE_TIMES_LISTED.search(cal):
+            raise Invalid(f"{where}: calendar joins whole times with a comma; list the hours instead (11,14:55)")
         t = job["timeout_s"]
         if not isinstance(t, int) or isinstance(t, bool) or not 30 <= t <= 43200:
             raise Invalid(f"{where}: timeout_s must be an integer from 30 to 43200")
