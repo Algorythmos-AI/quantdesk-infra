@@ -128,9 +128,11 @@ On the host you read each release's digest with `sudo qd-main-digest <app>`, as 
    through the deploy if you wish; it must be **lifted before arming** (gate 2). What execution reads of this, from
    its code (execution `main` 06194b5): of the broker's account it reads `status`, `trading_blocked` and
    `account_blocked`, and refuses `ACCOUNT_NOT_TRADABLE` at an arming, in the 09:20 check and on every entry unless
-   `status` is `ACTIVE` and both are false. It does **not** read `trade_suspended_by_user` at all. Whether your
-   suspension also turns `trading_blocked` on at the broker is not verified, so no check of ours can be relied on
-   to catch a suspension left on: read the setting yourself, in the dashboard, on the morning of the arming.
+   `status` is `ACTIVE` and both are false. It does **not** read `trade_suspended_by_user` at all. Read through the
+   broker's API on 22 Dec at 14:07 New York, with your suspension on, the account showed
+   `trade_suspended_by_user: true` and `trading_blocked: false`: the suspension does not turn `trading_blocked` on,
+   so no check of ours catches a suspension left on, and an arming would succeed and then have every order refused
+   at the broker. Read the setting yourself, in the dashboard, on the morning of the arming.
 
 ### 0.3 Records (owner)
 
@@ -528,7 +530,7 @@ the first armed session is Mon 28 Dec, with the same gates read again that morni
 
 | # | Gate | Where it is read | Passes when |
 |---|---|---|---|
-| 1 | The broker stop test passed | the test run's `summary.json`, by §10 items 1 and 4 | every criterion of both items holds. A missing or unanswered result is a fail |
+| 1 | The broker stop test passed **on an account at options trading level 2** | the test run's `summary.json`, by §10 items 1 and 4, and the run's check line `options level >= 2: level N` | every criterion of both items holds and N is 2. A missing or unanswered result is a fail. The run of 22 Dec (14:19 New York, the account ending Y7I) met every criterion of the probe, but that account read level 3 and the account ending JU0 reads 2, so by your decision the gate is open until a repeat at level 2: set the account ending Y7I to level 2 and run it again on Wednesday from 09:45 New York, the script's earliest start. Its answer comes seconds after the fill; arm only after it |
 | 2 | The lab bot is paused; the account ending JU0 holds no position and no open order; the broker-side suspension is lifted | by you, in the Alpaca dashboard with that account selected, on Wednesday morning (§0.2 items 1 and 7) | all three are true **by 09:20 New York**, and no order has filled in the account on Wednesday's date (a fill that is not execution's, a closing sale of the bot's leftovers included, is `RECONCILE_MISMATCH` at 16:45 and blocks the next arming). No check of ours reads the suspension setting. A position or order that is not execution's shows as `RECONCILE_UNCLEAN` in gate 5, and the clone, at its own start at 09:25, turns its entries off for the session when the gateway's account view is not clean or holds a position no plan knows |
 | 3 | The deploy finished: every step of this page exit 0, execution's `/health` ok, no refusal code | step 9 | step 9 read as written, the proxy check of step 8 all `ok`, the timers of step 8 each with a next run |
 | 4 | `qd-execution-pager-check`, 09:05 New York, accepted on **both** channels | `journalctl -u qd-execution-pager-check --since today`, and `sudo jq -c . /srv/quantdesk/execution/pager-check.json` | the `pager_check` log line has `"passed": true`, `"pushover": "accepted"` and `"telegram": "accepted"`; the file's `ny_date` is today in New York. See below for its exits |
