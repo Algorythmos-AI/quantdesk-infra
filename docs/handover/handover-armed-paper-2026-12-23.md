@@ -1,6 +1,6 @@
 # Handover: arming the options clone on paper, Wed 23 Dec 2026 (New York)
 
-Written Tue 22 Dec 2026, about 16:40 New York (Wed 23 Dec, 08:40 Sydney). It is for whoever takes over
+Written Tue 22 Dec 2026, about 16:25 New York (Wed 23 Dec, 08:25 Sydney). It is for whoever takes over
 with no memory of the work so far. It holds no dollar figure, no balance and no full account number: the owner has
 those. Accounts are named by their last three characters.
 
@@ -34,7 +34,7 @@ disarmed and the first armed session is Mon 28 Dec.
 - The owner's Mac is on Sydney time, so its date runs a day ahead of New York. Check the New York time before
   writing any time.
 
-## 3. The state at 16:40 New York, Tue 22 Dec
+## 3. The state at 16:25 New York, Tue 22 Dec
 
 "Read" means read by this page's writer from GitHub or the code. "Owner" means reported by the owner and not
 checked here. Nothing on the host can be read from outside it.
