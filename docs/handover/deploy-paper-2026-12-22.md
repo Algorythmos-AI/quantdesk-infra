@@ -1,15 +1,25 @@
-# Deploy runbook: the paper account (D-032), Mon 21 Dec evening / Tue 22 Dec 2026
+# Deploy runbook: the paper account (D-032), Tue 22 Dec evening / Wed 23 Dec 2026
 
 The owner runs every command here on the host. Agents never run any of it.
 Design: `docs/design/paper-account.md` (§11 pre-flight, §12 order, §12a rollback). This page is the exact sequence as built,
 and it overrides the design where the two differ (the differences are listed at the end).
 
-**Window:** Mon 21 Dec 20:00 New York or later, disarmed, and **finished, rollback included, before Tue 03:45 NY** (from then the api and
-execution deploys, `qd-install-units` and their rollbacks refuse; `--override-window` exists but is not for this). Tuesday's
-session runs disarmed on the paper account as the last check; the first armed paper session is **Wed 23 Dec**.
+**Moved by one day (22 Dec).** The window first written here, Monday evening to Tue 03:45 New York, passed with the
+releases unmerged. The owner's decision, 22 Dec: **Wed 23 Dec is a disarmed first day.**
 
-**Prerequisite:** Monday's deploy (`deploy-2026-12-20.md`) is done, and **Monday's rehearsal has run** (step 1): the
-paper deploy moves the clone's journal aside, and a rehearsal run after that scores 21 Dec insufficient.
+**Window:** Tue 22 Dec 20:00 New York or later, disarmed, and **finished, rollback included, before Wed 03:45 NY** (from then the api and
+execution deploys, `qd-install-units` and their rollbacks refuse; `--override-window` exists but is not for this). Wednesday's
+session runs disarmed on the paper account as the last check. **The first armed paper session is the owner's call after
+that day, never Wed 23 Dec.** Thu 24 Dec is listed as an early close and Fri 25 Dec as closed (read the calendar on the
+host, which is what arming goes by); the next full session is Mon 28 Dec.
+
+**Prerequisite:** Monday's deploy (`deploy-2026-12-20.md`) is done, and **the rehearsals for Mon 21 Dec and Tue 22 Dec
+have run** (step 1): the paper deploy moves the clone's journal aside, and a rehearsal run after that scores those days
+insufficient.
+
+**Infra first.** Execution's release refuses to start without `QD_ACCOUNT_REF` (`ACCOUNT_REF_NOT_ALLOWED`), which only
+the infra release (#166: #144, #146, #151, #153, #165) supplies. Never deploy execution or the options clone before
+step 3 has put that release on the host. `docs/runbooks/d032-install-order.md` gives the order inside step 3 and why.
 
 ---
 
@@ -40,10 +50,10 @@ Still to do, in this order:
 | # | What | Waits for |
 |---|---|---|
 | 1 | You accept QD-DEC-0005 and QD-EXP-0004 on research `integration` (§0.3) | your figures file and `r1_protect_ceiling_s` |
-| 2 | Release PRs into `main`: api → console → research → execution → options-clone | Monday's deploy finished; research's only after row 1; your go-ahead before each merge |
-| 3 | Infra into `integration`: #144, #146, #151, #153 (`qd-sm-read`: a disabled newest version reads absent), then #142. #153 and #151 are based on #146's branch: retarget each to `integration` once #146 merges. #153 then conflicts with the squashed #146 on one line of `tests/test_render_secrets.sh` (checked 22 Dec by squashing each in turn onto `integration`; #151 is clean): rebase it and keep #153's own line | #142 only once research is on `main` (row 2) **and** QD-EXP-0004 is ACCEPTED: its `qd-rehearsal` runs research's `armed` command, which older research does not have (exit 2) and which refuses while the record is PROPOSED ("ERROR: exit 2, no verdict" on a paper-armed day) |
-| 4 | Infra release PR into `main` | row 3; your go-ahead |
-| 5 | This runbook (#152) into `integration` | row 3, so it describes what was released |
+| 2 | Release PRs into `main`: api → console → research → execution → options-clone | **done 22 Dec except research:** api #38, console #75 and #77, execution #54, options-clone #39 and market-data #59 are on `main`. Research has no release PR yet: it waits for row 1 |
+| 3 | Infra into `integration`: #144, #146, #151, #153, #165 | **done 22 Dec**, each on green CI with two independent reviews. #142 is **not** merged: it waits for research on `main` (row 2) and QD-EXP-0004 ACCEPTED; on today's research an armed evening would end "ERROR: exit 2, no verdict" |
+| 4 | Infra release PR into `main` (#166) | your merge; its body names two decisions (AGENTS rule 1's "paper profile" wording, and whether your §0.2 steps are done) |
+| 5 | This runbook (#152) into `integration` | row 4, so it describes what was released |
 
 On the host you read each release's digest with `sudo qd-main-digest <app>`, as on Monday.
 
@@ -52,10 +62,10 @@ On the host you read each release's digest with `sudo qd-main-digest <app>`, as 
 1. Open the **new** paper account under your login. It is not a lab account, and not market-data's data-key account.
    Its number starts `PA`.
 2. Set its balance to the planned live funding. **A reset can change the account number:** read it again afterwards.
-   Do it **before Monday's close (21:00 UTC)**, so Monday's close sets the broker's `last_equity` to the new balance and
-   Tuesday records about 0. Execution's loss latches count each day as equity minus `last_equity` (less deposits and
-   withdrawals); a change after Monday's close is recorded as Tuesday's result and trips `WEEK_LOSS` at Wednesday's
-   first armed poll (see §10 item 5).
+   Do it **before Tuesday's close (21:00 UTC, 22 Dec)**, so that close sets the broker's `last_equity` to the new balance and
+   Wednesday records about 0. Execution's loss latches count each day as equity minus `last_equity` (less deposits and
+   withdrawals); a change after Tuesday's close is recorded as Wednesday's result and trips `WEEK_LOSS` at the
+   first armed poll (see §10 item 5). If the balance was already set before Monday's close, there is nothing to do.
 3. Make its configuration equal to live, field by field: options **trading** level **2** (the account setting
    `max_options_trading_level` 2, then read `options_trading_level`: it must be exactly 2), `no_shorting` true,
    `max_margin_multiplier` "1", `pdt_check`, `dtbp_check`. Write the two side by side in your private notes.
@@ -91,7 +101,9 @@ On the host you read each release's digest with `sudo qd-main-digest <app>`, as 
 2. Accept QD-DEC-0005 and QD-EXP-0004: your own commit on research `integration` setting each `status:` to
    `ACCEPTED` (#26 and #27 merged them as PROPOSED) and QD-EXP-0004's `r1_protect_ceiling_s` (research's check
    refuses QD-EXP-0004 as accepted while it is null), before research's release in §0.1. In the same commit set
-   QD-EXP-0003's `superseded_by: QD-EXP-0004` and `superseded_from: "2026-12-23"`.
+   QD-EXP-0003's `superseded_by: QD-EXP-0004` and `superseded_from:` the New York date of the **first armed paper
+   session** (the superseding record's first session; it was written here as `"2026-12-23"` while Wednesday was to be
+   armed, and that date is now wrong). It must be set before that session.
 3. Leave `live_from` null. You set it only at the swap to live.
 4. `LATCH_BUILDS` and `EVIDENCE_BUILDS` are code constants in research (`armed.py`). Fill them after step 6 (§10); until
    then every latch disarm scores as a fault, and R4/R5 read UNKNOWN.
@@ -105,9 +117,9 @@ live gate.
 
 ---
 
-## 1. Monday's rehearsal and preflight (host)
+## 1. The rehearsals and preflight (host)
 
-After 16:30 NY Monday, run Monday's rehearsal as `deploy-2026-12-20.md` says, before anything below.
+After 16:30 NY Tuesday, run Tuesday's rehearsal as `deploy-2026-12-20.md` says (and Monday's, if it has not run), before anything below.
 
 ```bash
 sudo qd-status | tee ~/paper-before-status.txt          # armed: no
@@ -275,12 +287,12 @@ line: stop and go to the rollback. Step 3's egress reset loaded the new `squid.c
 - `sudo qd-status` shows the paging lines as on Monday.
 - Resume the URGENT healthchecks.
 
-Then `sudo qd-kill clear` (it takes no reason code). **Do not arm.** Tuesday's session runs disarmed on the paper
-account, and after 16:30 NY Tuesday you run Tuesday's rehearsal exactly as Monday's.
+Then `sudo qd-kill clear` (it takes no reason code). **Do not arm.** Wednesday's session runs disarmed on the paper
+account (the owner's decision, 22 Dec), and after 16:30 NY Wednesday you run Wednesday's rehearsal exactly as Monday's.
 
-## 10. Before Wednesday's session
+## 10. Before the first armed session
 
-1. **P4 Stage 1's second-stop probe must have run with `with_sell_to_close` and passed, or Wednesday does not arm.**
+1. **P4 Stage 1's second-stop probe must have run with `with_sell_to_close` and passed, or there is no arm.**
    Every execution build after execution release #37 sends `position_intent`, the paper builds included, so this gates any arm
    at all. Read it in the run's `summary.json`, never the terminal: `second_stop_probe.with_sell_to_close.outcome` is
    `refused`, `about_qty` is `true`, **and** the recorded `error` body says the sell exceeds the quantity held or
@@ -291,10 +303,10 @@ account, and after 16:30 NY Tuesday you run Tuesday's rehearsal exactly as Monda
    `unknown`, a refusal with `about_qty: false`, no result on file, or a run that did not get that far are not an
    answer, so they also mean no arm. Stage 1 runs on market-data's data-key paper account, not `paper-main`; if the
    two accounts' options levels differ, the answer may not carry over: check that they match before relying on it. Stage 1 needs an open session (its checklist aims for
-   03:00 Sydney / 11:00 New York), never during a deploy, so Monday's or Tuesday's session is the last chance. The
+   03:00 Sydney / 11:00 New York), never during a deploy, so Wednesday's disarmed session is the next chance, and it must have passed before any arm. The
    live path's fallback (execution release #37) has no paper support, so it is no way to arm on paper. If the probe
    fails or is missing, the slip date is Mon 28 Dec.
-2. **Pushover must work, or Wednesday does not arm.** Arming refuses `PAGER_UNVERIFIED` for two separate reasons,
+2. **Pushover must work, or there is no arm.** Arming refuses `PAGER_UNVERIFIED` for two separate reasons,
    and both must be clear:
    - the serving execution process must have been **started** with both pager channels (Pushover and Telegram). It
      reads them once, at start: if the two Pushover secrets get their values after step 6.4, render them
@@ -302,31 +314,32 @@ account, and after 16:30 NY Tuesday you run Tuesday's rehearsal exactly as Monda
      `sudo docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml --env-file /srv/quantdesk/releases/execution.env restart execution`
      (as `docs/runbooks/secret-rotation.md` step 4; `qd-deploy` with the same digest does nothing), then `sudo qd-status`;
    - today's pager check (`<execution data>/pager-check.json`, written by the 09:05 NY `qd-execution-pager-check` job)
-     must show **both** channels `accepted` for that New York date. On Wednesday, arm only after that job has run and
+     must show **both** channels `accepted` for that New York date. On the armed day, arm only after that job has run and
      passed; a Pushover failure that morning means no arm.
    While the Pushover secrets have no version, keep `qd-execution-arm-window-check.timer` disabled (every
    `qd-install-units`, step 3 included, re-enables it: disable it again after the install). Once Pushover has values,
    re-enable it: `sudo systemctl enable --now qd-execution-arm-window-check.timer`.
-3. **Read Tuesday's 09:20 NY `arm-window-check` as a dry run** (only if its timer is enabled, item 2). It applies most of
+3. **Read Wednesday's 09:20 NY `arm-window-check` as a dry run** (only if its timer is enabled, item 2). It applies most of
    an arm's refusals and prints nothing: read its `arm_window_check` log line (`codes`; it also pages
    `ARM_WINDOW_NOT_READY` and exits 3). Every code there (for example `ACCOUNT_FACTS_MISMATCH`, `PAGER_UNVERIFIED`,
-   `LATCHED`, `RECONCILE_BLOCK`, `CALENDAR_NOT_COVERED`) must be fixed before Wednesday; `ready: true` is the pass. It
+   `LATCHED`, `RECONCILE_BLOCK`, `CALENDAR_NOT_COVERED`) must be fixed before the armed day; `ready: true` is the pass. It
    cannot show the arm-only refusals (`ENV_MISMATCH`, `ACCOUNT_UNVERIFIED`, `LEASE_NOT_HELD`).
 4. **The P4 result: one more check.** In the same `summary.json`, a top-level `position_intent_refused` means Alpaca
    refused the `position_intent` field itself. The script then sends its own later sells without the field, while the
    `with_sell_to_close` probe still sends it, so its refusal may be about the field, not the quantity; execution always
    sends it, so its sells would be refused the same way. That is a fail and no arm,
    whatever item 1's block says.
-5. **The paper balance and the loss latches.** After Tuesday's 16:45 NY end-of-day job, read
-   `<execution data>/latches/days.json`: Tuesday's entry must be about 0, and no latch file may exist. That job sets no
-   latch; a loss is only acted on once armed, so a large negative Tuesday would let Wednesday arm and then trip
-   `WEEK_LOSS` at the first armed poll, disarming for the rest of the week. If Tuesday's entry reads as a loss,
-   Wednesday does not arm. Never edit a latch file or `days.json` by hand: stop and ask.
+5. **The paper balance and the loss latches.** After Wednesday's 16:45 NY end-of-day job, read
+   `<execution data>/latches/days.json`: Wednesday's entry must be about 0, and no latch file may exist. That job sets no
+   latch; a loss is only acted on once armed, so a large negative Wednesday would let the next day arm and then trip
+   `WEEK_LOSS` at the first armed poll, disarming for the rest of the week. If Wednesday's entry reads as a loss,
+   there is no arm. Never edit a latch file or `days.json` by hand: stop and ask.
 6. Put execution's digest from step 6.4 into research's `LATCH_BUILDS` and `EVIDENCE_BUILDS` (one research PR), merge it,
    release it, and deploy it: `d=$(sudo qd-main-digest research); sudo qd-deploy research "$d"`.
-7. Wed 23 Dec: arm in the console only if items 1 to 5 passed, Tuesday's disarmed day was clean and the go-live checklist
-   passes. The dialog shows the paper sentence, and it has no default dollar figure.
-8. Wed after 16:30 NY: `sudo qd-rehearsal <decisions file> 2026-12-23` (or `--no-paper-file`), the same evening. It runs
+7. The first armed day (the owner's call, not Wed 23 Dec): arm in the console only if items 1 to 5 passed, Wednesday's
+   disarmed day was clean and the go-live checklist passes. The dialog shows the paper sentence, and it has no default dollar figure.
+8. That day after 16:30 NY: `sudo qd-rehearsal <decisions file> <that New York date>` (or `--no-paper-file`), the same evening. It needs
+   infra #142 on the host for the armed command, which is not released (§0.1 row 3). It runs
    QD-EXP-0003's closing report and then the armed command. Core prunes the delivery latches after about two days, so
    this cannot wait.
 
@@ -365,7 +378,7 @@ account, and after 16:30 NY Tuesday you run Tuesday's rehearsal exactly as Monda
    clone would stop with `ACCOUNT_FILE_MISSING`), `sudo qd-rollback research`, then `sudo qd-up`, then
    `sudo systemctl start 'qd-execution-*.timer' 'qd-options-clone-*.timer'` and
    `sudo systemctl disable --now qd-execution-arm-window-check.timer` (while Pushover has no value). Without the start,
-   Tuesday has no clone session, pager check, expiry sweep or end-of-day reconcile.
+   Wednesday has no clone session, pager check, expiry sweep or end-of-day reconcile.
 9. Research: revert QD-EXP-0003's `superseded_by` and `superseded_from` (one research commit).
 10. Health, `qd-status`, the console. `qd-kill clear` only when the broker view and the journal agree.
 
