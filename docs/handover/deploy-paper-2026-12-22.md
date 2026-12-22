@@ -30,8 +30,8 @@ Already merged into `integration` (19 and 20 Dec):
 | api | #36, #37 (21 Dec) | release PR #38. `api.json` gains `env` (step 4); #37: no false `qd-api-clone-heartbeat` page once the clone ends flat at verify_flat |
 | console | #69, #70 (21 Dec) | release PR #71. #70 changes only the words of the Options focus empty state |
 | research | #24, #26 (QD-DEC-0005, **PROPOSED**), #27 (QD-EXP-0004, **PROPOSED**), #29, #30, #32 | merging #26 and #27 did **not** accept the records: acceptance is your own commit (§0.3) |
-| execution | #46, #47 (both `mutation` checks green), #53 (options level, holiday deliveries) | release PR #54. Sends `position_intent`, as Monday's release #49 already does: see §10 item 1 |
-| options-clone | #37, #38 (21 Dec) | release PR #39. #38: the session job asks market-data for a calendar window it holds; on 21 Dec it stopped at 09:05 New York on a 503 and sent no heartbeat |
+| execution | #46, #47 (both `mutation` checks green), #53 (options level, holiday deliveries), #56 (`ENTRY_STOP_AT_BID`: an option stop, as sent, at or above the bid is refused before any send) | release PR #54. Sends `position_intent`, as Monday's release #49 already does: see §10 item 1 |
+| options-clone | #37, #38 (21 Dec), #40 (`ENTRY_STOP_AT_BID` counts as refused before send; pairs with execution #56) | release PR #39. #38: the session job asks market-data for a calendar window it holds; on 21 Dec it stopped at 09:05 New York on a 503 and sent no heartbeat |
 | infra | #141, #150, #160, #164 (21 Dec) | #164: the 08:55 pre-open check is skipped on a holiday. #160: `qd-install-units` runs `qd-egress-reset` after its Docker restart (step 3) |
 
 Still to do, in this order:
