@@ -28,7 +28,7 @@
         "calendar": {
           "description": "systemd OnCalendar expression WITHOUT a time zone; it is always read in America/New_York (e.g. 'Mon..Fri 07:30', 'Mon..Fri 09..16:00/15:00').",
           "type": "string",
-          "pattern": "^(?!.*(UTC|America|Europe|Asia|Australia|Etc|GMT))[A-Za-z0-9 ,.:*/~-]{3,80}$"
+          "pattern": "^(?!.*(UTC|America|Europe|Asia|Australia|Etc|GMT))(?!.*[0-9]:[0-9][0-9],[0-9])[A-Za-z0-9 ,.:*/~-]{3,80}$"
         },
         "project": {
           "description": "The app (compose project qd-<project>).",

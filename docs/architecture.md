@@ -180,7 +180,7 @@ fails to start and pages).
 | Armed marker | execution writes `/data/armed` (= `/srv/quantdesk/execution/armed`) while a session is armed and removes it on disarm; every deploy and unit install refuses while it exists |
 | Secrets | files under `/run/secrets/`, names as in [secrets.md](secrets.md); read at start (a rotation needs a restart) |
 | Egress | `HTTPS_PROXY=http://<egress-proxy address>:3128` is set for the clients that have an allowlist; streams must use it too |
-| Jobs | `jobs.yaml` per [../jobs.schema.json](../jobs.schema.json) (`jobs:` list of `name`, `calendar` (New York, no zone), `project`, `service`, `timeout_s`, `memory_max`, optional `args`, `description`), vendored here as `jobs/<app>.yaml` by pull request and rendered by `qd-render-units`. A unit's extra rules (a dead-man ping, a restart, an ExecCondition) are the renderer's constants, never jobs.yaml fields: execution's `arm-window-check` is skipped (not failed, so not paged) only when `qd-session-today` prints `closed`: market-data's calendar has no session today and sessions before and after it. Any error, or a missing helper, runs the check |
+| Jobs | `jobs.yaml` per [../jobs.schema.json](../jobs.schema.json) (`jobs:` list of `name`, `calendar` (New York, no zone), `project`, `service`, `timeout_s`, `memory_max`, optional `args`, `description`), vendored here as `jobs/<app>.yaml` by pull request and rendered by `qd-render-units`. A unit's extra rules (a dead-man ping, a restart, an ExecCondition) are the renderer's constants, never jobs.yaml fields: execution's `arm-window-check` and options-clone's `pipeline-check-pre-open` are skipped (not failed, so not paged) only when `qd-session-today` prints `closed`: market-data's calendar has no session today and sessions before and after it. Any error, or a missing helper, runs the check |
 | Ports | api 8000, execution 8000, market-data 8081 (its `docs/api.md`), console 3000, inside the networks only (nothing is published on the host). Checked across projects: market-data reaches `execution:8000` on qd-internal; an engine reaches `api:8000` and `execution:8000` on qd-engines and cannot reach a qd-internal address |
 
 ## 6. The execution gateway (owned by quantdesk-execution; summary)
@@ -226,6 +226,8 @@ final refusal; any 429 halves it and pages. Details and the rules for the lent k
 - **The digest is the release.** `qd-deploy` asks the registry which digest the app's `:main` tag names and refuses
   any other, and refuses when it cannot ask or the app has no `:main` image yet. `--allow-non-main` is the owner's
   explicit word for another build (an `integration` build, an older release); it is written to the deploy record.
+  `sudo qd-main-digest <app>` (read-only) prints that same `:main` digest, and on stderr the commit whose commit tag
+  names it, so the owner can read it on any day, not only from `qd-deploy-notify`'s weekday notice.
 - **Refusals:** any app while the armed marker exists; the jobs-only engines while one of their jobs runs;
   execution, market-data, api and `base` inside the deploy window and in the 15 minutes before it opens (Mon–Fri 04:00–20:00 New York, one constant in
   `bin/qd-lib.sh`; holidays count as window days; an unreadable clock counts as inside); a second deploy while one

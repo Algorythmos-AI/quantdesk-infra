@@ -50,7 +50,8 @@ gcloud compute ssh <VM_NAME> --zone=<ZONE> --tunnel-through-iap -- \
      hardware-key or one-time-PIN method; session duration short (e.g. 8 h). Copy the application's AUD tag for the
      api's configuration (not a secret).
    - Optionally a second Access application for the api's ingest path, with a service token for the cloud
-     routines' second target → `qd-api-ingest-keys` as the api's README describes.
+     routines' second target → `qd-api-ingest-keys` as the api's README describes. The full steps (hostname, path
+     rule, Access, key, restart, test, rollback): [routine-ingest.md](routine-ingest.md).
    - Notifications → tunnel health alert to the owner's email.
 
 6. **The api's step-up secret** (`qd-api-totp-secret`): generate a base32 TOTP seed on a trusted machine, e.g.
@@ -208,7 +209,13 @@ sudo qd-deploy console sha256:<CONSOLE_DIGEST>
 sudo qd-status
 ```
 Digests come from each repository's CI job summary (`main` from the first release; `integration` in P1, see step
-3). The api's container health check is `/livez`, so a deploy before `serve --init` passes but `/readyz` stays 503,
+3). On the host, `sudo qd-main-digest <app>` prints the digest the app's `:main` tag names now, alone on stdout, read
+with the host's GHCR read token the same way `qd-deploy` checks it; on stderr it names the commit whose `sha-<commit>`
+tag (the bare `<commit>` for options-clone and research) names the same digest, so you can compare it with the
+release's merge commit, or says "commit not known". It deploys nothing. It exits 1 with nothing on stdout when the app
+has no `:main` image yet or the registry does not answer, so
+`sudo qd-deploy <app> "$(sudo qd-main-digest <app>)"` then refuses instead of deploying something else. Read the
+digest again after any release merge: a new `:main` makes the old one refused as "not the :main digest". The api's container health check is `/livez`, so a deploy before `serve --init` passes but `/readyz` stays 503,
 `/health` shows the journals down and the 16:50 `audit-anchor` job exits 1 and pages: hence the order above.
 
 ## 5b. Engines, market-data and execution (when their phase comes)

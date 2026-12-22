@@ -1,5 +1,5 @@
-# Vendored from quantdesk-execution jobs.yaml at 62d565f (feat/foundation); pager-check from execution's A9
-# (feat/pushover-pager-check). Change it there, then copy here by pull request.
+# Vendored from quantdesk-execution jobs.yaml at 455a27b (integration; release #49 to main carries it: the host must run
+# release #49, with the pager-check command and the 600 s expiry-sweep budget, before these timers are installed). Change it there, then copy here by pull request.
 # Scheduled work of quantdesk-execution, in quantdesk-infra's jobs.schema.json shape. qd-render-units turns each job
 # into qd-execution-<name>.timer/.service running `docker compose -p qd-execution run --rm job <args>`. Calendars are
 # New York time (no zone suffix: infra always reads them in America/New_York). Exit codes: 0 ok, 3 refused (pages),
@@ -22,11 +22,11 @@ jobs:
     memory_max: 256M
     description: "Would an arming be accepted now: journal chain, reconcile block, lease, contracts, calendar"
   - name: expiry-sweep
-    calendar: "Mon..Fri 11:55,14:55"
+    calendar: "Mon..Fri 11,14:55"
     project: execution
     service: job
     args: ["expiry-sweep"]
-    timeout_s: 120
+    timeout_s: 600
     memory_max: 256M
     description: "Expiry day backstop: do-not-exercise on any option still held that expires today (H8)"
   - name: eod-reconcile

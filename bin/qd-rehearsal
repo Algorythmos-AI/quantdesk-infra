@@ -1,0 +1,738 @@
+#!/usr/bin/env bash
+# OWNER ONLY (sudo), once each evening of the disarmed rehearsal (quantdesk-research QD-EXP-0003):
+#   sudo qd-rehearsal <paper-desk decision file> [YYYY-MM-DD]
+#   sudo qd-rehearsal --no-paper-file YYYY-MM-DD
+#   sudo qd-rehearsal --calendar-unavailable YYYY-MM-DD
+#   sudo qd-rehearsal --calendar-conflict YYYY-MM-DD
+# The file is the paper desk's own decision lines of the session (its var/options/decisions/<date>.jsonl), copied to
+# this host by the owner under the same name: it is taken only when it is named <date>.jsonl (its lines carry no
+# date). The date defaults to today in New York. Sessions are scored in order, once each: research refuses a day
+# while an earlier full session has no result, and names it.
+# `--no-paper-file <date>` is the owner's record that the paper desk's file of that full session does not exist (the
+# desk did not run, or the file is lost): it stages no paper-desk file, writes the owner (the sudo user) and the UTC
+# time into the staging manifest, and research scores the session `insufficient` (lab_missing), which resets the
+# streak. It is refused for a day the staged calendar does not call a full session, and when a paper-desk file for
+# that day is already staged.
+# `--calendar-unavailable <date>` is the owner's record that the exchange calendar of a weekday can no longer be had:
+# market-data must answer 503 CALENDAR_NOT_COVERED for the day alone (its coverage starts ten days before the UTC date
+# of its last refresh) and 200 for today's window starting after it, and no calendar research archived may cover it;
+# any other 503 (nothing loaded, not serving, rate-limited) is refused: retry later. It stages the manifest alone, with the owner and the UTC time; research
+# counts the day as a full session scored `insufficient` (calendar_unavailable), which resets the streak, and strict
+# order moves on. `--calendar-conflict <date>` is the owner's record that research's archived calendars disagree
+# (exit 4 on every evening, e.g. after an unscheduled closure) or one cannot be read: it stages today's fresh calendar
+# alone; research sets aside (moved, never deleted) every archived window that cannot be read or disagrees with it on
+# a day with no result (when the fresh one does not cover the date and the archive disagrees on it, nothing more is
+# moved: the result settles the date); it keeps the fresh one and records the date `insufficient` (calendar_conflict). Neither needs the paper desk's file,
+# the clone's journal or execution's records.
+# This command:
+# It refuses the day before its session is over (today in New York before 16:30), and today while the clone's journal
+# does not show it ended (no session_end row). A past day with no session_end row is staged: research scores it
+# insufficient (clone_not_ended), so a day the clone never ended cannot stall the evenings after it.
+#   1. fetches market-data's exchange calendar (/calendar, as qd-session-today reads it) from the later of ten days
+#      before the date and nine days before today's UTC date (the earliest day market-data always serves) to seven
+#      days after the later of the date and that start; research keeps every evening's window in an append-only
+#      archive and reads full sessions from it, so an evening on a UTC date at most nine days after the date still gets its own day, and a later
+#      one is decided only if an evening within the seven days before it ran. It stages the window unmodified with: the paper desk's file, the clone's decision file
+#      and its journal, and execution's arm and disarm records (only their type, issued_at, expires_at and ts: no
+#      account, no limit), read only, under research's data folder:
+#        $QD_ROOT/research/research/in/rehearsal/options_clone/<date>/
+#          {lab,clone-decisions,clone-journal,execution-control}.jsonl calendar.json manifest.json
+#      (owned by research's uid, so its no-network container can read them; nothing of the clone's or execution's
+#      is changed). It is built root-owned in a fresh folder outside research's mount and renamed into place whole: a
+#      failed run leaves no partial staging, and a path that is a symbolic link is refused. manifest.json holds the date, the non-blank line count of each staged file, and the paper desk's
+#      file name or the owner's no-paper-file record; research refuses inputs that do not match it;
+#   2. runs research's `rehearsal` command on its current release (qd-job), which writes drift's two inputs, the
+#      drift report and the session result, once, and prints the verdict.
+# Exit: research's own code: 0 pass, 1 fail, 3 insufficient (each writes the session's result); 7 closed (the
+# experiment was superseded: the closing report, no verdict); 6 not a full session
+# (nothing written); 2 refused (QD-EXP-0003 not ACCEPTED, a day out of order or already scored, the experiment
+# ended or closed, a day no archived calendar covers, an owner's calendar record that does not apply); 4 an error (an input missing or unreadable, a staged calendar
+# that cannot be trusted or that disagrees with an archived one, an earlier session with no result); 5 a report that
+# did not match its schema. 2 here also when this command refuses before research runs (usage, a missing file, too
+# early, the session not ended, a calendar that does not answer, a symbolic link, research not deployed, already
+# scored). A verdict is printed only when research's exit is 0, 1, 3 or 7 AND its result file holds that verdict;
+# anything else prints "ERROR: exit <n>, no verdict".
+# For QD-EXP-0004's R6 it reads the owner's private $QD_ROOT/policy/paper-figures.json as root and stages only its
+# sha256 and, per arming in execution's journal, one boolean per figure field (equal or not): never a figure. A torn
+# last line of execution's or the clone's journal is skipped and logged; any other line that is not JSON refuses.
+# At the ten-day edge it asks market-data from the day itself while market-data still holds it.
+# Every file it reads in a folder another service owns (the journals, the decision file, the figures) is refused when
+# it, or its folder, is a symbolic link or resolves outside that folder; execution's and the clone's journals are read
+# once each into a root-owned snapshot (size and sha256 logged), and every later pass reads only the snapshot. R6
+# compares only the arm records whose span touches the session's date.
+# For QD-EXP-0004 it also stages execution's order events and intents (field-filtered), the api's arm and disarm
+# audit rows of the day (action, ts, actor kind, reason, an arm's issued_at and env), a count of the day's api
+# snapshots per env (R6), both desks' plan lines and
+# execution's version for the session (its running container's image digest, only when its container started before the session's first
+# paper arm; otherwise null). The clone's journal is staged filtered to the rows and fields the scorers read. A root
+# (a ticker) is never staged: in the plan lines, the clone's decision lines and journal, and the paper desk's file it
+# is replaced by an HMAC-SHA256 token under a key drawn for this run and
+# held only in this root process (never written, exported or passed to a command), so the two desks' keys still match
+# within the run and a token means nothing outside it. An empty string field of a staged plan, order or intent is null.
+# The manifest's `sources` hash the bytes staged (or, for a plan, the copy that was read), never a second read.
+# It places no order, reads no secret and needs no window: it runs one batch container with no network.
+set -euo pipefail
+QD_PROG=qd-rehearsal
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+[[ "$(id -u)" -eq 0 ]] || qd_die "run with sudo"
+
+RESEARCH_UID=10040   # compose/qd-research.yaml `user`
+FIGURES="$QD_ROOT/policy/paper-figures.json"   # the owner's private arming figures (QD-EXP-0004): never staged
+
+# torn_last <file> <what>: dies on a line that is not JSON anywhere but last; a torn last line (a write cut short, as
+# execution's and the clone's journals themselves tolerate) is logged and its number left in $torn, to be skipped.
+# An empty file (no non-blank line) is its own case, logged and returned as such (0, $torn empty), never left to a
+# pipeline's exit status: each caller decides what an empty journal means.
+torn=""
+torn_last() {
+  local f="$1" what="$2" bad last n
+  torn=""
+  if ! grep -q '[^[:space:]]' "$f"; then
+    [[ -r "$f" ]] || qd_die "$what could not be read: nothing staged"
+    qd_log "$what is empty"
+    return 0
+  fi
+  bad=$(jq -R -n -r '[inputs] | to_entries[] | select(.value | test("^\\s*$") | not) | .key as $k
+                     | try (.value | fromjson | empty) catch ($k + 1)' "$f") \
+    || qd_die "$what could not be read: nothing staged"
+  last=$(grep -n '[^[:space:]]' "$f" | tail -1 | cut -d: -f1) || qd_die "$what could not be read: nothing staged"
+  for n in $bad; do
+    [[ "$n" == "$last" ]] || qd_die "$what has a line that is not JSON (line $n, not the last): nothing staged"
+    torn="$n"
+    qd_log "$what ends in a torn line (line $n): skipped"
+  done
+}
+# clean <file>: the file without its torn last line (as found by torn_last)
+clean() { if [[ -n "$torn" ]]; then sed "${torn}d" "$1"; else cat "$1"; fi; }
+# owned <path> <folder> <what>: a file another service owns is read only when it is no symbolic link itself and its
+# resolved path lies under the folder it must be in (a link planted on the way leads elsewhere and is refused).
+owned() {
+  local p="$1" root="$2" what="$3" real top
+  [[ ! -L "$p" ]] || qd_die "$what ($p) is a symbolic link: nothing staged"
+  [[ -f "$p" ]] || qd_die "$what ($p) is not a plain file: nothing staged"
+  # the folder is resolved through its parent, never through itself, so a folder that is a link cannot vouch for itself
+  if ! real=$(realpath "$p" 2>/dev/null) || ! top=$(realpath "$(dirname "$root")" 2>/dev/null); then
+    qd_die "$what ($p) cannot be resolved: nothing staged"
+  fi
+  top="$top/$(basename "$root")"
+  [[ ! -L "$root" && "$real" == "$top"/* ]] || qd_die "$what ($p) resolves outside $root: nothing staged"
+}
+# Execution's and the clone's journals are read once each, into one root-owned snapshot taken at the start (its size
+# and sha256 logged); every later pass reads only the snapshot, so the files cannot change between passes.
+snap="" new="" old=""
+# shellcheck disable=SC2317,SC2329  # run by the EXIT trap (SC2317 on older shellcheck, SC2329 on newer)
+cleanup() { [[ -z "$new" ]] || rm -rf "$new"; [[ -z "$old" ]] || rm -rf "$old"; [[ -z "$snap" ]] || rm -rf "$snap"; }
+trap cleanup EXIT
+snapshot() {   # snapshot <path> <name>: prints the snapshot's path (run in a subshell: $snap is made beforehand)
+  cp -P -- "$1" "$snap/$2" || qd_die "$1 could not be copied: nothing staged"
+  [[ -f "$snap/$2" && ! -L "$snap/$2" ]] || qd_die "the copy of $1 is not a regular file: nothing staged"
+  qd_log "read $2: $(wc -c < "$snap/$2" | tr -d ' ') bytes, sha256 $(sha256sum "$snap/$2" | cut -d' ' -f1)"
+  printf '%s\n' "$snap/$2"
+}
+LAB_MAX_BYTES=$((64 * 1024 * 1024))
+CALENDAR_URL=http://172.30.0.21:8081/calendar   # market-data's fixed address (compose/qd-market-data.yaml)
+usage="usage: sudo qd-rehearsal <paper-desk decision file> [YYYY-MM-DD] | sudo qd-rehearsal --no-paper-file YYYY-MM-DD | sudo qd-rehearsal --calendar-unavailable YYYY-MM-DD | sudo qd-rehearsal --calendar-conflict YYYY-MM-DD"
+no_paper=false
+mode=normal   # normal | unavailable | conflict (the owner's calendar records)
+lab=""
+if [[ "${1:-}" == --no-paper-file || "${1:-}" == --calendar-unavailable || "${1:-}" == --calendar-conflict ]]; then
+  [[ $# -eq 2 ]] || qd_die "$usage"
+  case "$1" in
+    --no-paper-file) no_paper=true ;;
+    --calendar-unavailable) mode=unavailable ;;
+    --calendar-conflict) mode=conflict ;;
+  esac
+  day="$2"
+else
+  [[ $# -ge 1 && $# -le 2 ]] || qd_die "$usage"
+  lab="$1"
+  if [[ $# -eq 2 ]]; then day="$2"; else day=$(TZ=America/New_York date +%F); fi
+fi
+[[ "$day" =~ ^20[0-9]{2}-[01][0-9]-[0-3][0-9]$ ]] || qd_die "the date must be YYYY-MM-DD, got '$day'"
+read -r today hhmm <<<"$(TZ=America/New_York date '+%F %H%M')"
+[[ ! "$day" > "$today" ]] || qd_die "$day is after today in New York ($today): nothing staged"
+if [[ "$day" == "$today" ]] && (( 10#$hhmm < 1630 )); then
+  qd_die "the session of $day is scored after 16:30 New York (it is $hhmm): nothing staged"
+fi
+if [[ "$mode" == normal ]] && ! $no_paper; then
+  [[ -f "$lab" && -r "$lab" ]] || qd_die "the paper desk's decision file '$lab' is missing or unreadable: nothing staged"
+  [[ "$(basename "$lab")" == "$day.jsonl" ]] \
+    || qd_die "the paper desk's decision file must be named $day.jsonl (its lines carry no date), got '$(basename "$lab")': nothing staged"
+  [[ -s "$lab" ]] || qd_die "the paper desk's decision file '$lab' is empty: nothing staged"
+  size=$(wc -c < "$lab" | tr -d ' ')
+  (( size <= LAB_MAX_BYTES )) || qd_die "the paper desk's decision file is larger than 64 MiB: nothing staged"
+fi
+
+clone="$QD_ROOT/options-clone"
+journal="$clone/journal/options_clone.jsonl"
+decisions="$clone/state/decisions/$day.jsonl"
+if [[ "$mode" == normal ]]; then
+[[ -r "$journal" ]] || qd_die "the clone's journal ($journal) is missing: is options-clone deployed? nothing staged"
+owned "$journal" "$clone/journal" "the clone's journal"
+snap=$(mktemp -d "$QD_ROOT/.qd-rehearsal-snap.XXXXXX"); chmod 0700 "$snap"
+journal=$(snapshot "$journal" clone-journal.jsonl)
+# The session_end row of the day (its UTC date: the clone ends after 16:00 New York, which is the same date in UTC;
+# research reads the row's New York day exactly). No row: the session job has not finished, or did not run to its end.
+# Today, no row means the session job is still running: refused. A past day with no row never ended (the job died,
+# the host was down): it is staged all the same and research scores it insufficient (clone_not_ended), so strict order
+# moves on.
+torn_last "$journal" "the clone's journal"; clone_torn="$torn"
+if ! clean "$journal" | jq -e --arg d "$day" 'select(.event == "session_end" and ((.ts // "") | startswith($d)))' >/dev/null 2>&1; then
+  [[ "$day" != "$today" ]] \
+    || qd_die "the clone's journal has no session_end row for today ($day): the session job has not finished; nothing staged"
+  qd_log "the clone's journal has no session_end row for $day: staged; research scores it insufficient (clone_not_ended)"
+fi
+exec_journal="$QD_ROOT/execution/journal/execution.jsonl"   # compose/qd-execution.yaml: /srv/quantdesk/execution:/data
+[[ -r "$exec_journal" ]] || qd_die "execution's journal ($exec_journal) is missing: is execution deployed? nothing staged"
+owned "$exec_journal" "$QD_ROOT/execution/journal" "execution's journal"
+# Execution's journal always starts with its genesis disarm (outbox/journal.py Journal.create): empty is not one.
+grep -q '[^[:space:]]' "$exec_journal" \
+  || qd_die "execution's journal is empty (it always starts with its genesis disarm): nothing staged"
+exec_journal=$(snapshot "$exec_journal" execution.jsonl)
+fi
+[[ -n "$(qd_current_ref research)" ]] || qd_die "research has no release yet (sudo qd-deploy research <digest>): nothing staged"
+
+data="$QD_ROOT/research/research"
+result="$data/reports/rehearsal/options_clone/$day.json"
+[[ ! -e "$result" ]] || qd_die "the session of $day is already scored ($result); a result is written once"
+stage="$data/in/rehearsal/options_clone/$day"
+if $no_paper && [[ -e "$stage/lab.jsonl" ]]; then
+  qd_die "a paper-desk file of $day is already staged ($stage/lab.jsonl): the no-paper-file record is refused"
+fi
+
+# The exchange calendar, fetched before anything is staged. market-data serves from ten days before the UTC date of
+# its last refresh (every six hours) and answers 503 for a range that starts earlier, so the window starts at the
+# later of ten days before the date and nine days before today's UTC date, and ends a week after the later of the
+# date and that start.
+utc_today=$(date -u +%F)
+range=$(jq -nr --arg d "$day" --arg u "$utc_today" '
+  def t: strptime("%Y-%m-%d") | mktime;
+  ($d | t) as $day | ([$day - 864000, ($u | t) - 777600] | max) as $s
+  | ($s, ([$day, $s] | max) + 604800) | strftime("%Y-%m-%d")') \
+  || qd_die "the calendar range around $day could not be worked out: nothing staged"
+start=$(sed -n 1p <<<"$range"); end=$(sed -n 2p <<<"$range")
+archive="$data/reports/rehearsal/options_clone/calendars"
+if [[ "$mode" == unavailable ]]; then
+  [[ "$(jq -nr --arg d "$day" '$d | strptime("%Y-%m-%d") | mktime | strftime("%u")')" -le 5 ]] \
+    || qd_die "$day is a Saturday or a Sunday: no session to record; nothing staged"
+  for f in "$archive"/*.json; do
+    [[ -f "$f" ]] || continue
+    if jq -e --arg d "$day" '.start <= $d and $d <= .end' "$f" >/dev/null 2>&1; then
+      qd_die "research's archived calendar $(basename "$f") covers $day: score it by an ordinary evening; nothing staged"
+    fi
+  done
+  # The day alone: market-data answers 503 with the code CALENDAR_NOT_COVERED when it is outside the calendar it holds.
+  # Any other 503 (nothing loaded, not serving, rate-limited) is passing: retry later.
+  out=$(curl -s --max-time 10 -w '\n%{http_code}' "$CALENDAR_URL?start=$day&end=$day" </dev/null) \
+    || qd_die "market-data's calendar did not answer: retry later; nothing staged"
+  code="${out##*$'\n'}"; body="${out%$'\n'*}"
+  [[ "$code" == 503 ]] \
+    || qd_die "market-data answers '$code' for $day, not 503: its calendar can still be had; run the ordinary evening; nothing staged"
+  printf '%s' "$body" | jq -e '.error.codes | type == "array" and index("CALENDAR_NOT_COVERED") != null' >/dev/null 2>&1 \
+    || qd_die "market-data answers 503 for $day but not CALENDAR_NOT_COVERED ($(printf '%s' "$body" | jq -c '.error.codes' 2>/dev/null || echo unreadable)): it is not serving now; retry later; nothing staged"
+  # And it does serve today's window, which starts after the day: the day is gone for good, not passing.
+  out=$(curl -s --max-time 10 -w '\n%{http_code}' "$CALENDAR_URL?start=$start&end=$end" </dev/null) \
+    || qd_die "market-data's calendar did not answer: retry later; nothing staged"
+  [[ "${out##*$'\n'}" == 200 ]] \
+    || qd_die "market-data does not serve today's calendar (answers '${out##*$'\n'}'): retry later; nothing staged"
+  printf '%s' "${out%$'\n'*}" | jq -e --arg d "$day" '(.covers.start | type == "string") and .covers.start > $d' >/dev/null 2>&1 \
+    || qd_die "market-data's calendar does not start after $day: its calendar can still be had; nothing staged"
+else
+  # At the ten-day edge market-data may still hold the day though the window starts after it: ask from the day first,
+  # and fall back to the window only when market-data answers that the day is outside what it holds.
+  if [[ "$start" > "$day" ]]; then
+    out=$(curl -s --max-time 10 -w '\n%{http_code}' "$CALENDAR_URL?start=$day&end=$end" </dev/null) \
+      || qd_die "market-data's calendar did not answer: nothing staged"
+    if [[ "${out##*$'\n'}" == 200 ]]; then
+      start="$day"
+    elif [[ "${out##*$'\n'}" == 503 ]] && printf '%s' "${out%$'\n'*}" | jq -e '.error.codes | index("CALENDAR_NOT_COVERED") != null' >/dev/null 2>&1; then
+      out=""
+    else
+      qd_die "market-data's calendar answered '${out##*$'\n'}' for $day: retry later; nothing staged"
+    fi
+  else
+    out=""
+  fi
+  [[ -n "$out" ]] || out=$(curl -s --max-time 10 -w '\n%{http_code}' "$CALENDAR_URL?start=$start&end=$end" </dev/null) \
+    || qd_die "market-data's calendar did not answer: nothing staged"
+  code="${out##*$'\n'}"
+  calendar="${out%$'\n'*}"
+  [[ "$code" == 200 ]] || qd_die "market-data's calendar answered '$code': nothing staged"
+  printf '%s' "$calendar" | jq -e 'type == "object"' >/dev/null 2>&1 \
+    || qd_die "market-data's calendar answer is not a JSON object: nothing staged"
+  if $no_paper; then
+    if [[ ! "$start" > "$day" ]]; then
+      printf '%s' "$calendar" | jq -e --arg d "$day" 'any(.sessions[]?; .date == $d and .half_day == false)' >/dev/null 2>&1 \
+        || qd_die "$day is not a full session by market-data's calendar: the no-paper-file record is refused"
+    else
+      qd_log "market-data no longer serves $day's calendar: research decides from its archive whether it is a full session"
+    fi
+  fi
+fi
+
+# Every path on the way to the staging folder is checked: root never follows a link planted in research's folder.
+for d in "$data" "$data/in" "$data/in/rehearsal" "$data/in/rehearsal/options_clone" "$stage"; do
+  [[ ! -L "$d" ]] || qd_die "$d is a symbolic link: nothing staged"
+done
+for d in "$data" "$data/in" "$data/in/rehearsal" "$data/in/rehearsal/options_clone"; do
+  [[ -d "$d" ]] || install -d -m 0750 "$d"
+  chown -h "$RESEARCH_UID:$RESEARCH_UID" "$d"
+done
+# Built root-owned in a fresh folder outside research's mount (same filesystem), handed over, renamed into place.
+new=$(mktemp -d "$QD_ROOT/.qd-rehearsal.XXXXXX")
+put() {   # put <source> <name>: a copy; the source is never touched
+  install -m 0640 "$1" "$new/$2"
+}
+if [[ "$mode" == normal ]]; then
+if ! $no_paper; then put "$lab" lab.jsonl; fi
+torn="$clone_torn"
+# The clone's journal: only the rows the scorers read (armed, session_end, no_session, names, premarket) and only
+# their fields event, session, ts, half_day, armed, names, dropped and levels_bars_quality, in the journal's own key
+# order; the roots in names, dropped and levels_bars_quality become this run's tokens below. Nothing else of it is
+# staged (no order, no symbol, no price).
+clean "$journal" | jq -c 'select(.event as $e | ["armed", "session_end", "no_session", "names", "premarket"] | index($e))
+    | with_entries(select(.key as $k
+        | ["event", "session", "ts", "half_day", "armed", "names", "dropped", "levels_bars_quality"] | index($k)))' \
+  > "$new/clone-journal.jsonl" 2>/dev/null || qd_die "the clone's journal could not be filtered: nothing staged"
+# Execution's arm and disarm records, the authority on whether it was armed (QD-EXP-0003) and under which `env`
+# (QD-EXP-0004): type, env, times and a disarm's reason_code, nothing else of the journal leaves execution's folder. A torn last line is skipped; any other line that is not JSON stops
+# here, loudly.
+torn_last "$exec_journal" "execution's journal"
+# Execution's journal hash chain (core's ledger.verify_chain): every line a JSON object whose prev_sha256 is the sha256
+# of the line before (64 zeros on the first), checked on the whole snapshot. A torn last line is a break here, as
+# verify_chain reports it ("torn"): the rest of staging skips it, the chain verdict never does. Its verdict is staged
+# as `journal_chain_ok`; research reads R1 to R5 as UNKNOWN unless it is true. A cut tail (whole lines removed from
+# the end) still chains: core's verify_anchor would catch it against an anchor of the journal kept off the host, but
+# none exists to read. The api stores the anchors of its own audit chain only (audit-anchors.jsonl); no snapshot or
+# table of the api carries execution's journal anchor, so a cut tail is not caught here.
+journal_chain_ok=false
+if python3 -I -c '
+import hashlib, json, sys
+data = open(sys.argv[1], "rb").read()
+if not data or not data.endswith(b"\n"):
+    sys.exit(1)
+prev = "0" * 64
+for line in data.split(b"\n")[:-1]:
+    try:
+        r = json.loads(line)
+    except ValueError:
+        sys.exit(1)
+    if not isinstance(r, dict) or r.get("prev_sha256") != prev:
+        sys.exit(1)
+    prev = hashlib.sha256(line).hexdigest()
+' "$exec_journal" 2>/dev/null; then
+  journal_chain_ok=true
+  qd_log "execution's journal hash chain: verified"
+else
+  qd_log "execution's journal hash chain: BROKEN or not verifiable: research reads R1 to R5 as UNKNOWN"
+fi
+# The session's New York day as UTC bounds [from, to) (America/New_York, so 22:00 New York is still the day): order
+# events, intents and page-ledger lines are taken by it, never by their UTC date. A time that is not UTC is dropped.
+read -r ny_from ny_to < <(python3 -I -c '
+import datetime as d, sys, zoneinfo
+ny, utc = zoneinfo.ZoneInfo("America/New_York"), d.timezone.utc
+day = d.date.fromisoformat(sys.argv[1])
+a, b = (d.datetime.combine(x, d.time(0), ny).astimezone(utc) for x in (day, day + d.timedelta(days=1)))
+print(a.strftime("%Y-%m-%dT%H:%M:%S"), b.strftime("%Y-%m-%dT%H:%M:%S"))
+' "$day" 2>/dev/null) || true
+[[ "${ny_from:-}" =~ ^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-9:]{8}$ && "${ny_to:-}" =~ ^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-9:]{8}$ ]] \
+  || qd_die "the New York day of $day could not be worked out: nothing staged"
+# The session's span (QD-EXP-0004 rules 1, 2): from the previous full session's close by the staged calendar (a New
+# York time with its offset). A half day is not scored, so it never ends a span: 28 Dec 2026's runs from 23 Dec 16:00
+# New York, the half day and its evening included. It runs to the end of the session's New York day. Execution's page-ledger
+# lines and delivery latches are taken over it, so a disarm the evening, weekend or holiday before and its page are
+# the session's. With no previous session in the staged calendar both are staged as unreadable (R5 UNKNOWN).
+iso_re='^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9][+-][0-2][0-9]:[0-5][0-9]$'
+prev_close=$(printf '%s' "$calendar" | jq -r --arg d "$day" '[.sessions[]? | select(.date < $d and .half_day == false)] | max_by(.date) | .close // empty' 2>/dev/null || true)
+day_close=$(printf '%s' "$calendar" | jq -r --arg d "$day" '[.sessions[]? | select(.date == $d)][0].close // empty' 2>/dev/null || true)
+span_from=""
+if [[ "$prev_close" =~ $iso_re ]]; then
+  span_from=$(python3 -I -c 'import datetime as d, sys
+print(d.datetime.fromisoformat(sys.argv[1]).astimezone(d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"))' "$prev_close" 2>/dev/null || true)
+fi
+[[ "$span_from" =~ ^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-9:]{8}$ ]] || span_from=""
+# jq: a UTC time (Z or +00:00, fraction allowed) inside the New York day
+# shellcheck disable=SC2016  # $from and $to are jq's own variables
+inday='def inday: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+]00:00)$")
+  and .[0:19] >= $from and .[0:19] < $to;
+  def inspan: if $sfrom == "" then error("no span") else type == "string"
+    and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+]00:00)$")
+    and .[0:19] > $sfrom and .[0:19] < $to end;'
+clean "$exec_journal" | jq -c 'select(.schema == "quantdesk/control@1" and (.type == "arm" or .type == "disarm"))
+       | {type, env, issued_at, expires_at, ts, reason_code} | with_entries(select(.value != null))' \
+  > "$new/execution-control.jsonl" || qd_die "execution's journal could not be read by jq: nothing staged"
+# The owner's figures (QD-EXP-0004 R6): read here, as root, and never staged. Only the file's sha256 and, for each
+# arming in execution's journal, one boolean per figure field (equal to the file's or not) go into the manifest.
+figures_doc='{"missing":true}'
+if [[ -e "$FIGURES" || -L "$FIGURES" ]]; then owned "$FIGURES" "$QD_ROOT/policy" "the owner's figures file"; fi
+if [[ -f "$FIGURES" && -r "$FIGURES" ]]; then
+  if fsum=$(sha256sum "$FIGURES" | cut -d' ' -f1) && jq -e '(.nonce | type == "string" and test("^[0-9a-f]{64}$")) and (.arm | type == "object")' "$FIGURES" >/dev/null 2>&1; then
+    # budgets may be written as the arm form's array of {engine, usd} or as an {engine: usd} object; jq compares
+    # numbers by value (7 equals 7.0)
+    figures_doc=$(clean "$exec_journal" | jq -c -n --arg h "$fsum" --arg d "$day" --slurpfile f "$FIGURES" '
+      ($f[0].arm) as $a
+      | (if ($a.budgets | type) == "array" then ($a.budgets | map({key: .engine, value: .usd}) | from_entries)
+         else $a.budgets end) as $ab
+      | {sha256: $h, armings: [inputs | select(.schema == "quantdesk/control@1" and .type == "arm"
+            and (.issued_at // "") < ($d + "T23:59:60") and (.expires_at // "") > $d)
+          | {issued_at, equal: {
+              budgets: (((.budgets // []) | map({key: .engine, value: .usd}) | from_entries) == ($ab // null)),
+              per_trade_max_loss_usd: (.per_trade_max_loss_usd == $a.per_trade_max_loss_usd),
+              per_day_max_loss_usd: (.per_day_max_loss_usd == $a.per_day_max_loss_usd),
+              per_week_max_loss_usd: (.per_week_max_loss_usd == $a.per_week_max_loss_usd),
+              max_positions: (.max_positions == $a.max_positions),
+              max_gross_usd: (.max_gross_usd == $a.max_gross_usd)}}]}' 2>/dev/null) \
+      || qd_die "the owner's figures could not be compared with execution's armings: nothing staged"
+  else
+    figures_doc='{"unreadable":true}'
+    qd_log "the owner's figures file cannot be read as figures with a nonce: R6 is UNKNOWN"
+  fi
+fi
+if [[ -e "$decisions" || -L "$decisions" ]]; then
+  owned "$decisions" "$clone/state/decisions" "the clone's decision file"
+  put "$decisions" clone-decisions.jsonl
+else
+  qd_log "the clone wrote no decision file for $day (research decides whether that is insufficient)"
+fi
+fi
+if [[ "$mode" == normal ]]; then
+# QD-EXP-0004's inputs, field-filtered: no account_ref, no raw, no symbol or contract, no price, no figure.
+#   execution-orders.jsonl   order_event@1 rows of the New York day: event, seq, intent_id, engine, client_order_id, qty_filled,
+#                            reason_code, reason_codes, ts, broker_status (a status word), order_type (a `sent` row's
+#                            order type from `raw`, e.g. limit: R2), and broker_filled_at (the broker's own fill time,
+#                            read from `raw` on a fill or partial_fill; null when raw does not parse or holds none)
+#   execution-evidence.json  R1-R5's inputs from execution #47 (design 19.0), one object: `eod` (eod/<day>.json:
+#                            date, ran_at, compared, mismatches, orphans, code), `reconcile_block` (whether
+#                            reconcile_block.json exists; never its content), `latch_unprotected` (latches/unprotected:
+#                            code and at), `pager_check` (pager-check.json: ny_date and the per-channel verdicts) and
+#                            `pages` (pages.jsonl lines of the New York day: ts, proc, event, code, priority, channel, outcome).
+#                            `deliveries` (core's per-channel delivery latches in alerts/ and alerts-jobs/ state.json,
+#                            the day's only: code, channel, accepted (sent by that channel) and ts; R5).
+#                            `journal_chain_ok`: execution's journal hash chain verified on the snapshot (R1-R5).
+#                            A file that is absent is null; one of any other shape is "unreadable"; a link refuses.
+#   execution-intents.jsonl  intent@1 rows of the New York day: intent_id, engine, kind, side, target_intent_id, reason_code,
+#                            created_at
+#   clone-plans.jsonl        the clone's plan files of the day (state/plans/plan_<day>-O-*.json), one line each
+#   lab-plans.jsonl          the paper desk's plan files of the day, from the plans folder beside its decisions
+#                            folder (var/options/plans), one line each; not staged when that folder is absent
+# A plan line holds trade_id, root (this run's token, never the ticker), side, setup, signal_bar, state, filled (fill is not null), filled_at, exit_reason,
+# exit_at, expiry (the contract's expiry date read from its OCC name, never the name itself; null if it is not one), and the clone's entry_id, exit_ids and protect_id or the paper desk's broker_stop.
+clean "$exec_journal" | jq -c --arg from "$ny_from" --arg to "$ny_to" "$inday"'
+    select(.schema == "quantdesk/order_event@1" and (.ts | inday))
+    | {event, seq, intent_id, engine, client_order_id, qty_filled, reason_code, reason_codes, ts,
+       broker_status: (.broker_status | if type == "string" and test("^[a-z_]{1,32}$") then . else null end),
+       order_type: (if .event == "sent" then ((.raw // "") | try (fromjson | .type // null) catch null
+                    | if type == "string" and test("^[a-z_]{1,16}$") then . else null end) else null end),
+       broker_filled_at: (if (.event == "fill" or .event == "partial_fill")
+                          then ((.raw // "") | try (fromjson | .filled_at // null) catch null) else null end)}
+    | with_entries(if .value == "" then .value = null else . end)' \
+  > "$new/execution-orders.jsonl" 2>/dev/null || qd_die "execution's order events could not be read: nothing staged"
+clean "$exec_journal" | jq -c --arg from "$ny_from" --arg to "$ny_to" "$inday"'
+    select(.schema == "quantdesk/intent@1" and (.created_at | inday))
+    | {intent_id, engine, kind, side, target_intent_id, reason_code, created_at}
+    | with_entries(if .value == "" then .value = null else . end)' \
+  > "$new/execution-intents.jsonl" 2>/dev/null || qd_die "execution's intents could not be read: nothing staged"
+# plans <folder> <out> <extra fields>: one filtered line per plan file of the day; a link or an unreadable plan refuses
+plans() {
+  local dir="$1" out="$2" fields="$3" f c
+  : > "$out"
+  for f in "$dir"/plan_"$day"-O-*.json; do
+    [[ -e "$f" || -L "$f" ]] || continue
+    owned "$f" "$dir" "the plan file"
+    c=$(snapshot "$f" "$(basename "$out" .jsonl).$(basename "$f")")   # read once: the copy is parsed and hashed
+    jq -ce "{trade_id, root, side, setup, signal_bar, state, filled: (.fill != null), filled_at, exit_reason, exit_at,
+             expiry: ((.symbol // \"\") | (capture(\"(?<d>[0-9]{6})[CP][0-9]{8}$\") // null)
+                     | if . == null then null else \"20\" + .d[0:2] + \"-\" + .d[2:4] + \"-\" + .d[4:6] end)}
+            + {$fields} | with_entries(if .value == \"\" then .value = null else . end)" "$c" >> "$out" 2>/dev/null \
+      || qd_die "the plan file $f cannot be read: nothing staged"
+    sources=$(jq -c --arg n "$(basename "$out")" --arg f "$(basename "$f")" --arg h "$(sha256sum "$c" | cut -d' ' -f1)" \
+      '. + [{staged: $n, file: $f, sha256: $h}]' <<<"$sources")
+  done
+}
+sources='[]'
+src() {   # src <staged name> <source>: the staged bytes' own hash, never a second read of the source
+  sources=$(jq -c --arg n "$1" --arg f "$(basename "$2")" --arg h "$(sha256sum "$new/$1" | cut -d' ' -f1)" \
+    '. + [{staged: $n, file: $f, sha256: $h}]' <<<"$sources")
+}
+[[ ! -L "$clone/state/plans" ]] || qd_die "$clone/state/plans is a symbolic link: nothing staged"
+plans "$clone/state/plans" "$new/clone-plans.jsonl" "entry_id, exit_ids, protect_id"
+if ! $no_paper; then
+  lab_plans="$(dirname "$(dirname "$lab")")/plans"
+  if [[ -d "$lab_plans" && ! -L "$lab_plans" ]]; then
+    plans "$lab_plans" "$new/lab-plans.jsonl" "broker_stop"
+  else
+    qd_log "no paper-desk plans folder beside its decisions folder ($lab_plans): its fills and exits are UNKNOWN"
+  fi
+fi
+# Roots, as tokens: HMAC-SHA256 (RFC 2104) under a 32-byte key from /dev/urandom, computed with shell builtins and
+# sha256sum on stdin, so the key is never in a file, the environment or a command line.
+hkey=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
+[[ "$hkey" =~ ^[0-9a-f]{64}$ ]] || qd_die "no random key for the roots could be drawn: nothing staged"
+ipad="" opad=""
+for ((i = 0; i < 128; i += 2)); do
+  if (( i < 64 )); then b=$(( 16#${hkey:i:2} )); else b=0; fi   # bash 5 parses 16# with no digits as an error
+  ipad+=$(printf '%02x' $(( b ^ 0x36 ))); opad+=$(printf '%02x' $(( b ^ 0x5c )))
+done
+unset hkey
+_bytes() { local h="$1" s="" j; for ((j = 0; j < ${#h}; j += 2)); do s+="\\x${h:j:2}"; done; printf '%b' "$s"; }
+token() {
+  local inner
+  inner=$({ _bytes "$ipad"; printf '%s' "$1"; } | sha256sum | cut -c1-64)
+  printf 'r%s' "$({ _bytes "$opad"; _bytes "$inner"; } | sha256sum | cut -c1-16)"
+}
+rooted=(lab.jsonl clone-decisions.jsonl clone-plans.jsonl lab-plans.jsonl)
+# The root-to-token map is built in the shell and handed to jq on a pipe (/dev/fd), never on a command line. A root
+# is a ticker: one that is not 1 to 12 of A-Z, 0-9, '.', '/', '-' refuses (it could not be written safely).
+map='{' sep=''
+while IFS= read -r r; do
+  [[ -n "$r" ]] || continue
+  [[ "$r" =~ ^[A-Za-z0-9./-]{1,12}$ ]] || qd_die "a root that is not a plain ticker was found: nothing staged"
+  map+="$sep\"$r\":\"$(token "$r")\""; sep=','
+done < <({ for n in "${rooted[@]}"; do [[ -f "$new/$n" ]] && jq -R -r 'try (fromjson | objects | .root | strings) catch empty' "$new/$n"; done
+          jq -r '(.names // [] | .[]? | strings), (.dropped // {} | keys[]?), (.levels_bars_quality // {} | keys[]?)' \
+            "$new/clone-journal.jsonl" 2>/dev/null; } | sort -u)
+map+='}'
+mapfd() { printf '%s' "$map"; }   # a builtin: the map reaches jq only through the pipe
+# The two desks' decision lines keep only the fields the scorers read: bar, root, action and signals, each signal its
+# setup, side, already, gates (only `shock`, its paused_until, and `event`, its value only when it is one of the
+# malformed markers the scorers read, else "other": every other gate, such as name_vs_vwap, spy_vs_vwap or
+# remaining_move, and any value that could name a ticker, is dropped), contract_miss (its age_s and reason), reason,
+# failed and why (its codes). A
+# non-blank line that is not a JSON object refuses: it could hold a ticker. Blank lines stay (they are not counted).
+for n in lab.jsonl clone-decisions.jsonl; do
+  [[ -f "$new/$n" ]] || continue
+  jq -R -r '
+      def pick($ks): with_entries(select(.key as $k | $ks | index($k)));
+      if test("^\\s*$") then .
+      else (try fromjson catch error("not json")) as $x
+        | if ($x | type) != "object" then error("not an object") else $x end
+        | pick(["bar", "root", "action", "signals"])
+        | if .signals | type == "array" then .signals |= map(
+            if type == "object" then
+              pick(["setup", "side", "already", "gates", "contract_miss", "reason", "failed", "why"])
+              | (if .gates | type == "object" then .gates |= (pick(["shock", "event"])
+                  | (if .shock | type == "object" then .shock |= pick(["value"])
+                       | (if .shock.value | type == "object" then .shock.value |= pick(["paused_until"]) else . end)
+                     else . end)
+                  | (if .event | type == "object" then .event |= (pick(["value"])
+                       | (if has("value") then .value |= (if type == "string" and (startswith("macro-malformed")
+                            or . == "earnings-malformed") then . else "other" end) else . end))
+                     else . end)) else . end)
+              | (if .contract_miss | type == "object" then .contract_miss |= pick(["age_s", "reason"]) else . end)
+              | (if .why | type == "object" then .why |= pick(["codes"]) else . end)
+            else . end) else . end
+        | tojson end' "$new/$n" > "$new/$n.tmp" 2>/dev/null \
+    || qd_die "a line of $n is not a JSON object (it could hold a ticker): nothing staged"
+  mv -f "$new/$n.tmp" "$new/$n"
+done
+for n in "${rooted[@]}"; do
+  [[ -f "$new/$n" ]] || continue
+  jq -R -r --slurpfile mm <(mapfd) '
+      $mm[0] as $m
+      | if (try (fromjson | type == "object" and has("root")) catch false)
+        then fromjson | .root |= (if type == "string" then $m[.] else null end) | tojson
+        else . end' "$new/$n" > "$new/$n.tmp" || qd_die "the roots of $n could not be replaced: nothing staged"
+  mv -f "$new/$n.tmp" "$new/$n"
+done
+jq -c --slurpfile mm <(mapfd) '
+    $mm[0] as $m
+    | (if .names | type == "array" then .names |= map(if type == "string" then $m[.] else null end) else . end)
+    | (if .dropped | type == "object" then .dropped |= with_entries(.key |= ($m[.] // "unmapped")) else . end)
+    | (if .levels_bars_quality | type == "object"
+       then .levels_bars_quality |= with_entries(.key |= ($m[.] // "unmapped")) else . end)' \
+  "$new/clone-journal.jsonl" > "$new/clone-journal.jsonl.tmp" || qd_die "the clone's journal roots could not be replaced: nothing staged"
+mv -f "$new/clone-journal.jsonl.tmp" "$new/clone-journal.jsonl"
+unset ipad opad map
+if ! $no_paper; then src lab.jsonl "$lab"; fi
+src clone-journal.jsonl "$journal"
+src execution-control.jsonl "$exec_journal"
+src execution-orders.jsonl "$exec_journal"
+src execution-intents.jsonl "$exec_journal"
+# R1-R5's inputs (execution #47): each file read once into the snapshot, then cut to the fields above.
+xd="$QD_ROOT/execution"
+evid() {   # evid <path> <folder> <name> <jq filter>: the kept JSON; null when absent; "unreadable" when it does not fit
+  local p="$1" c out
+  if [[ ! -e "$p" && ! -L "$p" ]]; then echo null; return 0; fi
+  owned "$p" "$2" "execution's $3"
+  c=$(snapshot "$p" "evidence.$3")
+  if out=$(jq -R -n -c --arg d "$day" --arg from "$ny_from" --arg to "$ny_to" --arg sfrom "$span_from" \
+      --arg dfrom "${span_from:+${prev_close:0:10}}" "$inday $4" "$c" 2>/dev/null) && [[ -n "$out" ]]; then printf '%s\n' "$out"; else echo '"unreadable"'; fi
+}
+ts_ok='type == "string" and test("^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-9:.]{8,15}(Z|[+-][0-9]{2}:[0-9]{2})$")'
+code_ok='type == "string" and test("^[A-Z0-9_]{1,40}$")'
+n_ok='. == null or (type == "number" and . >= 0 and . == floor)'
+ev_eod=$(evid "$xd/eod/$day.json" "$xd/eod" eod "[inputs] | join(\"\n\") | fromjson
+  | if type == \"object\" and .date == \$d and (.ran_at | $ts_ok) and (.code | $code_ok)
+       and ([.compared, .mismatches, .orphans] | all($n_ok))
+    then {date, ran_at, compared, mismatches, orphans, code} else error(\"odd\") end")
+ev_latch=$(evid "$xd/latches/unprotected" "$xd/latches" latch "[inputs] | join(\"\n\") | fromjson
+  | if type == \"object\" and (.code | $code_ok) and (.at | $ts_ok) then {code, at} else error(\"odd\") end")
+ev_pager=$(evid "$xd/pager-check.json" "$xd" pager-check "[inputs] | join(\"\n\") | fromjson
+  | if type == \"object\" and (.ny_date | type == \"string\" and test(\"^20[0-9]{2}-[01][0-9]-[0-3][0-9]$\"))
+       and (.channels | type == \"object\" and length >= 1 and (to_entries | all(.key | test(\"^[a-z]{1,16}$\")))
+            and all(.[]; IN(\"accepted\", \"refused\", \"unreachable\", \"not_configured\")))
+    then {ny_date, channels} else error(\"odd\") end")
+ev_pages=$(evid "$xd/pages.jsonl" "$xd" pages "[inputs | select(test(\"[^[:space:]]\")) | fromjson
+  | if type == \"object\" and (keys == [\"channel\", \"code\", \"event\", \"outcome\", \"priority\", \"proc\", \"ts\"])
+       and (.ts | $ts_ok) and (.code == null or (.code | $code_ok)) and (.event | type == \"string\" and test(\"^[a-z_]{1,16}$\"))
+       and (.outcome | type == \"string\" and test(\"^[a-z_]{1,16}$\")) and (.proc | type == \"string\" and test(\"^[a-z_-]{1,16}$\"))
+       and (.channel == null or (.channel | type == \"string\" and test(\"^[a-z]{1,16}$\")))
+       and (.priority == null or (.priority | type == \"number\" and . >= -2 and . <= 5 and . == floor))
+    then . else error(\"odd\") end | select(.ts | inspan)]")
+# core's per-channel delivery latches (`<channel>|<code lower>:<day>@<bucket>` -> {via, since}) in execution's two pager
+# folders: per page code whose key's New York date is in the session's span (the previous close's date to the day),
+# the channel, whether it sent the page, when, and that date. Never a page's text.
+deliv() {
+  evid "$xd/$1/state.json" "$xd/$1" "$1.state" "[inputs] | join(\"\n\") | fromjson
+    | if type == \"object\" then . else error(\"odd\") end | to_entries
+    | if \$dfrom == \"\" then error(\"no span\") else . end
+    | map((.key | capture(\"^(?<ch>pushover|telegram|relay)[|](?<code>[a-z0-9_]{1,64}):(?<date>20[0-9]{2}-[01][0-9]-[0-3][0-9])@[0-9]{1,12}$\")) as \$k
+          | select(\$k != null and \$k.date >= \$dfrom and \$k.date <= \$d) | .value
+          | if type == \"object\" and (.via | type == \"string\") and (.since | $ts_ok)
+            then {code: (\$k.code | ascii_upcase), channel: \$k.ch, accepted: (.via == \"sent\"), ts: .since, date: \$k.date}
+            else error(\"odd\") end)
+    | sort_by(.channel, .code, .date, .ts)"
+}
+ev_dserve=$(deliv alerts)
+ev_djob=$(deliv alerts-jobs)
+block=false
+[[ ! -e "$xd/reconcile_block.json" && ! -L "$xd/reconcile_block.json" ]] || block=true
+jq -nc --argjson e "$ev_eod" --argjson b "$block" --argjson l "$ev_latch" --argjson g "$ev_pager" --argjson p "$ev_pages" \
+  --argjson ds "$ev_dserve" --argjson dj "$ev_djob" \
+  --argjson c "$journal_chain_ok" \
+  '{eod: $e, reconcile_block: $b, latch_unprotected: $l, pager_check: $g, pages: $p, deliveries: {serve: $ds, job: $dj},
+    journal_chain_ok: $c}' > "$new/execution-evidence.json" \
+  || qd_die "execution's evidence could not be put together: nothing staged"
+src execution-evidence.json "execution evidence"
+if [[ -f "$new/clone-decisions.jsonl" ]]; then src clone-decisions.jsonl "$decisions"; fi
+# The api's audit rows of the day for arm and disarm (QD-EXP-0004: the owner's disarms live there, execution's are
+# ingested beside them): action, ts, actor kind, as the row really came in, never as it names itself: `owner` for a
+# row the api's owner route wrote (control.py: payload via "access", signed in by Cloudflare Access, which refuses
+# every machine key; the console forwards the owner's Access token, it holds no key that can arm), `execution` for
+# one execution's gateway key
+# ($QD_EXECUTION_KEY_ID, default gateway-1, the id the api's ingest keys name it by) sent with actor execution, and
+# `unknown` for anything else (another key, or a key whose record names another actor): research never matches an
+# `unknown` row to an owner's arm. The owner's actor label never leaves postgres. Then a disarm's reason_code, and an
+# arm's record issued_at and env (the api writes issued_at to the second and execution journals it unchanged, so
+# research matches an owner's arm to execution's by it), and a disarm's record ts as its issued_at (execution sends
+# the record it journals, so research reads a disarm in both places once; no other payload field), read through docker exec into
+# postgres as qd-backup does. A row with any other shape refuses; postgres not running or the query failing stages no file (research reads it as unknown).
+# The rows are those from the previous session's close to this session's close, both from the staged calendar (New
+# York times with their offset: an owner arm issued the evening before, e.g. 19:00-20:00 New York, is in it). With no
+# previous session or no close of the day in the staged calendar nothing is staged (research reads it as missing).
+pg=$(qd_compose qd-platform ps -q postgres 2>/dev/null </dev/null | head -1 || true)
+exec_kid="${QD_EXECUTION_KEY_ID:-gateway-1}"
+[[ "$exec_kid" =~ ^[a-z0-9][a-z0-9_.-]{0,63}$ && "$exec_kid" != access ]] || qd_die "QD_EXECUTION_KEY_ID is not a key id: nothing staged"
+audit_sql="SELECT json_build_object('action', action, 'ts', ts,
+  'actor_kind', CASE WHEN payload::json ->> 'via' = 'access' AND actor <> 'execution' THEN 'owner'
+                     WHEN payload::json ->> 'via' = '$exec_kid' AND actor = 'execution' THEN 'execution'
+                     ELSE 'unknown' END,
+  'reason', CASE WHEN action = 'disarm' THEN coalesce(payload::json #>> '{record,reason_code}', payload::json ->> 'reason_code') END,
+  'issued_at', CASE WHEN action = 'arm' THEN payload::json #>> '{record,issued_at}'
+                    WHEN action = 'disarm' THEN payload::json #>> '{record,ts}' END,
+  'env', CASE WHEN action = 'arm' THEN payload::json #>> '{record,env}' END)
+  FROM audit WHERE action IN ('arm', 'disarm')
+    AND ts::timestamptz > '$prev_close'::timestamptz AND ts::timestamptz <= '$day_close'::timestamptz ORDER BY seq"
+if ! [[ "$prev_close" =~ $iso_re && "$day_close" =~ $iso_re ]]; then
+  qd_log "the staged calendar has no previous session or no close for $day: no api-audit.jsonl"
+elif [[ -n "$pg" ]] && rows=$(docker exec "$pg" psql -U qd_admin -d quantdesk -At -v ON_ERROR_STOP=1 -c "$audit_sql" </dev/null 2>/dev/null); then
+  printf '%s\n' "$rows" | { grep . || true; } | jq -c 'if type == "object" and (keys == ["action", "actor_kind", "env", "issued_at", "reason", "ts"])
+        and (.action == "arm" or .action == "disarm") and (.actor_kind | IN("owner", "execution", "unknown"))
+      then . else error("odd") end' > "$new/api-audit.jsonl" 2>/dev/null \
+    || qd_die "the api's audit rows are not in the expected shape: nothing staged"
+  src api-audit.jsonl "api audit"
+else
+  qd_log "the api's audit rows could not be read (postgres not running or the query failed): no api-audit.jsonl"
+fi
+# R6's snapshot part: every snapshot of the session must say `env: paper`. The snapshots live in the api's postgres
+# table `snapshots` (quantdesk-api models.py Snapshot, the document in `doc`), ingested from execution's signed
+# POST /ingest/snapshot (execution api_client.py). Staged only as a count per `env` value of the session's New York
+# day (an @1 snapshot has no env: null); no account, engine, figure or time leaves postgres. A row of any other shape
+# refuses; postgres not running or the query failing stages no file (research reads R6 as UNKNOWN).
+snap_sql="SELECT json_build_object('env', doc ->> 'env', 'n', count(*)) FROM snapshots
+  WHERE (as_of AT TIME ZONE 'America/New_York')::date = DATE '$day' GROUP BY doc ->> 'env' ORDER BY doc ->> 'env'"
+if [[ -n "$pg" ]] && rows=$(docker exec "$pg" psql -U qd_admin -d quantdesk -At -v ON_ERROR_STOP=1 -c "$snap_sql" </dev/null 2>/dev/null); then
+  printf '%s\n' "$rows" | { grep . || true; } | jq -c 'if type == "object" and (keys == ["env", "n"])
+        and (.env == null or .env == "live" or .env == "paper") and (.n | type == "number" and . >= 1 and . == floor)
+      then . else error("odd") end' > "$new/api-snapshots.jsonl" 2>/dev/null \
+    || qd_die "the api's snapshot rows are not in the expected shape: nothing staged"
+  src api-snapshots.jsonl "api snapshots"
+else
+  qd_log "the api's snapshots could not be read (postgres not running or the query failed): no api-snapshots.jsonl"
+fi
+# Execution's version for the session (research explains latch codes only on a build that includes execution #48).
+# Neither the arm record nor the journal carries a build, and health@1's `version` is the package version, the same on
+# every build. So it is the image digest the running container was started from (`sha256:<hex>`, as qd-deploy pins
+# it by digest), and only when that container started before the session's first paper arm: then it is the process
+# that served the session. A container started after it (a restart or a deploy since), a start time or arm time that
+# cannot be read, no paper arm, or an image not pinned by digest: null (unknown, so research explains no latch code).
+execution_version=null
+arm_at=$(clean "$exec_journal" | jq -r --arg d "$day" 'select(.schema == "quantdesk/control@1" and .type == "arm"
+          and .env == "paper" and (.issued_at // "") < ($d + "T23:59:60") and (.expires_at // "") > $d) | .issued_at' \
+          2>/dev/null | sort | head -1 || true)
+cid=$(qd_compose "$(qd_app_field execution 2)" ps -q "$(qd_app_field execution 3)" 2>/dev/null </dev/null | head -1 || true)
+started=""
+[[ -z "$cid" ]] || started=$(docker inspect --format '{{.State.StartedAt}}' "$cid" 2>/dev/null </dev/null || true)
+before=$(jq -nr --arg s "$started" --arg a "$arm_at" '
+    def t: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | try fromdateiso8601 catch null;
+    ($s | t) as $st | ($a | t) as $at | if $st != null and $at != null and $st < $at then "yes" else "no" end' 2>/dev/null || echo no)
+if [[ "$before" == yes ]]; then
+  img=$(docker inspect --format '{{.Config.Image}}' "$cid" 2>/dev/null </dev/null || true)
+  if [[ "$img" =~ @(sha256:[0-9a-f]{64})$ ]]; then execution_version=$(jq -nc --arg v "${BASH_REMATCH[1]}" '$v'); fi
+fi
+qd_log "execution's version for the session: $execution_version (container started ${started:-unknown}, first paper arm ${arm_at:-none})"
+fi
+if [[ "$mode" != unavailable ]]; then printf '%s\n' "$calendar" > "$new/calendar.json"; fi
+
+# The manifest: the date, each staged file's non-blank lines (as research counts them), and the paper desk's file
+# name or the owner's no-paper-file record.
+counts='{}'
+for f in "$new"/*; do
+  [[ -e "$f" ]] || continue
+  name=$(basename "$f")
+  n=$(grep -c '[^[:space:]]' "$f" || true)
+  counts=$(jq -c --arg k "$name" --argjson v "${n:-0}" '. + {($k): $v}' <<<"$counts")
+done
+if $no_paper; then
+  lab_doc=$(jq -nc --arg by owner --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{missing: true, by: $by, at: $at}')
+  qd_log "the owner records that the paper desk's file of $day does not exist"
+else
+  lab_doc=$(jq -nc --arg n "$day.jsonl" '{name: $n}')
+fi
+if [[ "$mode" == normal ]]; then
+  jq -nc --arg d "$day" --argjson c "$counts" --argjson l "$lab_doc" --argjson g "$figures_doc" --argjson s "$sources" \
+    --argjson v "$execution_version" '{day: $d, counts: $c, lab: $l, figures: $g, sources: $s, execution_version: $v}' \
+    > "$new/manifest.json"
+else
+  jq -nc --arg d "$day" --argjson c "$counts" --arg m "$mode" --arg by owner \
+    --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{day: $d, counts: $c, calendar: {($m): true, by: $by, at: $at}}' \
+    > "$new/manifest.json"
+  qd_log "the owner records the calendar of $day as $mode"
+fi
+chmod 0640 "$new"/*
+chmod 0750 "$new"
+chown -h "$RESEARCH_UID:$RESEARCH_UID" "$new" "$new"/*
+[[ ! -L "$stage" ]] || qd_die "$stage is a symbolic link: nothing staged"
+if [[ -e "$stage" ]]; then   # an earlier staging of the day: set aside, removed once the new one is in place
+  old=$(mktemp -d "$QD_ROOT/.qd-rehearsal-old.XXXXXX")
+  mv "$stage" "$old/stage"
+fi
+mv "$new" "$stage"   # $stage is absent here: one rename
+new=""
+qd_log "staged $day; scoring it"
+
+rc=0
+"$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-job" research rehearsal job \
+  --data /data/research/in --out /data/research/reports rehearsal --date "$day" || rc=$?
+verdict=""
+if [[ -f "$result" && ! -L "$result" ]]; then verdict=$(jq -r '.verdict // empty' "$result" 2>/dev/null || true); fi
+case "$rc:$verdict" in
+  0:pass) qd_log "$day: PASS; see research's line above" ;;
+  1:fail) qd_log "$day: FAIL. A paper-desk entry has no QuantDesk would-be entry and no registered explanation." ;;
+  3:insufficient) qd_log "$day: INSUFFICIENT; see research's line above for why" ;;
+  7:closed) qd_log "$day: CLOSED. QD-EXP-0003 is superseded; its closing report is written, with no verdict." ;;
+  *) qd_log "$day: ERROR: exit $rc, no verdict (research's line above, if any, says why)" ;;
+esac
+exit "$rc"
