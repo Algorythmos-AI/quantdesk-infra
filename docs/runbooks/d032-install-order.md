@@ -39,6 +39,9 @@ refuse loudly at the wrong moment, and the order avoids that.
 ## Deploys
 
 9. The api and the console; then execution (its init first, as the checklist says); then the options clone.
+   Then market-data, when its release is on another contract bundle than the host's (core v0.4.0 changed it): the api
+   reads a service on a different bundle as `down (CONTRACT_MISMATCH)`. It goes after execution, which relays the
+   calendar it reads, and before the proxy check of step 8 if that is run last.
 
 ## Going back
 

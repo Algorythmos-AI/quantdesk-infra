@@ -42,18 +42,18 @@ Already merged into `integration` (19 and 20 Dec):
 | research | #24, #26 (QD-DEC-0005, **PROPOSED**), #27 (QD-EXP-0004, **PROPOSED**), #29, #30, #32 | merging #26 and #27 did **not** accept the records: acceptance is your own commit (§0.3) |
 | execution | #46, #47 (both `mutation` checks green), #53 (options level, holiday deliveries), #56 (`ENTRY_STOP_AT_BID`: an option stop, as sent, at or above the bid is refused before any send) | release PR #54. Sends `position_intent`, as Monday's release #49 already does: see §10 item 1 |
 | options-clone | #37, #38 (21 Dec), #40 (`ENTRY_STOP_AT_BID` counts as refused before send; pairs with execution #56), #41 (22 Dec: a close the gateway makes itself, at the expiry cut-off, the session's end or kill 3, ends the engine's trade at that leg's price; before, it re-sent a stop and paged "a lot was sold by hand"), #42 (22 Dec: core v0.4.0 and its contract bundle; the pipeline check's page names the check family that failed instead of "(host)"; no source change) | release PR #39. #38: the session job asks market-data for a calendar window it holds; on 21 Dec it stopped at 09:05 New York on a 503 and sent no heartbeat |
-| market-data | #58 (21 Dec), #60 (22 Dec) | release PR #59. #60 moves it to core v0.4.0 and that contract bundle. **Deploy it after the api (step 4), never before:** the api marks a service whose bundle differs from its own `down (CONTRACT_MISMATCH)`. So between the api's deploy and market-data's the Host page reads market-data as not known and `/health` reads down: expected, not a fault. Without #60 it stays so for the whole paper period and the 07:00 digest pages each weekday |
+| market-data | #58 (21 Dec), #60 (22 Dec) | release PR #59. #60 moves it to core v0.4.0 and that contract bundle. **Deploy it in step 7a, after the api and after execution, never before the api:** the api marks a service whose bundle differs from its own `down (CONTRACT_MISMATCH)`. So between the api's deploy (step 4) and market-data's (step 7a) the Host page reads market-data as not known and `/health` reads down: expected, not a fault. Without #60 it stays so for the whole paper period and the 07:00 digest pages each weekday |
 | infra | #141, #150, #160, #164 (21 Dec) | #164: the 08:55 pre-open check is skipped on a holiday. #160: `qd-install-units` runs `qd-egress-reset` after its Docker restart (step 3) |
 
 Still to do, in this order:
 
 | # | What | Waits for |
 |---|---|---|
-| 1 | You accept QD-DEC-0005 and QD-EXP-0004 on research `integration` (§0.3) | your figures file and `r1_protect_ceiling_s` |
-| 2 | Release PRs into `main`: api → console → research → execution → options-clone | **done 22 Dec except research:** api #38, console #75 and #77, execution #54, options-clone #39 and market-data #59 are on `main`. Research has no release PR yet: it waits for row 1 |
-| 3 | Infra into `integration`: #144, #146, #151, #153, #165 | **done 22 Dec**, each on green CI with two independent reviews. #142 is **not** merged: it waits for research on `main` (row 2) and QD-EXP-0004 ACCEPTED; on today's research an armed evening would end "ERROR: exit 2, no verdict" |
-| 4 | Infra release PR into `main` (#166) | your merge; its body names two decisions (AGENTS rule 1's "paper profile" wording, and whether your §0.2 steps are done) |
-| 5 | This runbook (#152) into `integration` | row 4, so it describes what was released |
+| 1 | You accept QD-DEC-0005 and QD-EXP-0004 on research `integration` (§0.3) | your figures file and `r1_protect_ceiling_s`. **Not done on 22 Dec:** both are still PROPOSED on research `main`. Not needed for the install or for Wednesday; needed before the first armed session (§10 item 6) |
+| 2 | Release PRs into `main`: api → console → research → execution → options-clone | **done 22 Dec:** api #38, console #75 and #77, execution #54, options-clone #39, market-data #59 and research #34 are on `main`. Research #34 carries the `armed` command with the two records still PROPOSED, so a second research release follows row 1 |
+| 3 | Infra into `integration`: #144, #146, #151, #153, #165 | **done 22 Dec**, each on green CI with two independent reviews. #142 was merged after research #34 and is on `main` through release #167, so step 3 installs the new `qd-rehearsal`. While QD-EXP-0004 is PROPOSED an armed evening ends "ERROR: exit 2, no verdict"; a disarmed evening is scored as before (step 9) |
+| 4 | Infra release PRs into `main` (#166, then #167) | **done 22 Dec.** #166's body names two decisions that are still yours (AGENTS rule 1's "paper profile" wording, and whether your §0.2 steps are done) |
+| 5 | This runbook (#152) into `integration` | **done 22 Dec**, on `main` through #167 |
 
 On the host you read each release's digest with `sudo qd-main-digest <app>`, as on Monday.
 
@@ -91,7 +91,11 @@ On the host you read each release's digest with `sudo qd-main-digest <app>`, as 
    which is safe but blocks step 6.2): create a throwaway secret `qd-test-disable` with one version, disable it, run
    `gcloud secrets versions access latest --secret=qd-test-disable`, and check the error says `is in DISABLED state`.
    Then delete the throwaway secret. It holds no real value.
-6. Confirm that no third-party connector or tool you have linked to Alpaca holds this new account's key.
+6. Confirm that no third-party connector or tool you have linked to Alpaca holds this new account's key. That includes
+   the "Alpaca Paper Trading" connector in your assistant app, which has order tools: one fill from outside execution
+   is a reconcile mismatch at 16:45 NY. On 22 Dec that connector's account showed stock orders from another program
+   (client ids starting `wt-S-`), options trading level 3, shorting on and 2x margin: if that is this account, item 3
+   is not done and this item fails.
 
 ### 0.3 Records (owner)
 
@@ -181,7 +185,13 @@ sudoedit /srv/quantdesk/api/config/api.json   # set "env": "paper" and "account_
 d=$(sudo qd-main-digest api); echo "$d"; sudo qd-deploy api "$d"
 ```
 
-If `qd-deploy` exits non-zero (the old api refuses the new `api.json`, so its automatic rollback fails too): `sudo cp -a ~/api.json.before /srv/quantdesk/api/config/api.json && sudo qd-up`, then
+**Exit 2 is a refusal and nothing changed** (`qd-deploy`'s own header: 0 deployed, 1 failed, 2 refused or misused): the
+lock, an api job running (`jwks-refresh` runs at :07 past each hour), or a digest that is not `:main`'s. Read the line
+it printed and run the same command again, not between :05 and :10. If you cannot retry within a few minutes, put the
+file back (`sudo cp -a ~/api.json.before /srv/quantdesk/api/config/api.json`) so the running api's next restart does
+not refuse it, and decide from there; that is not a failed deploy.
+
+If `qd-deploy` exits 1 (the old api refuses the new `api.json`, so its automatic rollback fails too): `sudo cp -a ~/api.json.before /srv/quantdesk/api/config/api.json && sudo qd-up`, then
 stop and go to the rollback. `qd-up` starts every released app that is not running, the old execution included (down
 since step 2, its release still Monday's image, the live pair still rendered until step 6.2). Stop it again at once:
 `sudo docker compose -p qd-execution -f /srv/quantdesk/infra/compose/qd-execution.yaml down`.
@@ -258,10 +268,33 @@ sudo qd-job options-clone init-journal job init-journal
 The clone's old state is moved aside because its saved plans carry the `live-main` ref, and its week P&L and drawdown
 latch read every saved plan.
 
+## 7a. Market-data
+
+Execution relays the broker calendar that market-data reads, so market-data goes after execution (step 6), as on
+20 Dec. Not from 22:30 to 23:00 NY (`tape-prune`). Look at the alert spool first, as on 20 Dec, so an old priority-5
+file is not mistaken for a new loss:
+
+```bash
+sudo find /srv/quantdesk/market-data/alerts/spool -type f -name '*.json' -ls
+d=$(sudo qd-main-digest market-data); echo "$d"
+sudo qd-deploy market-data "$d"
+sudo qd-status
+curl -s --max-time 5 http://172.30.0.21:8081/health -o /tmp/md-health.json
+jq -r '.status, (.checks[] | "\(.name) \(.status) \(.code // "")")' /tmp/md-health.json
+```
+
+Read: `qd-deploy` exit 0 (exit 2 is a refusal with nothing changed, as in step 4), HEALTH `running/healthy`, and
+`calendar` is `ok`. If `calendar` is not ok, market-data started before the relay answered; restart it once:
+`sudo docker compose -p qd-market-data -f /srv/quantdesk/infra/compose/qd-market-data.yaml --env-file /srv/quantdesk/releases/market-data.env restart market-data`.
+After this the console's Host page reads market-data ok, not `CONTRACT_MISMATCH`.
+
+This deploy and its rollback are window-gated: if it is skipped tonight, the next chance is Wed 20:00 NY, and
+Wednesday's Host page reads market-data down all session and the 07:00 digest pages.
+
 ## 8. Proxy check (execution and market-data stopped)
 
 `qd-proxy-check` refuses to run (exit 2) while execution or market-data is attached. It runs last, so that `qd-up`
-afterwards starts execution on its new release (market-data keeps Monday's). Not from 22:30 to 23:00 NY: market-data's
+afterwards starts execution and market-data on their new releases. Not from 22:30 to 23:00 NY: market-data's
 `tape-prune` runs then, and `down` would kill it.
 
 ```bash
@@ -277,6 +310,12 @@ sudo systemctl disable --now qd-execution-arm-window-check.timer   # while Pusho
 Read: every proxy line `ok` (the paper and live trading hosts allowed for execution, and a denied probe). Any other
 line: stop and go to the rollback. Step 3's egress reset loaded the new `squid.conf`; this is the only check of its new rules. `qd-up` exit 0.
 
+Then read the timers back, because `systemctl start` with a pattern says nothing when it matches no unit:
+`systemctl list-timers 'qd-execution-*' 'qd-options-clone-*' 'qd-market-data-*' --all`. Every execution, clone and
+market-data job timer has a next run, and `qd-execution-arm-window-check.timer` has none. A missing execution timer
+means no pager check, expiry sweep or end-of-day reconcile on Wednesday. Read market-data's `calendar` check once
+more, as in step 7a: this `qd-up` started it again.
+
 ## 9. Disarmed checks (design §11 step 8)
 
 - The console shows **PAPER** on every page, current (not late).
@@ -288,7 +327,12 @@ line: stop and go to the rollback. Step 3's egress reset loaded the new `squid.c
 - Resume the URGENT healthchecks.
 
 Then `sudo qd-kill clear` (it takes no reason code). **Do not arm.** Wednesday's session runs disarmed on the paper
-account (the owner's decision, 22 Dec), and after 16:30 NY Wednesday you run Wednesday's rehearsal exactly as Monday's.
+account (the owner's decision, 22 Dec), and after 16:30 NY Wednesday you run Wednesday's rehearsal with the same
+command as Monday's. It is the first run of the new `qd-rehearsal` (#142) on the host: it first asks research to close
+QD-EXP-0003 and logs `QD-EXP-0003 does not close on <day> (research's line above says why); nothing of it written`,
+which is expected while `superseded_from` is null, and then scores the day under QD-EXP-0003 as before. The moved
+journals (steps 6 and 7) may make that score insufficient. `ERROR: exit <n>, no verdict` is not expected: keep the
+output and tell me.
 
 ## 10. Before the first armed session
 
@@ -334,12 +378,16 @@ account (the owner's decision, 22 Dec), and after 16:30 NY Wednesday you run Wed
    latch; a loss is only acted on once armed, so a large negative Wednesday would let the next day arm and then trip
    `WEEK_LOSS` at the first armed poll, disarming for the rest of the week. If Wednesday's entry reads as a loss,
    there is no arm. Never edit a latch file or `days.json` by hand: stop and ask.
-6. Put execution's digest from step 6.4 into research's `LATCH_BUILDS` and `EVIDENCE_BUILDS` (one research PR), merge it,
-   release it, and deploy it: `d=$(sudo qd-main-digest research); sudo qd-deploy research "$d"`.
+6. **The records and the builds, then a research release, before any arm.** Research `main` (#34) has QD-DEC-0005 and
+   QD-EXP-0004 as PROPOSED and `LATCH_BUILDS` and `EVIDENCE_BUILDS` empty. In this order: your acceptance commit
+   (§0.3 item 2, with `superseded_from` the first armed session's date); execution's digest from step 6.4 into
+   `LATCH_BUILDS` and `EVIDENCE_BUILDS` (one research PR); a research release into `main`; then deploy it:
+   `d=$(sudo qd-main-digest research); sudo qd-deploy research "$d"`. Without all of it the armed evening's report
+   refuses (exit 2, no verdict).
 7. The first armed day (the owner's call, not Wed 23 Dec): arm in the console only if items 1 to 5 passed, Wednesday's
    disarmed day was clean and the go-live checklist passes. The dialog shows the paper sentence, and it has no default dollar figure.
 8. That day after 16:30 NY: `sudo qd-rehearsal <decisions file> <that New York date>` (or `--no-paper-file`), the same evening. It needs
-   infra #142 on the host for the armed command, which is not released (§0.1 row 3). It runs
+   infra #142 on the host for the armed command (on `main` through #167, installed in step 3) and item 6 done. It runs
    QD-EXP-0003's closing report and then the armed command. Core prunes the delivery latches after about two days, so
    this cannot wait.
 
@@ -375,7 +423,9 @@ account (the owner's decision, 22 Dec), and after 16:30 NY Wednesday you run Wed
 7. State: move `/srv/quantdesk/execution` aside as `execution.paper-main.<UTC time>` and move the dated `live-main` folder
    back. Do the same for `/srv/quantdesk/options-clone`.
 8. (Same rule as step 3: only apps deployed exit 0 tonight.) `sudo qd-rollback execution`, `sudo qd-rollback options-clone` (the old infra has no `/data/owner` mount, so the new
-   clone would stop with `ACCOUNT_FILE_MISSING`), `sudo qd-rollback research`, then `sudo qd-up`, then
+   clone would stop with `ACCOUNT_FILE_MISSING`), `sudo qd-rollback research`, `sudo qd-rollback market-data` (the api you
+   went back to in step 3 is on the old contract bundle, and would read the new market-data as `CONTRACT_MISMATCH`;
+   like the api's and execution's, this rollback refuses from Wed 03:45 NY), then `sudo qd-up`, then
    `sudo systemctl start 'qd-execution-*.timer' 'qd-options-clone-*.timer'` and
    `sudo systemctl disable --now qd-execution-arm-window-check.timer` (while Pushover has no value). Without the start,
    Wednesday has no clone session, pager check, expiry sweep or end-of-day reconcile.
@@ -388,6 +438,8 @@ account (the owner's decision, 22 Dec), and after 16:30 NY Wednesday you run Wed
 - Execution is stopped before the infra checkout, because the checkout and the install render the new secrets.
 - The live pair is disabled in step 6, with execution down, not in the pre-flight.
 - The proxy check runs last (step 8), with market-data stopped too, so that `qd-up` starts only new images.
+- Market-data is deployed too (step 7a): core v0.4.0 changed the contract bundle, and the api reads an older bundle as
+  `down (CONTRACT_MISMATCH)`. An earlier copy of this page left the step out.
 - The install's own egress reset (infra #160, after the 21 Dec outage) is read in step 3, and done by hand in rollback
   step 6; the design predates it.
 - The rollback re-enables the live key versions and rolls back the clone and research; the design's §12a missed these.
