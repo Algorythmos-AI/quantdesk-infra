@@ -72,6 +72,7 @@ def test_a_day_is_flat_only_when_both_lines_say_so() -> None:
     for name in ("`verify_flat` with `flat` true", "`session_end` with `flat_at_check` true", "`verify_flat_error`"):
         assert name in evening
     assert "that is normal" not in evening
+    assert "`armed`, `verify_flat` and `session_end` must be\n   there: a missing one is never good." in PROMPT
 
 
 def test_a_report_from_before_the_last_checks_is_refused() -> None:
