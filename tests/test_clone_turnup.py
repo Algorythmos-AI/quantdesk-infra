@@ -29,6 +29,7 @@ FAIL = 'hc-ping.com/fake-ping-key-for-tests/qd-options-clone-session/fail"'
 NOT_UP = "options bot has not turned up"
 STOPPED = "options bot reported in, then stopped"
 NOT_ENDED = "options bot did not finish its day"
+LEFT_OPEN = "options bot stopped with a trade open"
 CANNOT = "options bot check could not run"
 SESSION_UNIT = "qd-options-clone-session.service"
 
@@ -41,12 +42,13 @@ def calendar(day: str, sessions: list[str] | None = None, code: int = 200, **row
     return f"{json.dumps(body)}\n{code}"
 
 
-def armed(day: str) -> str:
-    return json.dumps({"ts": f"{day}T14:25:09.1+00:00", "event": "armed", "session": day, "armed": False, "off": ["x"]})
+def armed(day: str, **more: object) -> str:
+    row = {"ts": f"{day}T14:25:09.1+00:00", "event": "armed", "session": day, "armed": False, "off": ["x"], **more}
+    return json.dumps(row)
 
 
-def ended(day: str) -> str:
-    return json.dumps({"ts": f"{day}T20:20:01.2+00:00", "event": "session_end", "trades": 0, "open": []})
+def ended(day: str, at: str = "20:20", trades_open: tuple[str, ...] = ()) -> str:
+    return json.dumps({"ts": f"{day}T{at}:01.2+00:00", "event": "session_end", "trades": 0, "open": trades_open})
 
 
 GENESIS = json.dumps({"ts": "2026-12-20T20:00:00+00:00", "event": "journal_created"})
@@ -64,14 +66,14 @@ class Run:
         return self.rc == 0 and not self.telegram and not self.pushover and self.fail == 0
 
     def urgent(self, title: str) -> bool:
-        """One page, on both channels, at Pushover's emergency priority; the dead-man check is told all is known."""
+        """One page, on both channels, at Pushover's emergency priority; the dead-man check turns red."""
         return (
             self.rc == 0
             and len(self.telegram) == len(self.pushover) == 1
             and self.telegram[0].startswith(f"QuantDesk URGENT: {title} |")
             and self.telegram[0].endswith("silent=false")
             and self.pushover[0].endswith("priority=2 retry=60 expire=3000")
-            and (self.ok, self.fail) == (1, 0)
+            and (self.ok, self.fail) == (0, 1)
         )
 
 
@@ -152,9 +154,10 @@ def test_an_end_written_by_hand_the_evening_before_does_not_count(tmp_path: Path
 def test_each_time_of_day_asks_its_own_question(tmp_path: Path) -> None:
     for hm in ("0925", "1159"):
         assert turnup(tmp_path, FULL, hm, [GENESIS]).urgent(NOT_UP)
-    for hm in ("1200", "1559"):
-        assert turnup(tmp_path, FULL, hm, [GENESIS]).quiet()
-    assert turnup(tmp_path, FULL, "1600", [GENESIS]).urgent(NOT_ENDED)
+    for hm in ("1200", "1330", "1609"):
+        r = turnup(tmp_path, FULL, hm, [GENESIS])
+        assert r.quiet() and r.ok == 0, "09:30 paged that it never reported in; midday does not turn the check green"
+    assert turnup(tmp_path, FULL, "1610", [GENESIS]).urgent(NOT_ENDED)
     r = turnup(tmp_path, FULL, "0924", [GENESIS])
     assert r.rc == 2 and not r.telegram and (r.ok, r.fail) == (0, 0), "by hand, too early: refused, no page"
 
@@ -166,7 +169,7 @@ def test_a_good_day_is_quiet_and_pings(tmp_path: Path) -> None:
     r = turnup(tmp_path, FULL, "0930", [GENESIS, armed(FULL)])
     assert r.quiet() and r.ok == 1 and not (tmp_path / "slept").exists()
     r = turnup(tmp_path, FULL, "1330", [GENESIS, armed(FULL)])
-    assert r.quiet() and r.ok == 0, "13:30 on a full day checks nothing and says nothing"
+    assert r.quiet() and r.ok == 0, "13:30 on a full day only looks whether it still runs"
     r = turnup(tmp_path, FULL, "1630", [GENESIS, armed(FULL), ended(FULL)])
     assert r.quiet() and r.ok == 1
 
@@ -179,8 +182,7 @@ def test_a_bot_that_reports_during_the_wait_is_quiet(tmp_path: Path) -> None:
 @pytest.mark.parametrize("hm", ["0930", "1330", "1630"])
 def test_a_holiday_is_quiet_and_still_pings(tmp_path: Path, hm: str) -> None:
     r = turnup(tmp_path, HOLIDAY, hm, [GENESIS, armed(HALF), ended(HALF)])
-    assert r.quiet()
-    assert r.ok == (0 if hm == "1330" else 1), "the dead-man check expects 09:30 and 16:30 on every weekday"
+    assert r.quiet() and r.ok == 1, "the dead-man check expects 09:30 and 16:30 on every weekday"
 
 
 def test_a_half_day_is_checked_at_1330_and_again_at_1630(tmp_path: Path) -> None:
@@ -220,10 +222,12 @@ def test_a_calendar_that_times_out_pages_and_a_bot_that_is_up_stays_quiet(tmp_pa
     assert turnup(tmp_path, FULL, "0930", [GENESIS], STUB_CURL_ANSWER="\n000").urgent(NOT_UP)
 
 
-def test_a_half_day_the_calendar_cannot_confirm_is_left_to_1630(tmp_path: Path) -> None:
-    r = turnup(tmp_path, HALF, "1330", [GENESIS, armed(HALF)], STUB_CURL_ANSWER="\n000")
-    assert r.quiet() and r.ok == 0
-    assert turnup(tmp_path, HALF, "1630", [GENESIS, armed(HALF)], STUB_CURL_ANSWER="\n000").urgent(NOT_ENDED)
+def test_a_half_day_the_calendar_cannot_confirm_is_known_from_the_bots_own_line(tmp_path: Path) -> None:
+    half, silent = armed(HALF, half_day=True), {"STUB_CURL_ANSWER": "\n000"}
+    assert turnup(tmp_path, HALF, "1330", [GENESIS, half], **silent).urgent(NOT_ENDED)
+    assert turnup(tmp_path, HALF, "1330", [GENESIS, half, ended(HALF, "17:20")], STUB_ACTIVE_UNITS="", **silent).quiet()
+    r = turnup(tmp_path, FULL, "1330", [GENESIS, armed(FULL, half_day=False)], **silent)
+    assert r.quiet(), "a full day by the bot's line: it runs, all is well"
 
 
 CURL = """#!/usr/bin/env bash
@@ -252,6 +256,53 @@ def test_a_calendar_that_answers_late_keeps_a_holiday_quiet(tmp_path: Path) -> N
     slow_calendar(tmp_path, HOLIDAY, 2)
     r = turnup(tmp_path, HOLIDAY, "0930", [GENESIS])
     assert r.urgent(NOT_UP) and "if today is a holiday, ignore" in r.telegram[0], "a cut answer is no answer"
+
+
+def test_a_half_day_survives_one_slow_calendar_answer(tmp_path: Path) -> None:
+    """24 Dec 2026: one answer that timed out used to cancel the whole 13:30 check."""
+    slow_calendar(tmp_path, HALF, 1)
+    r = turnup(tmp_path, HALF, "1330", [GENESIS, armed(HALF)], STUB_ACTIVE_UNITS="")
+    assert r.urgent(NOT_ENDED) and (tmp_path / "slept").read_text().split() == ["120"], "one wait, not two"
+
+
+@pytest.mark.parametrize("hm", ["0930", "1330", "1630"])
+def test_a_holiday_the_bot_recorded_is_quiet_while_the_calendar_is_down(tmp_path: Path, hm: str) -> None:
+    row = {"ts": f"{HOLIDAY}T14:00:05+00:00", "event": "no_session", "session": HOLIDAY}
+    env = {"STUB_CURL_ANSWER": "\n000", "STUB_ACTIVE_UNITS": ""}
+    r = turnup(tmp_path, HOLIDAY, hm, [GENESIS, json.dumps(row)], **env)
+    assert r.quiet() and r.ok == 1 and not (tmp_path / "slept").exists()
+    yesterday = json.dumps({**row, "session": HALF})
+    if hm != "1330":
+        assert not turnup(tmp_path, HOLIDAY, hm, [GENESIS, yesterday], **env).quiet()
+
+
+def test_a_bot_that_says_no_session_on_an_open_day_pages(tmp_path: Path) -> None:
+    row = json.dumps({"event": "no_session", "session": FULL})
+    assert turnup(tmp_path, FULL, "0930", [GENESIS, row], STUB_ACTIVE_UNITS="").urgent(NOT_UP)
+
+
+def test_a_calendar_that_says_closed_is_not_believed_when_the_bot_reported_in(tmp_path: Path) -> None:
+    assert turnup(tmp_path, HOLIDAY, "0930", [GENESIS, armed(HOLIDAY)], STUB_ACTIVE_UNITS="").urgent(STOPPED)
+
+
+# ---- midday, and the end of the day
+
+
+def test_a_bot_that_died_before_midday_pages(tmp_path: Path) -> None:
+    """A reboot at 10:30 ends the job without a failure, and its 09:00 start is not made up for."""
+    up = [GENESIS, armed(FULL)]
+    assert turnup(tmp_path, FULL, "1330", up, STUB_ACTIVE_UNITS="").urgent(STOPPED)
+    assert turnup(tmp_path, FULL, "1330", up).quiet()
+    assert turnup(tmp_path, HALF, "1200", [GENESIS, armed(HALF)]).quiet(), "by hand, while the market is still open"
+
+
+def test_a_day_that_ended_with_a_trade_open_pages(tmp_path: Path) -> None:
+    left = [GENESIS, armed(FULL), ended(FULL, trades_open=("t1",))]
+    r = turnup(tmp_path, FULL, "1630", left, STUB_ACTIVE_UNITS="")
+    assert r.urgent(LEFT_OPEN) and "t1" not in r.telegram[0] + r.log
+    assert turnup(tmp_path, FULL, "1630", [*left, ended(FULL, "20:40")], STUB_ACTIVE_UNITS="").quiet(), (
+        "the last counts"
+    )
 
 
 def test_a_calendar_that_does_not_cover_today_is_in_doubt(tmp_path: Path) -> None:
@@ -316,6 +367,21 @@ def test_a_torn_line_is_skipped_not_fatal(tmp_path: Path) -> None:
 
 
 # ---- the page itself fails
+
+
+def test_the_dead_man_check_is_never_green_while_the_bot_is_absent(tmp_path: Path) -> None:
+    for hm in ("0930", "1630"):
+        r = turnup(tmp_path, FULL, hm, [GENESIS], STUB_ACTIVE_UNITS="")
+        assert (r.ok, r.fail) == (0, 1), "21 and 22 Dec 2026: green for two days"
+
+
+def test_a_page_only_telegram_took_with_no_dead_man_check_fails_the_unit(tmp_path: Path) -> None:
+    paging = tmp_path / "no-ping-key"
+    paging.write_text("\n".join(PAGING.splitlines()[1:]) + "\n" + PUSHOVER)
+    r = turnup(tmp_path, FULL, "0930", [GENESIS], QD_PAGING=str(paging), STUB_PO_ANSWER='{"status":0}')
+    assert r.rc == 1 and NOT_UP in r.telegram[0] and "did not take the ping" in r.log
+    r = turnup(tmp_path, FULL, "0930", [GENESIS], QD_PAGING=str(paging))
+    assert r.rc == 0, "Pushover took it"
 
 
 def test_a_page_no_channel_took_fails_the_unit_and_the_dead_man_check(tmp_path: Path) -> None:

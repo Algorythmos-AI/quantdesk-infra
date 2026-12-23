@@ -318,13 +318,16 @@ qd_page_name_failed() {
 }
 
 # qd_hc <slug> [fail|start]: healthchecks.io dead-man ping (monitoring/healthchecks.md). The ping key goes to curl
-# on stdin. Never blocks (5 s) and never fails its caller.
+# on stdin. Never blocks (5 s) and never fails its caller. Sets QD_HC_SENT: yes only when healthchecks.io took it.
+QD_HC_SENT=no
 qd_hc() {
   local slug="$1" kind="${2:-}" key=""
+  QD_HC_SENT=no
   [[ -r "$QD_PAGING" ]] && key=$(sed -n 's/^QD_HC_PING_KEY=//p' "$QD_PAGING" | head -1)
   [[ "$key" =~ ^[A-Za-z0-9_-]{8,64}$ ]] || return 0
-  printf 'url = "https://hc-ping.com/%s/%s%s"\n' "$key" "$slug" "${kind:+/$kind}" \
-    | curl -fsS --max-time 5 -K - -d "exit ${kind:-ok}" >/dev/null 2>&1 || true
+  # shellcheck disable=SC2034  # read by qd-clone-turnup
+  if printf 'url = "https://hc-ping.com/%s/%s%s"\n' "$key" "$slug" "${kind:+/$kind}" \
+    | curl -fsS --max-time 5 -K - -d "exit ${kind:-ok}" >/dev/null 2>&1; then QD_HC_SENT=yes; fi
   return 0
 }
 

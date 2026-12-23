@@ -5,17 +5,24 @@
 #   09:25 to 11:59     the bot's journal must hold today's `armed` line AND its job must still run (it can report in and
 #                      die a minute later). The bot writes the line at its start time (09:25), once the gateway has
 #                      answered; it can try again each minute until 09:58. First entries are at 10:00.
-#   12:00 to 15:59     only on a day the calendar confirms as a half day: as below. Any other day: nothing.
-#   from 16:00         the journal must hold today's `session_end` line (written by 16:05, or 13:05 on a half day).
+#   12:00 to 16:09     a bot that reported in today and has not signed off must still run (a reboot ends its job without a
+#                      failure, and its 09:00 start is not made up for).
+#   from 16:10, and    the journal must hold today's `session_end` line (written by 16:05, or 13:05 on a half day), with
+#   13:10 on a half    no trade left open in it: the bot stops then, whatever it holds.
+#   day
 # `armed` here means the bot is up. It does not say that trading is armed, nor that entries are on.
 # A missing line is looked for again after RECHECK_S, then paged URGENT. So is a journal that cannot be read.
 # Quiet only on evidence: the line is there, or market-data's calendar confirms that today has no session (the rule of
-# qd-session-today, which is an arming gate's helper and is left alone). A calendar that does not answer never quiets it.
-# The dead-man check qd-options-clone-session (monitoring/healthchecks.md) is pinged by every run that had something to
-# check, once it knows the answer. A page that Pushover did not take pings /fail: Telegram alone does not wake the
-# owner, and healthchecks.io is a second way in. It is only as loud as the integrations attached to that check, and it
-# tells a change of state, so a second /fail in a row is silent there. A page that no channel took also fails the unit
-# (qd-alert@, URGENT).
+# qd-session-today, which is an arming gate's helper and is left alone). When the calendar does not answer, what the bot
+# wrote from its own reading of it this morning counts: `no_session`, or `half_day` in its `armed` line. A calendar that
+# says closed on a day the bot reported in is not believed.
+# Not seen here: a bot that was started again and has not reported in a second time passes on its first `armed` line (it
+# pages by itself when it gives up at 09:58).
+# The dead-man check qd-options-clone-session (monitoring/healthchecks.md) is told every answer: success only when all is
+# well, /fail with every page, so it is never green while the bot is absent, and it is a second way in when Pushover is
+# down. It is only as loud as the integrations attached to that check, and it tells a change of state, so a second /fail
+# in a row is silent there. A page that no channel took, or that only Telegram took while that check took nothing, also
+# fails the unit (qd-alert@, URGENT): Telegram alone does not wake the owner.
 # Reads only. A page carries fixed words: no symbol, price, account or host name.
 set -uo pipefail
 QD_PROG=qd-clone-turnup
@@ -31,12 +38,19 @@ RECHECK_S=120
 DAY_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
 [[ $# -eq 0 ]] || qd_die "usage: qd-clone-turnup"
 
+# tell_check [fail]: the ping, and a log line when it was not taken.
+tell_check() {
+  qd_hc "$SLUG" "$@"
+  [[ "$QD_HC_SENT" == yes ]] || qd_log "the dead-man check $SLUG did not take the ping (no key, no such check, or no answer)"
+}
+
 # urgent <title> <body>: the page, then the ping, then the end of the run.
 urgent() {
   qd_log "$1"
   qd_page_sure "$1" "$2" 5
-  if [[ "$QD_PAGE_SENT_PUSHOVER" == yes ]]; then qd_hc "$SLUG"; else qd_hc "$SLUG" fail; fi
+  tell_check fail
   [[ "$QD_PAGE_SENT" == yes ]] || exit 1
+  [[ "$QD_PAGE_SENT_PUSHOVER" == yes || "$QD_HC_SENT" == yes ]] || exit 1
   exit 0
 }
 
@@ -68,29 +82,63 @@ calendar_word() {
   case "$word" in closed|half|full) echo "$word" ;; *) echo unknown ;; esac
 }
 
-# journal_has <event> <day>: 0 the line is there, 1 it is not, 2 the journal cannot be read. The folder belongs to the
-# bot's own account, so a link there is refused, never followed. A torn line is skipped (the bot's last write, cut).
-# `armed` names its session; `session_end` has its time alone, in UTC. A real one is written after 12:20 New York, so
-# from 16:00 UTC on; one from the small hours, UTC, is a run by hand the evening before in New York.
-journal_has() {
-  local got
+# last_row <event> <day>: 0 and $row is that day's last such line, 1 there is none, 2 the journal cannot be read. The
+# folder belongs to the bot's own account, so a link there is refused, never followed. A torn line is skipped (the bot's
+# last write, cut). `session_end` has its time alone, in UTC; the others name their session. A real one is written after
+# 12:20 New York, so from 16:00 UTC on; one from the small hours, UTC, is a run by hand the evening before in New York.
+# $row never goes into a page or the log.
+row=""
+last_row() {
+  row=""
   [[ ! -L "$FOLDER" && ! -L "$JOURNAL" && -f "$JOURNAL" && -r "$JOURNAL" ]] || return 2
-  # shellcheck disable=SC2016  # $ev, $d and $row are jq's
-  got=$(timeout -k 5 30 jq -Rn --arg ev "$1" --arg d "$2" '
+  # shellcheck disable=SC2016  # $ev, $d and $x are jq's
+  row=$(timeout -k 5 30 jq -Rnc --arg ev "$1" --arg d "$2" '
     reduce (inputs | fromjson? | objects | select(.event == $ev)
-      | select(if $ev == "armed" then .session == $d else (.ts | type) == "string" and (.ts | startswith($d)) and .ts >= $d + "T16" end))
-      as $row (0; . + 1)' "$JOURNAL" 2>/dev/null) || return 2
-  [[ "$got" =~ ^[0-9]+$ ]] || return 2
-  (( got > 0 ))
+      | select(if $ev == "session_end" then (.ts | type) == "string" and (.ts | startswith($d)) and .ts >= $d + "T16"
+               else .session == $d end))
+      as $x (null; $x)' "$JOURNAL" 2>/dev/null) || return 2
+  case "$row" in null) return 1 ;; "{"*) return 0 ;; *) return 2 ;; esac
 }
 
 job_runs() { systemctl is-active --quiet "$UNIT" || systemctl is-active --quiet "$EXITS_UNIT"; }
 
+# closed_today: the calendar says so and the bot did not report in, or the calendar is silent and the bot's own reading
+# of it this morning says so.
+closed_today() {
+  case "$market" in
+    closed) if last_row armed "$day"; then
+              qd_log "$day: the calendar has no session today, but the bot reported in: checked as an open day"
+              market=full; return 1
+            fi ;;
+    unknown) last_row no_session "$day" || return 1 ;;
+    *) return 1 ;;
+  esac
+  qd_log "$day: no session today; nothing to check"
+}
+
 # look: sets found to 0 all is well, 1 the line is missing, 2 the journal cannot be read, 3 the bot reported in and its
-# job has stopped since.
+# job has stopped since, 4 it signed off with a trade open.
 look() {
-  journal_has "$want" "$day"; found=$?
-  if [[ "$found" == 0 && "$want" == armed ]] && ! job_runs; then found=3; fi
+  if [[ "$want" == session_end ]]; then
+    last_row session_end "$day"; found=$?
+    if [[ "$found" == 0 ]] && ! jq -e '.open == []' >/dev/null 2>&1 <<<"$row"; then found=4; fi
+    return
+  fi
+  last_row armed "$day"; found=$?
+  if [[ "$found" == 0 ]] && ! job_runs; then
+    found=3
+    if [[ "$want" == alive ]] && last_row session_end "$day"; then found=0; fi
+  elif [[ "$found" == 1 && "$want" == alive ]]; then
+    found=0      # it never reported in: 09:30 paged that
+  fi
+}
+
+# wait_a_moment: then the calendar again (it may have answered since). One wait a run: its caller reads $waited.
+waited=no
+wait_a_moment() {
+  waited=yes
+  sleep "$RECHECK_S"
+  market=$(calendar_word "$day")
 }
 
 now=$(TZ=America/New_York date '+%F %H%M' 2>/dev/null) || now=""
@@ -101,34 +149,38 @@ if [[ ! "$now" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-2][0-9][0-5][0-9]$ || ! "$zone
 fi
 day="${now% *}"; hm=$((10#${now#* }))
 
+(( hm >= 925 )) || qd_die "too early: the bot reports in from 09:25 New York"
 market=$(calendar_word "$day")
-if (( hm < 925 )); then qd_die "too early: the bot reports in from 09:25 New York"
-elif (( hm < 1200 )); then want=armed
-elif (( hm >= 1600 )); then want=session_end
-elif [[ "$market" == half ]]; then want=session_end
-else qd_log "$day: not a confirmed half day ($market); the 16:30 run checks the end of the day"; exit 0; fi
+if closed_today; then tell_check; exit 0; fi
 
-if [[ "$market" == closed ]]; then
-  qd_log "$day: the calendar has no session today; nothing to check"
-  qd_hc "$SLUG"
-  exit 0
+if (( hm < 1200 )); then want=armed
+elif (( hm >= 1610 )); then want=session_end
+else
+  want=alive
+  if (( hm >= 1310 )); then
+    if [[ "$market" == unknown ]]; then
+      qd_log "$day: the calendar did not answer; asking again in $RECHECK_S s"
+      wait_a_moment
+      if closed_today; then tell_check; exit 0; fi
+    fi
+    if [[ "$market" == unknown ]] && last_row armed "$day" && jq -e '.half_day == true' >/dev/null 2>&1 <<<"$row"; then
+      market=half
+    fi
+    [[ "$market" != half ]] || want=session_end
+  fi
 fi
 
 look
-if (( found != 0 )); then
+if (( found != 0 )) && [[ "$waited" == no ]]; then
   qd_log "$day: $want not confirmed (look: $found); looking again in $RECHECK_S s"
-  sleep "$RECHECK_S"
+  wait_a_moment
+  if closed_today; then tell_check; exit 0; fi
   look
-  market=$(calendar_word "$day")      # it may have answered since; a confirmed closed day is quiet
-  if [[ "$market" == closed ]]; then
-    qd_log "$day: the calendar has no session today; nothing to check"
-    qd_hc "$SLUG"
-    exit 0
-  fi
 fi
 if (( found == 0 )); then
-  qd_log "$day: the $want line is there"
-  qd_hc "$SLUG"
+  qd_log "$day: checked ($want), all is well"
+  # at midday "well" can also mean "never reported in": that must not turn the check green
+  [[ "$want" == alive ]] || tell_check
   exit 0
 fi
 
@@ -141,6 +193,9 @@ if (( found == 2 )); then
 elif (( found == 3 )); then
   urgent "options bot reported in, then stopped" \
     "The options bot started today and its job is NOT running now. Look at the Alpaca app first: is any position open, and does it have its stop?$doubt Then: journalctl -u $UNIT."
+elif (( found == 4 )); then
+  urgent "options bot stopped with a trade open" \
+    "The options bot has ended its day and its own record still has an open trade, so nothing manages it now. Look at the Alpaca app first: is the position open, and does it have its stop? Then: journalctl -u $UNIT."
 elif [[ "$want" == armed ]]; then
   if job_runs; then job="$job If it is still trying, it gives up at 09:58."; fi
   urgent "options bot has not turned up" \
