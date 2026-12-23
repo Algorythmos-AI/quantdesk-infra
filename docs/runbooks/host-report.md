@@ -20,7 +20,8 @@ The price: an agent cannot ask for something new on the spot. If a report lacks 
 
 | Level | Work | How |
 |---|---|---|
-| Free | write code, run tests, open pull requests, merge into `integration` on green checks | GitHub, as today |
+| Free | write code, run tests, open pull requests | GitHub, as today |
+| Free, once the first armed session is over; before that the owner's yes each time | merge into `integration` on green checks | GitHub |
 | Free, once this is on | read the host's state: versions, health, services, timers, last log lines, the named journal fields | the report bucket, as the reader account |
 | The owner's yes each time | merge into `main`; anything that changes the Google Cloud project | the owner does it |
 | Never | see a key; log in to the host; deploy; arm or disarm; kill; place or cancel an order; change a limit; restart a unit | nobody can grant it here: `AGENTS.md` |
@@ -42,14 +43,17 @@ It needs a decision record of its own (`docs/decisions/`), and two independent r
 
 `qd-status`; the state and last result of every `qd-*` service, and when each started and ended over ten days; the
 infra checkout's commit; the last 40 log lines of each since four days, except
-the secrets units and the pager; the size, the last write and the last 40 lines of the clone's and execution's
+the secrets units and the pager; the last 40 lines of the containers of execution, the api, market-data and the console
+(a request the api answered without an error is counted, not shown); the size, the last write and the last 40 lines of the clone's and execution's
 journals, named fields only (`FIELDS` in `bin/qd-report`); the names and sizes of the clone's last decision files.
 
 - **Not in it:** any owner file (`policy/`, `owner/`), and any field that is not named, in a journal or in a JSON log
   line. The engines print their whole journal to the log, so both go through the same list: no price, size, P&L, symbol
   or order id from either. An error keeps its class, not its text.
-- **Plain log lines are free text.** One may still name a symbol or an amount. That is why the bucket is private.
-- **Container logs** (execution, the api, market-data: Docker's own log, not the journal) are not in it yet.
+- **A plain-text line of an app** (its jobs and its container) is left out; an error keeps its class. Only the lines of
+  systemd and of this repository's own helpers are copied as text. The bucket is private all the same.
+- `level` leaves only as a log's level: the clone's journal uses the same name for a price. Fractions never leave.
+- **Not in it:** the logs of postgres (its errors quote rows), the egress proxy and the tunnel.
 - **Checked before it leaves:** everything read, also what the report leaves out, is searched for every secret of the
   manifest: plain, URL-encoded, JSON-escaped and in base64. One hit and nothing is sent, and the owner is paged. A
   secret that cannot be read to search for: nothing is sent.
@@ -120,11 +124,13 @@ Shell, run step 2's last line with `remove-iam-policy-binding` in place of `add-
 
 ## When no report comes
 
-`sudo journalctl -u qd-report -n 5 --no-pager`. Only the first row pages.
+`sudo journalctl -u qd-report -n 5 --no-pager`. The first row pages, and so does a run that systemd stopped.
 
 | Line | Meaning |
 |---|---|
 | `a secret's value is in what the report is made of` | **an exposed secret.** Turn the report off, find the line in the logs on the host, rotate that secret ([secret-rotation.md](secret-rotation.md)), then clear the old log lines before turning it on again: the search does not know a value that was rotated away |
 | nothing, and the unit was skipped | the switch file is not there |
 | `a rendered secret is missing` | the secrets are not all rendered: `sudo qd-status` |
+| `not sent: <an error's name>` | a fault in the report itself: tell the agent, nothing that trades depends on it |
+| nothing, and the unit failed with `timeout` | systemd stopped it: the host is very slow. It pages as `qd-report failed` too |
 | `the bucket answered 403` | the host's right to add to the bucket is missing (step 2) |

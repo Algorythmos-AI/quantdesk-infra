@@ -149,19 +149,118 @@ def test_no_log_of_the_units_that_handle_secrets(rep: ModuleType, monkeypatch: p
 def test_build_runs_reads_only(rep: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[list[str]] = []
 
-    def fake(argv: list[str], timeout_s: int = 0) -> str:
+    def fake(argv: list[str], timeout_s: int = 0, **_: bool) -> str:
         calls.append(argv)
+        if argv[:2] == ["docker", "ps"]:
+            return "api 0123abcd\npostgres 4567cdef\n"
         return "qd-api-digest.service loaded inactive dead x\n" if "list-units" in argv else "ok\n"
 
     monkeypatch.setattr(rep, "run", fake)
     rep.build(rep.dt.datetime(2026, 1, 5, tzinfo=rep.dt.UTC))
-    assert {(Path(c[0]).name, c[1] if c[0] == "systemctl" else "") for c in calls} == {
+    assert {(Path(c[0]).name, c[1] if c[0] in ("systemctl", "docker") else "") for c in calls} == {
         ("qd-status", ""),
         ("systemctl", "list-units"),
         ("systemctl", "show"),
         ("journalctl", ""),
         ("git", ""),
+        ("docker", "ps"),
+        ("docker", "logs"),
     }
+
+
+def test_a_price_level_and_an_error_s_text_do_not_leave(rep: ModuleType) -> None:
+    """The clone's entry_sent carries `level`, a price; its manage_fault carries the bare text of an exception."""
+
+    def cut(**rec: object) -> dict[str, object]:
+        got = json.loads(rep.fields(rec))
+        assert isinstance(got, dict)
+        return got
+
+    for price in (451.25, 451, "451.25"):
+        assert cut(event="entry_sent", level=price) == {"event": "entry_sent", "level": "(left out)"}
+    assert cut(level="warning") == {"level": "warning"}
+    for text in ("'ZZZQ'", "ZZZQ", "no quote for ZZZQ", "ZZZQ: 1.23"):
+        assert cut(error=text, exc=text) == {"error": "(left out)", "exc": "(left out)"}
+    for name in ("KeyError", "httpx.ReadTimeout", "ConnectTimeout: https://x"):
+        assert cut(error=name) == {"error": name.partition(":")[0]}
+    assert cut(run=3, status=0.5) == {"run": 3, "status": "(left out)"}, "no named field needs a fraction"
+
+
+def test_why_the_calendar_could_not_be_read_is_shown(rep: ModuleType) -> None:
+    line = '{"event": "calendar_read_failed", "error": "GatewayError", "detail": "CALENDAR_UNAVAILABLE"}'
+    assert "CALENDAR_UNAVAILABLE" in rep.app_line(line)
+    assert "ZZZQ" not in rep.app_line('{"event": "entry_refused", "detail": "ZZZQ"}')
+
+
+def test_a_plain_line_of_an_app_s_job_is_left_out(rep: ModuleType) -> None:
+    head = "2026-12-23T01:00:00+0000 host "
+    assert rep.job_line(f"{head}qd-job[7]: FAIL x: ZZZQ at 1.23") == f"| {head}qd-job[7]: (plain text: left out)"
+    assert rep.job_line(f"{head}timeout[7]: ValueError: ZZZQ") == f"| {head}timeout[7]: (ValueError)"
+    assert rep.job_line(f'{head}timeout[7]: {{"event": "armed", "symbol": "Z"}}').endswith('{"event": "armed"}')
+    for kept in (f"{head}systemd[1]: Failed to start x.", f"{head}timeout[7]: qd-job: refused"):
+        assert rep.job_line(kept) == f"| {kept}"
+    assert rep.job_line("ZZZQ") == "| (plain text: left out)"
+
+
+@pytest.mark.parametrize(("unit", "kept"), [("qd-options-clone-session.service", False), ("qd-backup.service", True)])
+def test_the_app_s_jobs_are_cut_and_the_host_s_own_units_are_not(
+    rep: ModuleType, monkeypatch: pytest.MonkeyPatch, unit: str, kept: bool
+) -> None:
+    monkeypatch.setattr(rep, "run", lambda argv, timeout_s=0: "2026-12-23T01:00:00+0000 host x[1]: plain words\n")
+    assert ("plain words" in rep.unit_logs([unit])) == kept
+
+
+def test_container_logs_are_cut_and_only_the_named_containers_are_read(
+    rep: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read: list[str] = []
+    ok = json.dumps({"event": "request", "status": 200, "path": "/x"})
+    lines = [
+        json.dumps({"event": "request", "status": 503, "level": "info", "path": "/v1/ZZZQ"}),
+        *[ok] * 100,
+        "Traceback (most recent call last):",
+        "KeyError: 'ZZZQ'",
+        json.dumps({"event": "x", "price": 1.23, "symbol": "ZZZQ"}),
+    ]
+
+    def fake(argv: list[str], timeout_s: int = 0, *, errors_too: bool = False) -> str:
+        if argv[1] == "ps":
+            return "execution aaa\npostgres bbb\negress-proxy ccc\ncloudflared ddd\napi eee\n"
+        assert errors_too, "a container's stderr is where a crash is written"
+        read.append(argv[-1])
+        return "\n".join(lines)
+
+    monkeypatch.setattr(rep, "run", fake)
+    out = rep.container_logs()
+    assert read == ["aaa", "eee"]
+    assert "ZZZQ" not in out and "1.23" not in out
+    assert "-- api: 104 lines read, 100 requests answered without an error" in out
+    assert '| {"event": "request", "level": "info", "status": 503}' in out, "not pushed out by the good ones"
+    assert "| (KeyError)" in out and "-- console: no container" in out
+
+
+def test_a_container_s_stderr_is_read_and_searched_for_secrets(rep: ModuleType) -> None:
+    argv = ["bash", "-c", "echo out; echo err >&2"]
+    assert rep.run(argv) == "out\n"
+    assert sorted(rep.run(argv, errors_too=True).split()) == ["err", "out"]
+    assert "err" in rep.RAW[-1]
+
+
+def test_a_map_written_over_several_lines_does_not_make_an_engine_s_name_a_secret(
+    rep: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    doc = {"a": {"engine": "options_clone", "key": MAP_KEY}}
+    (rep.RUN / "secrets" / "execution" / "map").write_text(json.dumps(doc, indent=2))
+    assert outcome(rep, monkeypatch, '{"engine": "options_clone", "x": 1}')[0] == 0
+    assert outcome(rep, monkeypatch, f"x {MAP_KEY}") == (1, [])
+
+
+def test_a_crash_does_not_page_as_a_leaked_secret(rep: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(now: object) -> str:
+        raise KeyError(SECRET)
+
+    monkeypatch.setattr(rep, "build", broken)
+    assert rep.main() == 75
 
 
 CURL = """#!/usr/bin/env bash
