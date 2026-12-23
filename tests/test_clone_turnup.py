@@ -27,8 +27,10 @@ PUSHOVER = f"QD_PUSHOVER_APP_TOKEN={'a' * 30}\nQD_PUSHOVER_USER_KEY={'u' * 30}\n
 OK = 'hc-ping.com/fake-ping-key-for-tests/qd-options-clone-session"'
 FAIL = 'hc-ping.com/fake-ping-key-for-tests/qd-options-clone-session/fail"'
 NOT_UP = "options bot has not turned up"
+STOPPED = "options bot reported in, then stopped"
 NOT_ENDED = "options bot did not finish its day"
 CANNOT = "options bot check could not run"
+SESSION_UNIT = "qd-options-clone-session.service"
 
 
 def calendar(day: str, sessions: list[str] | None = None, code: int = 200, **row: object) -> str:
@@ -98,6 +100,7 @@ def turnup(tmp: Path, day: str, hm: str, lines: list[str] | None, late: str = ""
         "STUB_NY_NOW": f"{day} {hm}",
         "STUB_CURL_ANSWER": calendar(day),
         "STUB_TG_ANSWER": '{"ok":true,"result":{}}',
+        "STUB_ACTIVE_UNITS": SESSION_UNIT,
         **env,
     }
     rc, pages, _ = run_host(tmp, ["qd-clone-turnup"], **settings)
@@ -109,11 +112,10 @@ def turnup(tmp: Path, day: str, hm: str, lines: list[str] | None, late: str = ""
 
 @pytest.mark.parametrize("active", [True, False], ids=["job-running", "job-stopped"])
 def test_an_empty_day_pages_urgent_in_the_morning(tmp_path: Path, active: bool) -> None:
-    env = {"STUB_ACTIVE_UNITS": "qd-options-clone-session.service"} if active else {}
-    r = turnup(tmp_path, FULL, "0930", [GENESIS], **env)
+    r = turnup(tmp_path, FULL, "0930", [GENESIS], STUB_ACTIVE_UNITS=SESSION_UNIT if active else "")
     assert r.urgent(NOT_UP)
     assert ("NOT running" in r.telegram[0]) != active
-    assert ("until 09:58" in r.telegram[0]) == active, "only a job that runs can still be trying"
+    assert ("gives up at 09:58" in r.telegram[0]) == active, "only a job that runs can still be trying"
     assert (tmp_path / "slept").read_text().split() == ["120"], "it looks twice before it pages"
 
 
@@ -131,6 +133,30 @@ def test_a_line_that_only_quotes_the_event_does_not_count(tmp_path: Path) -> Non
         json.dumps([{"event": "armed", "session": FULL}]),
     ]
     assert turnup(tmp_path, FULL, "0930", near).urgent(NOT_UP)
+
+
+def test_a_bot_that_reported_in_and_died_pages(tmp_path: Path) -> None:
+    assert turnup(tmp_path, FULL, "0930", [GENESIS, armed(FULL)], STUB_ACTIVE_UNITS="").urgent(STOPPED)
+    exits = "qd-options-clone-exits.service"  # incident.md: the unit the owner starts after three crashes
+    assert turnup(tmp_path, FULL, "0930", [GENESIS, armed(FULL)], STUB_ACTIVE_UNITS=exits).quiet()
+    done = [GENESIS, armed(FULL), ended(FULL)]
+    assert turnup(tmp_path, FULL, "1630", done, STUB_ACTIVE_UNITS="").quiet(), "after the close it has ended"
+
+
+def test_an_end_written_by_hand_the_evening_before_does_not_count(tmp_path: Path) -> None:
+    """20:00 New York on the 22nd is 01:00 UTC on the 23rd."""
+    stale = ended(FULL).replace("T20:20", "T01:00")
+    assert turnup(tmp_path, FULL, "1630", [stale, armed(FULL)]).urgent(NOT_ENDED)
+
+
+def test_each_time_of_day_asks_its_own_question(tmp_path: Path) -> None:
+    for hm in ("0925", "1159"):
+        assert turnup(tmp_path, FULL, hm, [GENESIS]).urgent(NOT_UP)
+    for hm in ("1200", "1559"):
+        assert turnup(tmp_path, FULL, hm, [GENESIS]).quiet()
+    assert turnup(tmp_path, FULL, "1600", [GENESIS]).urgent(NOT_ENDED)
+    r = turnup(tmp_path, FULL, "0924", [GENESIS])
+    assert r.rc == 2 and not r.telegram and (r.ok, r.fail) == (0, 0), "by hand, too early: refused, no page"
 
 
 # ---- quiet days
@@ -200,7 +226,52 @@ def test_a_half_day_the_calendar_cannot_confirm_is_left_to_1630(tmp_path: Path) 
     assert turnup(tmp_path, HALF, "1630", [GENESIS, armed(HALF)], STUB_CURL_ANSWER="\n000").urgent(NOT_ENDED)
 
 
+CURL = """#!/usr/bin/env bash
+case "$*" in *172.30.0.21*)
+  echo x >> "{tmp}/asked"
+  if [[ $(wc -l < "{tmp}/asked") -le {fails} ]]; then cat "{tmp}/body"; exit 28; fi ;;
+esac
+exec "{real}" "$@"
+"""
+
+
+def slow_calendar(tmp: Path, day: str, fails: int) -> None:
+    """The first `fails` calendar reads time out (curl 28) with a whole body already printed."""
+    (tmp / "bin").mkdir(exist_ok=True)
+    (tmp / "asked").unlink(missing_ok=True)
+    (tmp / "body").write_text(calendar(day))
+    real = ROOT / "tests" / "stubs" / "curl"
+    (tmp / "bin" / "curl").write_text(CURL.format(tmp=tmp, fails=fails, real=real))
+    (tmp / "bin" / "curl").chmod(0o755)
+
+
+def test_a_calendar_that_answers_late_keeps_a_holiday_quiet(tmp_path: Path) -> None:
+    slow_calendar(tmp_path, HOLIDAY, 1)
+    r = turnup(tmp_path, HOLIDAY, "0930", [GENESIS])
+    assert r.quiet() and r.ok == 1
+    slow_calendar(tmp_path, HOLIDAY, 2)
+    r = turnup(tmp_path, HOLIDAY, "0930", [GENESIS])
+    assert r.urgent(NOT_UP) and "if today is a holiday, ignore" in r.telegram[0], "a cut answer is no answer"
+
+
+def test_a_calendar_that_does_not_cover_today_is_in_doubt(tmp_path: Path) -> None:
+    body = calendar(HOLIDAY).replace('"covers": {"start": "2026-12-18", "end": "2027-01-01"}', "COVERS")
+    assert "COVERS" in body
+    body = body.replace("COVERS", '"covers": {"start": "2026-12-18", "end": "2026-12-24"}')
+    assert turnup(tmp_path, HOLIDAY, "0930", [GENESIS], STUB_CURL_ANSWER=body).urgent(NOT_UP)
+
+
 # ---- the check itself cannot run
+
+
+def test_a_host_without_new_york_time_pages(tmp_path: Path) -> None:
+    (tmp_path / "bin").mkdir()
+    real = ROOT / "tests" / "stubs" / "date"
+    (tmp_path / "bin" / "date").write_text(
+        f'#!/usr/bin/env bash\n[[ "$*" == "+%Z" ]] && {{ echo America; exit 0; }}\nexec "{real}" "$@"\n'
+    )
+    (tmp_path / "bin" / "date").chmod(0o755)
+    assert turnup(tmp_path, FULL, "1330", [GENESIS]).urgent(CANNOT), "14:30 UTC read as New York would be a silent run"
 
 
 def test_a_missing_journal_pages(tmp_path: Path) -> None:

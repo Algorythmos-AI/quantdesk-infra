@@ -59,6 +59,7 @@ others'). When an app adds, removes or re-prioritises a page, its row changes he
 | `qd-clock-check failed` | `qd-alert@` | URGENT | `chronyc tracking` and `chronyc sources`; do not arm until the offset is under 100 ms |
 | `qd-anchor failed` | `qd-alert@` | URGENT | `journalctl -u qd-anchor`; fix before the next session ([backup-restore.md](backup-restore.md)) |
 | `options bot has not turned up` | `qd-clone-turnup`, 09:30 New York | URGENT | `journalctl -u qd-options-clone-session`: the bot's journal has no `armed` line today. It tries until 09:58; first entries are at 10:00 |
+| `options bot reported in, then stopped` | `qd-clone-turnup`, 09:30 | URGENT | Alpaca app: any open position and its stop; then `journalctl -u qd-options-clone-session` |
 | `options bot did not finish its day` | `qd-clone-turnup`, 16:30 (13:30 on a half day, and again at 16:30) | URGENT | Alpaca app: any open position and its stop; then `journalctl -u qd-options-clone-session` |
 | `options bot check could not run` (the journal or the New York time cannot be read), `qd-clone-turnup failed` | `qd-clone-turnup`, `qd-alert@` | URGENT | `journalctl -u qd-clone-turnup` and `journalctl -u qd-options-clone-session`: is the bot up? |
 | `<app> is down: deploy and rollback both failed` | `qd-deploy` | URGENT | `sudo qd-status`; anything open at the broker: [kill-and-flatten.md](kill-and-flatten.md) |
