@@ -65,7 +65,7 @@ send() {
 }
 
 prio=4
-case "$unit" in qd-execution*|qd-anchor*|qd-firewall*|qd-clock*) prio=5 ;; esac
+case "$unit" in qd-execution*|qd-anchor*|qd-firewall*|qd-clock*|qd-clone-turnup*) prio=5 ;; esac
 if [[ "$stopped" == yes ]]; then
   send "${unit%.service} stopped early" \
     "systemd reports a run of ${unit} ended with a failure. If the owner stopped it (systemctl stop), nothing more happens. Otherwise systemd starts it again, at most 3 starts a session, and a second page follows if it gives up. Check: journalctl -u ${unit} and sudo qd-status." "$prio"

@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Did the options bot turn up today, and did it finish its day? (qd-clone-turnup.timer, 09:30, 13:30 and 16:30 New
+# York, Mon-Fri.) On 21 and 22 Dec 2026 its session job stopped at 09:05 and its journal stayed empty for two days,
+# while the dead-man check stayed green: that check was pinged when the job STARTED. This reads what the bot wrote.
+#   before 12:00       the bot's journal must hold today's `armed` line. The bot writes it at its start time (09:25),
+#                      once the gateway has answered; it tries again each minute until 09:58, so the page says it may
+#                      still be trying. First entries are at 10:00.
+#   12:00 to 15:59     only on a day the calendar confirms as a half day: as below. Any other day: nothing.
+#   from 16:00         the journal must hold today's `session_end` line (written by 16:05, or 13:05 on a half day).
+# `armed` here means the bot is up. It does not say that trading is armed, nor that entries are on.
+# A missing line is looked for again after RECHECK_S, then paged URGENT. So is a journal that cannot be read.
+# Quiet only on evidence: the line is there, or market-data's calendar confirms that today has no session (the rule of
+# qd-session-today, which is an arming gate's helper and is left alone). A calendar that does not answer never quiets it.
+# The dead-man check qd-options-clone-session (monitoring/healthchecks.md) is pinged by every run that had something to
+# check, once it knows the answer. A page that Pushover did not take pings /fail, so that healthchecks.io rings by its
+# own way: Telegram alone does not wake the owner. A page that no channel took also fails the unit (qd-alert@, URGENT).
+# Reads only. A page carries fixed words: no symbol, price, account or host name.
+set -uo pipefail
+QD_PROG=qd-clone-turnup
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+CALENDAR_URL=http://172.30.0.21:8081/calendar     # market-data's fixed address (compose/qd-market-data.yaml)
+FOLDER="$QD_ROOT/options-clone/journal"
+JOURNAL="$FOLDER/options_clone.jsonl"
+UNIT=qd-options-clone-session.service
+SLUG=qd-options-clone-session
+RECHECK_S=120
+DAY_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+[[ $# -eq 0 ]] || qd_die "usage: qd-clone-turnup"
+
+# urgent <title> <body>: the page, then the ping, then the end of the run.
+urgent() {
+  qd_log "$1"
+  qd_page_sure "$1" "$2" 5
+  if [[ "$QD_PAGE_SENT_PUSHOVER" == yes ]]; then qd_hc "$SLUG"; else qd_hc "$SLUG" fail; fi
+  [[ "$QD_PAGE_SENT" == yes ]] || exit 1
+  exit 0
+}
+
+# calendar_word <day>: prints closed, half, full or unknown. closed, half and full only from a whole, valid answer.
+calendar_word() {
+  local day="$1" range from to out body word
+  range=$(jq -nr --arg d "$day" '$d | strptime("%Y-%m-%d") | mktime | (. - 604800, . + 604800)
+                                 | strftime("%Y-%m-%d")' 2>/dev/null) || { echo unknown; return; }
+  from=$(sed -n 1p <<<"$range"); to=$(sed -n 2p <<<"$range")
+  [[ "$from" =~ $DAY_RE && "$to" =~ $DAY_RE ]] || { echo unknown; return; }
+  out=$(curl -s --max-time 5 -w '\n%{http_code}' "$CALENDAR_URL?start=$from&end=$to" 2>/dev/null </dev/null) \
+    || { echo unknown; return; }
+  [[ "${out##*$'\n'}" == 200 ]] || { echo unknown; return; }
+  body="${out%$'\n'*}"
+  word=$(printf '%s' "$body" | jq -r --arg d "$day" --arg s "$from" --arg e "$to" '
+    def isdate: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+    if type == "object" and .start == $s and .end == $e
+       and (.covers | type) == "object" and (.covers.start | isdate) and (.covers.end | isdate)
+       and .covers.start <= $d and $d <= .covers.end
+       and (.sessions | type) == "array" and all(.sessions[]; type == "object" and (.date | isdate))
+    then [.sessions[] | select(.date == $d)] as $today
+      | if ($today | length) == 0 then
+          (if any(.sessions[]; .date < $d) and any(.sessions[]; .date > $d) then "closed" else "unknown" end)
+        elif ($today | length) == 1 and $today[0].half_day == true then "half"
+        elif ($today | length) == 1 and $today[0].half_day == false then "full"
+        else "unknown" end
+    else "unknown" end' 2>/dev/null) || word=unknown
+  case "$word" in closed|half|full) echo "$word" ;; *) echo unknown ;; esac
+}
+
+# journal_has <event> <day>: 0 the line is there, 1 it is not, 2 the journal cannot be read. The folder belongs to the
+# bot's own account, so a link there is refused, never followed. A torn line is skipped (the bot's last write, cut).
+# `armed` names its session; `session_end` has its time alone (UTC, the same date as New York's until 19:00).
+journal_has() {
+  local got
+  [[ ! -L "$FOLDER" && ! -L "$JOURNAL" && -f "$JOURNAL" && -r "$JOURNAL" ]] || return 2
+  # shellcheck disable=SC2016  # $ev, $d and $row are jq's
+  got=$(timeout -k 5 30 jq -Rn --arg ev "$1" --arg d "$2" '
+    reduce (inputs | fromjson? | objects | select(.event == $ev)
+      | select(if $ev == "armed" then .session == $d else (.ts | type) == "string" and (.ts | startswith($d)) end))
+      as $row (0; . + 1)' "$JOURNAL" 2>/dev/null) || return 2
+  [[ "$got" =~ ^[0-9]+$ ]] || return 2
+  (( got > 0 ))
+}
+
+now=$(TZ=America/New_York date '+%F %H%M' 2>/dev/null) || now=""
+zone=$(TZ=America/New_York date '+%Z' 2>/dev/null) || zone=""
+if [[ ! "$now" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-2][0-9][0-5][0-9]$ || ! "$zone" =~ ^E[SD]T$ ]]; then
+  urgent "options bot check could not run" \
+    "The server could not read the New York time, so nobody checked whether the options bot is up. Check: sudo qd-status and journalctl -u $UNIT."
+fi
+day="${now% *}"; hm=$((10#${now#* }))
+
+market=$(calendar_word "$day")
+if (( hm < 1200 )); then want=armed
+elif (( hm >= 1600 )); then want=session_end
+elif [[ "$market" == half ]]; then want=session_end
+else qd_log "$day: not a confirmed half day ($market); the 16:30 run checks the end of the day"; exit 0; fi
+
+if [[ "$market" == closed ]]; then
+  qd_log "$day: the calendar has no session today; nothing to check"
+  qd_hc "$SLUG"
+  exit 0
+fi
+
+journal_has "$want" "$day"; found=$?
+if (( found != 0 )); then
+  qd_log "$day: no $want line yet (read: $found); looking again in $RECHECK_S s"
+  sleep "$RECHECK_S"
+  journal_has "$want" "$day"; found=$?
+  market=$(calendar_word "$day")      # it may have answered since; a confirmed closed day is quiet
+  if [[ "$market" == closed ]]; then
+    qd_log "$day: the calendar has no session today; nothing to check"
+    qd_hc "$SLUG"
+    exit 0
+  fi
+fi
+if (( found == 0 )); then
+  qd_log "$day: the $want line is there"
+  qd_hc "$SLUG"
+  exit 0
+fi
+
+doubt=""
+[[ "$market" != unknown ]] || doubt=" The market calendar did not answer either: if today is a holiday, ignore this page."
+if systemctl is-active --quiet "$UNIT"; then job="Its job is running."; else job="Its job is NOT running."; fi
+if (( found == 2 )); then
+  urgent "options bot check could not run" \
+    "The options bot's journal cannot be read, so the server cannot tell whether the bot is up. $job$doubt Check: sudo qd-status and journalctl -u $UNIT."
+elif [[ "$want" == armed ]]; then
+  if systemctl is-active --quiet "$UNIT"; then job="$job It may still be trying, until 09:58."; fi
+  urgent "options bot has not turned up" \
+    "The options bot has not reported in today. $job First entries are at 10:00 New York.$doubt Check: journalctl -u $UNIT."
+else
+  urgent "options bot did not finish its day" \
+    "The market has closed and the options bot has not signed off. $job Look at the Alpaca app first: is any position open, and does it have its stop?$doubt Then: journalctl -u $UNIT."
+fi
