@@ -301,8 +301,8 @@ def test_the_fields_that_may_leave_are_exactly_these(rep: ModuleType) -> None:
     assert (
         " ".join(sorted(rep.FIELDS)) == "actor armed attempt check code codes created_at "
         "env error event exc expires_at flat flat_at_check half_day hint issued_at kind level loop lost missed off ok "
-        "outcome passed pushover rc ready reason_code reason_codes result rows run schema session status telegram ts type "
-        "verdict"
+        "outcome passed pushover rc ready reason_code reason_codes result rows run schema session status telegram ts "
+        "type verdict"
     )
 
 
