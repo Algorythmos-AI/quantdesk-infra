@@ -1,6 +1,7 @@
 # D-034: a short list of repairs an agent may ask for, each approved on the owner's phone
 
-- **Date:** none yet. **Decided by:** nobody yet: this is the owner's to accept, change or refuse.
+- **Date:** none yet. **Decided by:** nobody yet: this is the owner's to accept, change or refuse. One point is decided:
+  on 23 December 2026 (Sydney) the owner chose that **he approves every repair**, each one.
 - **Status:** proposed. Nothing of it is built, and nothing may be built before the owner's written yes.
 
 ## Context
@@ -10,7 +11,7 @@ owner asked for a way to approve a small, safe repair from his phone, with no lo
 
 **It meets another draft.** D-033 (pull request #176, not merged) lets an agent do some repairs on its own, after a
 stage in which it only suggests. This record is that stage, designed: the owner approves every repair. Where the two differ,
-this one is the stricter, and the owner has to choose:
+this one is the stricter. On who approves a repair the owner chose this record; the other rows are still open:
 
 | | D-033 (draft) | This record |
 |---|---|---|
