@@ -29,7 +29,7 @@ FAIL = 'hc-ping.com/fake-ping-key-for-tests/qd-options-clone-session/fail"'
 NOT_UP = "options bot has not turned up"
 STOPPED = "options bot reported in, then stopped"
 NOT_ENDED = "options bot did not finish its day"
-LEFT_OPEN = "options bot stopped with a trade open"
+LEFT_OPEN = "options bot may have left a trade open"
 CANNOT = "options bot check could not run"
 SESSION_UNIT = "qd-options-clone-session.service"
 
@@ -312,6 +312,57 @@ def test_a_calendar_that_does_not_cover_today_is_in_doubt(tmp_path: Path) -> Non
     assert turnup(tmp_path, HOLIDAY, "0930", [GENESIS], STUB_CURL_ANSWER=body).urgent(NOT_UP)
 
 
+NO_SESSION = json.dumps({"ts": f"{FULL}T14:00:05+00:00", "event": "no_session", "session": FULL})
+
+
+@pytest.mark.parametrize("hm", ["0930", "1630"])
+def test_the_bots_no_session_does_not_vouch_for_a_doubtful_calendar(tmp_path: Path, hm: str) -> None:
+    """Both read the same calendar: rows that stop before today make the bot write no_session on an open day."""
+    body = UNSURE["rows-stop-before-today"]
+    r = turnup(tmp_path, FULL, hm, [GENESIS, NO_SESSION], STUB_CURL_ANSWER=body, STUB_ACTIVE_UNITS="")
+    assert r.telegram and r.ok == 0
+
+
+def test_a_no_session_line_does_not_hide_a_bot_that_reported_in_later(tmp_path: Path) -> None:
+    env = {"STUB_CURL_ANSWER": "\n000", "STUB_ACTIVE_UNITS": ""}
+    assert turnup(tmp_path, FULL, "0930", [GENESIS, NO_SESSION, armed(FULL)], **env).urgent(STOPPED)
+
+
+def flat_check(flat: bool, own_open: list[str]) -> str:
+    row = {"ts": f"{FULL}T20:20:00+00:00", "event": "verify_flat", "flat": flat, "own_open": own_open}
+    return json.dumps(row)
+
+
+def test_an_empty_list_of_trades_is_not_taken_alone(tmp_path: Path) -> None:
+    """`open` lists the trades the bot knew of, not an unreadable plan file or a position no plan holds."""
+    off = {"STUB_ACTIVE_UNITS": ""}
+    bad = json.dumps({"ts": f"{FULL}T15:00:00+00:00", "event": "page", "key": "plans-unreadable", "title": "x"})
+    end = ended(FULL, "21:05")
+    assert turnup(tmp_path, FULL, "1630", [armed(FULL), flat_check(False, []), end], **off).urgent(LEFT_OPEN)
+    assert turnup(tmp_path, FULL, "1630", [armed(FULL), bad, end], **off).urgent(LEFT_OPEN)
+    later = armed(FULL).replace("T14:25", "T15:01")
+    assert turnup(tmp_path, FULL, "1630", [armed(FULL), bad, later, end], **off).quiet(), "it read them on the next try"
+    late = [armed(FULL), flat_check(False, ["X"]), end]
+    assert turnup(tmp_path, FULL, "1630", late, **off).quiet(), "its own trade, closed after the flat check"
+    assert turnup(tmp_path, FULL, "1630", [armed(FULL), flat_check(True, []), end], **off).quiet()
+
+
+def test_a_day_that_was_never_reported_in_does_not_turn_the_check_green(tmp_path: Path) -> None:
+    r = turnup(tmp_path, FULL, "1630", [GENESIS, ended(FULL)], STUB_ACTIVE_UNITS="")
+    assert not r.telegram and (r.ok, r.fail) == (0, 1), "09:30 paged it; no second page, and no green"
+
+
+def test_a_trade_left_open_is_seen_at_midday_too(tmp_path: Path) -> None:
+    left = [GENESIS, armed(HALF, half_day=True), ended(HALF, "17:20", ("t1",))]
+    wrong = calendar(HALF, [d for d in SESSIONS if d != HALF])
+    r = turnup(tmp_path, HALF, "1330", left, STUB_CURL_ANSWER=wrong, STUB_ACTIVE_UNITS="")
+    assert r.urgent(LEFT_OPEN), "the calendar says closed, the bot's own line says half day"
+    assert turnup(tmp_path, HALF, "1330", left[:2], STUB_CURL_ANSWER=wrong).urgent(NOT_ENDED)
+    assert turnup(tmp_path, FULL, "1200", [armed(FULL), ended(FULL, "16:30", ("t1",))], STUB_ACTIVE_UNITS="").urgent(
+        LEFT_OPEN
+    )
+
+
 # ---- the check itself cannot run
 
 
@@ -391,11 +442,11 @@ def test_a_page_no_channel_took_fails_the_unit_and_the_dead_man_check(tmp_path: 
 
 def test_a_page_pushover_did_not_take_rings_through_the_dead_man_check(tmp_path: Path) -> None:
     r = turnup(tmp_path, FULL, "0930", [GENESIS], STUB_PO_ANSWER='{"status":0}')
-    assert r.rc == 0 and (r.ok, r.fail) == (0, 1), "Telegram took it, but Telegram does not wake the owner"
+    assert r.rc == 1 and (r.ok, r.fail) == (0, 1), "Telegram took it, but Telegram does not wake the owner"
     paging = tmp_path / "telegram-only"
     paging.write_text(PAGING)
     r = turnup(tmp_path, FULL, "0930", [GENESIS], QD_PAGING=str(paging))
-    assert r.rc == 0 and len(r.telegram) == 1 and (r.ok, r.fail) == (0, 1)
+    assert r.rc == 1 and len(r.telegram) == 1 and (r.ok, r.fail) == (0, 1), "a second /fail in a row is silent"
 
 
 def test_a_failed_check_is_itself_urgent(tmp_path: Path) -> None:
