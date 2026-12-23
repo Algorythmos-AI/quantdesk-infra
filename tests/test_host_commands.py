@@ -221,6 +221,22 @@ def test_alert_pages_a_failed_run_that_is_started_again(tmp_path: Path) -> None:
     assert "qd-options-clone-session failed" in alert(tmp_path, unit)
 
 
+@pytest.mark.parametrize("unit", ["qd-options-clone-session.service", "qd-options-clone-exits.service"])
+def test_a_bot_session_that_failed_for_good_is_urgent_and_one_that_restarts_is_not(tmp_path: Path, unit: str) -> None:
+    """21 and 22 Dec 2026: the session failed before the open and its page was an ALERT, which does not ring through."""
+    crashed = {"SERVICE_RESULT": "exit-code", "EXIT_CODE": "exited", "EXIT_STATUS": "1"}
+    tg, po = alert2(tmp_path, "--stopped", unit, "2", "3", "124", **crashed)
+    assert len(tg) == len(po) == 1 and "ALERT" in tg[0] and po[0].endswith("priority=1 retry= expire=")
+    tg, po = alert2(tmp_path, unit)
+    assert "QuantDesk URGENT: " in tg[-1] and po[-1].endswith("priority=2 retry=60 expire=3000")
+
+
+@pytest.mark.parametrize("unit", ["qd-options-clone-forward-score.service", "qd-backup.service"])
+def test_a_job_that_does_not_trade_stays_an_alert(tmp_path: Path, unit: str) -> None:
+    _, po = alert2(tmp_path, unit)
+    assert po[0].endswith("priority=1 retry= expire=")
+
+
 def test_alert_a_page_telegram_did_not_take_is_tried_again_and_not_counted_as_sent(tmp_path: Path) -> None:
     """A lost page must not hold back the next one for an hour: a once-a-day unit fails once."""
     unit = "qd-execution-expiry-sweep.service"

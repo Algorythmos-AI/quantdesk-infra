@@ -55,6 +55,7 @@ others'). When an app adds, removes or re-prioritises a page, its row changes he
 | Page (title) | Sent by | Tier | The one first action |
 |---|---|---|---|
 | `qd-execution… failed` (any execution job or unit; `qd-execution-arm-window-check` is skipped, and pages nothing, on a day market-data's calendar confirms has no session: `qd-session-today`, its ExecCondition) | `qd-alert@` | URGENT | Alpaca app: positions and their stops; then [incident.md](incident.md) |
+| `qd-options-clone-session failed`, `qd-options-clone-exits failed` (the exits-only unit started by hand) | `qd-alert@` | URGENT | no bot runs and systemd will not start it again. Alpaca app: any open position and its stop; then [incident.md](incident.md), "session started again" |
 | `qd-firewall failed` | `qd-alert@` | URGENT | Docker does not start without it: `journalctl -u qd-firewall`, then [reboot.md](reboot.md), section 5 |
 | `qd-clock-check failed` | `qd-alert@` | URGENT | `chronyc tracking` and `chronyc sources`; do not arm until the offset is under 100 ms |
 | `qd-anchor failed` | `qd-alert@` | URGENT | `journalctl -u qd-anchor`; fix before the next session ([backup-restore.md](backup-restore.md)) |
