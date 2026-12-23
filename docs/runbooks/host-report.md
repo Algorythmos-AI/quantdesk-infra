@@ -28,8 +28,8 @@ The price: an agent cannot ask for something new on the spot. If a report lacks 
 
 ### Stage 2: repairs, not decided and not built
 
-[D-034](../decisions/D-034-host-repairs.md) proposes a short list of repairs an agent may ask for and the owner approves
-one by one on his phone. Until the owner accepts it, the answer to every repair is: the owner does it.
+[D-034](../decisions/D-034-host-repairs.md) proposes that it stays so: an agent may suggest a repair from a runbook, and
+the owner runs it himself. Nothing new is built for it. Until the owner accepts it, an agent only reads and reports.
 
 ## What is in a report
 

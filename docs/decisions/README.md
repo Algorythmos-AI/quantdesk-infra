@@ -32,4 +32,4 @@ D-016 and D-030). Each record has:
 |---|---|---|---|
 | [D-031](D-031-second-pager.md) | 2026-12-18 | Pushover joins Telegram for URGENT and ALERT pages (supersedes the 2026-12-05 paging decision) | decided |
 | [D-032](D-032-paper-account.md) | 2026-12-19 | QuantDesk trades the owner's own paper account before the live key (amends D-030) | decided; amended 22 Dec 2026 New York (its last section) |
-| [D-034](D-034-host-repairs.md) | not decided | A short list of repairs an agent may ask for, each approved on the owner's phone | proposed |
+| [D-034](D-034-host-repairs.md) | not decided | Repairs on the host: an agent may suggest one, the owner does each one himself | proposed |
