@@ -563,3 +563,10 @@ def test_what_a_line_loses_at_the_cut_was_searched_first(rep: ModuleType) -> Non
 def test_a_day_that_did_not_end_flat_shows(rep: ModuleType) -> None:
     rec = {"event": "verify_flat", "flat": False, "own_open": ["T1"], "held": ["ZZZQ"], "unplanned": 1}
     assert json.loads(rep.fields(rec)) == {"event": "verify_flat", "flat": False}
+
+
+@pytest.mark.parametrize("said", [True, False, None])
+def test_what_the_last_line_says_of_the_account_leaves(rep: ModuleType, said: bool | None) -> None:
+    """null (the check failed) must not look like a line without the field (a bot that cannot say)."""
+    rec = {"event": "session_end", "trades": 1, "day": -4.2, "open": ["T1"], "flat_at_check": said}
+    assert json.loads(rep.fields(rec)) == {"event": "session_end", "flat_at_check": said}
