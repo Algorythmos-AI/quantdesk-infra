@@ -122,11 +122,12 @@ closed_today() {
 
 # left_open: the bot has signed off ($row is that line) and may have left a trade. `open` lists only the trades it knew
 # of. So also: its last flat check found something in the account that was not its own, or could not read the account (one
-# that found its own trade is answered by `open`, written later); or its plan files could not be read and it did not
-# report in after that. Its flat check is not written on a day it has no trade at 15:20 (12:20 on a half day).
+# that found its own trade is answered by `open`, written later); or that check failed (`flat_at_check` is null); or its
+# plan files could not be read and it did not report in after that. A bot from before quantdesk-options-clone#45 writes
+# no `flat_at_check`, and no flat check on a day it has no trade at 15:20 (12:20 on a half day): it is judged by the rest.
 left_open() {
   local paged
-  jq -e '.open == []' >/dev/null 2>&1 <<<"$row" || return 0
+  jq -e '.open == [] and ((has("flat_at_check") | not) or .flat_at_check != null)' >/dev/null 2>&1 <<<"$row" || return 0
   if last_row verify_flat "$day" && jq -e '.flat != true and .own_open == []' >/dev/null 2>&1 <<<"$row"; then return 0; fi
   last_row page "$day" || return 1
   paged=$(jq -r '.ts' 2>/dev/null <<<"$row")

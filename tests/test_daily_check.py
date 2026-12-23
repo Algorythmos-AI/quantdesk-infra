@@ -60,9 +60,18 @@ def test_it_reads_and_does_nothing_else() -> None:
 def test_every_field_and_event_it_reads_can_leave_the_host() -> None:
     fields = re.search(r"FIELDS = frozenset\((.*?)\.split", REPORT, re.S)
     assert fields is not None
-    assert {"flat", "event", "codes", "code"} <= set(re.findall(r"\w+", fields[1])), "a field it judges by"
+    judged = {"flat", "flat_at_check", "event", "codes", "code"}
+    assert judged <= set(re.findall(r"\w+", fields[1])), "a field it judges by"
     assert "earlier: " in REPORT and '"earlier:"' in PROMPT
     assert "those of this checkout" in REPORT and "those of the checkout" in PROMPT
+
+
+def test_a_day_is_flat_only_when_both_lines_say_so() -> None:
+    """The bot asks the broker at the end of every session: a missing check is never normal again."""
+    evening = PROMPT.split("   EVENING:")[1].split("A closed day:")[0]
+    for name in ("`verify_flat` with `flat` true", "`session_end` with `flat_at_check` true", "`verify_flat_error`"):
+        assert name in evening
+    assert "that is normal" not in evening
 
 
 def test_a_report_from_before_the_last_checks_is_refused() -> None:
