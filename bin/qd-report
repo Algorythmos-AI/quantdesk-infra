@@ -64,8 +64,11 @@ DECISIONS = Path("options-clone/state/decisions")
 FIELDS = frozenset(
     "ts event type schema actor env reason_code code codes off armed half_day session run issued_at expires_at "
     "level status verdict result check passed ready attempt hint pushover telegram error "
-    "exc outcome loop rows missed lost rc ok flat flat_at_check".split()
+    "exc outcome loop rows missed lost rc ok flat flat_at_check kind created_at reason_codes".split()
 )
+# These are one word each, or a list of them. A sentence under such a name is not one, and could say anything.
+CODES = frozenset("event type kind actor env reason_code reason_codes code codes off verdict".split())
+CODE = re.compile(r"[\w.:@/+-]{1,120}")
 # A log's level is a word. The clone's journal has a `level` too, and that one is a price.
 LEVELS = frozenset("debug info warning warn error critical fatal".split())
 # The class of an error, never its text: `KeyError`, `httpx.ReadTimeout`. A symbol is all capitals, so it is not one.
@@ -76,6 +79,7 @@ NOT_READ = re.compile(r"UNREADABLE: [\w.-]+: (?:exit -?\d+|[A-Za-z]+)|NOT READ: 
 BAD_JSON = (ValueError, RecursionError)  # a line nested a thousand deep is not a reason to send no report
 DAY_FILE = re.compile(r"\d{4}-\d\d-\d\d\.jsonl")
 EVENT = re.compile(r"[a-z][a-z0-9_]{0,59}")
+REASON = re.compile(r"[A-Za-z][\w-]{0,40}")
 TS = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d\S{0,24}")
 FOLDER = re.compile(r"[\w.-]{1,80}")
 # Rendered like secrets, but names of places: curl prints the storage host when it cannot reach it. They are cut out of
@@ -124,6 +128,12 @@ def run(argv: list[str], timeout_s: int = 45, *, errors_too: bool = False, none_
     if p.returncode == 0 or (none_ok and p.returncode == 1 and not out and not p.stderr):
         return out
     return f"UNREADABLE: {name}: exit {p.returncode}\n{out}"
+
+
+def lines_of(text: str) -> list[str]:
+    """Split at line feeds alone. `splitlines` also splits at a dozen other characters, and what an app printed after
+    one of those would then stand as a line of its own, as if systemd or a helper of ours had written it."""
+    return text.removesuffix("\n").split("\n") if text else []
 
 
 def cut(text: str, size: int) -> str:
@@ -194,7 +204,7 @@ def logs(units: list[str], since: str, count: int, grep: str = "") -> str:
         ]
         argv += ["-u", u, *(["-g", grep] if grep else [])]
         more = {"none_ok": True} if grep else {}
-        got = run(argv, max(1, min(20, int(left))), **more).splitlines() if left > 0 else ["NOT READ: out of time"]
+        got = lines_of(run(argv, max(1, min(20, int(left))), **more)) if left > 0 else ["NOT READ: out of time"]
         if u.startswith(NO_LOGS):  # systemd's own lines about them, and nothing they print
             got = [x for x in got if NOT_READ.fullmatch(x) or ((m := UNIT_LINE.match(x)) and m[2] == "systemd")]
         form = job_line if u.startswith(APP_JOBS) else log_line
@@ -246,7 +256,7 @@ def container_logs() -> str:
                 out.append(f"-- {service}: NOT READ: out of time")
                 continue
             argv = ["docker", "logs", "--since", "96h", "--tail", str(CONTAINER_TAIL), i]
-            lines = run(argv, max(1, min(20, int(left))), errors_too=True).splitlines()
+            lines = lines_of(run(argv, max(1, min(20, int(left))), errors_too=True))
             kept = [x for x in lines if not answered(x)]
             note = f"{len(lines)} lines read, {len(lines) - len(kept)} routine api lines counted only"
             out += [f"-- {service}: {note}", *(x for x in lines[:1] if NOT_READ.fullmatch(x))]
@@ -289,12 +299,13 @@ def tail_lines(path: Path) -> tuple[os.stat_result, list[str]]:
         fh.seek(max(0, st.st_size - TAIL_BYTES))
         text = fh.read().decode("utf-8", "replace")
     RAW.append(text)
-    return st, text.splitlines()[1 if st.st_size > TAIL_BYTES else 0 :]
+    return st, lines_of(text)[1 if st.st_size > TAIL_BYTES else 0 :]
 
 
 def counted(lines: list[str]) -> list[str]:
     """The lines before the last LINES, as one line for each day and event: a fault of the morning is still there when
-    the evening's lines have pushed it out."""
+    the evening's lines have pushed it out. A control row (an arming, a disarm) has a type and no event, an intent has
+    its schema and the time it was created."""
     seen: dict[tuple[str, str], list[str]] = {}
     for line in lines:
         try:
@@ -303,9 +314,13 @@ def counted(lines: list[str]) -> list[str]:
             rec = None
         if not isinstance(rec, dict):
             rec = {}
-        ts, event = str(rec.get("ts")), str(rec.get("event"))
+        ts = str(rec.get("ts") or rec.get("issued_at") or rec.get("created_at"))
         ts = ts if TS.fullmatch(ts) else "(no time)"
-        event = event if EVENT.fullmatch(event) else "(no event name)"
+        names = [str(rec.get(k)) for k in ("event", "type", "kind") if isinstance(rec.get(k), str)]
+        event = names[0] if names and EVENT.fullmatch(names[0]) else "(no event name)"
+        code = rec.get("reason_code")
+        if event != "(no event name)" and isinstance(code, str) and REASON.fullmatch(code):
+            event += f" {code}"
         seen.setdefault((ts[:10], event), []).append(ts)
     days = sorted({d for d, _ in seen})[-5:]
     return [
@@ -325,6 +340,10 @@ def plain(key: str, value: Any) -> Any:
         return value if isinstance(value, str) and value.lower() in LEVELS else "(left out)"
     if value is None or isinstance(value, bool | int):
         return value
+    if key in CODES:
+        words = value[:20] if isinstance(value, list) else [value]
+        kept = [w if isinstance(w, str) and CODE.fullmatch(w) else "(left out)" for w in words]
+        return kept if isinstance(value, list) else kept[0]
     if isinstance(value, str):
         return cut(value, 120)
     if isinstance(value, list):

@@ -299,9 +299,10 @@ def test_every_app_s_job_is_cut(rep: ModuleType) -> None:
 def test_the_fields_that_may_leave_are_exactly_these(rep: ModuleType) -> None:
     """A new name here needs a look at what every app writes under it: `level` was a price in one of them."""
     assert (
-        " ".join(sorted(rep.FIELDS)) == "actor armed attempt check code codes env error event exc expires_at "
-        "flat flat_at_check half_day hint issued_at level loop lost missed off ok outcome passed pushover rc ready "
-        "reason_code result rows run schema session status telegram ts type verdict"
+        " ".join(sorted(rep.FIELDS)) == "actor armed attempt check code codes created_at "
+        "env error event exc expires_at flat flat_at_check half_day hint issued_at kind level loop lost missed off ok "
+        "outcome passed pushover rc ready reason_code reason_codes result rows run schema session status telegram ts type "
+        "verdict"
     )
 
 
@@ -558,6 +559,44 @@ def test_a_merged_but_not_installed_helper_is_named(
 def test_what_a_line_loses_at_the_cut_was_searched_first(rep: ModuleType) -> None:
     got = rep.run(["bash", "-c", f"printf '%0900d {SECRET}' 0"])
     assert SECRET not in rep.log_line(got) and SECRET in rep.RAW[-1]
+
+
+def test_a_sentence_under_the_name_of_a_code_stays(rep: ModuleType) -> None:
+    rec = {"event": "GOOGL 195 call sold 2", "off": ["not-armed", "sold 2 GOOGL"], "reason_code": "R1", "codes": "a b"}
+    assert json.loads(rep.fields(rec)) == {
+        "event": "(left out)",
+        "off": ["not-armed", "(left out)"],
+        "reason_code": "R1",
+        "codes": "(left out)",
+    }
+
+
+def test_a_line_break_that_is_not_a_line_feed_makes_no_new_line(rep: ModuleType) -> None:
+    """What follows it would stand as a line of its own, and could imitate systemd's."""
+    forged = "2026-12-24T14:00:00+0000 app[1]: x\u20282026-12-24T14:00:00+0000 systemd[1]: ZZZQ sold at 1.5"
+    assert (
+        rep.lines_of(forged + "\n") == [forged]
+        and rep.lines_of("") == []
+        and rep.lines_of("a\n\nb\n") == ["a", "", "b"]
+    )
+    assert "ZZZQ" not in rep.job_line(rep.lines_of(forged)[0])
+
+
+def test_an_arming_a_disarm_and_an_order_are_counted_by_name(rep: ModuleType) -> None:
+    """Execution's control rows have a type and no event, its intents a kind and the time they were created."""
+    t = "2026-12-24T15:0{}:00+00:00"
+    rows = [
+        {"schema": "quantdesk/control@1", "type": "arm", "ts": t.format(1)},
+        {"schema": "quantdesk/control@1", "type": "disarm", "reason_code": "CLOCK_SKEW", "ts": t.format(2)},
+        {"schema": "quantdesk/control@1", "type": "disarm", "reason_code": "OWNER", "ts": t.format(3)},
+        {"schema": "quantdesk/intent@1", "kind": "flatten", "reason_code": "blind", "created_at": t.format(4)},
+        {"type": "sold 2 ZZZQ", "reason_code": "sold 2 ZZZQ", "ts": t.format(5)},
+        {"event": "x", "reason_code": "sold 2 ZZZQ", "ts": t.format(6)},
+    ]
+    got = "\n".join(rep.counted([json.dumps(r) for r in rows]))
+    for name in ("arm:", "disarm CLOCK_SKEW:", "disarm OWNER:", "flatten blind:", "(no event name):", "x:"):
+        assert f"2026-12-24 {name} 1 lines" in got
+    assert "ZZZQ" not in got and "(no time)" not in got
 
 
 def test_a_day_that_did_not_end_flat_shows(rep: ModuleType) -> None:
