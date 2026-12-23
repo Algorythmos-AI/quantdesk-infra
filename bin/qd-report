@@ -67,10 +67,16 @@ LEVELS = frozenset("debug info warning warn error critical fatal".split())
 CLASS = re.compile(r"(?:[a-z_]\w*\.)*[A-Z][A-Za-z0-9_]*[a-z][A-Za-z0-9_]*")
 ERROR_LINE = re.compile(r"((?:[A-Za-z_]\w*\.)*[A-Z]\w*(?:Error|Exception|Timeout|Interrupt|Exit))(?::|$)")
 UNIT_LINE = re.compile(r"(\S+ \S+ ([^\s\[:]+)(?:\[\d+\])?: )(.*)")  # journalctl's short-iso: time, host, program
+# Rendered like secrets, but names of places: curl prints the storage host when it cannot reach it. They are cut out of
+# the text; they do not stop the report, or a storage outage would page as an exposed secret for four days.
+PLACES = ("qd_r2_account_id", "r2_endpoint", "restic_repository")
 # Broker account numbers keep their last three characters; an id in UUID form goes whole.
 ACCOUNT = re.compile(
-    r"(?<![0-9a-z])(?:PA(?=[0-9a-z]*\d)[0-9a-z]{4,10}|DU\d{3,8}|\d{6,9})([0-9a-z]{3})(?![0-9a-z])", re.I
+    r"(?<![0-9a-z])(?:(?:PA(?=[0-9a-z]*\d)[0-9a-z]{4,10}|DU\d{3,8})([0-9a-z]{3})|\d{6,9}(\d{3}))(?![0-9a-z])(?! bytes)",
+    re.I,
 )
+# Our own helpers that run inside an app's job unit: the only lines of one, with systemd's, that are copied as text.
+HELPERS = ("qd-job: ", "qd-hc-ping: ", "qd-alert: ", "qd-session-today: ")
 UUID = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.I)
 DEPLOYER = re.compile(r"(?m)  by \S+$")  # qd-status names who deployed
 LOG_BUDGET_S = 120  # for all the logs together
@@ -130,7 +136,7 @@ def job_line(line: str) -> str:
     m = UNIT_LINE.match(line)
     if m is None:
         return "| (plain text: left out)"
-    if m[2] == "systemd" or m[3].startswith("qd-"):
+    if m[2] == "systemd" or m[3].startswith(HELPERS):
         return "| " + line[:300]
     return f"| {m[1][:120]}{app_line(m[3])}"
 
@@ -170,13 +176,14 @@ def unit_logs(units: list[str]) -> str:
 
 
 def unit_runs(units: list[str]) -> str:
-    """When each unit started, ended and failed, over ten days: `show` keeps the last run only."""
-    return logs(units, "-10d", 16, "-g", "^(Starting|Finished|Failed)|status=|Scheduled restart")
+    """When each unit started, ended, failed or was skipped, over ten days: `show` keeps the last run only."""
+    words = "^(Starting|Started|Finished|Failed|Stopped)|Deactivated|[Ss]kipped|status=|with result|Scheduled restart"
+    return logs(units, "-10d", 16, "-g", words)
 
 
 def container_logs() -> str:
     """The last lines of each container's own log, cut like a journal's. The api writes a line for every request it
-    answers: those answered well are counted, not shown, or nothing else would be left."""
+    answers and every document it stores: those that went well are counted, not shown, or they would fill the section."""
     label = "com.docker.compose"
     form = f'{{{{.Label "{label}.service"}}}} {{{{.ID}}}}'
     flags = ["--filter", f"label={label}.oneoff=False", "--format", form]
@@ -195,7 +202,7 @@ def container_logs() -> str:
             argv = ["docker", "logs", "--since", "96h", "--tail", str(CONTAINER_TAIL), i]
             lines = run(argv, max(1, min(20, int(left))), errors_too=True).splitlines()
             kept = [x for x in lines if not answered(x)]
-            note = f"{len(lines)} lines read, {len(lines) - len(kept)} requests answered without an error"
+            note = f"{len(lines)} lines read, {len(lines) - len(kept)} routine api lines counted only"
             out += [f"-- {service}: {note}", *("| " + app_line(x) for x in kept[-LINES:])]
     return "\n".join(out) + "\n"
 
@@ -205,7 +212,7 @@ def answered(text: str) -> bool:
         rec = json.loads(text)
     except ValueError:
         return False
-    status = rec.get("status") if isinstance(rec, dict) and rec.get("event") == "request" else None
+    status = rec.get("status") if isinstance(rec, dict) and rec.get("event") in ("request", "ingest") else None
     return isinstance(status, int) and status < 400
 
 
@@ -302,11 +309,29 @@ def secret_files() -> list[Path]:
     return out
 
 
+def places() -> set[str]:
+    """What PLACES hold, whole and as the bare host an error message names."""
+    out: set[str] = set()
+    for f in secret_files():
+        if f.name in PLACES:
+            text = f.read_text("utf-8", "replace").strip()
+            out |= {text, text.rpartition("://")[2].partition("/")[0]}
+    return {v for v in out if len(v) >= SECRET_MIN and v != ABSENT}
+
+
+def without_places(text: str) -> str:
+    for form in sorted({f for v in places() for f in forms(v)}, key=len, reverse=True):
+        text = text.replace(form, "(storage)")
+    return text
+
+
 def secret_values() -> set[str]:
-    """Every rendered secret, whole, line by line and (a JSON map) string by string. Raises when one cannot be read:
-    a report that cannot be checked is not sent."""
+    """Every rendered secret but PLACES, whole, line by line and (a JSON map) string by string. Raises when one cannot
+    be read: a report that cannot be checked is not sent."""
     raw: list[str] = []
     for f in secret_files():
+        if f.name in PLACES:
+            continue
         text = f.read_text("utf-8", "replace")
         raw.append(text)
         try:
@@ -321,10 +346,21 @@ def secret_values() -> set[str]:
 
 
 def forms(value: str) -> set[str]:
-    """The value as text may carry it: plain, JSON-escaped, URL-encoded, and in base64 at each of the three places a
-    value can start inside a longer encoded text (`user:secret`), without the characters its neighbours change."""
-    quoted = urllib.parse.quote(value, safe="")
-    out = {value, json.dumps(value)[1:-1], quoted, re.sub("%..", lambda m: m[0].lower(), quoted)}
+    """The value as text may carry it: plain, JSON-escaped (once or twice), URL-encoded, in hex, and in base64 at each
+    of the three places a value can start inside a longer encoded text (`user:secret`), without the characters its
+    neighbours change."""
+    once = json.dumps(value)[1:-1]
+    out = {
+        value,
+        once,
+        json.dumps(once)[1:-1],
+        once.replace("/", "\\/"),
+        value.encode().hex(),
+        value.encode().hex().upper(),
+    }
+    for safe in ("", "/"):
+        quoted = urllib.parse.quote(value, safe=safe)
+        out |= {quoted, re.sub("%..", lambda m: m[0].lower(), quoted)}
     for pad, skip in ((0, 0), (1, 2), (2, 3)):
         for enc in (base64.b64encode, base64.urlsafe_b64encode):
             core = enc(b"\0" * pad + value.encode()).decode()[skip:-4]
@@ -343,13 +379,13 @@ def check_no_secret(texts: list[str], values: set[str]) -> None:
 def build(now: dt.datetime) -> str:
     units = services()
     sections = [
-        ("status", run([str(SBIN / "qd-status"), "--no-tape"])),
+        ("status", run([str(SBIN / "qd-status"), "--no-tape"], 90)),
         ("services", unit_states(units)),
         ("journals", "\n".join(journal(n, ROOT / p) for n, p in JOURNALS)),
         ("the clone's journals a deploy moved aside", moved_journals()),
         ("the clone's decision files", decision_files()),
         ("infra checkout", run(["git", "-C", str(ROOT / "infra"), "rev-parse", "HEAD"])),
-        ("runs", unit_runs(units)),
+        ("runs, newest first", unit_runs(units)),
         ("logs", unit_logs(units)),
         ("container logs", container_logs()),
     ]
@@ -382,7 +418,8 @@ def main() -> int:
         now = dt.datetime.now(dt.UTC)
         text = build(now)
         check_no_secret([text, *RAW], secret_values())
-        text = ACCOUNT.sub(r"...\1", UUID.sub("(id)", DEPLOYER.sub("", text)))
+        text = UUID.sub("(id)", DEPLOYER.sub("", without_places(text)))
+        text = ACCOUNT.sub(lambda m: "..." + (m[1] or m[2]), text)
         if len(text.encode()) > MAX_BYTES:
             text = text.encode()[:MAX_BYTES].decode("utf-8", "ignore") + "\n(cut: the report was too long)\n"
         send(bucket, f"reports/{now:%Y-%m-%dT%H%M%SZ}.txt", text)

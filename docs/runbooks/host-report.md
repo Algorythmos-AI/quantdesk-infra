@@ -44,7 +44,7 @@ It needs a decision record of its own (`docs/decisions/`), and two independent r
 `qd-status`; the state and last result of every `qd-*` service, and when each started and ended over ten days; the
 infra checkout's commit; the last 40 log lines of each since four days, except
 the secrets units and the pager; the last 40 lines of the containers of execution, the api, market-data and the console
-(a request the api answered without an error is counted, not shown); the size, the last write and the last 40 lines of the clone's and execution's
+(a request the api answered, or a document it stored, without an error is counted, not shown); the size, the last write and the last 40 lines of the clone's and execution's
 journals, named fields only (`FIELDS` in `bin/qd-report`); the names and sizes of the clone's last decision files.
 
 - **Not in it:** any owner file (`policy/`, `owner/`), and any field that is not named, in a journal or in a JSON log
@@ -53,9 +53,11 @@ journals, named fields only (`FIELDS` in `bin/qd-report`); the names and sizes o
 - **A plain-text line of an app** (its jobs and its container) is left out; an error keeps its class. Only the lines of
   systemd and of this repository's own helpers are copied as text. The bucket is private all the same.
 - `level` leaves only as a log's level: the clone's journal uses the same name for a price. Fractions never leave.
+- The codes can name one of the clone's setups and a trade's number, never a symbol. Three rendered values are names of
+  places, not keys (the storage account, its address, the backup folder): they are cut out of the text.
 - **Not in it:** the logs of postgres (its errors quote rows), the egress proxy and the tunnel.
 - **Checked before it leaves:** everything read, also what the report leaves out, is searched for every secret of the
-  manifest: plain, URL-encoded, JSON-escaped and in base64. One hit and nothing is sent, and the owner is paged. A
+  manifest: plain, URL-encoded, JSON-escaped, in hex and in base64. One hit and nothing is sent, and the owner is paged. A
   secret that cannot be read to search for: nothing is sent.
 - It finds today's values, not one already rotated. It is a second lock: the first is that no log may hold a secret
   (`AGENTS.md` rule 2).
@@ -86,7 +88,8 @@ repository. Not yet run against Google Cloud: check each answer.
    echo '<BUCKET>' | sudo tee /etc/quantdesk/report-bucket >/dev/null
    sudo systemctl start qd-report.service; sudo journalctl -u qd-report -n 3 --no-pager
    ```
-   Read: `qd-report: sent <n> characters`. **Read the first report yourself**, whole, before step 4.
+   Read: `qd-report: sent <n> characters`. **Read the first report yourself**, whole, before step 4. Its
+   status section must not say `UNREADABLE`: then `qd-status` is too slow under the unit's limits.
 4. **The reader, on the Mac**, in a configuration of its own:
    ```bash
    gcloud config configurations create qd-reader

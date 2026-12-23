@@ -11,8 +11,9 @@ OnFailure=qd-alert@%n.service
 Type=oneshot
 ExecStart=/usr/local/sbin/qd-report
 SuccessExitStatus=75
-# Every command at its limit: 45 s for each of four, 60 s for each of the three log sections, 60 s to send: 420 s.
-TimeoutStartSec=480
+# Every command at its limit: qd-status 90 s, four others 45 s each, the three log sections 60 s each, 60 s to send:
+# 510 s, and the search.
+TimeoutStartSec=600
 # It must never take time or memory from a session.
 Nice=15
 IOSchedulingClass=idle
