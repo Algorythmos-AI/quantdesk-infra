@@ -6,5 +6,6 @@ OnFailure=qd-alert@%n.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/qd-clone-turnup
-# Two journal reads 70 s, two calendar reads 24 s, the wait 120 s, the page 48 s, the ping 5 s: 267 s.
-TimeoutStartSec=330
+# At worst six journal reads 210 s, two calendar reads 24 s, the wait 120 s, the page 48 s, the ping 5 s: 407 s, inside
+# the dead-man check's 10 minutes.
+TimeoutStartSec=450
