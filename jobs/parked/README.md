@@ -13,3 +13,7 @@ which restarts Docker and every container (market-data streams drop); during P2 
 Unparked on 2026-12-19 for the disarmed rehearsal: `execution.yaml` and `options-clone.yaml` (now in `jobs/`). Their
 timers page on every firing until their apps have a deployed release, so the owner deploys execution (a release that
 carries the 09:05 `pager-check` command) and options-clone before `sudo qd-install-units`.
+
+**Parking `options-clone.yaml` again:** `qd-clone-turnup.timer` is a unit of its own and stays on, so it would page URGENT
+on every weekday. Stop it in the same evening (`sudo systemctl disable --now qd-clone-turnup.timer`), and pause the
+dead-man check `qd-options-clone-session`. `qd-install-units` turns the timer on again at every run.
