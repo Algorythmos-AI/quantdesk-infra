@@ -183,7 +183,7 @@ def unit_runs(units: list[str]) -> str:
 
 def container_logs() -> str:
     """The last lines of each container's own log, cut like a journal's. The api writes a line for every request it
-    answers and every document it stores: those that went well are counted, not shown, or they would fill the section."""
+    answers and every document it stores: those that went well are counted, not shown, or they would fill it."""
     label = "com.docker.compose"
     form = f'{{{{.Label "{label}.service"}}}} {{{{.ID}}}}'
     flags = ["--filter", f"label={label}.oneoff=False", "--format", form]
