@@ -108,7 +108,8 @@ because it alone does not need root.
 
 ## Turning it on (owner, after the first armed session)
 
-In this order, each one on its own evening, disarmed, after 20:00 New York (12:00 the next day in Sydney until 13 March 2027):
+In this order, each one on its own evening, disarmed, after 20:00 New York (12:00 the next day in Sydney until
+13 March 2027):
 
 1. Merge the drafts, release to `main`, and `qd-install-units`. Same evening: `sudo qd-status` shows Pushover
    `configured`, and the dead-man check `qd-options-clone-session` gets its new schedule
