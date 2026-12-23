@@ -3,8 +3,9 @@
 One page for the whole: what tells the owner that something is wrong, what lets an agent look, and what stays in the
 owner's hands. The details are in the pages it links to.
 
-**State on 24 December 2026: drafted and tested, nothing of it installed.** It goes on the host only after the first
-armed paper session, by the owner. The states are in the table under the picture.
+**State on 24 December 2026.** The two alerts may go on the host today, before the first armed paper session, by the
+owner's hand. The host report comes with them switched off, and nobody has scheduled the daily check: both wait until that
+session is over. What is really there: `systemctl list-timers 'qd-*'` on the host shows `qd-clone-turnup.timer` or not.
 
 ```mermaid
 flowchart LR
@@ -36,10 +37,10 @@ flowchart LR
 
 | Part | What it does | State | Details |
 |---|---|---|---|
-| Turn-up check | reads what the options bot itself wrote, at 09:30, 13:30 and 16:30 New York, and pages when it is absent, died, or ended with a trade open | drafted | [alert-tiers.md](runbooks/alert-tiers.md) |
-| Failure alert | a failed bot session pages URGENT, which rings through a silent phone | drafted | [alert-tiers.md](runbooks/alert-tiers.md) |
-| Host report | every 10 minutes: states, run history, last log lines; searched for every key first, then sent to a private bucket | drafted; off until the owner names a bucket | [host-report.md](runbooks/host-report.md) |
-| Daily check | an agent reads the newest report before the open and in the evening, and says what is wrong | drafted; off until the owner schedules it | [daily-check.md](runbooks/daily-check.md) |
+| Turn-up check | reads what the options bot itself wrote, at 09:30, 13:30 and 16:30 New York, and pages when it is absent, died, or ended with a trade open | on the host once `qd-install-units` has run | [alert-tiers.md](runbooks/alert-tiers.md) |
+| Failure alert | a failed bot session pages URGENT, which rings through a silent phone | on the host once `qd-install-units` has run | [alert-tiers.md](runbooks/alert-tiers.md) |
+| Host report | every 10 minutes: states, run history, last log lines; searched for every key first, then sent to a private bucket | off until the owner names a bucket, after the first armed session | [host-report.md](runbooks/host-report.md) |
+| Daily check | an agent reads the newest report before the open and in the evening, and says what is wrong | off until the owner schedules it, after the report is on | [daily-check.md](runbooks/daily-check.md) |
 | Repairs | an agent suggests one from a runbook; the owner runs it | proposed, record D-034; nothing is built | its own pull request |
 
 **Pages are the safety net. The report and the daily check are not:** they save the owner copying log lines, and they
@@ -50,7 +51,7 @@ fail silently when the Mac sleeps.
 | | An agent | The owner |
 |---|---|---|
 | Read the report, find the cause, propose a fix by pull request | yes | |
-| Merge into `integration` | only as the owner has said, see [host-report.md](runbooks/host-report.md) | yes |
+| Merge into `integration` | only on the owner's yes, each time | yes |
 | Merge into `main`, install, deploy | never | yes |
 | Run a command on the server or in the cloud project | never | yes |
 | Arm, disarm, kill, place or cancel an order, change a limit, delete data | never | yes |
@@ -106,14 +107,15 @@ It was weighed against a repository of its own. It stays here because:
 It would move if there were a second server, a second person, or something private to keep; then the prompt goes first,
 because it alone does not need root.
 
-## Turning it on (owner, after the first armed session)
+## Turning it on (owner)
 
-In this order, each one on its own evening, disarmed, after 20:00 New York (12:00 the next day in Sydney until
-13 March 2027):
+In this order, disarmed, after 20:00 New York (12:00 the next day in Sydney until 13 March 2027). Steps 3 and 4 only after
+the first armed session, each on its own evening:
 
-1. Merge the drafts, release to `main`, and `qd-install-units`. Same evening: `sudo qd-status` shows Pushover
-   `configured`, and the dead-man check `qd-options-clone-session` gets its new schedule
-   ([healthchecks.md](../monitoring/healthchecks.md)).
+1. Merge, release to `main`, and `qd-install-units`. The same evening: `sudo qd-status` shows Pushover `configured`, the
+   dead-man check `qd-options-clone-session` gets its new schedule
+   ([healthchecks.md](../monitoring/healthchecks.md)) and, if it was paused, one
+   `sudo qd-hc-ping qd-options-clone-session` turns it green.
 2. Watch one full trading day of the turn-up check.
 3. The host report: [host-report.md](runbooks/host-report.md). Read the first report yourself before any agent does.
 4. The daily check: [daily-check.md](runbooks/daily-check.md). Compare its first answer with your own reading.
