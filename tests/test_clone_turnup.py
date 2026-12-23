@@ -330,8 +330,9 @@ def test_a_no_session_line_does_not_hide_a_bot_that_reported_in_later(tmp_path: 
 
 
 def flat_check(flat: bool, own_open: list[str]) -> str:
+    """The line as the bot writes it, with nothing in doubt."""
     row = {"ts": f"{FULL}T20:20:00+00:00", "event": "verify_flat", "flat": flat, "own_open": own_open}
-    return json.dumps(row)
+    return json.dumps({**row, "held": own_open, "unplanned": 0, "account_read": True, "reconcile_clean": True})
 
 
 def test_an_empty_list_of_trades_is_not_taken_alone(tmp_path: Path) -> None:
@@ -372,6 +373,22 @@ def test_an_account_not_flat_on_a_day_without_a_trade_pages(tmp_path: Path) -> N
     assert r.urgent(LEFT_OPEN), "its own trade closed, and nobody could see what else the account held"
     r = turnup(tmp_path, FULL, "1630", [rows[0], rows[2]], STUB_ACTIVE_UNITS="")
     assert r.urgent(LEFT_OPEN), "not flat, and the line that says why was lost"
+
+
+@pytest.mark.parametrize("clean", [False, None])
+def test_a_gateway_that_did_not_agree_with_the_broker_is_not_answered_by_its_own_trade(
+    tmp_path: Path, clean: bool | None
+) -> None:
+    row = {**json.loads(flat_check(False, ["X"])), "reconcile_clean": clean}
+    rows = [armed(FULL), json.dumps(row), ended(FULL, "21:05")]
+    assert turnup(tmp_path, FULL, "1630", rows, STUB_ACTIVE_UNITS="").urgent(LEFT_OPEN)
+
+
+def test_an_older_flat_line_does_not_beat_the_bot_s_last_word(tmp_path: Path) -> None:
+    """It checked, was started again, checked again, and the second line was lost."""
+    end = json.dumps({**json.loads(ended(FULL, "21:05")), "flat_at_check": False})
+    rows = [armed(FULL), flat_check(True, []), end]
+    assert turnup(tmp_path, FULL, "1630", rows, STUB_ACTIVE_UNITS="").urgent(LEFT_OPEN)
 
 
 @pytest.mark.parametrize("own_open", [None, "absent", "X"])
