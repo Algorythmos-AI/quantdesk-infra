@@ -111,6 +111,11 @@ edit a journal, an outbox or a release file by hand.
 | `DELIVERIES_NO_CALENDAR`, `DELIVERIES_UNREADABLE` | the deliveries job could not read the calendar or the broker | the job's log | before the next session: Alpaca app for any delivered position | owner |
 | any URGENT code with no row here | not classified ([alert-tiers.md](alert-tiers.md), "Not classified") | section 1 above | kill state 1 at least | owner |
 
+**The bot is off for a day or longer, or infra goes back to a release without `qd-clone-turnup`:** the turn-up check does
+not stop with the bot's timers. `sudo systemctl disable --now qd-clone-turnup.timer`, and pause
+`qd-options-clone-session` at healthchecks.io; otherwise it pages URGENT three times a day. Every `qd-install-units` of a
+release that has it turns it on again.
+
 ## 4. Write it down (same day)
 
 A written postmortem is **required** for any loss outside the model and for any reconcile mismatch (plan,
