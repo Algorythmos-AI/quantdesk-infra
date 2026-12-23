@@ -71,7 +71,7 @@ What holds each "never":
 | The bot's job ends badly | the failure alert, at once |
 | The bot never starts, or hangs before it reports in | the turn-up check, about 09:32 |
 | The bot reported in and then died without a failure (a reboot) | the turn-up check at 13:30, or at 16:30; sooner by the api's heartbeat when the desk is armed |
-| The bot ends its day with a trade open | its own page, and the turn-up check at 16:30 |
+| The bot ends its day with a trade open | its own page, and the turn-up check at 16:30 (13:30 on a half day) |
 | The whole server is down | the dead-man checks, from outside |
 | Pushover is down | the dead-man check turns red with every page, and has its own way to the phone |
 | The report holds a key | nothing is sent, and it pages |
@@ -82,6 +82,9 @@ Written down so that nobody trusts the picture more than it deserves:
 
 - **Both pager channels refused while the desk is disarmed.** The 09:05 pager check fails, but its page has no way out.
   It needs a dead-man check of its own (owner, healthchecks.io).
+- **An exit that is decided and not sent.** The bot says it is exiting, no sell reaches the broker, and nothing pages
+  until the bot gives up. While a trade is open, watch it in the Alpaca app.
+- **A bot that is up and may not trade.** Not every cause pages. The evening daily check reads it (`off`).
 - **A calendar that wrongly says "closed".** The bot stays away and the turn-up check is quiet. The silent "market closed
   today" notice is the only sign.
 - **The report stops coming.** Nobody is paged; the daily check says "NOT CHECKED", up to a weekend later.
@@ -105,7 +108,7 @@ because it alone does not need root.
 
 ## Turning it on (owner, after the first armed session)
 
-In this order, each one on its own evening, disarmed, after 20:00 New York:
+In this order, each one on its own evening, disarmed, after 20:00 New York (12:00 the next day in Sydney until 13 March 2027):
 
 1. Merge the drafts, release to `main`, and `qd-install-units`. Same evening: `sudo qd-status` shows Pushover
    `configured`, and the dead-man check `qd-options-clone-session` gets its new schedule
