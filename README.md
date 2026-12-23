@@ -15,6 +15,7 @@ session, never with a secret value, an order or another project.
 
 ```
 docs/architecture.md     the blueprint (plan sections 1-11, made concrete for this host)
+docs/host-watch.md       how the server is watched, and who may do what (one picture)
 docs/secrets.md          which app gets which secret (names only)
 docs/decisions/          the owner's decision records (D-0NN), append-only
 docs/runbooks/           go-live, kill and flatten, incident (and its write-up template), alert tiers (every
