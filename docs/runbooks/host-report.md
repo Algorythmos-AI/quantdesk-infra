@@ -26,18 +26,10 @@ The price: an agent cannot ask for something new on the spot. If a report lacks 
 | The owner's yes each time | merge into `main`; anything that changes the Google Cloud project | the owner does it |
 | Never | see a key; log in to the host; deploy; arm or disarm; kill; place or cancel an order; change a limit; restart a unit | nobody can grant it here: `AGENTS.md` |
 
-### Stage 2: servicing the host, a separate decision and not built
+### Stage 2: repairs, not decided and not built
 
-Reading comes first. When it has worked for a few weeks, a short list of repairs could follow. An agent would ask, the
-owner would approve that one request, and the host would fetch the approved request itself, so there is still no login:
-
-- **Could be on the list:** send a report now; restart the console; run a failed job again when it neither trades nor
-  writes a record.
-- **Not while the desk is armed, nor inside the deploy window**, whatever is approved.
-- **Never on the list:** execution, the clone's session, market-data, a deploy, a secret, a limit, an owner file, a kill
-  or its clearing, arming, an order, deleting data.
-
-It needs a decision record of its own (`docs/decisions/`), and two independent reviews.
+[D-034](../decisions/D-034-host-repairs.md) proposes a short list of repairs an agent may ask for and the owner approves
+one by one on his phone. Until the owner accepts it, the answer to every repair is: the owner does it.
 
 ## What is in a report
 
