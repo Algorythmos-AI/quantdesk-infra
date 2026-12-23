@@ -1,9 +1,11 @@
 # The host report: what an agent may see, and how
 
-**Off until the owner turns it on, and not to be turned on before the first armed session is over.** Installing it does
-nothing: without its switch file it skips every run. `qd-report` writes one checked, read-only status report every 10
-minutes and puts it in a private bucket. An agent reads the bucket with an account that can do nothing else. It needs no
-login on `quantdesk-host`, and nothing can come back in through it.
+**Off. Not to be switched on until the open leaks listed in
+[PR #175](https://github.com/Algorythmos-AI/quantdesk-infra/pull/175) are closed and a fresh reviewer has passed them**,
+nor before the first armed session is over. Installing it does nothing: without its switch file it skips every run.
+`qd-report` writes one checked, read-only status report every 10 minutes and puts it in a private bucket. An agent reads
+the bucket with an account that can do nothing else. It needs no login on `quantdesk-host`, and nothing can come back in
+through it.
 
 ## Why a report and not a login
 
@@ -23,8 +25,8 @@ The price: an agent cannot ask for something new on the spot. If a report lacks 
 |---|---|---|
 | Free | write code, run tests, open pull requests | GitHub, as today |
 | Free, once this is on | read the host's state: versions, health, services, timers, last log lines, the named journal fields | the report bucket, as the reader account |
-| The owner's yes each time | merge into `integration` or `main`; anything that changes the Google Cloud project | the owner does it |
-| Never | see a key; log in to the host; deploy; arm or disarm; kill; place or cancel an order; change a limit; restart a unit | nobody can grant it here: `AGENTS.md` |
+| The owner's yes each time | merge into `integration` | on green checks |
+| Never | merge into `main`; change anything in the Google Cloud project; see a key; log in to the host; deploy; arm or disarm; kill; place or cancel an order; change a limit; restart a unit | nobody can grant it here: `AGENTS.md` |
 
 ### Stage 2: servicing the host, a separate decision and not built
 
@@ -50,16 +52,20 @@ journals, named fields only (`FIELDS` in `bin/qd-report`), and the lines before 
 arming, a disarm and its code, an order's kind); the names and sizes of the clone's last decision files;
 whether the installed helpers and units are those of the checkout.
 
+**Known to be open:** the filters below are patterns, and a crafted or unusual line gets through them with an amount, a
+symbol, an address or a token in it. Until that is closed, read each filter as what it is meant to do, not as a promise.
+
 - **Not in it:** any owner file (`policy/`, `owner/`), and any field that is not named, in a journal or in a JSON log
-  line. The engines print their whole journal to the log, so both go through the same list: no price, size, P&L, symbol
-  or order id from either. An error keeps its class, not its text.
-- **A plain-text line of an app** (its jobs and its container) is left out; an error keeps its class. Only the lines of
+  line. The engines print their whole journal to the log, so both go through the same list, which names no field for a
+  price, a size, P&L, a symbol or an order id. A named field can still hold one. An error is meant to keep its class, not
+  its text.
+- **A plain-text line of an app** (its jobs and its container) is left out, but for an error's class. Only the lines of
   systemd and of this repository's own helpers are copied as text. The bucket is private all the same.
 - `level` leaves only as a log's level: the clone's journal uses the same name for a price. A field's text leaves only as
-  one word without a fraction (a time may have one), so an amount, a price or an address in a named field stays.
-- The lines of this repository's own jobs (backup, anchor, pruning) are sent as text, with dollar amounts, addresses and
-  sign-in tokens cut out. A pattern can miss something new: read the first report whole.
-- The codes can name one of the clone's setups and a trade's number, never a symbol. Three rendered values are names of
+  one word without a fraction (a time may have one). That does not stop every amount, address or token.
+- The lines of this repository's own jobs (backup, anchor, pruning) are sent as text. Common forms of dollar amounts,
+  addresses and sign-in tokens are looked for and removed; other forms get through.
+- The codes can name one of the clone's setups and a trade's number. Three rendered values are names of
   places, not keys (the storage account, its address, the backup folder): they are cut out of the text.
 - **What could not be read says so:** `UNREADABLE` or `NOT READ`, never an empty section. A line too long is cut at a word.
 - **Not in it:** the logs of postgres (its errors quote rows), the egress proxy and the tunnel.
@@ -73,8 +79,8 @@ whether the installed helpers and units are those of the checkout.
 
 ## Turn it on (owner, once; not on a day the desk is armed)
 
-After the release that carries it is installed (`qd-install-units`). Names in `<...>` are the owner's and go in no
-repository. Not yet run against Google Cloud: check each answer.
+Only when the open leaks named at the top are closed and reviewed, and the release that carries that is installed
+(`qd-install-units`). Names in `<...>` are the owner's and go in no repository. Not yet run against Google Cloud: check each answer.
 
 1. **A separate Google account for the reader**, with 2-step verification. Give it no role on the project. If the project
    belongs to an organisation, a policy may allow only accounts of its own domain (step 2's last line then answers that

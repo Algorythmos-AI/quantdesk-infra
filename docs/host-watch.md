@@ -39,7 +39,7 @@ flowchart LR
 |---|---|---|---|
 | Turn-up check | reads what the options bot itself wrote, at 09:30, 13:30 and 16:30 New York, and pages when it is absent, died, or ended with a trade open | on the host once `qd-install-units` has run | [alert-tiers.md](runbooks/alert-tiers.md) |
 | Failure alert | a failed bot session pages URGENT, which rings through a silent phone | on the host once `qd-install-units` has run | [alert-tiers.md](runbooks/alert-tiers.md) |
-| Host report | every 10 minutes: states, run history, last log lines; searched for every key first, then sent to a private bucket | off until the owner names a bucket, after the first armed session | [host-report.md](runbooks/host-report.md) |
+| Host report | every 10 minutes: states, run history, last log lines; searched for every key first, then sent to a private bucket | off; not to be switched on until its open leaks are closed and reviewed | [host-report.md](runbooks/host-report.md) |
 | Daily check | an agent reads the newest report before the open and in the evening, and says what is wrong | off until the owner schedules it, after the report is on | [daily-check.md](runbooks/daily-check.md) |
 | Repairs | an agent suggests one from a runbook; the owner runs it | proposed, record D-034; nothing is built | its own pull request |
 
@@ -112,12 +112,13 @@ because it alone does not need root.
 In this order, disarmed, after 20:00 New York (12:00 the next day in Sydney until 13 March 2027). Steps 3 and 4 only after
 the first armed session, each on its own evening:
 
-1. Merge, release to `main`, and `qd-install-units`. The same evening: `sudo qd-status` shows Pushover `configured`, the
-   dead-man check `qd-options-clone-session` gets its new schedule
-   ([healthchecks.md](../monitoring/healthchecks.md)) and, if it was paused, one
-   `sudo qd-hc-ping qd-options-clone-session` turns it green.
+1. **Before the install**, `sudo qd-status` must show Pushover `configured`, and the dead-man check
+   `qd-options-clone-session` must have Pushover attached ([healthchecks.md](../monitoring/healthchecks.md)): without them
+   no page can wake the owner. Then merge, release to `main`, and `qd-install-units`. The same evening that check gets its
+   new schedule and, if it was paused, one `sudo qd-hc-ping qd-options-clone-session` turns it green.
 2. Watch one full trading day of the turn-up check.
-3. The host report: [host-report.md](runbooks/host-report.md). Read the first report yourself before any agent does.
+3. The host report, once its open leaks are closed and reviewed: [host-report.md](runbooks/host-report.md).
+   Read the first report yourself before any agent does.
 4. The daily check: [daily-check.md](runbooks/daily-check.md). Compare its first answer with your own reading.
 
 Each part can be turned off alone, and none of them is needed for a stop at the broker or for `qd-kill`.
