@@ -32,6 +32,7 @@ def rep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     app = tmp_path / "run" / "secrets" / "execution"
     app.mkdir(parents=True)
     (app / "key").write_text(SECRET + "\n")
+    (app / "marks").write_text("value>>>???value\n")
     (app / "quoted").write_text('a"quoted"value\n')
     (app / "lines").write_text("first-line-of-a-key\nsecond-line-of-a-key\nabcdefgh\n")
     (app / "restic_repository").write_text("s3:https://0a1b2c3d4e5f.storage.test/backup-folder\n")
@@ -41,7 +42,7 @@ def rep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     manifest = tmp_path / "srv" / "infra" / "secrets" / "manifest"
     manifest.parent.mkdir(parents=True)
     kinds = {"key": "required", "absent": "absent-ok", "map": "required", "gone": "optional"}
-    kinds |= dict.fromkeys(("quoted", "lines", "restic_repository", "qd_r2_account_id"), "required")
+    kinds |= dict.fromkeys(("marks", "quoted", "lines", "restic_repository", "qd_r2_account_id"), "required")
     manifest.write_text("# names\n" + "".join(f"execution {f} qd-test-{f} 1 {k}\n" for f, k in kinds.items()))
     (tmp_path / "paging").write_text("QD_TOKEN='test-paging-token'\nQD_SHORT=abc\n")
     (tmp_path / "switch").write_text("test-reports\n")
@@ -90,7 +91,7 @@ def test_a_clean_report_is_sent_with_account_numbers_cut(rep: ModuleType, monkey
         base64.b64encode(f"user:{SECRET}".encode()).decode(),
         base64.urlsafe_b64encode(f"ab{SECRET}z".encode()).decode(),
         base64.b64encode(SECRET.encode()).decode(),
-        base64.urlsafe_b64encode(f"a{SECRET}>>>???".encode()).decode(),
+        base64.urlsafe_b64encode(b"value>>>???value").decode(),
         "test/secret%2Bvalue-0123",
         "test\\/secret+value-0123",
         SECRET.encode().hex(),
