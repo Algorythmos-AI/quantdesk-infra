@@ -40,28 +40,36 @@ It needs a decision record of its own (`docs/decisions/`), and two independent r
 
 ## What is in a report
 
-`qd-status`; the state and last result of every `qd-*` service; the last 40 log lines of each since four days, except
+`qd-status`; the state and last result of every `qd-*` service, and when each started and ended over ten days; the
+infra checkout's commit; the last 40 log lines of each since four days, except
 the secrets units and the pager; the size, the last write and the last 40 lines of the clone's and execution's
 journals, named fields only (`FIELDS` in `bin/qd-report`); the names and sizes of the clone's last decision files.
 
-- **Not in it:** any owner file (`policy/`, `owner/`), and any journal field that is not named, so no price, size, P&L,
-  symbol or order id from a journal.
-- **Log lines are free text.** They may name a symbol or an amount. That is why the bucket is private.
-- **Checked before it leaves:** the text is searched for every rendered secret, plain, URL-encoded and in base64. One
-  hit, or no secrets to search for, and nothing is sent. Account numbers keep their last three characters.
-- The search finds whole values. It is a second lock: the first is that no log may hold a secret (`AGENTS.md` rule 2).
+- **Not in it:** any owner file (`policy/`, `owner/`), and any field that is not named, in a journal or in a JSON log
+  line. The engines print their whole journal to the log, so both go through the same list: no price, size, P&L, symbol
+  or order id from either. An error keeps its class, not its text.
+- **Plain log lines are free text.** One may still name a symbol or an amount. That is why the bucket is private.
+- **Container logs** (execution, the api, market-data: Docker's own log, not the journal) are not in it yet.
+- **Checked before it leaves:** everything read, also what the report leaves out, is searched for every secret of the
+  manifest: plain, URL-encoded, JSON-escaped and in base64. One hit and nothing is sent, and the owner is paged. A
+  secret that cannot be read to search for: nothing is sent.
+- It finds today's values, not one already rotated. It is a second lock: the first is that no log may hold a secret
+  (`AGENTS.md` rule 2).
 
 ## Turn it on (owner, once; not on a day the desk is armed)
 
 After the release that carries it is installed (`qd-install-units`). Names in `<...>` are the owner's and go in no
 repository. Not yet run against Google Cloud: check each answer.
 
-1. **A separate Google account for the reader**, with 2-step verification. Give it no role on the project.
-2. **The bucket**, in Cloud Shell. Reports are deleted after 14 days.
+1. **A separate Google account for the reader**, with 2-step verification. Give it no role on the project. If the project
+   belongs to an organisation, a policy may allow only accounts of its own domain (step 2's last line then answers that
+   the user does not belong to a permitted customer): make the reader in that domain. No service account key: it is a
+   password in a file that never expires.
+2. **The bucket**, in Cloud Shell. Reports are deleted after 14 days for good.
    ```bash
    B=<BUCKET>; P=<PROJECT_ID>
    gcloud storage buckets create "gs://$B" --project="$P" --location=us-east1 \
-     --uniform-bucket-level-access --public-access-prevention
+     --uniform-bucket-level-access --public-access-prevention --soft-delete-duration=0
    echo '{"rule":[{"action":{"type":"Delete"},"condition":{"age":14}}]}' > /tmp/lifecycle.json
    gcloud storage buckets update "gs://$B" --lifecycle-file=/tmp/lifecycle.json
    gcloud storage buckets add-iam-policy-binding "gs://$B" --role=roles/storage.objectCreator \
@@ -81,8 +89,10 @@ repository. Not yet run against Google Cloud: check each answer.
    gcloud auth login <READER_EMAIL>
    ```
    Then switch back: `gcloud config configurations activate <the one used before>`.
-5. **Prove the walls.** As the reader, the first must work and the other two must be refused:
+5. **Prove the walls**, on the Mac. The first must work. The other two must each answer `PERMISSION_DENIED`; any other
+   error (no project set, an API not enabled) proves nothing:
    ```bash
+   B=<BUCKET>; P=<PROJECT_ID>     # again: the values set in Cloud Shell are not here
    gcloud --configuration=qd-reader storage ls "gs://$B/reports/"
    gcloud --configuration=qd-reader secrets list --project="$P"
    gcloud --configuration=qd-reader compute instances list --project="$P"
@@ -90,8 +100,10 @@ repository. Not yet run against Google Cloud: check each answer.
 
 **The owner's own login must not sit on the machine where an agent runs commands.** `gcloud` keeps every signed-in
 account in one folder, so an agent there could pick the owner's. Do the owner's QuantDesk work in Cloud Shell, and on
-that machine run `gcloud auth list`, then `gcloud auth revoke <OWNER_EMAIL>` if the owner's account is listed. Without
-this step the reader account is a habit, not a wall.
+that machine run `gcloud auth list`, then `gcloud auth revoke <OWNER_EMAIL>` if the owner's account is listed, and
+`gcloud auth application-default revoke`. A browser signed in as the owner is the same door for an agent that can drive
+it: best is a separate macOS user for the agent, where the owner has never signed in. Without this the reader account is
+a habit, not a wall.
 
 ## Read a report (an agent)
 
@@ -108,11 +120,11 @@ Shell, run step 2's last line with `remove-iam-policy-binding` in place of `add-
 
 ## When no report comes
 
-The unit does not page: nothing that trades depends on it. `sudo journalctl -u qd-report -n 5 --no-pager`:
+`sudo journalctl -u qd-report -n 5 --no-pager`. Only the first row pages.
 
 | Line | Meaning |
 |---|---|
+| `a secret's value is in what the report is made of` | **an exposed secret.** Turn the report off, find the line in the logs on the host, rotate that secret ([secret-rotation.md](secret-rotation.md)), then clear the old log lines before turning it on again: the search does not know a value that was rotated away |
 | nothing, and the unit was skipped | the switch file is not there |
-| `a secret's value is in the report` | **treat it as an exposed secret**: find it in the logs on the host, then [secret-rotation.md](secret-rotation.md) |
-| `no rendered secret to check the report against` | the secrets are not rendered: `sudo qd-status` |
+| `a rendered secret is missing` | the secrets are not all rendered: `sudo qd-status` |
 | `the bucket answered 403` | the host's right to add to the bucket is missing (step 2) |

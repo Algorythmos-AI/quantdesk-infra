@@ -33,7 +33,11 @@ def rep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     app.mkdir(parents=True)
     (app / "key").write_text(SECRET + "\n")
     (app / "absent").write_text("__qd_absent__\n")
-    (app / "map").write_text(json.dumps({"a": {"key": MAP_KEY}}))
+    (app / "map").write_text(json.dumps({"a": {"engine": "options_clone", "key": MAP_KEY}}))
+    manifest = tmp_path / "srv" / "infra" / "secrets" / "manifest"
+    manifest.parent.mkdir(parents=True)
+    kinds = {"key": "required", "absent": "absent-ok", "map": "required", "gone": "optional"}
+    manifest.write_text("# names\n" + "".join(f"execution {f} qd-test-{f} 1 {k}\n" for f, k in kinds.items()))
     (tmp_path / "paging").write_text("QD_TOKEN='test-paging-token'\nQD_SHORT=abc\n")
     (tmp_path / "switch").write_text("test-reports\n")
     monkeypatch.setattr(m.os, "geteuid", lambda: 0)
@@ -55,15 +59,21 @@ def test_off_without_the_owner_s_file(rep: ModuleType, monkeypatch: pytest.Monke
 @pytest.mark.parametrize("bad", ["", "a b", "gs://x-reports", "../x", "UPPER-case", "x\ny"])
 def test_a_bad_bucket_name_sends_nothing(rep: ModuleType, monkeypatch: pytest.MonkeyPatch, bad: str) -> None:
     rep.SWITCH.write_text(bad)
-    assert outcome(rep, monkeypatch, "fine") == (1, [])
+    assert outcome(rep, monkeypatch, "fine") == (75, [])
+
+
+CLEAN = (
+    "PA0TESTABCD pa0testabcd acct_123456789 1234567890 DU1234567 00000000-1111-2222-3333-444444444444 "
+    "__qd_absent__ options_clone password 2026-12-23\nx  ok  by someone_example"
+)
 
 
 def test_a_clean_report_is_sent_with_account_numbers_cut(rep: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    rc, sent = outcome(rep, monkeypatch, "accounts PA0TESTABCD and 123456789, marker __qd_absent__, at 2026-12-23")
+    rc, sent = outcome(rep, monkeypatch, CLEAN)
     assert rc == 0 and len(sent) == 1
     bucket, name, text = sent[0]
     assert bucket == "test-reports" and re.fullmatch(r"reports/\d{4}-\d\d-\d\dT\d{6}Z\.txt", name)
-    assert text == "accounts ...BCD and ...789, marker __qd_absent__, at 2026-12-23"
+    assert text == "...BCD ...bcd acct_...789 ...890 ...567 (id) __qd_absent__ options_clone password 2026-12-23\nx  ok"
 
 
 @pytest.mark.parametrize(
@@ -71,6 +81,9 @@ def test_a_clean_report_is_sent_with_account_numbers_cut(rep: ModuleType, monkey
     [
         SECRET,
         "test%2Fsecret%2Bvalue-0123",
+        "test%2fsecret%2bvalue-0123",
+        base64.b64encode(f"user:{SECRET}".encode()).decode(),
+        base64.urlsafe_b64encode(f"ab{SECRET}z".encode()).decode(),
         base64.b64encode(SECRET.encode()).decode(),
         MAP_KEY,
         "test-paging-token",
@@ -83,10 +96,27 @@ def test_a_secret_in_any_form_stops_the_report_and_is_not_printed(
     assert leak not in capsys.readouterr().err
 
 
-def test_no_rendered_secret_to_check_against_sends_nothing(rep: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    for f in (rep.RUN / "secrets" / "execution").iterdir():
-        f.unlink()
+@pytest.mark.parametrize("gone", ["key", "absent"])
+def test_a_missing_rendered_secret_sends_nothing(rep: ModuleType, monkeypatch: pytest.MonkeyPatch, gone: str) -> None:
+    (rep.RUN / "secrets" / "execution" / gone).unlink()
+    assert outcome(rep, monkeypatch, "fine") == (75, [])
+
+
+def test_a_secret_in_text_the_report_leaves_out_still_stops_it(
+    rep: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rep, "RAW", [f'{{"symbol": "{SECRET}"}}'])
     assert outcome(rep, monkeypatch, "fine") == (1, [])
+
+
+def test_a_json_log_line_is_cut_to_the_named_fields_and_quoted(rep: ModuleType) -> None:
+    line = '2026-12-23T01:00:00+0000 host qd-job[1]: {"event": "session_end", "day": -4.2, "symbol": "ZZZ"}'
+    assert rep.log_line(line) == '| 2026-12-23T01:00:00+0000 host qd-job[1]: {"event": "session_end"}'
+    assert (
+        rep.log_line('x: {"error": "KeyError: ZZZ 1.23", "event": "e"}') == '| x: {"error": "KeyError", "event": "e"}'
+    )
+    assert rep.log_line('x: {"symbol": "ZZZ", torn') == "| x: (not whole JSON: left out)"
+    assert rep.log_line("plain words") == "| plain words"
 
 
 def test_a_secret_past_the_size_limit_still_stops_the_report(rep: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -108,7 +138,7 @@ def test_no_log_of_the_units_that_handle_secrets(rep: ModuleType, monkeypatch: p
     asked: list[str] = []
 
     def fake(argv: list[str], timeout_s: int = 0) -> str:
-        asked.append(argv[-1])
+        asked.append(argv[argv.index("-u") + 1])
         return ""
 
     monkeypatch.setattr(rep, "run", fake)
@@ -130,6 +160,7 @@ def test_build_runs_reads_only(rep: ModuleType, monkeypatch: pytest.MonkeyPatch)
         ("systemctl", "list-units"),
         ("systemctl", "show"),
         ("journalctl", ""),
+        ("git", ""),
     }
 
 
@@ -164,7 +195,8 @@ def test_send_fails_on_a_refusal_and_on_a_bad_bucket(tmp_path: Path) -> None:
     assert upload(tmp_path, "200", "x/../y").returncode == 2
 
 
-def test_the_unit_is_off_without_the_file_and_never_pages() -> None:
+def test_the_unit_is_off_without_the_file_and_pages_for_a_leak_only() -> None:
     unit = (ROOT / "systemd" / "qd-report.service").read_text()
-    assert "ConditionPathExists=/etc/quantdesk/report-bucket\n" in unit and "OnFailure" not in unit
+    assert "ConditionPathExists=/etc/quantdesk/report-bucket\n" in unit
+    assert "OnFailure=qd-alert@%n.service\n" in unit and "SuccessExitStatus=75\n" in unit
     assert "OnCalendar=" in (ROOT / "systemd" / "qd-report.timer").read_text()
