@@ -300,8 +300,8 @@ def test_the_fields_that_may_leave_are_exactly_these(rep: ModuleType) -> None:
     """A new name here needs a look at what every app writes under it: `level` was a price in one of them."""
     assert (
         " ".join(sorted(rep.FIELDS)) == "actor armed attempt check code codes env error event exc expires_at "
-        "flat half_day hint issued_at level loop lost missed off ok outcome passed pushover rc ready reason_code result "
-        "rows run schema session status telegram ts type verdict"
+        "flat half_day hint issued_at level loop lost missed off ok outcome passed pushover rc ready reason_code "
+        "result rows run schema session status telegram ts type verdict"
     )
 
 
