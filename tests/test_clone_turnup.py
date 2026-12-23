@@ -363,6 +363,9 @@ def test_an_account_not_flat_on_a_day_without_a_trade_pages(tmp_path: Path) -> N
     assert turnup(tmp_path, FULL, "1630", rows, STUB_ACTIVE_UNITS="").urgent(LEFT_OPEN)
     rows[1] = flat_check(False, ["X"])
     assert turnup(tmp_path, FULL, "1630", rows, STUB_ACTIVE_UNITS="").quiet(), "its own trade, closed after the check"
+    rows[1] = json.dumps({**json.loads(flat_check(False, ["X"])), "unplanned": 1})
+    r = turnup(tmp_path, FULL, "1630", rows, STUB_ACTIVE_UNITS="")
+    assert r.urgent(LEFT_OPEN), "its own trade closed, the position beside it did not"
 
 
 def test_a_day_that_was_never_reported_in_does_not_turn_the_check_green(tmp_path: Path) -> None:
