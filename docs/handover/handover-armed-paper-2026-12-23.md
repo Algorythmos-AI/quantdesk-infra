@@ -209,7 +209,7 @@ owner's to accept; prepare nothing beyond this list.
 |---|---|
 | `registry/records/experiments/QD-EXP-0004.md` | `status: ACCEPTED`; `paper_figures_sha256: "<the hash of G1>"`; `r1_protect_ceiling_s: <the owner's number>` |
 | `registry/records/decisions/QD-DEC-0005.md` | `status: ACCEPTED` |
-| `registry/records/experiments/QD-EXP-0003.md` | `superseded_by: QD-EXP-0004`; `superseded_from: "2026-12-23"` |
+| `registry/records/experiments/QD-EXP-0003.md` | `superseded_by: QD-EXP-0004`; `superseded_from:` the New York date of the first armed paper session (accepted on 24 Dec as `"2026-12-24"`, research #37) |
 | `tests/test_registry.py` | the two pinned statuses, `PROPOSED` to `ACCEPTED` |
 
 Pass: `make ci` green (registry: 0 issues). What the evening then scores, and a disarmed Wednesday: section 7.
@@ -241,6 +241,9 @@ Fail: gate 7 stays open, no arm.
 
 ### I. Wednesday morning, New York (Thu 24 Dec, Sydney)
 
+**The first armed session moved to Thu 24 Dec New York, a half day.** The times below are those of a full session from
+10:00 on; for the half day use `christmas-eve-2026.md`, part 4.
+
 | New York | Sydney | What | Who and where |
 |---|---|---|---|
 | 08:55 | 00:55 | the clone's pre-open report: the editions feed its names | timer; the owner reads it on the host |
@@ -260,7 +263,7 @@ Exact job names, `journalctl` lines and what each exit means are in the runbook'
 **The stop test (the owner's Mac, folder `~/Code/quantdesk/reviews/p4-exp1`).** It runs on the account ending Y7I,
 never on the one ending JU0.
 
-- The contract: an SPY call that expires **after** Wed 23 Dec, ask 0.30 to 1.00, spread at most 0.10. On 22 Dec a
+- The contract: an SPY call that expires **after the day of the test** (for Thu 24 Dec: Mon 28 Dec or later), ask 0.30 to 1.00, spread at most 0.10. On 22 Dec a
   strike about five points above the share price fitted. Any option quote source will do; the account ending JU0
   will have no connector by then. The symbol's form is `SPY` + `YYMMDD` + `C` + the strike times 1000 in eight
   digits.

@@ -32,7 +32,9 @@ disarmed, which still exercises everything but the orders.
 | QD-EXP-0004 and QD-DEC-0005 | ACCEPTED on research `integration` (749c5d3); still PROPOSED on `main` (b764e6f) | Read |
 | `LATCH_BUILDS` and `EVIDENCE_BUILDS` | both empty, so gate 7 is open | Read |
 | Not yet on `main` | research #35, #36, #37; console #81, #82; one docs commit each in infra and execution | Read |
-| What the host runs, and how far yesterday's deploy got | **not known** | Host |
+| What the host runs, from the owner's status of Thu 24 Dec 07:21 Sydney | disarmed, root kill 1; api, console and research on the new releases; options-clone and market-data on the old ones; execution not running; no execution or clone timers | Host |
+| How far the deploy of 23 Dec got | recorded as stopped inside step 6.3, with execution's old folder moved aside; to be confirmed by the read-only commands | Record |
+| Execution's image for `LATCH_BUILDS` and `EVIDENCE_BUILDS` | digest of `main` 06194b5, read from its CI run; research #38 | Read |
 
 ## 2. Questions for the owner
 
@@ -42,7 +44,8 @@ answered" line holds.
 **Q1. Did you accept QD-EXP-0004 and QD-DEC-0005 yourself (research #37)?** Needed by 11:45 today.
 - A. Yes.
 - B. No, or not sure: the lead stops and the acceptance is reviewed.
-- Until answered: research is not released, so gate 7 stays NO. Answer: ______
+- Until answered: research is not released, so gate 7 stays NO. Answer: **A**, the owner, Thu 24 Dec 2026, 07:39 Sydney
+  (in the lead's session); the owner merged research #37 at 07:46.
 
 **Q2. When is the first armed paper session?** Answered 24 Dec by the owner: **Thu 24 Dec New York, the half day**, if
 all eight gates pass. This also accepts that the canary runbook asks for a full-length day.
@@ -95,6 +98,43 @@ either way, because the scorer does not read the record.
 - Until answered: D-030 stands. Answer: ______
 
 ## 3. Findings
+
+### Result of the challenge, Thu 24 Dec, 09:25 to 09:40 Sydney
+
+Eight read-only reviewers, each told to disprove its area, and the lead's own reading of the serious ones. Nothing was
+struck. "Rig" means released code run offline. The changed advice below **replaces** the action in the tables after it.
+
+| # | Verdict | What changes |
+|---|---|---|
+| D1, D4, D6, D7 | KEPT | D1 also covers step 3, which starts every timer again. D4: no merge to execution `main` today. D6 is mostly moot: step 3 is recorded as done |
+| D2 | CORRECTED | **No `sudo qd-up` before step 6.4 is green**: it would start the old execution on the paper policy |
+| D3 | CORRECTED | Nothing can be scored now: `bin/qd-rehearsal:192` needs execution's journal, which step 6.1 moved. After 6.4, count each day's `session_end` rows; a day that has one is scored before step 7, the others may wait. 23 Dec is refused before 16:00 Sydney without such a row. An unscored day stops Monday's scoring (exit 4) until it is scored; it does not lose Monday |
+| D5 | CORRECTED | `api.json.before` goes back before the api's rollback. There is no `qd-rollback base` |
+| S1 | KEPT | Rig: a refused arming armed by itself later, with no new page. With Kill 1 on, the entry was still refused |
+| S2, S3, S4 | KEPT | S2: "In dispute" for about a minute is normal; proof is the arming tile reading Armed **and** `qd-status` reading armed |
+| S5 | KEPT, wider | **The clone's fill pages go to Telegram only**, and a stuck exit never pages while the console can read "All clear". Watch the console and the broker's app from 02:00 |
+| S6, T6 | KEPT | corrected in this pull request |
+| S7 | CORRECTED | Sign in at about 00:40, not 23:00: six hours from 23:00 ends at the close |
+| T1 | KEPT | The stop stays until Kill 3 or execution's own backstop at 04:50; both try again on every poll |
+| T2 | CORRECTED | Never cancel the resting stop first. Wait until execution is healthy and two minutes past its restart, then Kill 3. Only if it is not flat after 60 seconds, with `RESTARTED_WITH_OPEN_TRADES` and `UNPROTECTED_NO_ROOM` paged, cancel the one working sell in the app. Docker restarts execution by itself after a crash |
+| T3, M3 | CORRECTED | M3 also matters tonight: a poll more than 2 seconds behind makes a healthy position exit as `blind` (rig) |
+| T4, T7 | KEPT | An entry that fills in the two minutes after a restart has no stop until they end |
+| T5 | CORRECTED | The halt feed must be **connected** before 20:00, so the last market-data start is at 19:00. A later stream drop brings the fault back at any hour: read each exposed name's state again at 01:20 and 01:50 |
+| M1 | CORRECTED | **Today's deploy can fail Monday without any arming**: some faults are journalled as disarms while unarmed. After step 9 read the disarm rows and the lost pages |
+| M2, M5, M6 | KEPT | |
+| M4 | CORRECTED | The `plans` folder must stand beside the folder given to `qd-rehearsal` |
+| Part 4 | KEPT | Every time was computed again with the released code. Add 00:40, clear the kill, and 00:55, the pre-open check |
+
+**Missed by the first round:** an order placed by hand can make execution disarm itself, and can leave a trade open in
+its books that refuses Monday's arming, with no documented repair (rig). A reviewed repair joins item 12. Monday is
+scored once its 08:45 reconcile result exists and well before Wed 30 Dec 01:05 Sydney: earlier or later is a permanent
+`fail`. Execution is not restarted between an arming and that session's score. `max_arm_hours` must cover Monday, about
+6.1 hours.
+
+**Against deploying today:** its own author concluded to deploy, because waiting leaves the host half-changed and does
+not protect Monday. It stops if a rollback file or execution's old folder is missing. **Against arming tonight:** no
+engineering reason to refuse a one-contract canary, but a normal full session tonight would break the go-live
+checklist, which puts it on a later day than the canary.
 
 ### Before the deploy
 
@@ -177,13 +217,13 @@ are targets except the 12:00 opening and the 19:45 hard stop.
 |---|---|---|---|
 | 1 | now | Challenge this page: try to disprove parts 3 and 4 and record what fails | each finding is kept, corrected or struck |
 | 2 | now | The host's state, with the read-only commands below | versions, account and journal labels written in part 1; execution is disarmed |
-| 3 | 11:30 | Score 21, 22 and 23 Dec in order (D3) | three results, or the owner accepts a loss in writing |
+| 3 | after 6.4 | Score 21, 22 and 23 Dec in order (D3, as corrected) | three results, or the owner accepts a loss in writing |
 | 4 | 11:45 | Q1 answered; digest into both constants and the test; one research release (D4); console if Q7 is A | research `main` is green and shows both records ACCEPTED |
 | 5 | 11:45 | Correct RB, handover and flatten card: D7, S1, S6, T6 | merged into `integration` |
 | 6 | 12:00 | Save full digests and "before" files under new names (D1, D5) | written down |
 | 7 | 17:00 | The deploy by the runbook, one step at a time, after the backup ends; not 14:30 to 15:00 | runbook step 9 is green: gate 3 |
 | 8 | 17:30 | Go or no-go | the owner's word; any rollback ends by 19:45 |
-| 9 | 20:00 | No more market-data restarts (T5); phone test (S5); arming figures (S3); old connector off (gate 2); checklist (gate 8) | each written as YES or NO |
+| 9 | 19:00 | Last market-data start (T5); phone test (S5); arming figures (S3); old connector off (gate 2); checklist (gate 8) | each written as YES or NO |
 | 10 | Fri 01:05 on | Part 4 with the owner | eight YES and armed, or disarmed with the reason |
 | 11 | Fri 09:00 | Session report: every fault, page, refusal, latch and `blind` exit, with times | added to this page |
 | 12 | weekend | Fix T1, T2, T3, M2, M3 and what tonight adds: a failing test first, two reviews for execution, then M6 | released and deployed by Mon 19:45 |
@@ -201,7 +241,7 @@ sudo qd-status
 sudo git -C /srv/quantdesk/infra rev-parse HEAD
 sudo tail -n 40 /srv/quantdesk/deploy/deploys.jsonl
 sudo sh -c 'ls -ld /srv/quantdesk/execution* /srv/quantdesk/options-clone* /srv/quantdesk/owner/*/*'
-sudo head -1 /srv/quantdesk/execution/journal/execution.jsonl | jq '{type,account_ref,ts}'
+sudo sh -c 'for f in /srv/quantdesk/execution*/journal/execution.jsonl; do echo "$f"; head -1 "$f" | jq -c "{type,account_ref,ts}"; done'
 sudo jq '{env, allow:(.allow|keys)}' /srv/quantdesk/policy/accounts.json
 sudo ls /srv/quantdesk/research/research/reports/rehearsal/options_clone/
 sudo sha256sum /srv/quantdesk/policy/paper-figures.json

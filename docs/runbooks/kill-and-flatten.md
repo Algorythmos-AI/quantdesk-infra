@@ -54,13 +54,18 @@ sudo systemctl stop qd-gap-hunter-gap-hunter-session.timer       # so it does no
 
 ## 3. Manual fallback: the flatten card (Alpaca app)
 
-For an URGENT page in the night (a regular session is about 01:30 to 08:00 Sydney time), when the console, the host
-or execution cannot be reached. The broker-side stops already protect every position of the desk. One step at a
-time; do not skip ahead.
+For an URGENT page in the night (in December a regular session is about 01:30 to 08:00 Sydney time, a half day 01:30
+to 05:00), when the console, the host or execution cannot be reached. A resting broker-side stop protects a position
+only until that day's close, and only if Orders shows it: check. One step at a time; do not skip ahead.
+
+**If the console still works, use Kill 3 there first**; it retries by itself. An order placed by hand is the last resort: while the desk is
+armed it can make execution disarm itself, and it can block the next arming. If you must place one and the console
+answers, press **Disarm** first. Getting flat always comes before the next session's score.
 
 1. **Acknowledge** the page.
-2. **Open the Alpaca app, live account** (not paper). Read **Positions**, then **Orders**.
-   - Taps to confirm (owner): how to switch to the live account; where Positions and Orders are.
+2. **Open the Alpaca app on the account the desk trades.** During the paper sessions that is the **paper** account
+   ending JU0, not the live one; after the swap to live it is the live account. Read **Positions**, then **Orders**.
+   - Taps to confirm (owner): how to switch to that account; where Positions and Orders are.
 3. **Nothing open** (no position, no working order): **stop.** Look at the host in the morning.
    An order working but no position: cancel that order, then stop.
 4. **A position open:** close it, one position at a time.
@@ -80,7 +85,7 @@ time; do not skip ahead.
    **Never re-arm before morning.** Write the incident then ([incident.md](incident.md)).
 
 **Expiry day** (options; New York time, read it from a New York clock on the phone; in December 14:45 New York is
-06:45 Sydney):
+06:45 Sydney; on a half day 11:45, 11:55 and 12:00 New York are 03:45, 03:55 and 04:00 Sydney):
 
 | | Regular day (16:00 close) | Half day (13:00 close) |
 |---|---|---|
@@ -97,11 +102,11 @@ card.
 
 ## Expiry day (options; all times New York)
 
-| Time | What the desk does by itself | If it did not |
+| Time (half day) | What the desk does by itself | If it did not |
 |---|---|---|
-| 14:30 | no openings on contracts expiring today | kill 1 for options-clone (`sudo qd-kill 1` covers every engine) |
-| **14:45** | **flat** on every contract expiring today (collared exits) | close by hand in the Alpaca app |
-| **14:55** | **do-not-exercise sweep**: execution's `expiry-sweep` job submits DNE for anything expiring still held | submit DNE in the app before 15:00 |
+| 14:30 (11:30) | no openings on contracts expiring today | kill 1 for options-clone (`sudo qd-kill 1` covers every engine) |
+| **14:45** (11:45) | **flat** on every contract expiring today (collared exits) | close by hand in the Alpaca app |
+| **14:55** (11:55) | **do-not-exercise sweep**: execution's `expiry-sweep` job submits DNE for anything expiring still held | submit DNE in the app before 15:00 (12:00) |
 | evening | the end-of-day reconcile checks exercises and assignments | incident, before the next arming |
 
 Check the sweep: `journalctl -u qd-execution-expiry-sweep --since today`. A failure pages (`qd-alert@`).

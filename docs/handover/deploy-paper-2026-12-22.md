@@ -33,6 +33,12 @@ insufficient.
 the infra release (#166: #144, #146, #151, #153, #165) supplies. Never deploy execution or the options clone before
 step 3 has put that release on the host. `docs/runbooks/d032-install-order.md` gives the order inside step 3 and why.
 
+**Corrected on Thu 24 Dec 2026 (Sydney).** The deploy began on Wed 23 Dec and stopped part-way. Read the host's state
+before any step, and never repeat a finished one: not step 1's backups, step 3, 6.1's `mv` or step 7's `mv`. **Do not
+run `sudo qd-up` before step 6.4 is green:** it would start the old execution image on the paper policy. The first
+armed session is the half day of Thu 24 Dec New York; its times are in `christmas-eve-2026.md`, part 4. Where a
+section below still says Wednesday, its times are those of a full session.
+
 ---
 
 ## 0. Before the window (no host)
@@ -146,7 +152,8 @@ On the host you read each release's digest with `sudo qd-main-digest <app>`, as 
    `ACCEPTED` (#26 and #27 merged them as PROPOSED) and QD-EXP-0004's `r1_protect_ceiling_s` (research's check
    refuses QD-EXP-0004 as accepted while it is null), before the second research release (§10 item 6). In the same commit set
    QD-EXP-0003's `superseded_by: QD-EXP-0004` and `superseded_from:` the New York date of the **first armed paper
-   session** (the superseding record's first session): `"2026-12-23"`, now that Wednesday is to be armed. It must be
+   session** (the superseding record's first session). The value accepted on 24 Dec is `"2026-12-24"` (research #37);
+   never edit the accepted record. It must be
    set before that session. If a gate then fails and Wednesday runs disarmed with that date already committed:
    research has a result for a full session with no arming (`not_armed`), but what Wednesday's rehearsal then
    writes under each record was not checked for this page. Tell me before Wednesday's rehearsal.
@@ -413,6 +420,12 @@ d=$(sudo qd-main-digest options-clone); echo "$d"; sudo qd-deploy options-clone 
 sudo qd-job options-clone init-journal job init-journal
 ```
 
+Then start the clone's timers, which no other step does: `sudo systemctl start 'qd-options-clone-*.timer'`. Without
+them its session job does not run.
+
+Before this step's `mv`, count the `session_end` rows of each past session not yet scored. A day that has one is scored
+before the `mv` (it needs step 6.4's new execution journal); afterwards it can only read `insufficient`.
+
 The clone's old state is moved aside because its saved plans carry the `live-main` ref, and its week P&L and drawdown
 latch read every saved plan.
 
@@ -431,8 +444,10 @@ curl -sS --max-time 5 http://172.30.0.21:8081/health | jq -r '.ts, .status, (.ch
 ```
 
 Read: `qd-deploy` exit 0 (exit 2 is a refusal with nothing changed, as in step 4), HEALTH `running/healthy`, the
-first line printed (`ts`) is now, and `calendar` is `ok`. If `calendar` is not ok, market-data started before the relay answered; restart it once:
-`sudo docker compose -p qd-market-data -f /srv/quantdesk/infra/compose/qd-market-data.yaml --env-file /srv/quantdesk/releases/market-data.env restart market-data`.
+first line printed (`ts`) is now, and `calendar` is `ok`. If `calendar` is not ok, market-data started before the relay answered: wait five minutes and read
+it again, because it fetches the calendar again by itself. Do not restart it for this. Its last start on the eve of a
+session must leave the halt feed connected before 04:00 New York; after a later start or reconnect, a name outside the
+default symbols can read halt `unknown` for the whole day.
 After this the console's Host page no longer reads market-data as `CONTRACT_MISMATCH`.
 
 This deploy and its rollback are window-gated: if it is skipped tonight, the next chance is Wed 20:00 NY, and
@@ -575,6 +590,10 @@ api's ceilings, R6). In case B of step 3 its timer is disabled; then there is no
 
 ### Wednesday's timeline (New York time, from `jobs/*.yaml` and the clone's config)
 
+**These are the times of a full session.** On the half day of Thu 24 Dec the entries end at 11:30, the clone flattens at
+12:10 and checks it is flat at 12:20, execution closes anything left at 12:50, and the market closes at 13:00: arm to end
+at 13:00, not 16:30.
+
 | New York | What | Unit, or who |
 |---|---|---|
 | 06:30 | market-data's entitlement probe | `qd-market-data-entitlement-probe` |
@@ -605,7 +624,7 @@ its `not-armed` hold on the first poll that reads the gateway as armed; nothing 
 `quantdesk-execution` `docs/runbooks/first-contract-canary.md` is the owner-attended procedure for a first arming.
 Read it before Wednesday. What it says, in short: you are at the console with the phone for the whole run; you arm
 with the smallest budget that buys one contract, max positions 1; the one entry is the clone's own first signal (no
-signal by 12:00 New York: disarm, the canary did not run); at the fill you set kill 1, and within 60 seconds of the
+signal by 12:00 New York, or by 11:30 on a half day: disarm, the canary did not run); at the fill you set kill 1, and within 60 seconds of the
 fill you see the protective stop resting at the broker, in the Alpaca app; then kill 3, and the position is flat
 within 5 minutes or you close it by hand in the order the runbook gives; then the end-of-day reconcile run by hand
 (exit 0), disarm, clear the kill, and the record. Its abort rule: at any step that does not read as written, kill 3.
@@ -688,7 +707,7 @@ with other figures than the file's is an R6 fail that evening.
    - Never edit a latch file or `days.json` by hand: stop and ask.
 6. **The records and the builds, then a research release, before any arm (gate 7).** Research `main` (#34, b764e6f) has QD-DEC-0005 and
    QD-EXP-0004 as PROPOSED and `LATCH_BUILDS` and `EVIDENCE_BUILDS` empty. In this order: your acceptance commit
-   (§0.3 item 2, with `superseded_from: "2026-12-23"` for an armed Wednesday); execution's digest from step 6.4 into
+   (§0.3 item 2; done on 24 Dec in research #37, with `superseded_from: "2026-12-24"`); execution's digest from step 6.4 into
    `LATCH_BUILDS` and `EVIDENCE_BUILDS` (one research PR); a research release into `main`; then deploy it a second time:
    `d=$(sudo qd-main-digest research); echo "$d"; sudo qd-deploy research "$d"`. Research is not window-gated
    (`bin/qd-lib.sh`, `QD_APPS`: its gate is `no`), so this deploy is not refused after 03:45 NY on Wednesday; like
@@ -698,7 +717,11 @@ with other figures than the file's is an R6 fail that evening.
    "Arming on Wed 23 Dec: the gates" has passed that morning. The dialog shows the paper sentence, and it has no default dollar figure:
    type the figures of `paper-figures.json`. Read the result line ("Armed and audited" with an audit entry), then
    within about a minute the engine's card shows armed too; an `ARM_REFUSED` page means execution refused what the
-   api recorded: disarm, run the 09:20 check by hand (item 3) and read its codes.
+   api recorded. **Corrected 24 Dec: do not disarm by reflex, and never arm a second time to fix it.** Execution checks a
+   refused arming again on every poll, so it can arm by itself later, with no new page; and an arming execution never
+   takes scores the next scored session `fail`. Run the 09:20 check by hand (item 3) and read its codes. Whether the
+   refused arming stays standing or is disarmed is the owner's answer to Q3 in `christmas-eve-2026.md`; without an
+   answer, disarm.
 8. That day after 16:30 NY: `sudo qd-rehearsal <decisions file> <that New York date>` (or `--no-paper-file`), the same evening. It needs
    infra #142 on the host for the armed command (on `main` through #167, installed in step 3) and item 6 done. It runs
    QD-EXP-0003's closing report and then the armed command. Core prunes the delivery latches after about two days, so
