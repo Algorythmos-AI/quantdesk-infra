@@ -41,7 +41,8 @@ DAY_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
 # tell_check [fail]: the ping, and a log line when it was not taken.
 tell_check() {
   qd_hc "$SLUG" "$@"
-  [[ "$QD_HC_SENT" == yes ]] || qd_log "the dead-man check $SLUG did not take the ping (no key, no such check, or no answer)"
+  # unset: this file outlived a return to an older qd-lib.sh, which cannot say
+  [[ "${QD_HC_SENT:-no}" == yes ]] || qd_log "the dead-man check $SLUG did not take the ping (no key, no such check, or no answer)"
 }
 
 # urgent <title> <body>: the page, then the ping, then the end of the run.
@@ -121,20 +122,23 @@ closed_today() {
 }
 
 # left_open: the bot has signed off ($row is that line) and may have left a trade. `open` lists only the trades it knew
-# of. So also: its last flat check found something in the account that was not its own, or could not read the account (one
-# that read the account and found only its own trade is answered by `open`, written later); or that check failed (`flat_at_check` is null); or its
-# plan files could not be read and it did not report in after that. A bot from before quantdesk-options-clone#45 writes
-# no `flat_at_check`, and no flat check on a day it has no trade at 15:20 (12:20 on a half day): it is judged by the rest.
+# of. So also: its last flat check found something in the account that was not its own, or could not read the account
+# (one that read it and found only its own trade is answered by `open`, written later); or that check failed
+# (`flat_at_check` is null) or its line is lost; or its plan files could not be read and it did not report in after that;
+# or one of these lines cannot be read now. A bot from before quantdesk-options-clone#45 writes no `flat_at_check`, and
+# no flat check on a day it has no trade at 15:20 (12:20 on a half day): it is judged by the rest.
 left_open() {
   local paged end=$row
   jq -e '.open == [] and ((has("flat_at_check") | not) or .flat_at_check != null)' >/dev/null 2>&1 <<<"$row" || return 0
-  if last_row verify_flat "$day"; then
-    jq -e '.flat != true and (.own_open == [] or (.unplanned // 0) > 0 or .account_read == false)' \
-      >/dev/null 2>&1 <<<"$row" && return 0
-  else
-    jq -e '.flat_at_check == false' >/dev/null 2>&1 <<<"$end" && return 0
-  fi
-  last_row page "$day" || return 1
+  last_row verify_flat "$day"
+  case $? in
+    0) jq -e '.flat == true or ((.own_open | type) == "array" and .own_open != [] and (.unplanned // 0) == 0
+               and .account_read != false)' >/dev/null 2>&1 <<<"$row" || return 0 ;;
+    1) jq -e '.flat_at_check != false' >/dev/null 2>&1 <<<"$end" || return 0 ;;
+    *) return 0 ;;
+  esac
+  last_row page "$day"
+  case $? in 0) ;; 1) return 1 ;; *) return 0 ;; esac
   paged=$(jq -r '.ts' 2>/dev/null <<<"$row")
   if last_row armed "$day" && jq -e --arg t "$paged" '.ts > $t' >/dev/null 2>&1 <<<"$row"; then return 1; fi
   return 0
