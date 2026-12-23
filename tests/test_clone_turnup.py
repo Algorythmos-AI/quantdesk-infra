@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -371,6 +372,33 @@ def test_an_account_not_flat_on_a_day_without_a_trade_pages(tmp_path: Path) -> N
     assert r.urgent(LEFT_OPEN), "its own trade closed, and nobody could see what else the account held"
     r = turnup(tmp_path, FULL, "1630", [rows[0], rows[2]], STUB_ACTIVE_UNITS="")
     assert r.urgent(LEFT_OPEN), "not flat, and the line that says why was lost"
+
+
+@pytest.mark.parametrize("own_open", [None, "absent", "X"])
+def test_a_flat_check_without_a_list_of_its_own_trades_pages(tmp_path: Path, own_open: str | None) -> None:
+    row = {**json.loads(flat_check(False, [])), "own_open": own_open}
+    if own_open == "absent":
+        del row["own_open"]
+    rows = [armed(FULL), json.dumps(row), ended(FULL, "21:05")]
+    assert turnup(tmp_path, FULL, "1630", rows, STUB_ACTIVE_UNITS="").urgent(LEFT_OPEN)
+
+
+@pytest.mark.parametrize("event", ["verify_flat", "page"])
+def test_a_line_that_cannot_be_read_is_not_a_line_that_is_not_there(tmp_path: Path, event: str) -> None:
+    jq = tmp_path / "bin" / "jq"
+    jq.parent.mkdir()
+    jq.write_text(
+        f'#!/usr/bin/env bash\nfor a; do [[ "$a" == {event} ]] && exit 5; done\nexec {shutil.which("jq")} "$@"\n'
+    )
+    jq.chmod(0o755)
+    r = turnup(tmp_path, FULL, "1630", [armed(FULL), ended(FULL)], STUB_ACTIVE_UNITS="")
+    assert r.urgent(LEFT_OPEN)
+
+
+def test_it_works_beside_the_library_of_an_older_release(tmp_path: Path) -> None:
+    """A return to an older checkout leaves this script in place: a healthy bot must not page because of that."""
+    text = (ROOT / "bin" / "qd-clone-turnup").read_text()
+    assert "${QD_HC_SENT:-no}" in text and "$QD_HC_SENT" not in text.replace("${QD_HC_SENT:-no}", "")
 
 
 def test_a_day_that_was_never_reported_in_does_not_turn_the_check_green(tmp_path: Path) -> None:
