@@ -66,9 +66,11 @@ FIELDS = frozenset(
     "level status verdict result check passed ready attempt hint pushover telegram error "
     "exc outcome loop rows missed lost rc ok flat flat_at_check kind created_at reason_codes".split()
 )
-# These are one word each, or a list of them. A sentence under such a name is not one, and could say anything.
-CODES = frozenset("event type kind actor env reason_code reason_codes code codes off verdict".split())
-CODE = re.compile(r"[\w.:@/+-]{1,120}")
+# A field's text is one word, or a list of them, and holds no fraction: a sentence under a harmless name could say
+# anything, and an amount, a price and an address all have a digit, a point and a digit. A time may have one.
+CODE = re.compile(r"(?!.*\d\.\d)[\w.:@/+-]{1,120}")
+# The host's own jobs print whole lines. None should hold one of these; if it does, that part is cut out.
+CUTS = re.compile(r"(?i)[$€£]\s?\d[\d,.]*|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:bearer|basic)\s+\S+|\bauthorization:.*")
 # A log's level is a word. The clone's journal has a `level` too, and that one is a price.
 LEVELS = frozenset("debug info warning warn error critical fatal".split())
 # The class of an error, never its text: `KeyError`, `httpx.ReadTimeout`. A symbol is all capitals, so it is not one.
@@ -145,6 +147,7 @@ def cut(text: str, size: int) -> str:
 
 def log_line(line: str) -> str:
     """One log line as it may leave: marked as quoted text, and a JSON object cut to FIELDS."""
+    line = CUTS.sub("(cut)", line)
     head, brace, rest = line.partition("{")
     if not brace:
         return "| " + cut(line, 300)
@@ -173,7 +176,7 @@ def job_line(line: str) -> str:
     if m is None:
         return "| (plain text: left out)"
     if m[2] == "systemd" or (m[3].startswith(HELPERS) and not TRADE_WORDS.search(m[3])):
-        return "| " + cut(line, 300)
+        return "| " + cut(CUTS.sub("(cut)", line), 300)
     return f"| {cut(m[1], 120)}{app_line(m[3])}"
 
 
@@ -331,7 +334,7 @@ def counted(lines: list[str]) -> list[str]:
 
 
 def plain(key: str, value: Any) -> Any:
-    """A field's value as it may leave: a short string, a whole number, a bool, or a list of short strings. An error
+    """A field's value as it may leave: one word, a whole number, a bool, or a list of words. An error
     keeps its class alone: its text can quote anything. No named field needs a fraction, and a price is one."""
     if key in ("error", "exc"):
         name = str(value).partition(":")[0]
@@ -340,15 +343,13 @@ def plain(key: str, value: Any) -> Any:
         return value if isinstance(value, str) and value.lower() in LEVELS else "(left out)"
     if value is None or isinstance(value, bool | int):
         return value
-    if key in CODES:
-        words = value[:20] if isinstance(value, list) else [value]
-        kept = [w if isinstance(w, str) and CODE.fullmatch(w) else "(left out)" for w in words]
-        return kept if isinstance(value, list) else kept[0]
-    if isinstance(value, str):
-        return cut(value, 120)
     if isinstance(value, list):
-        return [cut(v, 120) for v in value[:20] if isinstance(v, str)]
-    return "(left out)"
+        return [word(v) for v in value[:20]]
+    return word(value)
+
+
+def word(value: Any) -> str:
+    return value if isinstance(value, str) and (CODE.fullmatch(value) or TS.fullmatch(value)) else "(left out)"
 
 
 def journal(name: str, path: Path) -> str:
