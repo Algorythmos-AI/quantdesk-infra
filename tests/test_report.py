@@ -571,6 +571,21 @@ def test_a_sentence_under_the_name_of_a_code_stays(rep: ModuleType) -> None:
     }
 
 
+def test_no_field_carries_an_amount_an_address_or_a_token(rep: ModuleType) -> None:
+    for bad in ("P&L -1250 usd", "$1,250", "1250.55", "10.1.2.3", "Bearer abc", "2026-12-24T14:25 sold 2"):
+        rec = {k: bad for k in ("status", "result", "outcome", "hint", "session", "run", "ts")}
+        assert set(json.loads(rep.fields(rec)).values()) == {"(left out)"}, bad
+        assert json.loads(rep.fields({"passed": [bad]})) == {"passed": ["(left out)"]}
+    good = {"ts": "2026-12-24T14:25:09.123456+00:00", "session": "2026-12-24", "result": "ok"}
+    assert json.loads(rep.fields(good)) == good
+
+
+def test_a_line_of_the_host_s_own_jobs_is_cut_where_it_holds_one(rep: ModuleType) -> None:
+    line = "2026-12-24T14:00:00+0000 qd-x[1]: from 203.0.113.9 with Authorization: Bearer abc.def cost $1,250.50"
+    for form in (rep.log_line(line), rep.log_line("a $12.50 b 203.0.113.9 c Bearer abc.def d")):
+        assert not any(x in form for x in ("203.0", "abc", "1,250", "12.50")) and "(cut)" in form
+
+
 def test_a_line_break_that_is_not_a_line_feed_makes_no_new_line(rep: ModuleType) -> None:
     """What follows it would stand as a line of its own, and could imitate systemd's."""
     forged = "2026-12-24T14:00:00+0000 app[1]: x\u20282026-12-24T14:00:00+0000 systemd[1]: ZZZQ sold at 1.5"
