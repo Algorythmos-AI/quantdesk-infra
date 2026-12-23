@@ -347,6 +347,24 @@ def test_an_empty_list_of_trades_is_not_taken_alone(tmp_path: Path) -> None:
     assert turnup(tmp_path, FULL, "1630", [armed(FULL), flat_check(True, []), end], **off).quiet()
 
 
+@pytest.mark.parametrize(("said", "pages"), [(None, True), (True, False), ("absent", False)])
+def test_a_flat_check_that_failed_is_not_a_flat_day(tmp_path: Path, said: bool | str | None, pages: bool) -> None:
+    """A bot that could not check writes null and no `verify_flat`. An older bot writes no such field at all."""
+    end = json.loads(ended(FULL, "21:05"))
+    if said != "absent":
+        end["flat_at_check"] = said
+    r = turnup(tmp_path, FULL, "1630", [armed(FULL), json.dumps(end)], STUB_ACTIVE_UNITS="")
+    assert r.urgent(LEFT_OPEN) if pages else r.quiet()
+
+
+def test_an_account_not_flat_on_a_day_without_a_trade_pages(tmp_path: Path) -> None:
+    end = json.dumps({**json.loads(ended(FULL, "21:05")), "flat_at_check": False})
+    rows = [armed(FULL), flat_check(False, []), end]
+    assert turnup(tmp_path, FULL, "1630", rows, STUB_ACTIVE_UNITS="").urgent(LEFT_OPEN)
+    rows[1] = flat_check(False, ["X"])
+    assert turnup(tmp_path, FULL, "1630", rows, STUB_ACTIVE_UNITS="").quiet(), "its own trade, closed after the check"
+
+
 def test_a_day_that_was_never_reported_in_does_not_turn_the_check_green(tmp_path: Path) -> None:
     r = turnup(tmp_path, FULL, "1630", [GENESIS, ended(FULL)], STUB_ACTIVE_UNITS="")
     assert not r.telegram and (r.ok, r.fail) == (0, 1), "09:30 paged it; no second page, and no green"
