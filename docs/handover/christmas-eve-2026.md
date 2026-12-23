@@ -1,128 +1,217 @@
-# Owner decisions and open work, Thu 24 Dec 2026
+# Christmas Eve full-preparation session, 24 Dec 2026
 
-Written Thu 24 Dec 2026, 08:45 Sydney (Wed 23 Dec, 16:45 New York). For the owner, who answers part 1, and for the
-deployment lead, who works through part 2 in order.
+Written Thu 24 Dec 2026, about 09:00 Sydney (Wed 23 Dec, 17:00 New York). For the owner, who answers part 2, and for
+the deployment lead, who works through parts 3 to 5.
 
-This page adds no rule. The runbook ([deploy-paper-2026-12-22.md](deploy-paper-2026-12-22.md)) and the handover
-([handover-armed-paper-2026-12-23.md](handover-armed-paper-2026-12-23.md)) hold the commands and the eight gates.
-Where this page differs from them, they win. Their dates are Wednesday's: correct every date before using a step.
+## Why this session matters
 
-**Read** means read from GitHub for this page. **Not known** means it can only be read on the host, by the owner.
+The owner decided on 24 Dec to deploy today and run the New York half day of Thu 24 Dec armed on paper, from end to
+end, and to treat it exactly like real trading. Its purpose is to expose every loophole, drawback and missing piece now,
+fix them over the weekend, and make Mon 28 Dec the first clean, full session. A short session is not a reason for less
+care: a fault found tonight is the result we want, provided it is recorded.
 
-## State
+**The eight gates are unchanged.** None is recorded as passed yet. A gate that is NO or not known means the session runs
+disarmed, which still exercises everything but the orders.
+
+## How to use this page
+
+- It adds no rule. The runbook ([deploy-paper-2026-12-22.md](deploy-paper-2026-12-22.md), "RB") and the handover
+  ([handover-armed-paper-2026-12-23.md](handover-armed-paper-2026-12-23.md)) hold the commands and the gates. Where
+  they are wrong, part 3 says so with evidence, and the lead corrects them there.
+- Six specialists read all nine repositories and three fresh reviewers then tried to disprove the findings. Only code,
+  documents and test rigs were used. **Nothing on the host or at the broker was checked.**
+- **Reproduced**: shown in a test rig by a reviewer. **Read**: the code path was read and holds. Findings the second
+  round did not cover are marked **one review**.
+- No dollar figure and no account number goes on this page or into the pull request: the repository is public.
+- Sydney is 16 hours ahead of New York.
+
+## 1. State
 
 | What | State | Basis |
 |---|---|---|
 | QD-EXP-0004 and QD-DEC-0005 | ACCEPTED on research `integration` (749c5d3); still PROPOSED on `main` (b764e6f) | Read |
 | `LATCH_BUILDS` and `EVIDENCE_BUILDS` | both empty, so gate 7 is open | Read |
 | Not yet on `main` | research #35, #36, #37; console #81, #82; one docs commit each in infra and execution | Read |
-| Which versions the host runs, and whether the paper deploy finished | not known | Host |
-| The eight gates | none recorded as passed | Read |
+| What the host runs, and how far yesterday's deploy got | **not known** | Host |
 
-## Part 1. Questions for the owner
+## 2. Questions for the owner
 
-Answer in a comment on this pull request, for example `Q1 A, Q2 B`. The lead writes each answer and its date into
-this page. No answer means the "until answered" line holds. Never write a dollar figure or an account number here.
+Answer in a comment, for example `Q1 A, Q3 A`. The lead writes the answer and date here. Without an answer, the "until
+answered" line holds.
 
-### Q1. Did you accept QD-EXP-0004 and QD-DEC-0005 yourself (research #37)?
+**Q1. Did you accept QD-EXP-0004 and QD-DEC-0005 yourself (research #37)?** Needed by 11:45 today.
+- A. Yes.
+- B. No, or not sure: the lead stops and the acceptance is reviewed.
+- Until answered: research is not released, so gate 7 stays NO. Answer: ______
 
-- **A.** Yes.
-- **B.** No, or not sure: the lead stops and the acceptance is reviewed before any release.
+**Q2. When is the first armed paper session?** Answered 24 Dec by the owner: **Thu 24 Dec New York, the half day**, if
+all eight gates pass. This also accepts that the canary runbook asks for a full-length day.
 
-Until answered: research is not released to `main`.
-Answer: ______
+**Q3. What do we do if an arming is refused tonight?** The safe answer and the answer that protects Monday's score
+differ (finding S1).
+- A. While you are awake and watching, leave the refused arming standing and fix the cause; it then arms **by itself**.
+  Disarm at once if the cause is not understood, if you stop watching, or at 03:30 Sydney. **Recommended.**
+- B. Always disarm at once. Safest and simplest, but Monday then scores `fail`.
+- Until answered: B. Answer: ______
 
-### Q2. When is the first armed paper session? (answered)
+**Q4. Do you accept that a fault tonight can make Monday's score `fail`, even if Monday itself runs perfectly?**
+QD-EXP-0004 counts everything from Wed 16:00 New York in Monday's session.
+- A. Yes. The rule stands, and the first session that can score clean may then be Tue 29 Dec. **Recommended:** changing
+  a scoring rule hours before the session it judges weakens the evidence.
+- B. No: run tonight disarmed. This removes the arming risks, though an execution fault still counts.
+- Until answered: the lead asks again before arming. Answer: ______
 
-- **A.** Mon 28 Dec New York (from 01:30 Tue 29 Dec Sydney), a full-length day and the first one QD-EXP-0004 scores.
-- **B.** Thu 24 Dec New York (from 01:30 Fri 25 Dec Sydney), a half day, armed on paper from end to end but not scored.
+**Q5. What must paper show before real money?** Your plan is ten clean armed paper sessions. D-032 item 10 says paper does
+not count toward P5's ten clean sessions, which are **live** ones after day one, and QD-EXP-0004 leaves the paper
+threshold to you.
+- A. Ten full paper sessions scored `pass`, **and** the go-live checklist and P5 preconditions. **Recommended.** Say
+  whether the ten must be in a row; the recommendation is ten in total, restarting after a `FAIL` on R1 or R3.
+- B. Another number or another meaning of "clean".
+- Until answered: no live arming. Answer: ______
 
-Answer: **B** (the owner, 24 Dec 2026). The half day is there to find what is missing, the weekend is for the fixes,
-and Mon 28 Dec is the first full, scored session. The eight gates are unchanged: a gate that is NO or not known means
-the half day runs disarmed, which still exercises everything but the orders.
+**Q6. How will the live account fit your cap on one contract?** One entry may use at most a quarter of equity, so live
+needs four times the cap. Paper has far more, so it can take trades live would refuse.
+- A. Fund live to at least four times the cap before P5.
+- B. Lower the cap, on paper too, and accept fewer trades.
+- C. Decide after the paper sessions.
+- No recommendation: it is your money. Until answered: no live arming. Answer: ______
 
-### Q3. What must paper show before real money?
+**Q7. When is the console fix #82 released?** The false all-clear is narrower than first thought: mainly shares delivered
+by an exercise or assignment, which would show the next business day.
+- A. In today's deploy if it is on `main` by 11:45, otherwise before Monday. **Recommended.**
+- B. Later: check the broker's positions page by hand until then.
+- Until answered: not deployed today. Answer: ______
 
-You plan to go live after ten clean armed paper sessions. D-032 item 10 says paper sessions do not count toward P5's
-ten clean sessions. Those ten are **live** sessions, after day one. QD-EXP-0004 sets no paper threshold and leaves it
-to you, so your ten need writing down as a separate rule.
+**Q8. Do you accept QD-DEC-0006 (the clone's scaled loss stops)?** A day on which the clone's own stop trips scores `fail`
+either way, because the scorer does not read the record.
+- A. Accept it and leave the scorer alone for now. **Recommended.**
+- B. Accept it and change QD-EXP-0004 and the scorer too, before the sessions they would score.
+- C. Do not accept it.
+- Until answered: it stays PROPOSED. Answer: ______
 
-- **A.** Ten scored paper sessions with the verdict `pass`, **and** the whole go-live checklist and the P5
-  preconditions. P5's own ten live sessions stay as they are. **Recommended.**
-- **B.** Another number, or another meaning of "clean": say which.
+**Q9. Who runs repairs on the host (D-034, #180)?**
+- A. You run every repair from a runbook, count the need for four weeks, then decide again. **Recommended.**
+- B. Some repairs run without asking you: this needs a new design and a change to D-030.
+- Until answered: D-030 stands. Answer: ______
 
-If A or B: must the ten be in a row, or ten in total? Recommended: ten in total, with the count starting again after
-a `FAIL` on R1 (a stop resting in time) or R3.
+## 3. Findings
 
-Until answered: no live arming.
-Answer: ______
+### Before the deploy
 
-### Q4. How will the live account fit your cap on one contract?
-
-One entry may use at most a quarter of equity, so the live account needs four times that cap. The paper balance is
-far larger, so paper can take trades that live would refuse.
-
-- **A.** Fund the live account to at least four times the cap before P5. A larger buffer keeps it true after a loss.
-- **B.** Lower the cap to a quarter of the live equity or less, on paper too, and accept fewer trades.
-- **C.** Decide after the paper sessions.
-
-No recommendation: it is your money. Paper matches live only under A or B.
-Until answered: no live arming. Paper is not held back.
-Answer: ______
-
-### Q5. Do you accept QD-DEC-0006 (the clone's scaled loss stops)?
-
-It is still PROPOSED. Accepting it records the difference, but the scorer does not read it: a day on which the
-clone's own day stop trips still scores `fail`.
-
-- **A.** Accept it, and leave the scorer as it is. **Recommended** for Monday: no scoring rule changes just before the
-  first scored session.
-- **B.** Accept it, and have the scorer treat such a day as explained. This needs a change to QD-EXP-0004 and to the
-  scorer, released before the sessions it would score.
-- **C.** Do not accept it.
-
-Until answered: it stays PROPOSED and such a day scores `fail`.
-Answer: ______
-
-### Q6. Who runs repairs on the host (D-034, #180)?
-
-- **A.** You run every repair, and a suggestion comes from a runbook. Count for four weeks how often one was needed,
-  then decide again. This is what #180 now proposes. **Recommended.**
-- **B.** Some repairs run without asking you. This needs a new design and a change to D-030.
-
-Until answered: D-030 stands and nothing is built.
-Answer: ______
-
-### Q7. Is the console safety fix (#82) released before the first armed session?
-
-Without it the console can show an all-clear while the broker holds a position that no engine lists.
-
-- **A.** Yes, release and deploy it first. **Recommended.**
-- **B.** No: check positions at the broker directly until it is out.
-
-Until answered: the lead prepares the release and does not deploy it.
-Answer: ______
-
-## Part 2. Work for the lead, one item at a time
-
-An item is done only when its evidence is written beside it. Merges to `main`, host commands, keys, dollar figures,
-arming and disarming are the owner's. Give him one command at a time.
-
-| # | Item | Needs | Done when |
+| # | Finding | Evidence | Action |
 |---|---|---|---|
-| 1 | Establish what the host runs now, and that execution is disarmed | host output from the owner | the version of each app is written here |
-| 2 | Score the unscored sessions in order (21, 22, then 23 Dec), after the 16:45 New York reconcile has ended and **before** the deploy moves the clone's journal | item 1 | each day has a result, or the owner accepts its loss in writing |
-| 3 | Correct the dates in the runbook and the handover steps for today and for Mon 28 Dec | nothing | merged into `integration` |
-| 4 | Finish the paper deploy. Window today: 12:00 to 19:45 Sydney, rollback included | items 1 to 3 | gate 3 is YES, and execution's image digest is written down |
-| 5 | Put that digest into `LATCH_BUILDS` and `EVIDENCE_BUILDS` in research, with the test that pins them | item 4 | merged into `integration` on green checks |
-| 6 | The second research release: `integration` into `main`, then its deploy | Q1, item 5 | `main` shows both records ACCEPTED, and gate 7 is YES |
-| 7 | The console release with #82 | Q7 | deployed, health ok |
-| 8 | The other gates: the old connector to the paper account is off (2), figures and ceilings (6), checklist review (8) | the owner | each is YES with evidence |
-| 9 | The morning of the first armed session: pager check (4), arming check (5), the stop test at options level 2 (1) | items 4 to 8, Q2 | eight YES, or the session runs disarmed |
-| 10 | Write the answers to Q3 to Q6 into the records they belong to | the answers | each has its own pull request |
-| 11 | #177, #178, #175, #179, in that order; #181 follows #179. All are on hold | the first armed session is over | reviewed and merged, or closed |
+| D1 | Repeating the runbook on a part-updated host overwrites its own "before" files, and can label a paper journal `live-main`, so rollback has two candidates. Read | RB:171-175, 345, 410, 736 | Establish the host's state first (part 5). Skip finished steps; never repeat steps 1, 6.1 or 7 |
+| D2 | `qd-deploy` answers "nothing to do" and starts nothing when the release file already names that digest. An edited `api.json` is not loaded either. Read | `bin/qd-deploy:101-104` | `sudo qd-up` starts what is down. A running api needs a reviewed restart command (see #182) |
+| D3 | 21, 22 and 23 Dec must be scored, in order, **before** the clone's journal moves. Afterwards each gets a permanent `insufficient`, and any unscored day blocks Monday. Read | `bin/qd-rehearsal:172-191, 222`; research `jobs/cli.py:556, 744` | Score first. If a `live-main` clone folder already exists, stop and find each day's journal |
+| D4 | One research release can do the work of two: execution's `main` digest can go into both constants before the deploy. Tested | research `armed.py:277, 462`; `tests/test_armed.py:481` pins one of them | Freeze execution `main` (06194b5). If step 6.4 prints another digest, redo the constants |
+| D5 | Rollback of api, execution, market-data and base is refused from 19:45 Sydney, and `.previous` holds one step only. Read | `bin/qd-lib.sh:126-137, 389-401` | Save the full digests first; go or no-go at 17:30. For the api use `qd-rollback`, which handles the schema |
+| D6 | The unit install refuses while the backup runs: from 11:30, for up to two hours. Read | `systemd/qd-backup.timer`; `bin/qd-install-units:44` | Plan step 3 after it ends |
+| D7 | Runbook and handover carry full-day times, and an old `superseded_from`. The accepted value is 2026-12-24. Read | RB:149, 576-595, 691 | Use part 4. Correct the text, never the accepted record |
 
-Times for item 9, Sydney, the same on Fri 25 Dec and Tue 29 Dec: pager check 01:05, arming check 01:20, stop test 01:45,
-arming by 02:00. The stop test therefore leaves 15 minutes at most before arming.
+### At arming
 
-Any gate NO or not known: stay disarmed.
+| # | Finding | Evidence | Action |
+|---|---|---|---|
+| S1 | **RB:700 says to disarm on `ARM_REFUSED`. That makes Monday `fail` for good, even after a successful second arming.** Leaving the refused arming in place means it can arm by itself later. Reproduced in the scorer | research `armed_job.py:405, 662`; execution `gateway.py:935`; api `control.py:282` | Arm once, only after the 01:05 and 01:20 checks are clean. Then Q3 |
+| S2 | The console's green answer means the api recorded the arming, not that execution took it. Read | console `control-form.ts:160`; execution `gateway.py:953` | Wait for execution's own row to say armed, with no dispute |
+| S3 | Some arming figures are accepted but can never trade. One contract needs budget and per-trade loss of at least its full cost, max gross at least **twice** that, equity at least four times. Reproduced | execution `risk/guard.py:191` | Run the true-or-false check in part 5 |
+| S4 | The clone's own entries can stay off although the desk is armed, if reconcile was not clean when it started. Not always paged. Read | options-clone `runner.py:446` | Reconcile clean before 01:25. After it, the `off` list in the clone's `armed` line is empty, or only `not-armed` |
+| S5 | A failed clone session pages at high priority, not emergency. Whether it rings on a silent phone depends on the phone. The clone's worst cases do page as emergency. Read | `bin/qd-alert:67`; core `pushover.py:71` | Test it on the owner's phone, on silent, before arming. Confirm the heartbeat check exists |
+| S6 | The stop test must use a contract that expires after Thu 24 Dec, not after Wed 23. Read | handover, step I | Correct it. Arming after 02:00 is accepted tonight, so do not rush the test |
+| S7 | The recorded console sign-in lasts 6 hours. Read; the present setting was not checked | `docs/runbooks/p1-record.md:95` | Sign in again after 23:00, on both devices |
+
+### While a trade is open
+
+| # | Finding | Evidence | Action tonight |
+|---|---|---|---|
+| T1 | **An exit that cannot go out at once is never sent again**, by the gateway or by the clone, its forced flatten included. The resting stop stays until the close. Reproduced twice | execution `oms/manager.py:866, 901, 937`; options-clone `intent_book.py:375` | "Exiting" with no sell at the broker after 60 seconds: Kill 3. It worked in the rig, and can take 5 minutes |
+| T2 | **If execution dies just after the broker accepts an order, a restart loses the link to it, and Kill 3 cannot close the position.** Reproduced twice | execution `oms/manager.py:524, 957, 974` | No restart while a trade or order is open. If it dies: cancel the orphan order at the broker, then Kill 3 |
+| T3 | **One failed quote read sells a healthy position as `blind`.** The rule is meant to wait 120 seconds, but needs a position mark that execution never sends. Reproduced | options-clone `decide.py:366`, `intents.py` (`mark=None`); `config/options_clone.yaml:41` | Record every `blind` exit as suspect |
+| T4 | After any execution restart, up to 2 minutes pass without exits, new stops or Kill 3. A stop already resting stays. Reproduced | execution `lease/lease.py:33` | Wait it out; do not restart again |
+| T5 | After a market-data restart or reconnect past 20:00 Sydney, a name outside the ten defaults (GOOGL, PLTR, AVGO) can read "halt unknown" all session. That blocks entries and can set off T1. Reproduced | market-data `halts.py`, `settings.py:16` | Finish restarts before 20:00. Check the halt state of every focus name before 02:00 |
+| T6 | The emergency flatten card says to open the **live** account. Read | `docs/runbooks/kill-and-flatten.md:62` | Tonight it is the **paper** account. Correct the card before arming |
+| T7 | **A paper position can stay open over Christmas** if a host, feed or broker fault lasts to the close. Option stops lapse at 05:00 Sydney, and nothing can be sold until Monday's open. Read | execution `protect/orders.py:4`; `oms/manager.py` | The owner reads the paper account's positions from 04:25 to 05:00 |
+
+### For Monday
+
+| # | Finding | Evidence | Action |
+|---|---|---|---|
+| M1 | These events from Wed 16:00 New York on make Monday `fail`: an arming never taken, any disarm by execution (a true loss latch included), a lost page, a new journal after an arming. An owner disarm **after** execution took the arming does not. Reproduced in the scorer | research `armed_job.py:209, 405, 662`; `armed.py:201-234` | Never move, re-initialise or edit execution's journal after tonight's arming |
+| M2 | The clone refuses a stale quote under a name the scorer does not know, so a missed entry the lab took is unexplained and Monday fails. Read twice | market-data `quality.py:56`; options-clone `chain.py:260`; research `session.py:200` | Fix, or register the mapping |
+| M3 | A slow poll refuses the freshest quotes as `future-quote`, and that signal is lost. Read twice | options-clone `runner.py:852, 890` | Read the clock again after the chain read |
+| M4 | Monday scores `insufficient` without the lab's `plans/` folder beside its `decisions/` folder, or without execution's page ledger and alert state. One review, run in the scorer | `bin/qd-rehearsal:486` | Add the copy step; confirm both files exist |
+| M5 | Execution's `unprotected` and `stop_slippage` latches and the reconcile block survive the weekend and refuse arming. The clone's drawdown latch survives too: the desk arms and the clone never enters. Read twice | execution `latches.py:35`, `eod.py:79`; options-clone `limits.py:155` | List them after 08:45 Friday |
+| M6 | A new execution image over the weekend needs its digest added to the constants and research deployed again. One review | research `armed.py` | Include it in the fix plan |
+
+## 4. The session, minute by minute
+
+Read from the code and the timers, and checked twice. The timers installed on the host were not checked.
+
+| New York, Thu | Sydney, Fri | What |
+|---|---|---|
+| 09:05 | 01:05 | Pager check (gate 4) |
+| 09:20 | 01:20 | Arming check (gate 5) |
+| 09:25, 09:30 | 01:25, 01:30 | The clone prepares; the market opens |
+| 09:45 | 01:45 | Stop test (gate 1), then arm only on eight YES |
+| 10:00 to 11:30 | 02:00 to 03:30 | New entries. One sent near the end can fill minutes later |
+| 11:45 | 03:45 | Contracts expiring that day are closed |
+| 11:55 | 03:55 | Do-not-exercise sweep |
+| 12:10, 12:20 | 04:10, 04:20 | The clone closes the rest, then checks it is flat |
+| 12:25 | 04:25 | Emergency page if the clone still holds something. The owner starts reading positions |
+| 12:50 | 04:50 | Execution's own backstop closes anything left |
+| 13:00 | 05:00 | Close. Option stops lapse |
+| 16:45 | 08:45 | End-of-day reconcile |
+
+**No trade is not a failed rehearsal**, but it proves less. Good without a trade: the clone's `armed` line says half day,
+decisions run from 10:00 to 11:30, it verifies flat at 12:20, writes `session_end`, and the reconcile is clean. Orders,
+the resting stop, exits and fill pages then stay **untested** and are recorded as such. Do not raise the cap to force a
+trade.
+
+## 5. Work for the lead, in order
+
+An item is done only when its evidence is written beside it. Merges to `main`, host commands, keys, figures, arming and
+disarming are the owner's: give him one command at a time and say what a pass looks like. Times are Sydney, today, and
+are targets except the 12:00 opening and the 19:45 hard stop.
+
+| # | By | Item | Done when |
+|---|---|---|---|
+| 1 | now | Challenge this page: try to disprove parts 3 and 4 and record what fails | each finding is kept, corrected or struck |
+| 2 | now | The host's state, with the read-only commands below | versions, account and journal labels written in part 1; execution is disarmed |
+| 3 | 11:30 | Score 21, 22 and 23 Dec in order (D3) | three results, or the owner accepts a loss in writing |
+| 4 | 11:45 | Q1 answered; digest into both constants and the test; one research release (D4); console if Q7 is A | research `main` is green and shows both records ACCEPTED |
+| 5 | 11:45 | Correct RB, handover and flatten card: D7, S1, S6, T6 | merged into `integration` |
+| 6 | 12:00 | Save full digests and "before" files under new names (D1, D5) | written down |
+| 7 | 17:00 | The deploy by the runbook, one step at a time, after the backup ends; not 14:30 to 15:00 | runbook step 9 is green: gate 3 |
+| 8 | 17:30 | Go or no-go | the owner's word; any rollback ends by 19:45 |
+| 9 | 20:00 | No more market-data restarts (T5); phone test (S5); arming figures (S3); old connector off (gate 2); checklist (gate 8) | each written as YES or NO |
+| 10 | Fri 01:05 on | Part 4 with the owner | eight YES and armed, or disarmed with the reason |
+| 11 | Fri 09:00 | Session report: every fault, page, refusal, latch and `blind` exit, with times | added to this page |
+| 12 | weekend | Fix T1, T2, T3, M2, M3 and what tonight adds: a failing test first, two reviews for execution, then M6 | released and deployed by Mon 19:45 |
+| 13 | Mon | The eight gates again for the full session, with full-day times | eight YES, or disarmed |
+
+After the first armed session: #177, #178, #175, #179 in that order, then #181. All are on hold until then.
+
+If the fixes in item 12 are not proven by Monday 17:30 Sydney, the lead says so plainly and the owner decides whether
+Monday is armed.
+
+### Read-only host commands (the owner runs them, one at a time)
+
+```bash
+sudo qd-status
+sudo git -C /srv/quantdesk/infra rev-parse HEAD
+sudo tail -n 40 /srv/quantdesk/deploy/deploys.jsonl
+sudo sh -c 'ls -ld /srv/quantdesk/execution* /srv/quantdesk/options-clone* /srv/quantdesk/owner/*/*'
+sudo head -1 /srv/quantdesk/execution/journal/execution.jsonl | jq '{type,account_ref,ts}'
+sudo jq '{env, allow:(.allow|keys)}' /srv/quantdesk/policy/accounts.json
+sudo ls /srv/quantdesk/research/research/reports/rehearsal/options_clone/
+sudo sha256sum /srv/quantdesk/policy/paper-figures.json
+ls -l ~/*.before ~/paper-*
+```
+
+The hash must equal `paper_figures_sha256` in QD-EXP-0004. Never make the figures file again: a new one has a new hash.
+
+S3's check prints only `true` or `false`. It assumes the budget is the cap on one contract:
+
+```bash
+sudo jq '.arm.budgets[0].usd as $b | .arm.max_gross_usd >= 2*$b and .arm.per_trade_max_loss_usd >= $b and .paper_balance_usd >= 4*$b and .arm.max_positions == 1' /srv/quantdesk/policy/paper-figures.json
+```
