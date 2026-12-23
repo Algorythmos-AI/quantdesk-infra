@@ -120,6 +120,8 @@ gcloud --configuration=qd-reader storage cat "$f"
 ```
 Check the time on its first line. Older than 20 minutes: say so, and do not call it the present state.
 
+To have it read twice a day: [daily-check.md](daily-check.md).
+
 ## Turn it off
 
 On the host, `sudo rm /etc/quantdesk/report-bucket`: no further report. To end the reader's access at once, in Cloud
