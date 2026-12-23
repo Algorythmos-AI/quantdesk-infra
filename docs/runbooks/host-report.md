@@ -45,8 +45,8 @@ It needs a decision record of its own (`docs/decisions/`), and two independent r
 infra checkout's commit; the last 40 log lines of each since four days, except
 the secrets units and the pager; the last 40 lines of the containers of execution, the api, market-data and the console
 (a request the api answered, or a document it stored, without an error is counted, not shown); the size, the last write and the last 40 lines of the clone's and execution's
-journals, named fields only (`FIELDS` in `bin/qd-report`), and the lines before those counted by day and event (an arming, a disarm and its code, an order's kind); the
-names and sizes of the clone's last decision files; whether the installed helpers and units are those of the checkout.
+journals, named fields only (`FIELDS` in `bin/qd-report`), and the lines before those counted by day and event (an
+arming, a disarm and its code, an order's kind); the names and sizes of the clone's last decision files; whether the installed helpers and units are those of the checkout.
 
 - **Not in it:** any owner file (`policy/`, `owner/`), and any field that is not named, in a journal or in a JSON log
   line. The engines print their whole journal to the log, so both go through the same list: no price, size, P&L, symbol
