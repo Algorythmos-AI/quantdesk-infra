@@ -189,7 +189,8 @@ Each in healthchecks.io's web UI, in the `quantdesk` project. No step here reads
    each. You should see both integrations on each of those checks, and Telegram alone on the WARN checks.
 5. **Around host work** ([D-031](../docs/decisions/D-031-second-pager.md), item 8): pause the URGENT checks before a
    deploy or `qd-install-units`, and resume them afterwards, so a planned gap in the pings does not ring the emergency
-   channel.
+   channel. A resumed check says nothing until its first ping, so a job that never starts would stay silent: after resuming
+   one, run `sudo qd-hc-ping <check>` once on the host and see it turn green.
 6. **End-to-end test, with the iPhone on silent and in Sleep focus:** run the dead-man drill of
    [../docs/runbooks/owner-p1-checklist.md](../docs/runbooks/owner-p1-checklist.md) ("The dead-man page fires") on
    `qd-drill`: unpause it, ping it once, then stop pinging. When it goes down the phone must ring through silent and

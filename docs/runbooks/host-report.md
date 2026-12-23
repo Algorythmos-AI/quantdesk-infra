@@ -45,12 +45,13 @@ It needs a decision record of its own (`docs/decisions/`), and two independent r
 infra checkout's commit; the last 40 log lines of each since four days, except
 the secrets units and the pager; the last 40 lines of the containers of execution, the api, market-data and the console
 (a request the api answered, or a document it stored, without an error is counted, not shown); the size, the last write and the last 40 lines of the clone's and execution's
-journals, named fields only (`FIELDS` in `bin/qd-report`), and the lines before those counted by day and event; the
-names and sizes of the clone's last decision files; whether the installed helpers and units are those of the checkout.
+journals, named fields only (`FIELDS` in `bin/qd-report`), and the lines before those counted by day and event (an
+arming, a disarm and its code, an order's kind); the names and sizes of the clone's last decision files; whether the installed helpers and units are those of the checkout.
 
 - **Not in it:** any owner file (`policy/`, `owner/`), and any field that is not named, in a journal or in a JSON log
   line. The engines print their whole journal to the log, so both go through the same list: no price, size, P&L, symbol
-  or order id from either. An error keeps its class, not its text.
+  or order id from either. An error keeps its class, not its text. A name or a code is one word: a sentence there is
+  left out.
 - **A plain-text line of an app** (its jobs and its container) is left out; an error keeps its class. Only the lines of
   systemd and of this repository's own helpers are copied as text. The bucket is private all the same.
 - `level` leaves only as a log's level: the clone's journal uses the same name for a price. Fractions never leave.
@@ -92,22 +93,29 @@ repository. Not yet run against Google Cloud: check each answer.
    echo '<BUCKET>' | sudo tee /etc/quantdesk/report-bucket >/dev/null
    sudo systemctl start qd-report.service; sudo journalctl -u qd-report -n 3 --no-pager
    ```
-   Read: `qd-report: sent <n> characters`. **Read the first report yourself**, whole, before step 4. Its
-   status section must not say `UNREADABLE`: then `qd-status` is too slow under the unit's limits.
+   The first command can stay silent for up to 10 minutes: wait. Read: `qd-report: sent <n> characters`. **Read the
+   first report yourself**, whole, before step 4, in Cloud Shell (`B` as in step 2):
+   ```bash
+   gcloud storage cat "$(gcloud storage ls "gs://$B/reports/" | tail -1)"
+   ```
+   Its status section must not say `UNREADABLE`: then `qd-status` is too slow under the unit's limits.
 4. **The reader, on the Mac**, in a configuration of its own:
    ```bash
    gcloud config configurations create qd-reader
    gcloud auth login <READER_EMAIL>
    ```
    Then switch back: `gcloud config configurations activate <the one used before>`.
-5. **Prove the walls**, on the Mac. The first must work. The other two must each answer `PERMISSION_DENIED`; any other
-   error (no project set, an API not enabled) proves nothing:
+5. **Prove the walls**, on the Mac. The first must work. The other three must each be refused for want of a permission
+   (`PERMISSION_DENIED`, `does not have ... access`, or `Required '...' permission`); any other error (no project set, an
+   API not enabled) proves nothing:
    ```bash
    B=<BUCKET>; P=<PROJECT_ID>     # again: the values set in Cloud Shell are not here
    gcloud --configuration=qd-reader storage ls "gs://$B/reports/"
    gcloud --configuration=qd-reader secrets list --project="$P"
    gcloud --configuration=qd-reader compute instances list --project="$P"
+   echo x | gcloud --configuration=qd-reader storage cp - "gs://$B/reports/wall-test.txt"
    ```
+   If the last one works, the reader can write: stop, and take its access away ("Turn it off").
 
 **The owner's own login must not sit on the machine where an agent runs commands.** `gcloud` keeps every signed-in
 account in one folder, so an agent there could pick the owner's. Do the owner's QuantDesk work in Cloud Shell, and on
@@ -133,8 +141,9 @@ To have it read twice a day: [daily-check.md](daily-check.md).
 ## Turn it off
 
 On the host, `sudo rm /etc/quantdesk/report-bucket`: no further report, and one being made is not sent. An upload that has
-already begun ends; `sudo systemctl stop qd-report.service` ends that too. To end the reader's access at once, in Cloud
-Shell, run step 2's last line with `remove-iam-policy-binding` in place of `add-iam-policy-binding`.
+already begun ends; `sudo systemctl stop qd-report.service` ends that too, and may page `qd-report failed`. To end the
+reader's access at once, in Cloud Shell, set `B` again and run step 2's last line with `remove-iam-policy-binding` in
+place of `add-iam-policy-binding`. Reports already sent stay until they are 14 days old.
 
 ## When no report comes
 
@@ -142,10 +151,10 @@ Shell, run step 2's last line with `remove-iam-policy-binding` in place of `add-
 
 | Line | Meaning |
 |---|---|
-| `a secret's value is in what the report is made of` | **an exposed secret.** Turn the report off, find the line in the logs on the host, rotate that secret ([secret-rotation.md](secret-rotation.md)), then clear the old log lines before turning it on again: the search does not know a value that was rotated away |
+| `a secret's value is in what the report is made of` | **an exposed secret.** Turn the report off, or it pages again every hour. Rotate that secret ([secret-rotation.md](secret-rotation.md)). Leave the report off and tell the agent: the old value is still in a log. **Never edit or delete a journal**: its lines are chained, and it is the record of the trades |
 | nothing, and the unit was skipped | the switch file is not there |
 | `a rendered secret is too short to search for` | the named file holds fewer than 8 characters: a wrong value, most likely |
 | `a rendered secret is missing` | the secrets are not all rendered: `sudo qd-status` |
 | `not sent: <an error's name>` | a fault in the report itself: tell the agent, nothing that trades depends on it |
-| nothing, and the unit failed with `timeout` | systemd stopped it: the host is very slow. It pages as `qd-report failed` too |
+| none of these, and the unit failed (`timeout`, `oom-kill`, `signal`) | systemd or somebody stopped it: the host is very slow, or it was stopped by hand. It pages as `qd-report failed` too, and is not a leak |
 | `the bucket answered 403` | the host's right to add to the bucket is missing (step 2) |
