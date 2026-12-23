@@ -55,9 +55,15 @@ others'). When an app adds, removes or re-prioritises a page, its row changes he
 | Page (title) | Sent by | Tier | The one first action |
 |---|---|---|---|
 | `qd-execution… failed` (any execution job or unit; `qd-execution-arm-window-check` is skipped, and pages nothing, on a day market-data's calendar confirms has no session: `qd-session-today`, its ExecCondition) | `qd-alert@` | URGENT | Alpaca app: positions and their stops; then [incident.md](incident.md) |
+| `qd-options-clone-session failed`, `qd-options-clone-exits failed` (the exits-only unit started by hand) | `qd-alert@` | URGENT | no bot runs and systemd will not start it again. Alpaca app: any open position and its stop; then [incident.md](incident.md), "session started again" |
 | `qd-firewall failed` | `qd-alert@` | URGENT | Docker does not start without it: `journalctl -u qd-firewall`, then [reboot.md](reboot.md), section 5 |
 | `qd-clock-check failed` | `qd-alert@` | URGENT | `chronyc tracking` and `chronyc sources`; do not arm until the offset is under 100 ms |
 | `qd-anchor failed` | `qd-alert@` | URGENT | `journalctl -u qd-anchor`; fix before the next session ([backup-restore.md](backup-restore.md)) |
+| `options bot has not turned up` | `qd-clone-turnup`, 09:30 New York | URGENT | `journalctl -u qd-options-clone-session`: the bot's journal has no `armed` line today. It tries until 09:58; first entries are at 10:00 |
+| `options bot reported in, then stopped` | `qd-clone-turnup`, 09:30 and 13:30 | URGENT | Alpaca app: any open position and its stop; then `journalctl -u qd-options-clone-session` |
+| `options bot did not finish its day` | `qd-clone-turnup`, 16:30 (13:30 on a half day, and again at 16:30) | URGENT | Alpaca app: any open position and its stop; then `journalctl -u qd-options-clone-session` |
+| `options bot stopped with a trade open` | `qd-clone-turnup`, 16:30 (13:30 on a half day) | URGENT | Alpaca app: is the position open, and does it have its stop? The bot has ended and manages nothing |
+| `options bot check could not run` (the journal or the New York time cannot be read), `qd-clone-turnup failed` | `qd-clone-turnup`, `qd-alert@` | URGENT | `journalctl -u qd-clone-turnup` and `journalctl -u qd-options-clone-session`: is the bot up? |
 | `<app> is down: deploy and rollback both failed` | `qd-deploy` | URGENT | `sudo qd-status`; anything open at the broker: [kill-and-flatten.md](kill-and-flatten.md) |
 | `<app> is down: rollback failed` | `qd-rollback` | URGENT | the same |
 | `base services unhealthy after deploy` | `qd-deploy base` | URGENT | `sudo qd-status`, section "base services" |
@@ -104,7 +110,8 @@ and job pings added with #57. A check added there gets its row here in the same 
 | `qd-market-data-prune` | WARN | sessions past retention stay on disk; nothing is lost. `journalctl -u qd-market-data-tape-prune` (the `tape prune` line: `deleted_sessions` and the reason codes), then `qd-disk` |
 | `qd-api-audit-anchor`, `qd-api-health-digest` | WARN | `journalctl -u qd-api-<job>`, then the console |
 | `qd-backup`, `qd-restore-test` | WARN | fix before the next session ([backup-restore.md](backup-restore.md)) |
-| `qd-options-clone-session`, `qd-execution-expiry-sweep`, `qd-execution-eod-reconcile` (created when their jobs leave `jobs/parked/`) | URGENT | the session or the sweep did not run: [incident.md](incident.md), the row for it |
+| `qd-options-clone-session` | URGENT | the options bot is absent (its own page says how), or the turn-up check did not run: `journalctl -u qd-clone-turnup`, then `journalctl -u qd-options-clone-session` |
+| `qd-execution-expiry-sweep`, `qd-execution-eod-reconcile` (created when their jobs leave `jobs/parked/`) | URGENT | the sweep or the reconcile did not run: [incident.md](incident.md), the row for it |
 | `qd-drill` | none | the owner's own drill; paused afterwards |
 
 ## Pages sent by the apps

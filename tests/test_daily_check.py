@@ -55,3 +55,17 @@ def test_it_reads_and_does_nothing_else() -> None:
     assert commands[0].startswith("TZ=America/New_York date ")
     assert all(re.match(r"gcloud --configuration=qd-reader storage (ls|cat) ", c) for c in commands[1:])
     assert DOC.count("gs://") == DOC.count("gs://<BUCKET>/"), "no real bucket name in a public repository"
+
+
+def test_every_field_and_event_it_reads_can_leave_the_host() -> None:
+    fields = re.search(r"FIELDS = frozenset\((.*?)\.split", REPORT, re.S)
+    assert fields is not None
+    assert {"flat", "event", "codes", "code"} <= set(re.findall(r"\w+", fields[1])), "a field it judges by"
+    assert "earlier: " in REPORT and '"earlier:"' in PROMPT
+    assert "those of this checkout" in REPORT and "those of the checkout" in PROMPT
+
+
+def test_a_report_from_before_the_last_checks_is_refused() -> None:
+    """Reports are made at :03, :13 and so on: an older one passes the 20-minute rule but not the jobs it must show."""
+    assert "OnCalendar=*:03/10" in (ROOT / "systemd" / "qd-report.timer").read_text()
+    assert "before 09:21 New York in the MORNING, or before 16:51 New York in the EVENING" in PROMPT
