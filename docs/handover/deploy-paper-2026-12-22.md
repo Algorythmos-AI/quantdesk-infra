@@ -327,6 +327,7 @@ hourly `jwks-refresh` refuses the new file and pages, and so would the api at it
 you retry. That is not a failed deploy.
 
 If `qd-deploy` exits 1 and its line says the pull failed and nothing changed, nothing changed: treat it as exit 2.
+**On 24 Dec do not run the `qd-up` below; stop and ask the lead** (the api and the console are already deployed).
 Any other exit 1 (the old api refuses the new `api.json`, so its automatic rollback fails too): `sudo cp -a ~/api.json.before /srv/quantdesk/api/config/api.json && sudo qd-up`, then
 stop and go to the rollback. `qd-up` starts every released app that is not running, the old execution included (down
 since step 2, its release still Monday's image, the live pair still rendered until step 6.2). Stop it again at once:
@@ -407,6 +408,10 @@ The clone's release with its own loss stops (options-clone #43, release PR #44) 
 (§0.1 row 7). `qd-main-digest` below names whatever `:main` is at that moment and logs the commit it was built
 from: read that line, it must start `1ca288a` for gate 6.
 
+**STOP. Before running this block,** count the `session_end` rows of each past session not yet scored. A day that has
+one is scored before the block's `mv` (it needs step 6.4's new execution journal); afterwards it can only read
+`insufficient`.
+
 ```bash
 sudo install -d -m 0755 /srv/quantdesk/owner/options-clone
 echo 'account_ref: paper-main' | sudo tee /srv/quantdesk/owner/options-clone/account.yaml >/dev/null
@@ -420,11 +425,8 @@ d=$(sudo qd-main-digest options-clone); echo "$d"; sudo qd-deploy options-clone 
 sudo qd-job options-clone init-journal job init-journal
 ```
 
-Then start the clone's timers, which no other step does: `sudo systemctl start 'qd-options-clone-*.timer'`. Without
+Then start the clone's timers: `sudo systemctl start 'qd-options-clone-*.timer'`. Without
 them its session job does not run.
-
-Before this step's `mv`, count the `session_end` rows of each past session not yet scored. A day that has one is scored
-before the `mv` (it needs step 6.4's new execution journal); afterwards it can only read `insufficient`.
 
 The clone's old state is moved aside because its saved plans carry the `live-main` ref, and its week P&L and drawdown
 latch read every saved plan.

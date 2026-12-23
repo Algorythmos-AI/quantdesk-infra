@@ -58,30 +58,40 @@ For an URGENT page in the night (in December a regular session is about 01:30 to
 to 05:00), when the console, the host or execution cannot be reached. A resting broker-side stop protects a position
 only until that day's close, and only if Orders shows it: check. One step at a time; do not skip ahead.
 
-**If the console still works, use Kill 3 there first**; it retries by itself. An order placed by hand is the last resort: while the desk is
-armed it can make execution disarm itself, and it can block the next arming. If you must place one and the console
-answers, press **Disarm** first. Getting flat always comes before the next session's score.
+**If the console still works, use Kill 3 there first**, and give it 5 minutes: it sells again by itself on every poll.
+An order placed by hand is the last resort. It can make execution disarm itself, and it can block the next arming; if it
+is the only way to get flat, do it anyway. Still not flat after 5 minutes:
+
+- **Console works:** press **Disarm**, then **Clear kill…**, "Lower it to kill 2", and wait 15 seconds. Under kill 3
+  execution would keep cancelling and selling against you. Then step 1 below.
+- **Console unreachable:** leave the kill as it is, and use the steps below.
 
 1. **Acknowledge** the page.
-2. **Open the Alpaca app on the account the desk trades.** During the paper sessions that is the **paper** account
-   ending JU0, not the live one; after the swap to live it is the live account. Read **Positions**, then **Orders**.
+2. **Open the Alpaca app on the account the desk trades.** During the paper sessions that is the desk's **paper** account
+   (the runbook of the session names it), not the live one; after the swap to live it is the live account. Read **Positions**, then **Orders**.
    - Taps to confirm (owner): how to switch to that account; where Positions and Orders are.
 3. **Nothing open** (no position, no working order): **stop.** Look at the host in the morning.
    An order working but no position: cancel that order, then stop.
 4. **A position open:** close it, one position at a time.
    1. A sell for it already working that you did not place: the desk is still flattening. Do not add a sell; read
-      Orders again in a minute.
+      Orders again in a minute. Two exceptions. **Console unreachable and the same position still open after 5
+      minutes:** check 2 below first; if there is a bid and no halt, cancel every working order on the contract, then
+      go on to 4. **Execution restarted with
+      the trade open,** Kill 3 on for 60 seconds, and both `RESTARTED_WITH_OPEN_TRADES` and `UNPROTECTED_NO_ROOM`
+      paged: cancel that one sell, add none, and let Kill 3 sell.
    2. Is there a bid, and is it trading? **No bid, or halted: stop here.** Leave its stop in place; never sell into
       a halt. Look again in a few minutes.
    3. **Cancel its resting stop first.** Wait until Orders shows it cancelled. (A sell sent while the stop still rests
-      is refused, or sells twice.)
+      is refused, or sells twice.) A running execution puts the stop back within 1 to 2 seconds, so the sell can be
+      refused for insufficient quantity: cancel the new stop and send the sell again at once.
    4. **Sell to close: limit at the bid.**
    5. Not filled in **about 30 seconds**: lower the limit **one step**, wait again, repeat. Change the one order;
       never send a second sell while one is working.
-   6. **Market order only as a last resort, never into a halt.**
+   6. **Options: never a market order.** Shares: a market order only as a last resort, never into a halt.
    - Taps to confirm (owner): cancelling one order; selling to close with a limit; changing a working order's limit;
      what a halt looks like in the app.
-5. **Then the host, when you can reach it:** `sudo qd-kill 1` (section 2), so nothing re-enters.
+5. **Then the host, when you can reach it:** `sudo qd-kill 1` (section 2), so nothing re-enters. If a higher
+   kill is already on, leave it.
    **Never re-arm before morning.** Write the incident then ([incident.md](incident.md)).
 
 **Expiry day** (options; New York time, read it from a New York clock on the phone; in December 14:45 New York is

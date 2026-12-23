@@ -116,7 +116,7 @@ struck. "Rig" means released code run offline. The changed advice below **replac
 | S6, T6 | KEPT | corrected in this pull request |
 | S7 | CORRECTED | Sign in at about 00:40, not 23:00: six hours from 23:00 ends at the close |
 | T1 | KEPT | The stop stays until Kill 3 or execution's own backstop at 04:50; both try again on every poll |
-| T2 | CORRECTED | Never cancel the resting stop first. Wait until execution is healthy and two minutes past its restart, then Kill 3. Only if it is not flat after 60 seconds, with `RESTARTED_WITH_OPEN_TRADES` and `UNPROTECTED_NO_ROOM` paged, cancel the one working sell in the app. Docker restarts execution by itself after a crash |
+| T2 | CORRECTED | Never cancel the resting stop first. Wait until execution is healthy and two minutes past its restart, then Kill 3. Only if it is not flat after 60 seconds, with `RESTARTED_WITH_OPEN_TRADES` and `UNPROTECTED_NO_ROOM` paged, cancel the one working sell in the app, and place no sell yourself: Kill 3 sells on its next poll. Never cancel into a halt or with no bid. Docker restarts execution by itself after a crash |
 | T3, M3 | CORRECTED | M3 also matters tonight: a poll more than 2 seconds behind makes a healthy position exit as `blind` (rig) |
 | T4, T7 | KEPT | An entry that fills in the two minutes after a restart has no stop until they end |
 | T5 | CORRECTED | The halt feed must be **connected** before 20:00, so the last market-data start is at 19:00. A later stream drop brings the fault back at any hour: read each exposed name's state again at 01:20 and 01:50 |
@@ -165,7 +165,7 @@ checklist, which puts it on a later day than the canary.
 | # | Finding | Evidence | Action tonight |
 |---|---|---|---|
 | T1 | **An exit that cannot go out at once is never sent again**, by the gateway or by the clone, its forced flatten included. The resting stop stays until the close. Reproduced twice | execution `oms/manager.py:866, 901, 937`; options-clone `intent_book.py:375` | "Exiting" with no sell at the broker after 60 seconds: Kill 3. It worked in the rig, and can take 5 minutes |
-| T2 | **If execution dies just after the broker accepts an order, a restart loses the link to it, and Kill 3 cannot close the position.** Reproduced twice | execution `oms/manager.py:524, 957, 974` | No restart while a trade or order is open. If it dies: cancel the orphan order at the broker, then Kill 3 |
+| T2 | **If execution dies just after the broker accepts an order, a restart loses the link to it, and Kill 3 cannot close the position.** Reproduced twice | execution `oms/manager.py:524, 957, 974` | No restart while a trade or order is open. If it dies: **do not cancel first**; follow the corrected T2 above |
 | T3 | **One failed quote read sells a healthy position as `blind`.** The rule is meant to wait 120 seconds, but needs a position mark that execution never sends. Reproduced | options-clone `decide.py:366`, `intents.py` (`mark=None`); `config/options_clone.yaml:41` | Record every `blind` exit as suspect |
 | T4 | After any execution restart, up to 2 minutes pass without exits, new stops or Kill 3. A stop already resting stays. Reproduced | execution `lease/lease.py:33` | Wait it out; do not restart again |
 | T5 | After a market-data restart or reconnect past 20:00 Sydney, a name outside the ten defaults (GOOGL, PLTR, AVGO) can read "halt unknown" all session. That blocks entries and can set off T1. Reproduced | market-data `halts.py`, `settings.py:16` | Finish restarts before 20:00. Check the halt state of every focus name before 02:00 |
