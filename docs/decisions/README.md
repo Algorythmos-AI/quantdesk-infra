@@ -10,7 +10,7 @@ One file per decision, `D-0NN-<short-name>.md`, where `D-0NN` is the organisatio
 D-016 and D-030). Each record has:
 
 - **Id, date, decided by.** The date is the day the owner decided, not the day the record was written.
-- **Status.** `decided` (the code does not follow it yet), `in effect` (it does), or `superseded by D-0NN`.
+- **Status.** `proposed` (a draft the owner has not decided: no code may follow it), `decided` (the code does not follow it yet), `in effect` (it does), or `superseded by D-0NN`.
 - **Context.** What made a decision necessary.
 - **Decision.** What was decided, in terms a reviewer can check against the code.
 - **Supersedes.** The earlier decision it replaces, if any.
@@ -32,3 +32,4 @@ D-016 and D-030). Each record has:
 |---|---|---|---|
 | [D-031](D-031-second-pager.md) | 2026-12-18 | Pushover joins Telegram for URGENT and ALERT pages (supersedes the 2026-12-05 paging decision) | decided |
 | [D-032](D-032-paper-account.md) | 2026-12-19 | QuantDesk trades the owner's own paper account before the live key (amends D-030) | decided; amended 22 Dec 2026 New York (its last section) |
+| [D-034](D-034-host-repairs.md) | not decided | Repairs on the host: an agent may suggest one, the owner does each one himself | proposed |
