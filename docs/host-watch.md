@@ -50,7 +50,7 @@ fail silently when the Mac sleeps.
 | | An agent | The owner |
 |---|---|---|
 | Read the report, find the cause, propose a fix by pull request | yes | |
-| Merge into `integration` | on green checks, after the first armed session and on the owner's word | until then, each one |
+| Merge into `integration` | only as the owner has said, see [host-report.md](runbooks/host-report.md) | yes |
 | Merge into `main`, install, deploy | never | yes |
 | Run a command on the server or in the cloud project | never | yes |
 | Arm, disarm, kill, place or cancel an order, change a limit, delete data | never | yes |
