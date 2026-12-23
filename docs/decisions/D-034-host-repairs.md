@@ -68,4 +68,4 @@ Nothing. D-030 stands unchanged: agents never restart a unit, reach the host, ar
 
 ## Consequences
 
-None in code. If accepted: one sentence in `host-report.md`, one line in the weekly review, and this status line.
+None in code. If accepted: one line in the weekly review, and this status line.
