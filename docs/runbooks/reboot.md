@@ -81,8 +81,11 @@ not running):
 
 ```bash
 sudo docker compose -p qd-<project> -f /srv/quantdesk/infra/compose/qd-<project>.yaml \
-  --env-file /srv/quantdesk/releases/<app>.env up -d --no-deps --wait <service>
+  --env-file /srv/quantdesk/releases/<app>.env restart <service>
 ```
+
+`restart`, not `up -d`: `up -d` leaves a running container whose settings did not change as it is, so an app that hangs
+would go on hanging. `restart` does not wait: check with `sudo qd-status` that it is running/healthy again.
 
 (`qd-platform` holds api and console: pass both `--env-file` lines. `sudo qd-deploy <app> <digest>` with the digest
 already running changes nothing and starts nothing.)
