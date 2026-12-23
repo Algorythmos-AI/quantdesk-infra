@@ -357,6 +357,7 @@ def test_a_trade_left_open_is_seen_at_midday_too(tmp_path: Path) -> None:
     wrong = calendar(HALF, [d for d in SESSIONS if d != HALF])
     r = turnup(tmp_path, HALF, "1330", left, STUB_CURL_ANSWER=wrong, STUB_ACTIVE_UNITS="")
     assert r.urgent(LEFT_OPEN), "the calendar says closed, the bot's own line says half day"
+    assert turnup(tmp_path, HALF, "1330", left[:2], STUB_CURL_ANSWER=wrong).urgent(NOT_ENDED)
     assert turnup(tmp_path, FULL, "1200", [armed(FULL), ended(FULL, "16:30", ("t1",))], STUB_ACTIVE_UNITS="").urgent(
         LEFT_OPEN
     )
