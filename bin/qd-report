@@ -64,7 +64,7 @@ DECISIONS = Path("options-clone/state/decisions")
 FIELDS = frozenset(
     "ts event type schema actor env reason_code code codes off armed half_day session run issued_at expires_at "
     "level status verdict result check passed ready attempt hint pushover telegram error "
-    "exc outcome loop rows missed lost rc ok".split()
+    "exc outcome loop rows missed lost rc ok flat".split()
 )
 # A log's level is a word. The clone's journal has a `level` too, and that one is a price.
 LEVELS = frozenset("debug info warning warn error critical fatal".split())

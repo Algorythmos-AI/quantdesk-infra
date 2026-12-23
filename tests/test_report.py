@@ -300,7 +300,7 @@ def test_the_fields_that_may_leave_are_exactly_these(rep: ModuleType) -> None:
     """A new name here needs a look at what every app writes under it: `level` was a price in one of them."""
     assert (
         " ".join(sorted(rep.FIELDS)) == "actor armed attempt check code codes env error event exc expires_at "
-        "half_day hint issued_at level loop lost missed off ok outcome passed pushover rc ready reason_code result "
+        "flat half_day hint issued_at level loop lost missed off ok outcome passed pushover rc ready reason_code result "
         "rows run schema session status telegram ts type verdict"
     )
 
@@ -558,3 +558,8 @@ def test_a_merged_but_not_installed_helper_is_named(
 def test_what_a_line_loses_at_the_cut_was_searched_first(rep: ModuleType) -> None:
     got = rep.run(["bash", "-c", f"printf '%0900d {SECRET}' 0"])
     assert SECRET not in rep.log_line(got) and SECRET in rep.RAW[-1]
+
+
+def test_a_day_that_did_not_end_flat_shows(rep: ModuleType) -> None:
+    rec = {"event": "verify_flat", "flat": False, "own_open": ["T1"], "held": ["ZZZQ"], "unplanned": 1}
+    assert json.loads(rep.fields(rec)) == {"event": "verify_flat", "flat": False}
