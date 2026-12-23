@@ -18,11 +18,14 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import html
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 from collections.abc import Iterator
@@ -34,13 +37,15 @@ RUN = Path("/run/quantdesk")
 PAGING = Path("/etc/quantdesk/paging")
 SWITCH = Path("/etc/quantdesk/report-bucket")
 SBIN = Path("/usr/local/sbin")
+UNITS = Path("/etc/systemd/system")
 
 BUCKET = re.compile(r"[a-z0-9][a-z0-9_-]{1,61}[a-z0-9]")
 UNIT = re.compile(r"qd-[a-z0-9@._-]+\.service")
 ABSENT = "__qd_absent__"  # qd-render-secrets' marker for a secret with no value
 SECRET_MIN = 8  # a shorter value would match ordinary text
 LINES = 40  # log lines per unit, and journal lines per journal
-TAIL_BYTES = 1_000_000
+TAIL_BYTES = 4_000_000  # of a journal: several days of it
+READ_BYTES = 4_000_000  # of one command's output, its end: the unit may use 256 MB
 MAX_BYTES = 1_000_000
 # The secrets units and the pager talk to the services that hold keys: their logs stay on the host.
 NO_LOGS = ("qd-secrets", "qd-alert@", "qd-report")
@@ -59,24 +64,33 @@ DECISIONS = Path("options-clone/state/decisions")
 FIELDS = frozenset(
     "ts event type schema actor env reason_code code codes off armed half_day session run issued_at expires_at "
     "level status verdict result check passed ready attempt hint pushover telegram error "
-    "exc outcome loop rows missed lost rc ok".split()
+    "exc outcome loop rows missed lost rc ok flat".split()
 )
 # A log's level is a word. The clone's journal has a `level` too, and that one is a price.
 LEVELS = frozenset("debug info warning warn error critical fatal".split())
 # The class of an error, never its text: `KeyError`, `httpx.ReadTimeout`. A symbol is all capitals, so it is not one.
 CLASS = re.compile(r"(?:[a-z_]\w*\.)*[A-Z][A-Za-z0-9_]*[a-z][A-Za-z0-9_]*")
 ERROR_LINE = re.compile(r"((?:[A-Za-z_]\w*\.)*[A-Z]\w*(?:Error|Exception|Timeout|Interrupt|Exit))(?::|$)")
-UNIT_LINE = re.compile(r"(\S+ \S+ ([^\s\[:]+)(?:\[\d+\])?: )(.*)")  # journalctl's short-iso: time, host, program
+UNIT_LINE = re.compile(r"(\S+ ([^\s\[:]+)(?:\[\d+\])?: )(.*)")  # journalctl's short-iso, no host name: time, program
+NOT_READ = re.compile(r"UNREADABLE: [\w.-]+: (?:exit -?\d+|[A-Za-z]+)|NOT READ: out of time")  # this script's own words
+BAD_JSON = (ValueError, RecursionError)  # a line nested a thousand deep is not a reason to send no report
+DAY_FILE = re.compile(r"\d{4}-\d\d-\d\d\.jsonl")
+EVENT = re.compile(r"[a-z][a-z0-9_]{0,59}")
+TS = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d\S{0,24}")
+FOLDER = re.compile(r"[\w.-]{1,80}")
 # Rendered like secrets, but names of places: curl prints the storage host when it cannot reach it. They are cut out of
 # the text; they do not stop the report, or a storage outage would page as an exposed secret for four days.
 PLACES = ("qd_r2_account_id", "r2_endpoint", "restic_repository")
 # Broker account numbers keep their last three characters; an id in UUID form goes whole.
 ACCOUNT = re.compile(
-    r"(?<![0-9a-z])(?:(?:PA(?=[0-9a-z]*\d)[0-9a-z]{4,10}|DU\d{3,8})([0-9a-z]{3})|\d{6,9}(\d{3}))(?![0-9a-z])(?! bytes)",
+    r"(?<![0-9a-z])(?:(?:PA(?=[0-9a-z]*\d)[0-9a-z]{4,10}|D?U\d{4,8}|acct\d{3,9})([0-9a-z]{3})|\d{6,9}(\d{3}))"
+    r"(?![0-9a-z])(?! bytes)",
     re.I,
 )
 # Our own helpers that run inside an app's job unit: the only lines of one, with systemd's, that are copied as text.
 HELPERS = ("qd-job: ", "qd-hc-ping: ", "qd-alert: ", "qd-session-today: ")
+# An app could print the same first word. No helper says a fraction, or a word of one to five capitals.
+TRADE_WORDS = re.compile(r"\b[A-Z]{1,5}\b|\d\.\d")
 UUID = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.I)
 DEPLOYER = re.compile(r"(?m)  by \S+$")  # qd-status names who deployed
 LOG_BUDGET_S = 120  # for all the logs together
@@ -93,37 +107,49 @@ class LeakError(RefusedError):
     """A secret's value is in what the report would be made of."""
 
 
-def run(argv: list[str], timeout_s: int = 45, *, errors_too: bool = False) -> str:
-    """The command's output. `errors_too`: with its stderr, where `docker logs` puts a container's stderr."""
-    err = subprocess.STDOUT if errors_too else subprocess.DEVNULL
-    try:
-        p = subprocess.run(
-            argv, stdout=subprocess.PIPE, stderr=err, timeout=timeout_s, stdin=subprocess.DEVNULL, check=False
-        )
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return f"UNREADABLE: {argv[0].rsplit('/', 1)[-1]}: {e.__class__.__name__}\n"
-    out = p.stdout.decode("utf-8", "replace")
+def run(argv: list[str], timeout_s: int = 45, *, errors_too: bool = False, none_ok: bool = False) -> str:
+    """The command's output. `errors_too`: with its stderr, where `docker logs` puts a container's stderr.
+    A command that failed says so on the first line: nothing read must not look like nothing there. `none_ok`: exit 1
+    without a word is how `journalctl -g` says that nothing matched."""
+    name = argv[0].rsplit("/", 1)[-1]
+    err = subprocess.STDOUT if errors_too else subprocess.PIPE
+    with tempfile.TemporaryFile() as fh:
+        try:
+            p = subprocess.run(argv, stdout=fh, stderr=err, timeout=timeout_s, stdin=subprocess.DEVNULL, check=False)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return f"UNREADABLE: {name}: {e.__class__.__name__}\n"
+        fh.seek(max(0, fh.seek(0, os.SEEK_END) - READ_BYTES))
+        out = fh.read().decode("utf-8", "replace")
     RAW.append(out)
-    return out
+    if p.returncode == 0 or (none_ok and p.returncode == 1 and not out and not p.stderr):
+        return out
+    return f"UNREADABLE: {name}: exit {p.returncode}\n{out}"
+
+
+def cut(text: str, size: int) -> str:
+    """At most `size` characters, and never part of a word: half an account id is not recognised as one later."""
+    if len(text) <= size:
+        return text
+    return text[: size + 1].rpartition(" ")[0] + " (cut)"
 
 
 def log_line(line: str) -> str:
     """One log line as it may leave: marked as quoted text, and a JSON object cut to FIELDS."""
     head, brace, rest = line.partition("{")
     if not brace:
-        return "| " + line[:300]
+        return "| " + cut(line, 300)
     try:
         rec = json.loads(brace + rest)
-    except ValueError:
-        return f"| {head[:120]}(not whole JSON: left out)"
-    return f"| {head[:120]}{fields(rec)}"
+    except BAD_JSON:
+        return f"| {cut(head, 120)}(not whole JSON: left out)"
+    return f"| {cut(head, 120)}{fields(rec)}"
 
 
 def app_line(text: str) -> str:
     """One line an app printed: a JSON object cut to FIELDS, the class of an error, or nothing of it."""
     try:
         rec = json.loads(text)
-    except ValueError:
+    except BAD_JSON:
         rec = None
     if isinstance(rec, dict):
         return fields(rec)
@@ -136,26 +162,43 @@ def job_line(line: str) -> str:
     m = UNIT_LINE.match(line)
     if m is None:
         return "| (plain text: left out)"
-    if m[2] == "systemd" or m[3].startswith(HELPERS):
-        return "| " + line[:300]
-    return f"| {m[1][:120]}{app_line(m[3])}"
+    if m[2] == "systemd" or (m[3].startswith(HELPERS) and not TRADE_WORDS.search(m[3])):
+        return "| " + cut(line, 300)
+    return f"| {cut(m[1], 120)}{app_line(m[3])}"
 
 
 def fields(rec: dict[str, Any]) -> str:
     out = {k: plain(k, v) for k, v in rec.items() if k in FIELDS}
     if rec.get("event") == "calendar_read_failed":  # why the clone did not start on 21 and 22 Dec 2026
-        out["detail"] = str(rec.get("detail"))[:64]
+        d = rec.get("detail")
+        out["detail"] = d if isinstance(d, str) and len(d) <= 64 and not re.search(r"\d\.\d", d) else "(left out)"
     return json.dumps(out, sort_keys=True)
 
 
-def logs(units: list[str], since: str, count: int, *more: str) -> str:
+def logs(units: list[str], since: str, count: int, grep: str = "") -> str:
     parts = []
     end = time.monotonic() + LOG_BUDGET_S / 2
     for u in units:
         left = end - time.monotonic()
-        argv = ["journalctl", "--no-pager", "-q", "-o", "short-iso", "--since", since, "-n", str(count), "-u", u, *more]
-        got = run(argv, max(1, min(20, int(left)))).splitlines() if left > 0 else ["NOT READ: out of time"]
-        parts += [f"-- {u}", *map(job_line if u.startswith(APP_JOBS) else log_line, got)]
+        argv = [
+            "journalctl",
+            "--no-pager",
+            "-q",
+            "--no-hostname",
+            "-o",
+            "short-iso",
+            "--since",
+            since,
+            "-n",
+            str(count),
+        ]
+        argv += ["-u", u, *(["-g", grep] if grep else [])]
+        more = {"none_ok": True} if grep else {}
+        got = run(argv, max(1, min(20, int(left))), **more).splitlines() if left > 0 else ["NOT READ: out of time"]
+        if u.startswith(NO_LOGS):  # systemd's own lines about them, and nothing they print
+            got = [x for x in got if NOT_READ.fullmatch(x) or ((m := UNIT_LINE.match(x)) and m[2] == "systemd")]
+        form = job_line if u.startswith(APP_JOBS) else log_line
+        parts += [f"-- {u}", *(x if NOT_READ.fullmatch(x) else form(x) for x in got)]
     return "\n".join(parts) + "\n"
 
 
@@ -178,7 +221,7 @@ def unit_logs(units: list[str]) -> str:
 def unit_runs(units: list[str]) -> str:
     """When each unit started, ended, failed or was skipped, over ten days: `show` keeps the last run only."""
     words = "^(Starting|Started|Finished|Failed|Stopped)|Deactivated|[Ss]kipped|status=|with result|Scheduled restart"
-    return logs(units, "-10d", 16, "-g", words)
+    return logs(units, "-10d", 16, words)
 
 
 def container_logs() -> str:
@@ -187,7 +230,10 @@ def container_logs() -> str:
     label = "com.docker.compose"
     form = f'{{{{.Label "{label}.service"}}}} {{{{.ID}}}}'
     flags = ["--filter", f"label={label}.oneoff=False", "--format", form]
-    listed = [w for w in (x.split() for x in run(["docker", "ps", "-a", *flags]).splitlines()) if len(w) == 2]
+    ps = run(["docker", "ps", "-a", *flags]).splitlines()
+    if ps and NOT_READ.fullmatch(ps[0]):
+        return "".join(f"-- {service}: {ps[0]}\n" for service in CONTAINERS)
+    listed = [w for w in (x.split() for x in ps) if len(w) == 2]
     out = []
     end = time.monotonic() + LOG_BUDGET_S / 2
     for service in CONTAINERS:
@@ -203,26 +249,70 @@ def container_logs() -> str:
             lines = run(argv, max(1, min(20, int(left))), errors_too=True).splitlines()
             kept = [x for x in lines if not answered(x)]
             note = f"{len(lines)} lines read, {len(lines) - len(kept)} routine api lines counted only"
-            out += [f"-- {service}: {note}", *("| " + app_line(x) for x in kept[-LINES:])]
+            out += [f"-- {service}: {note}", *(x for x in lines[:1] if NOT_READ.fullmatch(x))]
+            out += ["| " + app_line(x) for x in kept[-LINES:]]
     return "\n".join(out) + "\n"
 
 
 def answered(text: str) -> bool:
     try:
         rec = json.loads(text)
-    except ValueError:
+    except BAD_JSON:
         return False
     status = rec.get("status") if isinstance(rec, dict) and rec.get("event") in ("request", "ingest") else None
     return isinstance(status, int) and status < 400
 
 
-def tail_lines(path: Path) -> list[str]:
-    with path.open("rb") as fh:
-        size = fh.seek(0, os.SEEK_END)
-        fh.seek(max(0, size - TAIL_BYTES))
+def open_plain(path: Path) -> int:
+    """A file under ROOT, opened for reading. An app may write in its own folder: a link there could lead to an owner
+    file, and a pipe would never answer. Neither is followed, at any step of the path."""
+    fd = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        *folders, name = path.relative_to(ROOT).parts
+        for part in folders:
+            inner = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = inner
+        got = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    finally:
+        os.close(fd)
+    if not stat.S_ISREG(os.fstat(got).st_mode):
+        os.close(got)
+        raise OSError("not a plain file")
+    return got
+
+
+def tail_lines(path: Path) -> tuple[os.stat_result, list[str]]:
+    """The whole lines in the last TAIL_BYTES."""
+    with os.fdopen(open_plain(path), "rb") as fh:
+        st = os.fstat(fh.fileno())
+        fh.seek(max(0, st.st_size - TAIL_BYTES))
         text = fh.read().decode("utf-8", "replace")
     RAW.append(text)
-    return text.splitlines()[-LINES:]
+    return st, text.splitlines()[1 if st.st_size > TAIL_BYTES else 0 :]
+
+
+def counted(lines: list[str]) -> list[str]:
+    """The lines before the last LINES, as one line for each day and event: a fault of the morning is still there when
+    the evening's lines have pushed it out."""
+    seen: dict[tuple[str, str], list[str]] = {}
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except BAD_JSON:
+            rec = None
+        if not isinstance(rec, dict):
+            rec = {}
+        ts, event = str(rec.get("ts")), str(rec.get("event"))
+        ts = ts if TS.fullmatch(ts) else "(no time)"
+        event = event if EVENT.fullmatch(event) else "(no event name)"
+        seen.setdefault((ts[:10], event), []).append(ts)
+    days = sorted({d for d, _ in seen})[-5:]
+    return [
+        f"earlier: {day} {event}: {len(t)} lines, first {t[0]}, last {t[-1]}"
+        for (day, event), t in sorted(seen.items())
+        if day in days
+    ]
 
 
 def plain(key: str, value: Any) -> Any:
@@ -236,24 +326,26 @@ def plain(key: str, value: Any) -> Any:
     if value is None or isinstance(value, bool | int):
         return value
     if isinstance(value, str):
-        return value[:120]
+        return cut(value, 120)
     if isinstance(value, list):
-        return [str(v)[:120] for v in value[:20] if isinstance(v, str)]
+        return [cut(v, 120) for v in value[:20] if isinstance(v, str)]
     return "(left out)"
 
 
 def journal(name: str, path: Path) -> str:
     try:
-        st = path.stat()
-        lines = tail_lines(path)
+        st, lines = tail_lines(path)
     except OSError as e:
         return f"-- {name}: UNREADABLE: {e.__class__.__name__}\n"
     when = dt.datetime.fromtimestamp(st.st_mtime, dt.UTC).isoformat(timespec="seconds")
     out = [f"-- {name}: {st.st_size} bytes, last written {when}"]
-    for line in lines:
+    if st.st_size > TAIL_BYTES:
+        out.append(f"(only its last {TAIL_BYTES} bytes were read)")
+    out += counted(lines[:-LINES])
+    for line in lines[-LINES:]:
         try:
             rec = json.loads(line)
-        except ValueError:
+        except BAD_JSON:
             rec = None
         if not isinstance(rec, dict):
             out.append("(a line that is not a JSON object)")
@@ -265,18 +357,36 @@ def journal(name: str, path: Path) -> str:
 def moved_journals() -> str:
     """A deploy moves the clone's folder aside and starts a new journal, so a short new one can be fine."""
     try:
-        files = sorted(ROOT.glob("options-clone.*/journal/options_clone.jsonl"))[-5:]
-        return "".join(f"{f.parts[-3]} {f.stat().st_size} bytes\n" for f in files) or "none\n"
+        found = sorted(ROOT.glob("options-clone.*/journal/options_clone.jsonl"))
+        files = [f for f in found if FOLDER.fullmatch(f.parts[-3])][-5:]
+        return "".join(f"{f.parts[-3]} {f.lstat().st_size} bytes\n" for f in files) or "none\n"
     except OSError as e:
         return f"UNREADABLE: {e.__class__.__name__}\n"
 
 
 def decision_files() -> str:
     try:
-        files = sorted((ROOT / DECISIONS).glob("*.jsonl"))[-5:]
-        return "".join(f"{f.name} {f.stat().st_size} bytes\n" for f in files) or "none\n"
+        found = sorted((ROOT / DECISIONS).glob("*.jsonl"))
+        files = [f for f in found if DAY_FILE.fullmatch(f.name)]
+        odd = f"{len(found) - len(files)} with another name\n" if len(found) > len(files) else ""
+        return "".join(f"{f.name} {f.lstat().st_size} bytes\n" for f in files[-5:]) + odd or "none\n"
     except OSError as e:
         return f"UNREADABLE: {e.__class__.__name__}\n"
+
+
+def installed() -> str:
+    """The checkout can be newer than what `qd-install-units` put on the host, and nothing else says so."""
+    odd = []
+    try:
+        for folder, pattern, there in (("bin", "qd-*", SBIN), ("systemd", "qd-*", UNITS)):
+            for f in sorted((ROOT / "infra" / folder).glob(pattern)):
+                if not (there / f.name).is_file():
+                    odd.append(f"{f.name}: not installed")
+                elif (there / f.name).read_bytes() != f.read_bytes():
+                    odd.append(f"{f.name}: another version is installed")
+    except OSError as e:
+        return f"UNREADABLE: {e.__class__.__name__}\n"
+    return "\n".join(odd or ["the installed helpers and units are those of this checkout"]) + "\n"
 
 
 def strings(value: Any) -> Iterator[str]:
@@ -333,10 +443,12 @@ def secret_values() -> set[str]:
         if f.name in PLACES:
             continue
         text = f.read_text("utf-8", "replace")
+        if 0 < len(text.strip()) < SECRET_MIN:
+            raise RefusedError(f"a rendered secret is too short to search for ({f.parent.name}/{f.name})")
         raw.append(text)
         try:
             doc = json.loads(text)
-        except ValueError:
+        except BAD_JSON:
             doc = None
         # Not line by line for a map: `"engine": "options_clone",` is a line of one, and of every log about that engine.
         raw += strings(doc) if isinstance(doc, dict | list) else text.splitlines()
@@ -355,6 +467,9 @@ def forms(value: str) -> set[str]:
         once,
         json.dumps(once)[1:-1],
         once.replace("/", "\\/"),
+        once.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e"),
+        html.escape(value),
+        html.escape(value, quote=False),
         value.encode().hex(),
         value.encode().hex().upper(),
     }
@@ -369,9 +484,14 @@ def forms(value: str) -> set[str]:
     return out
 
 
+def parts(value: str) -> set[str]:
+    """The value, and the first and last 20 characters of a long random one: a line may cut it, or wrap it."""
+    return {value, value[:20], value[-20:]} if re.fullmatch(r"[\w+/=.-]{40,}", value) else {value}
+
+
 def check_no_secret(texts: list[str], values: set[str]) -> None:
     for v in values:
-        for form in forms(v):
+        for form in {f for part in parts(v) for f in forms(part)}:
             if any(form in t for t in texts):
                 raise LeakError("a secret's value is in what the report is made of; nothing sent")
 
@@ -384,7 +504,7 @@ def build(now: dt.datetime) -> str:
         ("journals", "\n".join(journal(n, ROOT / p) for n, p in JOURNALS)),
         ("the clone's journals a deploy moved aside", moved_journals()),
         ("the clone's decision files", decision_files()),
-        ("infra checkout", run(["git", "-C", str(ROOT / "infra"), "rev-parse", "HEAD"])),
+        ("infra checkout", run(["git", "-C", str(ROOT / "infra"), "rev-parse", "HEAD"]) + installed()),
         ("runs, newest first", unit_runs(units)),
         ("logs", unit_logs(units)),
         ("container logs", container_logs()),
@@ -422,6 +542,9 @@ def main() -> int:
         text = ACCOUNT.sub(lambda m: "..." + (m[1] or m[2]), text)
         if len(text.encode()) > MAX_BYTES:
             text = text.encode()[:MAX_BYTES].decode("utf-8", "ignore") + "\n(cut: the report was too long)\n"
+        if not SWITCH.exists():
+            print("qd-report: turned off while it ran; nothing sent", file=sys.stderr)
+            return 0
         send(bucket, f"reports/{now:%Y-%m-%dT%H%M%SZ}.txt", text)
     except (RefusedError, OSError, ValueError) as e:
         print(f"qd-report: {e if isinstance(e, RefusedError) else e.__class__.__name__}", file=sys.stderr)

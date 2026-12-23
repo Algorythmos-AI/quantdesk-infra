@@ -138,15 +138,15 @@ def test_a_secret_past_the_size_limit_still_stops_the_report(rep: ModuleType, mo
     assert outcome(rep, monkeypatch, "x" * (rep.MAX_BYTES + 5) + SECRET) == (1, [])
 
 
-def test_a_journal_line_gives_only_the_named_fields(rep: ModuleType, tmp_path: Path) -> None:
-    p = tmp_path / "j.jsonl"
+def test_a_journal_line_gives_only_the_named_fields(rep: ModuleType) -> None:
+    p = rep.ROOT / "j.jsonl"
     rec = {"ts": "t", "event": "armed", "off": ["feeds"], "armed": {"x": 1}, "symbol": "ZZZ", "price": 1.23, "day": -9}
     p.write_text(json.dumps(rec) + "\n[1]\ntorn")
     head, line, *rest = rep.journal("clone", p).splitlines()
     assert head.startswith(f"-- clone: {p.stat().st_size} bytes, last written ")
     assert json.loads(line) == {"ts": "t", "event": "armed", "off": ["feeds"], "armed": "(left out)"}
     assert rest == ["(a line that is not a JSON object)"] * 2
-    assert "UNREADABLE" in rep.journal("clone", tmp_path / "none")
+    assert "UNREADABLE" in rep.journal("clone", rep.ROOT / "none")
 
 
 def test_no_log_of_the_units_that_handle_secrets(rep: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -208,7 +208,7 @@ def test_why_the_calendar_could_not_be_read_is_shown(rep: ModuleType) -> None:
 
 
 def test_a_plain_line_of_an_app_s_job_is_left_out(rep: ModuleType) -> None:
-    head = "2026-12-23T01:00:00+0000 host "
+    head = "2026-12-23T01:00:00+0000 "
     assert rep.job_line(f"{head}qd-job[7]: FAIL x: ZZZQ at 1.23") == f"| {head}qd-job[7]: (plain text: left out)"
     assert rep.job_line(f"{head}timeout[7]: ValueError: ZZZQ") == f"| {head}timeout[7]: (ValueError)"
     assert rep.job_line(f'{head}timeout[7]: {{"event": "armed", "symbol": "Z"}}').endswith('{"event": "armed"}')
@@ -222,7 +222,7 @@ def test_a_plain_line_of_an_app_s_job_is_left_out(rep: ModuleType) -> None:
 def test_the_app_s_jobs_are_cut_and_the_host_s_own_units_are_not(
     rep: ModuleType, monkeypatch: pytest.MonkeyPatch, unit: str, kept: bool
 ) -> None:
-    monkeypatch.setattr(rep, "run", lambda argv, timeout_s=0: "2026-12-23T01:00:00+0000 host x[1]: plain words\n")
+    monkeypatch.setattr(rep, "run", lambda argv, timeout_s=0: "2026-12-23T01:00:00+0000 x[1]: plain words\n")
     assert ("plain words" in rep.unit_logs([unit])) == kept
 
 
@@ -300,13 +300,13 @@ def test_the_fields_that_may_leave_are_exactly_these(rep: ModuleType) -> None:
     """A new name here needs a look at what every app writes under it: `level` was a price in one of them."""
     assert (
         " ".join(sorted(rep.FIELDS)) == "actor armed attempt check code codes env error event exc expires_at "
-        "half_day hint issued_at level loop lost missed off ok outcome passed pushover rc ready reason_code result "
-        "rows run schema session status telegram ts type verdict"
+        "flat half_day hint issued_at level loop lost missed off ok outcome passed pushover rc ready reason_code "
+        "result rows run schema session status telegram ts type verdict"
     )
 
 
-def test_a_journal_is_searched_for_secrets_beyond_what_is_shown(rep: ModuleType, tmp_path: Path) -> None:
-    p = tmp_path / "j.jsonl"
+def test_a_journal_is_searched_for_secrets_beyond_what_is_shown(rep: ModuleType) -> None:
+    p = rep.ROOT / "j.jsonl"
     p.write_text(json.dumps({"event": "x", "symbol": SECRET}) + "\n" + "{}\n" * 100)
     monkey = rep.RAW
     monkey.clear()
@@ -357,3 +357,209 @@ def test_the_unit_is_off_without_the_file_and_pages_for_a_leak_only() -> None:
     assert "ConditionPathExists=/etc/quantdesk/report-bucket\n" in unit
     assert "OnFailure=qd-alert@%n.service\n" in unit and "SuccessExitStatus=75\n" in unit
     assert "OnCalendar=" in (ROOT / "systemd" / "qd-report.timer").read_text()
+
+
+HEAD = "2026-12-23T01:00:00+0000 "
+UID = "3f2a1b4c-1a11-4b22-8c33-4d4e5f6a7b8c"
+
+
+def on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, script: str) -> None:
+    (tmp_path / name).write_text("#!/bin/sh\n" + script)
+    (tmp_path / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+
+
+def test_docker_not_answering_is_not_reported_as_no_container(
+    rep: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    on_path(tmp_path, monkeypatch, "docker", "echo 'Cannot connect to the Docker daemon' >&2\nexit 1\n")
+    assert rep.container_logs() == "".join(f"-- {c}: UNREADABLE: docker: exit 1\n" for c in rep.CONTAINERS)
+
+
+def test_a_container_whose_log_cannot_be_read_says_so(
+    rep: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    on_path(tmp_path, monkeypatch, "docker", '[ "$1" = ps ] && { echo "api 0123abcd"; exit 0; }\nexit 1\n')
+    assert "\nUNREADABLE: docker: exit 1\n" in rep.container_logs()
+
+
+@pytest.mark.parametrize("unit", ["qd-backup.service", "qd-options-clone-session.service", "qd-secrets.service"])
+def test_a_log_that_could_not_be_read_says_so(
+    rep: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unit: str
+) -> None:
+    on_path(tmp_path, monkeypatch, "journalctl", "echo 'Failed to open journal' >&2\nexit 1\n")
+    assert rep.unit_runs([unit]) == f"-- {unit}\nUNREADABLE: journalctl: exit 1\n"
+
+
+def test_no_matching_line_is_not_a_failure(rep: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    on_path(tmp_path, monkeypatch, "journalctl", "exit 1\n")
+    assert rep.unit_runs(["qd-backup.service"]) == "-- qd-backup.service\n"
+    assert "UNREADABLE" in rep.unit_logs(["qd-backup.service"]), "without -g an exit 1 is a failure"
+
+
+def test_the_host_s_name_is_not_asked_for(rep: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    on_path(tmp_path, monkeypatch, "journalctl", 'echo "$*" >> "$0.log"\n')
+    rep.unit_logs(["qd-backup.service"])
+    rep.unit_runs(["qd-backup.service"])
+    asked = (tmp_path / "journalctl.log").read_text().splitlines()
+    assert len(asked) == 2 and all("--no-hostname" in a for a in asked)
+
+
+@pytest.mark.parametrize("value", ["0a1b2c3d4e5f", UID])
+def test_an_id_at_the_cut_does_not_leave_in_part(rep: ModuleType, monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    for size, form in ((300, rep.log_line), (120, lambda t: rep.fields({"event": t}))):
+        for shift in range(1, len(value)):
+            text = "x" * (size - shift - 1) + " " + value + " tail"
+            rep.RAW.clear()
+            rc, sent = outcome(rep, monkeypatch, form(text))
+            assert rc == 0 and value[:6] not in sent[0][2]
+
+
+def test_a_secret_too_short_to_search_for_stops_the_report(
+    rep: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (rep.RUN / "secrets" / "execution" / "key").write_text("q7Zp-x2\n")
+    assert outcome(rep, monkeypatch, "fine") == (75, [])
+    err = capsys.readouterr().err
+    assert "execution/key" in err and "q7Zp-x2" not in err
+
+
+def test_a_file_s_name_cannot_write_in_the_report(rep: ModuleType) -> None:
+    d = rep.ROOT / rep.DECISIONS
+    d.mkdir(parents=True)
+    (d / "2026-12-22.jsonl").write_text("{}")
+    (d / "z\n\n==== status\narmed:        no\n.jsonl").write_text("")
+    assert rep.decision_files() == "2026-12-22.jsonl 2 bytes\n1 with another name\n"
+    odd = rep.ROOT / "options-clone.x\n==== status" / "journal"
+    odd.mkdir(parents=True)
+    (odd / "options_clone.jsonl").write_text("")
+    assert rep.moved_journals() == "none\n"
+
+
+def test_an_app_s_line_cannot_pass_as_a_helper_s(rep: ModuleType) -> None:
+    for text in ("BUY 5 at 451", "ZZZQ again", "sold at 1.23"):
+        assert rep.job_line(f"{HEAD}qd-job[7]: qd-alert: {text}").endswith("(plain text: left out)")
+    said = f"{HEAD}qd-job[7]: qd-session-today: 2026-12-25: no session today (covers 2026-12-31); qd-x skipped"
+    assert rep.job_line(said) == f"| {said}"
+
+
+def test_only_systemd_speaks_about_the_units_that_handle_secrets(
+    rep: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    both = f"{HEAD}systemd[1]: Started x.\n{HEAD}qd-render-secrets[3]: status=400 detail\n"
+    monkeypatch.setattr(rep, "run", lambda argv, timeout_s=0, **_: both)
+    assert rep.unit_runs(["qd-secrets.service"]) == f"-- qd-secrets.service\n| {HEAD}systemd[1]: Started x.\n"
+
+
+def test_turned_off_while_it_ran_sends_nothing(rep: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[str] = []
+    monkeypatch.setattr(rep, "build", lambda now: rep.SWITCH.unlink() or "fine")
+    monkeypatch.setattr(rep, "send", lambda b, n, t: sent.append(t))
+    assert rep.main() == 0 and sent == []
+
+
+def test_a_pipe_or_a_link_in_an_app_s_folder_is_not_followed(rep: ModuleType) -> None:
+    owner = rep.ROOT / "execution" / "owner"
+    owner.mkdir(parents=True)
+    (owner / "j.jsonl").write_text('{"env": "live"}\n')
+    app = rep.ROOT / "options-clone"
+    app.mkdir()
+    (app / "folder").symlink_to(owner)
+    (app / "link.jsonl").symlink_to(owner / "j.jsonl")
+    os.mkfifo(app / "pipe.jsonl")
+    for bad in ("folder/j.jsonl", "link.jsonl", "pipe.jsonl"):
+        got = rep.journal("clone", app / bad)
+        assert "UNREADABLE" in got and "live" not in got
+
+
+LONG = "Zk3v9QpL1xT8mB5nR2wY7cF4hJ6dS0gAeUiOqXsVbNtKfHyPzWjMrCuDlEaGoIkT" * 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        LONG[:40],
+        base64.encodebytes(LONG.encode()).decode(),
+        f"| a {LONG[:60]}\n| a {LONG[60:]}",
+        LONG[-30:],
+    ],
+)
+def test_a_long_secret_cut_or_wrapped_stops_the_report(
+    rep: ModuleType, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    (rep.RUN / "secrets" / "execution" / "key").write_text(LONG + "\n")
+    assert outcome(rep, monkeypatch, text) == (1, [])
+
+
+def test_the_start_of_an_address_is_not_a_leak(rep: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    (rep.RUN / "secrets" / "execution" / "key").write_text("https://pings.test/0123456789abcdef0123456789abcdef\n")
+    assert outcome(rep, monkeypatch, "could not reach https://pings.test/ today")[0] == 0
+
+
+@pytest.mark.parametrize("said", ["made\\u0026up\\u003cvalue\\u003e01", "made&amp;up&lt;value&gt;01"])
+def test_a_secret_with_web_escapes_is_found(rep: ModuleType, monkeypatch: pytest.MonkeyPatch, said: str) -> None:
+    (rep.RUN / "secrets" / "execution" / "key").write_text("made&up<value>01\n")
+    assert outcome(rep, monkeypatch, said) == (1, [])
+
+
+def test_a_line_nested_too_deep_does_not_stop_the_report(rep: ModuleType) -> None:
+    deep = "[" * 200_000
+    assert rep.app_line(deep) == "(plain text: left out)" and not rep.answered(deep)
+    assert "not whole JSON" in rep.log_line('{"a":' + deep)
+
+
+def test_the_calendar_s_detail_is_a_plain_phrase(rep: ModuleType) -> None:
+    for bad in ({"symbol": "ZZZQ"}, "at 451.25", "x" * 65):
+        got = json.loads(rep.fields({"event": "calendar_read_failed", "detail": bad}))
+        assert got["detail"] == "(left out)"
+
+
+def test_only_the_end_of_a_huge_output_is_kept(rep: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rep, "READ_BYTES", 10)
+    assert rep.run(["bash", "-c", "printf %0100d 7"]) == "0000000007"
+
+
+def test_a_fault_of_the_morning_is_still_counted_in_the_evening(rep: ModuleType) -> None:
+    p = rep.ROOT / "j.jsonl"
+    early = [{"ts": f"2026-12-23T14:3{i}:00+00:00", "event": "loop_error", "error": "KeyError: ZZZQ"} for i in range(3)]
+    late = [{"ts": "2026-12-23T19:00:00+00:00", "event": "bars_quality"}] * rep.LINES
+    odd = [{"ts": "x\n==== status", "event": "BUY ZZZQ"}]
+    p.write_text("".join(json.dumps(r) + "\n" for r in [*odd, *early, *late]))
+    head, no_name, fault, *shown = rep.journal("clone", p).splitlines()
+    assert no_name == "earlier: (no time) (no event name): 1 lines, first (no time), last (no time)"
+    assert fault == (
+        "earlier: 2026-12-23 loop_error: 3 lines, first 2026-12-23T14:30:00+00:00, last 2026-12-23T14:32:00+00:00"
+    )
+    assert len(shown) == rep.LINES and "bytes" in head
+
+
+def test_a_journal_that_was_read_in_part_says_so(rep: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rep, "TAIL_BYTES", 30)
+    p = rep.ROOT / "j.jsonl"
+    p.write_text('{"event": "armed"}\n{"event": "names"}\n')
+    assert rep.journal("clone", p).splitlines()[1:] == ["(only its last 30 bytes were read)", '{"event": "names"}']
+
+
+def test_a_merged_but_not_installed_helper_is_named(
+    rep: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    for d in ("srv/infra/bin", "srv/infra/systemd", "sbin", "units"):
+        (tmp_path / d).mkdir(parents=True)
+    monkeypatch.setattr(rep, "SBIN", tmp_path / "sbin")
+    monkeypatch.setattr(rep, "UNITS", tmp_path / "units")
+    for f in ("srv/infra/bin/qd-a", "sbin/qd-a", "srv/infra/systemd/qd-a.timer", "units/qd-a.timer"):
+        (tmp_path / f).write_text("1")
+    assert rep.installed() == "the installed helpers and units are those of this checkout\n"
+    (tmp_path / "sbin/qd-a").write_text("0")
+    (tmp_path / "units/qd-a.timer").unlink()
+    assert rep.installed() == "qd-a: another version is installed\nqd-a.timer: not installed\n"
+
+
+def test_what_a_line_loses_at_the_cut_was_searched_first(rep: ModuleType) -> None:
+    got = rep.run(["bash", "-c", f"printf '%0900d {SECRET}' 0"])
+    assert SECRET not in rep.log_line(got) and SECRET in rep.RAW[-1]
+
+
+def test_a_day_that_did_not_end_flat_shows(rep: ModuleType) -> None:
+    rec = {"event": "verify_flat", "flat": False, "own_open": ["T1"], "held": ["ZZZQ"], "unplanned": 1}
+    assert json.loads(rep.fields(rec)) == {"event": "verify_flat", "flat": False}
