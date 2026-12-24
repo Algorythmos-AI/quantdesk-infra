@@ -207,9 +207,10 @@ read in the code.
 | F11 | One check outside the host, which receives one ping a night, the final outcome (armed, red or closed day); silence is then the only alarm | read: the pager check's own failure pages nobody. The outside project is full |
 | F12 | Job containers that share an address never start together: never start a group of timers together | seen on 24 Dec: `Address already in use` |
 
-By the owner's rule (the decision record, item 9), an item of this table that is not proven by 01:30 New York on the
-day of a session (17:30 Sydney) keeps the system off that night by its own rule. How the decision step reads "proven"
-is not designed yet.
+By the owner's rule (the decision record, item 9), he gives the standing yes only when every item of this table is
+proven. The first automatic night is planned for Mon 28 Dec 2026: an item not proven by 17:30 Sydney that day (01:30
+New York) means no standing yes, and with no standing yes the system does not arm. That is its own rule and needs no
+new code. No item is called proven to meet a date.
 
 **Changed 25 Dec.**
 
@@ -241,7 +242,10 @@ is not designed yet.
   clone reads its clock once, before its reads (`runner.py:853`), so a slow answer makes a fresh quote look stamped
   ahead. **Pending owner,** both because a rule is registered: a failed chain read still costs that bar's signal (a bar
   is judged once), and one failed read of the stock bars still closes an open trade, as the lab does. Confirmed by a
-  second reading.
+  second reading. From the first independent review of the fix (25 Dec), three requirements: the later clock ages
+  quotes only, and every rule's own time check keeps the poll's start; a mark remembered for one trade is never used
+  for the next trade in the same contract; a mark that cannot be read is no mark and never an error. Kept as the lab
+  has it: with a stale bid and a mark, the lower price and the newer age.
 - **F4.** Said "every save on the exit path may fail without raising". Widened: the trade-file save raises (execution
   `oms/trades.py:159-172`) at `oms/manager.py:791` and `969`, which lie between the confirmed cancel and the sell; at
   `989` after the send; at `1132`, `1141` and `1185` in the flatten; at `711` ahead of a page; and, through `note()`
@@ -382,7 +386,7 @@ requester, not the api, judging green (P3).
    (`arm_not_from_owner`). The scorer also knows a single execution digest, so the digest of a new build has to be
    **added** to it before Monday's score. The record is amended in place, by a change the owner merges that says what
    was already seen, and accepted **before** the first automatic arming, together with `qd-rehearsal`'s actor query and
-   the scorer.
+   the scorer. Failing tests are up (research pull request 40).
 4. **Monday's span is open since Wed 23 Dec 16:00.** Any execution disarm, lost page or new journal this weekend counts
    in Monday's score. A weekend deploy must not cause one.
 5. **Rules that say the owner arms each session:** the full list, by repository, file and line, is the table "Rules this
