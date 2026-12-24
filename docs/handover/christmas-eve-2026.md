@@ -49,10 +49,9 @@ answered" line holds.
 
 **Q2. When is the first armed paper session?** Answered 24 Dec by the owner: **Thu 24 Dec New York, the half day**, if
 all eight gates pass. This also accepts that the canary runbook asks for a full-length day.
-**Changed Thu 24 Dec 2026, about 14:35 Sydney:** the deploy did not start before its time limits, so the lead held it
-and the owner agreed. Nothing was installed, and nothing is armed on the night of 24 December. The deploy resumes
-**Fri 25 Dec, 12:00 Sydney**. The first possible armed session is Mon 28 Dec New York (Tue 29 Dec, 01:30 Sydney), if all
-eight gates pass.
+**Changed twice on Thu 24 Dec 2026.** Early in the afternoon the lead held the deploy until Friday. The owner then
+decided to deploy the same day, and the deploy finished on 24 December. The night ran **disarmed** (part 6). The next
+possible armed session is Mon 28 Dec New York (Tue 29 Dec, 01:30 Sydney), if all eight gates pass.
 
 **Q3. What do we do if an arming is refused tonight?** The safe answer and the answer that protects Monday's score
 differ (finding S1).
@@ -269,3 +268,69 @@ S3's check prints only `true` or `false`. It assumes the budget is the cap on on
 ```bash
 sudo jq '.arm.budgets[0].usd as $b | .arm.max_gross_usd >= 2*$b and .arm.per_trade_max_loss_usd >= $b and .paper_balance_usd >= 4*$b and .arm.max_positions == 1' /srv/quantdesk/policy/paper-figures.json
 ```
+
+## 6. Session report, night of Thu 24 to Fri 25 Dec
+
+Written Fri 25 Dec, 06:10 Sydney, from read-only reads of the host. All times are Sydney. **The end-of-day reconcile runs
+at 08:45 and is not in this report yet.** Until it is read, the night is not called clean.
+
+**Result: ran disarmed.** The owner had not replied by 01:20, so under the rule agreed that day the root kill was not
+cleared, the stop test was not run, and gates 1 and 8 stayed open. No system fault caused it. No order was sent.
+
+| Gate | Result |
+|---|---|
+| 1 Stop test | NO, not run |
+| 2 Account clear and old bot off | good at 00:42; the last look at 01:15 was not done |
+| 3 Deploy, 6 and 7 | YES |
+| 4 Pager check, 01:05 | passed, both pagers accepted |
+| 5 Arming check, 01:20 | ready, no codes |
+| 8 Checklist | NO, waiting for gate 1 |
+
+### What worked
+
+- The pre-open check at 00:55: 94 checks, 0 failed, 20 warnings.
+- The clone's first session on this host. It saw the half day, wrote all 225 decision lines (5 names, 45 bars, 10:00 to
+  11:28 New York), was flat at its 04:20 check with a clean reconcile, and ended normally with 0 trades.
+- The do-not-exercise sweep at 03:55 ended normally.
+- No container restarted, and no QuantDesk service failed after the deploy afternoon.
+
+### Every fault, warning, refusal and odd exit
+
+| Time | What | Reading |
+|---|---|---|
+| Thu 15:02 to 15:05 | Arming check, reconcile and sweep failed when their timers were started | Starting a stopped timer with an old last run starts its job at once. The reconcile's log says `Address already in use`: several containers started together. Runbook fix, W1 |
+| Fri 00:55 | 20 warnings | 17 are small vendor differences, 2 are pre-market moves since the radar. One is larger: a previous-week low for a name not traded that night. To be explained, W7 |
+| 01:30:01 | `GAP_CHECK_SKIPPED_NO_BARS` | Harmless, from the code: one second after the open there are no bars to check, and no fault code is set |
+| 02:00 to 02:08 | Market word `unknown` for all 5 names, 5 bars each | From the code: not enough bars yet for the averages |
+| 02:04 | The only signal, refused as `entries-off` | Expected while disarmed with a kill on. It also failed the room and spread checks, so on this record an armed desk would have refused it too |
+| 02:41 | Two tunnel errors, `context canceled` | A console request ended before its answer. No sign of an outage |
+| 04:16:28 | **Execution: `BrokenPipeError` while answering an engine-state read** | The caller hung up before the answer. Once in the night, unarmed. The caller and the delay are not known. It may be the slow poll of M3, W4 |
+| 06:01:49 | The owner cleared the root kill on the host | After the close. The owner then chose to leave it clear. Reason not given. The desk is not armed |
+
+Execution's journal holds one `disarm` line, from Thu 14:53. It is the line that starts every new journal, which the
+scorer leaves out when the journal's chain verifies. No other disarm was written. Pages received on the phone were not
+compared with the host's records.
+
+### What the night did not prove
+
+Orders, fills, the resting stop, exits, flatten, fill pages and the arming itself stay **untested on this release**.
+
+### Weekend fix plan, in order
+
+Each code fix starts with a failing test. Execution and any order path need two reviews by people or agents that have not
+seen the reasoning. Deploy window: Sat 26 Dec 12:00 to Mon 28 Dec 19:45.
+
+| # | Item | Proven when |
+|---|---|---|
+| W1 | Runbook: safe timer start, timers by name, `sudo journalctl` | merged; the Monday steps use it |
+| W2 | T1: an exit that cannot go out is sent again | the rig case passes; two reviews |
+| W3 | T2: a restart keeps its link to an accepted order, so Kill 3 can close; plus a reviewed repair for a trade left open in the books | the rig cases pass; two reviews |
+| W4 | T3 and M3: one failed quote or a slow poll no longer sells a healthy position; find the 04:16 caller and delay | the rig cases pass; the cause is written down |
+| W5 | M2: the scorer knows the clone's stale-quote refusal | scorer test passes |
+| W6 | M6: release and deploy, new execution digest in research's constants. Console #81 and #82 (Q7) if the owner agrees | host versions read back; every app healthy |
+| W7 | Explain the larger pre-open warning | cause written down |
+| W8 | Score 23 Dec, then 24 Dec, before Monday's; stage the lab's decisions and `plans` folders | a result for each day, or the owner's written word |
+| W9 | Night card rewritten for a full session | checked twice against the timers |
+
+**To be proven by Mon 28 Dec, 17:30 Sydney:** W1 to W6, W8 and W9, with a clean reconcile and no latch in force. If W2, W3
+or W4 is not proven, the lead says so and recommends running disarmed. Gates 1, 2, 4 and 5 are done again that night.
