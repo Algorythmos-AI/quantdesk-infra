@@ -569,7 +569,7 @@ and k need his answer.
   (`bin/qd-install-units:5-6`; `gcp/vm/cloud-init.yaml:128-129`).
 - The total time without a stop after a restart (F2): only the lease wait was measured.
 - The priority of the `LEASE_LOST` page (F5) and of the page after three broker refusals.
-- The text of D-030 in the organisation's decision log. The console's code.
+- The console's code, beyond a search for the words that say who arms.
 - The host's own values: `max_arm_hours`, the scopes, the timers, the results for 21 and 22 Dec.
 - The outside alarm service itself: which checks exist, and what is attached to them.
 - Whether the broker turns a triggered option stop into a market order. What the broker does on an oversell.
