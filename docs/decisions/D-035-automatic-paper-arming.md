@@ -28,7 +28,8 @@ The design is [../design/auto-arm.md](../design/auto-arm.md) (pull request 185; 
    night, and it tells the owner's phone.
 3. **One class of stop.** After any fault, kill, disarm or loss limit it stays off until the cause is fixed and the
    owner switches it on again. There is no "off for today only". A night that only failed to arm under item 2 is not
-   such a stop: the next night is checked afresh.
+   such a stop: he gets one message, and the next night is checked afresh. A red check that comes from a real fault
+   still stops, because the fault itself does (the owner's answer of 25 Dec 2026).
 4. **Paper account only.** Real money is a separate decision. It is not covered by this record.
 5. **Trading rules and limits are unchanged.** No value of a rule changes.
 6. **The first automatic night is the one-contract test.** One contract. One trade at most. After that trade, no new
@@ -64,8 +65,7 @@ and its answer is written into the Decision above. Each is the drafter's reading
 
 1. *Settled 25 Dec 2026: what counts as a clean first night. The owner's answer is in item 7.*
 2. *Settled 25 Dec 2026: a first night with no trade. The owner's answer is in item 7.*
-3. **A night that only failed to arm** (item 3, its last sentence). Proposed: it is not a stop, and the next night is
-   checked afresh. A red check that comes from a real fault still stops, because the fault itself does.
+3. *Settled 25 Dec 2026: a night that only failed to arm. The owner's answer is in item 3.*
 4. **"Ready" and the date** (item 9). Proposed: he gives the standing yes only when every must-hold item is proven;
    Monday 28 December is the planned first night; if an item is not proven by 17:30 Sydney time that day, there is
    no standing yes that night, and the first night moves to the next session for which every item is proven.
