@@ -242,10 +242,13 @@ new code. No item is called proven to meet a date.
   clone reads its clock once, before its reads (`runner.py:853`), so a slow answer makes a fresh quote look stamped
   ahead. **Pending owner,** both because a rule is registered: a failed chain read still costs that bar's signal (a bar
   is judged once), and one failed read of the stock bars still closes an open trade, as the lab does. Confirmed by a
-  second reading. From the first independent review of the fix (25 Dec), three requirements: the later clock ages
-  quotes only, and every rule's own time check keeps the poll's start; a mark remembered for one trade is never used
-  for the next trade in the same contract; a mark that cannot be read is no mark and never an error. Kept as the lab
-  has it: with a stale bid and a mark, the lower price and the newer age.
+  second reading. From two independent reviews of the fix (25 Dec), which sent it back, four requirements: the clock read
+  after an answer is used only to tell whether a quote is stamped ahead of the clock, while every age and every
+  rule's own time check keep the poll's start; a mark remembered for one trade is never used for the next trade in the
+  same contract; a mark that cannot be read, or that an order could not carry, is no mark and never an error;
+  execution publishes the broker's own price, and nothing when the broker gave none. Kept, because it is the
+  registered rule (clone `runner.py:1138-1150`): with a stale bid and a mark, the lower price and the newer age. See
+  "Open for the owner", item m.
 - **F4.** Said "every save on the exit path may fail without raising". Widened: the trade-file save raises (execution
   `oms/trades.py:159-172`) at `oms/manager.py:791` and `969`, which lie between the confirmed cancel and the sell; at
   `989` after the send; at `1132`, `1141` and `1185` in the flatten; at `711` ahead of a page; and, through `note()`
@@ -519,8 +522,8 @@ Each of steps 4, 5 and 6 waits until the one before it is on its branch.
 ## Open for the owner
 
 The decision record D-035 says that the owner accepts the limits listed here, as this section stands at the commit he
-merges. He may strike any line here first. Lines a to e, g, i, j and l are defaults, each with its cost. Lines f, h
-and k need his answer.
+merges. He may strike any line here first. Lines a to e, g, i, j, l and m are defaults, each with its cost. Lines f,
+h and k need his answer.
 
 - **a.** After a restart of the order service a position can be without its stop for at least two minutes; the measured
   figure will come from the offline rig. Cost: for that time nothing protects the trade.
@@ -558,6 +561,12 @@ and k need his answer.
   without a trade (new item 8). The one-contract test is then made on the next night (item h).
 - **l.** The registered scoring rule is not changed: one slow broker read during an exit can make that night score
   `fail` (new item 9). Cost: a night can fail its score for a cause that harmed no trade.
+- **m.** The registered price rule is not changed: when the option quote is older than 5 s, a trade is priced on the
+  lower of that older bid and the broker's own price for the position. Until now the clone was never given the
+  broker's price, so this rule has not yet run here; the lab applies it only to a quote older than 60 s. Cost: if the
+  broker's price is old and low while the real bid is fine, a healthy trade can be sold at its stop. How the broker
+  sets that price, and how often it moves, is not checked (see "Not checked by anyone"). The other way, using the
+  broker's price only when a poll has no bid at all, is a change of a registered rule and needs its own record.
 
 ## Not checked by anyone
 
