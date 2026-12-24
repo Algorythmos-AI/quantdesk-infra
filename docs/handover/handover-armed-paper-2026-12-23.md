@@ -6,7 +6,7 @@ those. Accounts are named by their last three characters.
 
 Sydney is 16 hours ahead of New York this week. Every time below gives both.
 
-**The runbook is `docs/handover/deploy-paper-2026-12-22.md` on `main` (ea1768d).** This page says where things stand
+**The runbook is `docs/handover/deploy-paper-2026-12-22.md` on `main` (ea1768d on 23 Dec; dc6b8be since 24 Dec).** This page says where things stand
 and adds only the commands that page lacks. Where the two differ, the runbook wins, except for the items under
 "What the runbook does not say".
 
@@ -46,7 +46,7 @@ checked here. Nothing on the host can be read from outside it.
 | quantdesk-infra | ea1768d | the runbook with #170 (order-events comparison), #171 (the gates), #173 (the account ending Y7I at level 2) |
 | quantdesk-api | a8ae904 | release #42: orders, trades and decisions scoped to the served account |
 | quantdesk-execution | 06194b5 | the paper key pair, the account gate, `position_intent` on every sell |
-| quantdesk-options-clone | 1ca288a | release #44: the clone's own day, week and peak loss stops, scaled to the owner's contract size |
+| quantdesk-options-clone | 7672b80 | release #46: the end-of-day flat check before every `session_end`; release #44: the clone's own day, week and peak loss stops, scaled to the owner's contract size |
 | quantdesk-market-data | 1a4cdf3 | core v0.4.0 contracts |
 | quantdesk-console | 84b48c0 | the environment label |
 | quantdesk-research | b764e6f | records QD-EXP-0004 and QD-DEC-0005 still PROPOSED |
@@ -163,7 +163,7 @@ Points to hold the owner to, all in the runbook:
 - Step 6.3: `accounts.json` allows the account ending JU0 as `paper-main` and does not also deny it; the `jq -e`
   check prints `true`. The other paper accounts and the live account stay on the deny list.
 - Step 6.4: read the Pushover line **before** the deploy, and write down execution's digest. It goes into step H.
-- Step 7: `qd-main-digest options-clone` logs that the image was built from 1ca288a.
+- Step 7: `qd-main-digest options-clone` logs that the image was built from 7672b80 (since 24 Dec; it was 1ca288a).
 - Step 9: health ok, the console shows the environment label, `account-fields` prints numbers, every timer has a
   next run, no `ACCOUNT_*`, `BROKER_KEY_*`, `ENV_*` or `JOURNAL_ACCOUNT` code.
 
@@ -302,7 +302,7 @@ entry with no stop at the broker within 60 seconds is Kill 3.
 | 3 | Deploy finished, health ok, no refusal code | **open** | not started |
 | 4 | Pager check accepted on both channels, 09:05 New York Wed | **open** | Pushover has no value yet (owner) |
 | 5 | Arming check clean, 09:20 New York Wed | **open** | runs only if the timer is enabled, which needs Pushover before step 6.4 |
-| 6 | Figures chosen; the clone's loss stops released and deployed; api ceilings at or above every figure | **open** | Owner: figures chosen. Read: the stops are on the clone's `main` 1ca288a. Open: the figures file, the ceilings (step 4), the clone's deploy (step 7) |
+| 6 | Figures chosen; the clone's loss stops released and deployed; api ceilings at or above every figure | **open** | Owner: figures chosen. Read: the stops are on the clone's `main` 7672b80. Open: the figures file, the ceilings (step 4), the clone's deploy (step 7) |
 | 7 | Records accepted, builds filled, research released and deployed | **open** | Read: records PROPOSED on `integration` e41ee00; the suite passes before and after acceptance. Open: steps G and H |
 | 8 | The paper-applicable lines of `docs/runbooks/go-live-checklist.md` reviewed with the owner | **open** | not started; which lines apply on paper is the owner's reading |
 

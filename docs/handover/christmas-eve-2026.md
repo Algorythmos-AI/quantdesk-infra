@@ -229,7 +229,10 @@ are targets except the 12:00 opening and the 19:45 hard stop.
 | 12 | weekend | Fix T1, T2, T3, M2, M3 and what tonight adds: a failing test first, two reviews for execution, then M6 | released and deployed by Mon 19:45 |
 | 13 | Mon | The eight gates again for the full session, with full-day times | eight YES, or disarmed |
 
-After the first armed session: #177, #178, #175, #179 in that order, then #181. All are on hold until then.
+**Changed by the owner on 24 December, about 10:15 Sydney: "add them tonight".** #177, #178, #182, #175 (switched off),
+#179 and #181 are on `main` through release #184, and the clone's flat check (#45) through options-clone #46. Each was
+reviewed by agents that had not seen its reasoning. The install is step 3a of the runbook. #180 waits for the owner's own
+reading.
 
 If the fixes in item 12 are not proven by Monday 17:30 Sydney, the lead says so plainly and the owner decides whether
 Monday is armed.

@@ -73,7 +73,7 @@ Still to do, in this order:
 | 4 | Infra release PRs into `main` (#166, then #167) | **done 22 Dec.** #166's body names two decisions that are still yours (AGENTS rule 1's "paper profile" wording, and whether your §0.2 steps are done) |
 | 5 | This runbook (#152) into `integration` | **done 22 Dec**, on `main` through #167 |
 | 6 | The api's release #42 into `main` | **done:** api `main` is a8ae904. Step 4 deploys whatever `:main` names then |
-| 7 | The options clone's own loss stops (options-clone #43) released into `main` | **done 22 Dec:** #43 is on the clone's `main` (1ca288a) through its release PR, options-clone #44. The clone's `ci` run on that commit finished green. In step 7, `qd-main-digest options-clone` also logs the commit `:main` was built from (`built from commit <40 hex>`): it must start `1ca288a`. If it names another commit, or says `commit not known`, the image is not proven to hold #43: stop and tell me. Needed for gate 6 |
+| 7 | The options clone's own loss stops (options-clone #43) released into `main` | **done 22 Dec:** #43 is on the clone's `main` (1ca288a) through its release PR, options-clone #44. The clone's `ci` run on that commit finished green. In step 7, `qd-main-digest options-clone` also logs the commit `:main` was built from (`built from commit <40 hex>`): it must start `7672b80` since 24 Dec (release #46, the end-of-day flat check; it was `1ca288a`). If it names another commit, or says `commit not known`, the image is not proven to hold #43: stop and tell me. Needed for gate 6 |
 | 8 | Research, a second time: your acceptance commit, the build constants, a research release, a second research deploy | after step 6.4 gives execution's digest. All of it before any arming (gate 7, §10 item 6). Research is not window-gated, so the second deploy may be done after 03:45 NY on Wednesday, while disarmed |
 
 On the host you read each release's digest with `sudo qd-main-digest <app>`, as on Monday.
@@ -279,6 +279,51 @@ running, and on 21 Dec the proxy then answered 503 to every new connection for t
 to the broker) until it was restarted (infra #160). If the install exits 1 naming "the way out", run
 `sudo qd-egress-reset` once; if that still does not print `tunnel opened (200)`, stop and go to the rollback.
 
+## 3a. The second infra install (24 Dec only: the bot's alarms, the host report switched off)
+
+Infra release #184, `main` at `dc6b8be`, from the installed `ea1768d`. **Run it after the 12:00 status and before the
+account file of step 6.3**, while execution is stopped: start between :10 and :55, at 13:40 Sydney at the latest, and
+only when the 11:30 backup has ended. Too late, or refused: leave it for Friday 12:10. Never after step 9: it restarts
+the proxy under a running execution and market-data.
+
+Before it: `sudo qd-status` shows Pushover `configured`, disarmed; in healthchecks.io the check
+`qd-options-clone-session` has Pushover attached. Then one line at a time:
+
+```bash
+sudo git -C /srv/quantdesk/infra rev-parse HEAD          # ea1768d...
+sudo git -C /srv/quantdesk/infra fetch
+sudo git -C /srv/quantdesk/infra rev-parse origin/main   # dc6b8be..., otherwise stop
+sudo git -C /srv/quantdesk/infra checkout origin/main
+sudo /srv/quantdesk/infra/bin/qd-install-units; echo "exit $?"
+sudo systemctl stop 'qd-execution-*.timer' 'qd-options-clone-*.timer'   # the install starts every timer
+systemctl list-timers 'qd-*' --all
+```
+
+Pass: `exit 0`, `egress-proxy restarted, healthy`, `cloudflared restarted, healthy`, `tunnel opened (200)`; no next run
+for an execution or options-clone timer; `qd-clone-turnup.timer` next at 09:30 New York. Exit 2: refused, nothing
+changed. Exit 1 naming "the way out": `sudo qd-egress-reset` once, then the undo below.
+
+Straight after a pass, in healthchecks.io: the schedule of `qd-options-clone-session` becomes `30 9,16 * * 1-5`, New York,
+grace 10 minutes. With the old one it rings falsely at 09:10. If the check was paused, run
+`sudo qd-hc-ping qd-options-clone-session` once. Do not start `qd-clone-turnup` by hand: it would page.
+
+**Never create `/etc/quantdesk/report-bucket`** (the host report has open leaks, #175).
+
+**The bot stays off tonight, for any reason:** `sudo systemctl disable --now qd-clone-turnup.timer` and pause its check,
+or it pages URGENT at 09:30, 13:30 and 16:30. The glob `qd-options-clone-*.timer` does not match it.
+
+**Undo.** A checkout of the old commit and an install leave the new timers behind, so remove them first:
+
+```bash
+sudo systemctl disable --now qd-clone-turnup.timer qd-report.timer
+sudo rm -f /etc/systemd/system/qd-{clone-turnup,report}.{service,timer} /usr/local/sbin/qd-{clone-turnup,report,report-send}
+sudo git -C /srv/quantdesk/infra checkout ea1768d
+sudo /srv/quantdesk/infra/bin/qd-install-units; echo "exit $?"
+sudo systemctl stop 'qd-execution-*.timer' 'qd-options-clone-*.timer'
+```
+
+Then put the healthchecks.io schedule back to `0 9 * * 1-5`.
+
 ## 4. Api, then console
 
 Edit `api.json` and deploy the api **at once**: the old api refuses `env`, the new one refuses its absence.
@@ -404,9 +449,9 @@ d=$(sudo qd-main-digest research); echo "$d"; sudo qd-deploy research "$d"
 
 ## 7. Options-clone
 
-The clone's release with its own loss stops (options-clone #43, release PR #44) is on the clone's `main`, 1ca288a
-(§0.1 row 7). `qd-main-digest` below names whatever `:main` is at that moment and logs the commit it was built
-from: read that line, it must start `1ca288a` for gate 6.
+The clone's release with its own loss stops (options-clone #43, release PR #44) and its
+end-of-day flat check (#45, release PR #46) is on the clone's `main`, 7672b80 (§0.1 row 7). `qd-main-digest` below names whatever `:main` is at that moment and logs the commit it was built
+from: read that line, it must start `7672b80` for gate 6, and the digest `d8e2567c5f94`.
 
 **STOP. Before running this block,** count the `session_end` rows of each past session not yet scored. A day that has
 one is scored before the block's `mv` (it needs step 6.4's new execution journal); afterwards it can only read
@@ -554,7 +599,7 @@ the first armed session is Mon 28 Dec, with the same gates read again that morni
 | 3 | The deploy finished: every step of this page exit 0, execution's `/health` ok, no refusal code | step 9 | step 9 read as written, the proxy check of step 8 all `ok`, the timers of step 8 each with a next run |
 | 4 | `qd-execution-pager-check`, 09:05 New York, accepted on **both** channels | `journalctl -u qd-execution-pager-check --since today`, and `sudo jq -c . /srv/quantdesk/execution/pager-check.json` | the `pager_check` log line has `"passed": true`, `"pushover": "accepted"` and `"telegram": "accepted"`; the file's `ny_date` is today in New York. See below for its exits |
 | 5 | `qd-execution-arm-window-check`, 09:20 New York, clean | `journalctl -u qd-execution-arm-window-check --since today` | the `arm_window_check` log line has `"ready": true` and `"codes": []`. See below |
-| 6 | Your figures are chosen; the clone's own loss stops are released and deployed; the api's ceilings are at or above every figure | `paper-figures.json` (§0.3); options-clone #44 on the clone's `main` (it is, 1ca288a) before step 7 ran, and `sudo qd-status` shows for `options-clone` the first 12 hex digits of what `sudo qd-main-digest options-clone` prints; the `ceilings` of `api.json` as edited in step 4 | all three. A ceiling below a figure refuses the arming at the api with the code of step 4's table, and nothing is armed |
+| 6 | Your figures are chosen; the clone's own loss stops are released and deployed; the api's ceilings are at or above every figure | `paper-figures.json` (§0.3); options-clone #44 and #46 on the clone's `main` (they are, 7672b80) before step 7 ran, and `sudo qd-status` shows for `options-clone` the first 12 hex digits of what `sudo qd-main-digest options-clone` prints; the `ceilings` of `api.json` as edited in step 4 | all three. A ceiling below a figure refuses the arming at the api with the code of step 4's table, and nothing is armed |
 | 7 | QD-DEC-0005 and QD-EXP-0004 accepted, the builds filled, research released and deployed a second time | research `main` on GitHub; `sudo qd-status` shows for `research` the first 12 hex digits of what `sudo qd-main-digest research` prints after that release | §10 item 6 done in its order |
 | 8 | The paper-applicable items of `docs/runbooks/go-live-checklist.md` reviewed | that checklist, read by you line by line | each line is marked met, or not applicable on paper with your reason. Which lines apply on paper is your reading; the checklist is written for the live account. Its start-order step 5 (market-data's `/calendar` for today) is a reading by hand on the day of an arming |
 
