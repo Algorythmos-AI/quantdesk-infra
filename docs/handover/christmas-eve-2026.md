@@ -100,6 +100,10 @@ either way, because the scorer does not read the record.
 - B. Some repairs run without asking you: this needs a new design and a change to D-030.
 - Until answered: D-030 stands. Answer: ______
 
+**Also decided, gate 8 line 1.** P3, the replay of the strategy, was never run. The owner waived it for paper on Thu
+24 Dec 2026, 07:55 Sydney, and confirmed about 11:35 that the waiver counts as a YES in the go-live checklist **on paper
+only**. It never counts for real money. Nothing yet shows that the strategy makes money.
+
 ## 3. Findings
 
 ### Result of the challenge, Thu 24 Dec, 09:25 to 09:40 Sydney
