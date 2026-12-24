@@ -63,6 +63,12 @@ Ref: T, S and M are findings of the Christmas Eve page (#183). "Rig" means repro
 | F11 | An alarm from outside the host when no decision was made by 10:00 | read: the pager check's own failure pages nobody |
 | F12 | Job containers that share an address wait for each other | seen on 24 Dec: `Address already in use` |
 
+**Also from the state page (#186):** B1, execution too slow to answer the clone; R1, findings on two symbols taken as one.
+The turn-up check of P2 is on `main` (`dc6b8be`) and **not installed** on the host: install it in its own slot first.
+
+**The first automatic night is the canary:** one contract and one trade at most, then no new entry. Later nights follow
+the normal rules once it was clean. Proposed for the decision record; the owner accepts it there.
+
 **Never:** a second sell for the same lots, a short position, a market order on an option, an automatic Kill 2.
 
 ## 5. Stop rules
