@@ -38,8 +38,10 @@ The design is [../design/auto-arm.md](../design/auto-arm.md) (pull request 185; 
    system's own closers act without him: if the stop is not resting at the broker, the system closes the trade itself
    and then stays off under item 3.
 7. **Later nights.** If the first night is clean, later nights use the normal rules. If it is not, the system stays
-   off until the owner switches it on again. If the first night takes no trade, the one-contract test moves to the
-   next night, and no new switch-on is needed. What counts as clean is to be confirmed, below.
+   off until the owner switches it on again. **Clean means all four:** the night ended flat; the end-of-day reconcile
+   is clean; a stop was resting at the broker before any exit; no disarm, no kill and no lost page. The system applies
+   this by itself (the owner's answer of 25 Dec 2026). If the first night takes no trade, the one-contract test moves
+   to the next night, and no new switch-on is needed (to be confirmed, below).
 8. **Agents.** An agent never holds a key, never places an order and never arms. Keys, commands on the server, merges
    to main, accepting records, and kills remain the owner's alone.
 9. **"Ready" means proven.** The owner gives the standing yes only when every must-hold item of the design is
@@ -59,10 +61,7 @@ a record holds no detail of a defect that is not yet fixed.
 **This section is removed before the merge.** A merged record is not rewritten, so each point below is settled first
 and its answer is written into the Decision above. Each is the drafter's reading of the owner's words, not his words.
 
-1. **What counts as a clean first night** (item 7). Proposed, so that the system can apply it by itself: the night
-   ended flat; the end-of-day reconcile is clean; a stop was resting at the broker before any exit; no disarm, no
-   kill, no lost page. The other way: he clears the one-contract mode by hand, once, after he has seen the first
-   night's result. That adds a second switch-on.
+1. *Settled 25 Dec 2026: what counts as a clean first night. The owner's answer is in item 7.*
 2. **A first night with no trade** (item 7, its third sentence). Proposed: the one-contract test moves to the next
    night, with no new switch-on.
 3. **A night that only failed to arm** (item 3, its last sentence). Proposed: it is not a stop, and the next night is
