@@ -1,0 +1,27 @@
+[Unit]
+Description=QuantDesk: send one checked, read-only status report to the owner's private bucket
+# The owner's switch: no file, no report (docs/runbooks/host-report.md). A skipped unit is not a failed one.
+ConditionPathExists=/etc/quantdesk/report-bucket
+After=docker.service qd-secrets.service
+# It fails, and pages, when a secret's value was found in the logs or a journal (or when systemd had to stop it). A
+# report not sent for any other reason is exit 75: logged, no page.
+OnFailure=qd-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/qd-report
+SuccessExitStatus=75
+# Every command at its limit: qd-status 90 s, four others 45 s each, the three log sections 60 s each, 60 s to send:
+# 510 s, and the search.
+TimeoutStartSec=600
+# It must never take time or memory from a session.
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=20%
+MemoryMax=256M
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes

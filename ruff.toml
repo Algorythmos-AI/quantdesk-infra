@@ -1,6 +1,6 @@
 line-length = 120
 target-version = "py312"
-include = ["bin/qd-render-units", "ci/*.py", "tests/*.py"]
+include = ["bin/qd-render-units", "bin/qd-report", "ci/*.py", "tests/*.py"]
 
 [lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "RUF"]
