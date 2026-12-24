@@ -1,8 +1,8 @@
 # Automatic paper arming and unattended sessions: design and evidence
 
 Draft for the owner, Fri 25 Dec 2026. Nothing here is built or decided until its decision record is merged. Times are
-New York unless they say Sydney (New York + 16 hours until 13 March 2027). Findings come from code, simulations and test rigs on
-private copies. **Nothing was checked on the host or at the broker.** No figures or account numbers belong on this page.
+New York unless they say Sydney (New York + 16 hours until 13 March 2027). Findings come from code, simulations and
+test rigs on private copies. **Nothing was checked on the host or at the broker.** No figures or account numbers belong on this page.
 
 ## 1. The owner's decisions, 25 Dec 2026
 
