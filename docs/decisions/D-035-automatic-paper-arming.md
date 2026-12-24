@@ -1,10 +1,10 @@
 # D-035: the paper account may arm itself each trading night, after one standing yes from the owner
 
-- **Date:** the day the owner merges this record
+- **Date:** 2026-12-25
 - **Decided by:** the owner. He stated the decisions on 25 Dec 2026. This record is drafted from them and from a
   review of the design on 25 December.
-- **Status:** proposed, for the owner to accept. He accepts by merging this record. Until then nothing of it is built
-  into a release, and no code may follow it.
+- **Status:** decided. The code does not follow it yet. This text is a draft until the owner merges it: he accepts
+  it by merging, and until then nothing of it is built into a release and no code may follow it.
 - **Supersedes:** nothing. **Amends:** D-030, and D-032 items 9 and 3, for the paper account only (the table below).
 
 The design is [../design/auto-arm.md](../design/auto-arm.md) (pull request 185, not merged when this record was
@@ -43,9 +43,11 @@ drafted). This record says what is decided. The design says how, and what is sti
    next night, and no new switch-on is needed. What counts as clean is an open question, below.
 8. **Agents.** An agent never holds a key, never places an order and never arms. Keys, commands on the server, merges
    to main, accepting records, and kills remain the owner's alone.
-9. **"Ready" means proven.** Every must-hold item of the design must be proven before a session. If any one is not
-   proven by 01:30 New York time on the day of that session (17:30 Sydney time), the system stays off that night, by
-   its own rule.
+9. **"Ready" means proven.** The owner gives the standing yes only when every must-hold item of the design is
+   proven. The first automatic night is planned for the session of Monday 28 December 2026. If any item is not proven
+   by 17:30 Sydney time that day (01:30 New York time), the system stays off that night, by its own rule, and the
+   first automatic night moves to the next session for which every item is proven. No item is called proven to meet
+   a date.
 
 ## Accepted limits for the first nights
 
@@ -101,6 +103,7 @@ are at each repository's `integration` branch on 25 Dec 2026. Repository names a
 | core | `src/quantdesk_core/safety.py:4, 236` | "Trading is off unless the owner arms it for one session"; "The owner's arming for one session" | the same |
 | execution | `AGENTS.md:12, 24` | "arms trading sessions"; "Keys and arming are the owner's." | as infra `AGENTS.md` |
 | execution | `src/quantdesk_execution/gateway.py:6` | "The owner's arm record is read from quantdesk-api" | names the automatic arming beside the owner's |
+| execution | `scripts/check_no_paper_host.py:1-3` and `tests/unit/test_d032_env.py` (`test_d032_env_isolation`) | the word "paper" appears nowhere in shipped source past a file's first line; no order-path module names or compares the environment | both stand, with the one named exception of D-032 item 3 above: one listed line in execution where an automatic arming is refused unless it is for the paper account. The check and the test name that one place and refuse any other |
 | execution | `docs/runbooks/first-contract-canary.md:1-4` | "owner-attended"; "the owner, at the console and with the phone, for the whole run" | stands for the live account; a first section says that on the paper account item 6 of D-035 takes its place |
 | execution | `docs/runbooks/first-contract-canary.md:20-33, 56-57` | "The abort rule"; "no stop at the broker within 60 seconds of the fill means abort" | the same: on the paper account the system's own closers act without him |
 | gap-hunter | `AGENTS.md:12` | "arms trading sessions" | as infra `AGENTS.md` |
