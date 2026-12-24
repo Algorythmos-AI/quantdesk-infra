@@ -1,0 +1,1613 @@
+"""bin/qd-arm-decide and bin/qd-auto-arm: the host side of the night's automatic arming.
+
+qd-arm-decide writes one dated decision. Green needs every item true, measured now; an item that is false, stale,
+missing or unreadable is red, and the file names it. qd-auto-arm is the one unit: decide, look once more, start the arm
+request once inside its window, confirm, then one outcome read from the api after its deadline, one message when the
+night did not arm, and the dead-man ping. Everything on the other side of an interface (the requester's container,
+the files execution does not write yet, the api's state) is a double here; none of it ships."""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+import yaml
+from test_host_commands import ROOT, STUBS
+
+NY = ZoneInfo("America/New_York")
+DAY, PREV = "2026-12-28", "2026-12-24"  # a Monday; Friday the 25th had no session, Thursday was a half day
+HOLIDAY_FILE_DAY = "2026-12-25"  # the reconcile job writes a file on a holiday too
+CLOSED = "2027-01-01"
+SESSIONS = [f"2026-12-{d}" for d in (21, 22, 23, 24, 28, 29, 30, 31)] + [f"2027-01-0{d}" for d in (4, 5, 6, 7, 8)]
+HALF = {"2026-12-24"}
+SLUG = "qd-auto-arm-outcome"
+KEY = "fake-ping-key-for-tests"
+PAGING = (
+    f"QD_HC_PING_KEY={KEY}\n"
+    "QD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\n"
+    "QD_TELEGRAM_CHAT_ID=-1007\n"
+    f"QD_PUSHOVER_APP_TOKEN={'a' * 30}\nQD_PUSHOVER_USER_KEY={'u' * 30}\n"
+)
+APPS = {
+    "api": ("QD_IMAGE_API", "quantdesk-api", "cid-api"),
+    "execution": ("QD_IMAGE_EXECUTION", "quantdesk-execution", "cid-execution"),
+    "market-data": ("QD_IMAGE_MARKET_DATA", "quantdesk-market-data", "cid-market-data"),
+    "options-clone": ("QD_IMAGE_OPTIONS_CLONE", "quantdesk-options-clone", "qd-options-clone-session"),
+}
+SESSION_UNIT = "qd-options-clone-session.service"
+CHECK_UNIT = "qd-execution-arm-window-check.service"
+FIGURES = {
+    "budgets": [{"engine": "options_clone", "usd": 3}],
+    "per_trade_max_loss_usd": 1,
+    "per_day_max_loss_usd": 2.0,  # 2.0 and 2 are one value, with one spelling
+    "per_week_max_loss_usd": 4,
+    "max_positions": 1,
+    "max_gross_usd": 5,
+}
+FIGURES_SHA = hashlib.sha256(
+    json.dumps({**FIGURES, "per_day_max_loss_usd": 2}, sort_keys=True, separators=(",", ":")).encode()
+).hexdigest()
+ITEMS = (
+    "session_today",
+    "previous_reconcile_ok",
+    "no_reconcile_block",
+    "no_latch",
+    "no_kill",
+    "no_off_file",
+    "not_suspended",
+    "pager_passed_today",
+    "gateway_ready",
+    "reconcile_clean",
+    "bot_running",
+    "arm_window_check_passed",
+    "pipeline_check_passed",
+    "account_flat",
+    "no_working_order",
+    "figures_match",
+    "images_approved",
+    "deploy_lock_free",
+    "disk_ok",
+    "clock_ok",
+)
+PLANTED = ("ZZZQ", "123.45", "PA3ZZZ000042", "ZZZQ261231C00500000")  # a symbol, a price, an account, a contract
+
+DATE = """#!/usr/bin/env bash
+# Test double: a clock the test sets ($STUB_STATE/clock, epoch seconds) and the sleep double moves.
+if [[ "$*" == "+%F %H%M%S %Z %s" && "${TZ:-}" == America/New_York ]]; then
+  t=$(cat "$STUB_STATE/clock" 2>/dev/null); [[ "$t" =~ ^[0-9]+$ ]] || exit 1
+  exec python3 -c 'import sys, datetime as d, zoneinfo as z
+t = int(sys.argv[1]); n = d.datetime.fromtimestamp(t, z.ZoneInfo("America/New_York"))
+print(n.strftime("%Y-%m-%d %H%M%S"), sys.argv[2] or n.strftime("%Z"), t)' "$t" "$(cat "$STUB_STATE/zone" 2>/dev/null)"
+fi
+exec "$STUB_SHARED/date" "$@"
+"""
+SLEEP = """#!/usr/bin/env bash
+# Test double: no waiting. The clock moves on by the seconds asked for (and by $STUB_STATE/oversleep more), the files a
+# running service keeps writing ($STUB_STATE/live) are stamped again, and $STUB_STATE/on-sleep runs once if it is there.
+S="$STUB_STATE"; echo "$1" >> "$S/slept"
+t=$(( $(cat "$S/clock") + ${1%.*} + $(cat "$S/oversleep" 2>/dev/null || echo 0) )); echo "$t" > "$S/clock"
+if [[ -x "$S/on-sleep" ]]; then "$S/on-sleep"; rm -f "$S/on-sleep"; fi
+exec python3 -c 'import datetime as d, json, pathlib, sys
+stamp = d.datetime.fromtimestamp(int(sys.argv[1]) - 2, d.timezone.utc).isoformat()
+for line in pathlib.Path(sys.argv[2]).read_text().split():
+    try:
+        p = pathlib.Path(line)
+        doc = json.loads(p.read_text())
+        if isinstance(doc["ts"], str):
+            doc["ts"] = stamp
+            p.write_text(json.dumps(doc))
+    except Exception:
+        pass' "$t" "$S/live"
+"""
+DOCKER = """#!/usr/bin/env bash
+# Test double. Running services and their images come from files. A `compose run` is one of the other side's commands:
+# it is counted, the clock at its start is kept, the clock moves on by takes.<job> seconds, and it prints a file and
+# exits rc.<job>. The file is out.<job>, or the one for the night's phase when there is one: `late` from the api's
+# deadline on (out.<job>.late.<nth late call>, then out.<job>.late), `sent` once the request was started (the same with
+# sent). @NOW@ in it becomes the clock. kill.<job>: the host goes down while this container runs.
+S="$STUB_STATE"; echo "docker $*" >> "$S/docker.log"
+case "$1" in
+  rm) exit 0 ;;
+  inspect) name="${*: -1}"; [[ -f "$S/image.$name" ]] || exit 1; cat "$S/image.$name"; exit 0 ;;
+  compose)
+    shift; sub=""
+    while (( $# )); do case "$1" in -p|-f|--env-file) shift 2 ;; *) sub="$1"; shift; break ;; esac; done
+    case "$sub" in
+      ps) svc="${*: -1}"; [[ -e "$S/running.$svc" ]] && echo "cid-$svc"; exit 0 ;;
+      run)
+        name=""; args="$*"
+        while (( $# )); do [[ "$1" == --name ]] && name="${2:-}"; shift; done
+        job="${name#qd-execution-}"; now=$(cat "$S/clock")
+        n=$(( $(cat "$S/calls.$job" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$S/calls.$job"
+        echo "$now" >> "$S/at.$job"; echo "$args" >> "$S/argv.$job"
+        if [[ -e "$S/kill.$job" ]]; then
+          p=$PPID; found=""
+          while [[ "$p" =~ ^[0-9]+$ && "$p" -gt 1 ]]; do
+            ps -o command= -p "$p" | grep -q 'bin/qd-auto-arm' && found="$p $found"
+            p=$(ps -o ppid= -p "$p" | tr -d ' ')
+          done
+          [[ -n "$found" ]] && kill -9 $found
+          exit 137
+        fi
+        [[ -f "$S/takes.$job" ]] && echo $(( now + $(cat "$S/takes.$job") )) > "$S/clock"
+        phase=""
+        if [[ "$now" -ge "$(cat "$S/deadline")" ]]; then phase=late
+        elif [[ -s "$S/calls.auto-arm-request" ]]; then phase=sent; fi
+        f="$S/out.$job"
+        if [[ -n "$phase" ]]; then
+          k=$(( $(cat "$S/calls.$job.$phase" 2>/dev/null || echo 0) + 1 )); echo "$k" > "$S/calls.$job.$phase"
+          for c in "$S/out.$job.$phase.$k" "$S/out.$job.$phase"; do [[ -f "$c" ]] && { f="$c"; break; }; done
+        fi
+        if [[ -f "$f" ]]; then
+          stamp=$(python3 -c 'import sys, datetime as d
+print(d.datetime.fromtimestamp(int(sys.argv[1]), d.timezone.utc).isoformat())' "$now")
+          sed "s/@NOW@/$stamp/" "$f"
+        fi
+        exit "$(cat "$S/rc.$job" 2>/dev/null || echo 0)" ;;
+    esac ;;
+esac
+exit 0
+"""
+SYSTEMCTL = """#!/usr/bin/env bash
+# Test double: is-active answers from $STUB_STATE/active (one unit a line); show prints $STUB_STATE/show.<unit>.
+S="$STUB_STATE"; echo "systemctl $*" >> "$S/systemctl.log"
+case "${1:-}" in
+  is-active)
+    shift; [[ "${1:-}" == --quiet ]] && shift
+    for u in "$@"; do grep -qxF "$u" "$S/active" 2>/dev/null && exit 0; done
+    exit 3 ;;
+  show)
+    [[ -e "$S/show.fail" ]] && exit 1
+    shift; for a in "$@"; do [[ "$a" == *.service ]] && { cat "$S/show.$a" 2>/dev/null; exit 0; }; done ;;
+esac
+exit 0
+"""
+CHRONYC = """#!/usr/bin/env bash
+# Test double: `chronyc -n tracking` prints $STUB_STATE/chrony; no file, no answer.
+[[ -f "$STUB_STATE/chrony" ]] || exit 1
+cat "$STUB_STATE/chrony"
+"""
+SPY = """#!/usr/bin/env bash
+# Test double: the fail-open helper must never be asked; if it is, it says a session day is closed and leaves a mark.
+echo called >> "$STUB_STATE/session-today.called"
+echo closed
+"""
+
+
+def epoch(day: str, hms: str) -> int:
+    return int(dt.datetime.fromisoformat(f"{day}T{hms}").replace(tzinfo=NY).timestamp())
+
+
+def iso(t: float) -> str:
+    """As core's storage form: UTC, +00:00."""
+    return dt.datetime.fromtimestamp(t, dt.UTC).isoformat()
+
+
+def calendar_answer(day: str, sessions: list[str] | None = None, code: int = 200) -> str:
+    d = dt.date.fromisoformat(day)
+    start, end = (d - dt.timedelta(days=7)).isoformat(), (d + dt.timedelta(days=7)).isoformat()
+    rows = []
+    for s in SESSIONS if sessions is None else sessions:
+        if start <= s <= end:
+            close = "13:00:00" if s in HALF else "16:00:00"
+            rows.append(
+                {"date": s, "open": f"{s}T09:30:00-05:00", "close": f"{s}T{close}-05:00", "half_day": s in HALF}
+            )
+    body = {"covers": {"start": start, "end": end}, "sessions": rows, "start": start, "end": end}
+    return f"{json.dumps(body)}\n{code}"
+
+
+class Result:
+    def __init__(self, w: World, rc: int, out: str) -> None:
+        self.w, self.rc, self.out = w, rc, out
+        pages = w.pages.read_text()
+        self.telegram = [p for p in pages.splitlines() if p.startswith("QuantDesk ")]
+        self.pushover = Path(f"{w.pages}.pushover").read_text().splitlines()
+        self.ok = pages.count(f'hc-ping.com/{KEY}/{SLUG}"')
+        self.fail = pages.count(f'hc-ping.com/{KEY}/{SLUG}/fail"')
+        self.hosts = Path(f"{w.pages}.hosts").read_text().split()
+
+    @property
+    def stdout(self) -> str:
+        return (self.w.tmp / "stdout").read_text().strip()
+
+
+class World:
+    """A host on which every item is green at the time the test sets, and the doubles for what is not the host's.
+    Pages and pings pile up over the runs of one world: a second run's counts include the first's."""
+
+    def __init__(self, tmp: Path, day: str = DAY, at: str = "09:40:00", prev: str = PREV) -> None:
+        self.tmp, self.day, self.prev = tmp, day, prev
+        self.srv, self.run_dir, self.etc = tmp / "srv", tmp / "run", tmp / "etc"
+        self.stub, self.bin, self.pages = tmp / "stub", tmp / "bin", tmp / "pages"
+        for d in (self.srv, self.run_dir, self.etc, self.stub, self.bin):
+            d.mkdir()
+        doubles = {"date": DATE, "sleep": SLEEP, "docker": DOCKER, "systemctl": SYSTEMCTL, "chronyc": CHRONYC}
+        for name, text in {**doubles, "qd-session-today": SPY}.items():
+            (self.bin / name).write_text(text)
+            (self.bin / name).chmod(0o755)
+        for f in (self.pages, Path(f"{self.pages}.argv"), Path(f"{self.pages}.pushover"), Path(f"{self.pages}.hosts")):
+            f.write_text("")
+        (self.etc / "paging").write_text(PAGING)
+        (self.etc / "auto-arm").write_text(f"QD_AUTO_ARM_CHECK={SLUG}\n")
+        (self.stub / "deadline").write_text(str(epoch(day, "09:59:00")))
+        live = ("execution/health.json", "execution/health-lease.json", "execution/flat-view.json")
+        (self.stub / "live").write_text("".join(f"{self.srv / rel}\n" for rel in live))
+        self.env: dict[str, str] = {
+            "STUB_DF": f"{50 * 1048576} {100 * 1048576}",
+            "STUB_CURL_ANSWER": calendar_answer(day),
+            "STUB_TG_ANSWER": '{"ok":true,"result":{}}',
+        }
+        self.clock(at)
+        self.green()
+
+    # ---- the clock
+    def clock(self, hms: str, day: str | None = None) -> None:
+        (self.stub / "clock").write_text(str(epoch(day or self.day, hms)))
+
+    @property
+    def now(self) -> int:
+        return int((self.stub / "clock").read_text())
+
+    # ---- every input, green
+    def put(self, rel: str, doc: Any) -> Path:
+        p = self.srv / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(doc if isinstance(doc, str) else json.dumps(doc))
+        return p
+
+    def edit(self, rel: str, **over: Any) -> None:
+        p = self.srv / rel
+        p.write_text(json.dumps({**json.loads(p.read_text()), **over}))
+
+    def health(self, age: float = 2, status: str = "ok", **checks: str) -> None:
+        ts = iso(self.now - age)
+        names = "journal broker_view reconcile lease stream calendar calendar_fresh broker_clock pager".split()
+        rows = [{"name": n, "status": checks.get(n, "ok"), "code": None, "observed_at": ts} for n in names]
+        doc = {"schema": "quantdesk/health@1", "service": "execution", "status": status, "checks": rows, "ts": ts}
+        self.put("execution/health.json", doc)
+        self.put("execution/health-lease.json", {"ts": ts, "status": "ok", "holder": "h-1", "token": 7})
+
+    def state(self, phase: str = "", k: int = 0, text: str | None = None, **over: Any) -> None:
+        """What the requester's container prints of the api's state: the standing yes and tonight. With no phase it
+        answers every read that has no answer of its own; `sent` answers from the request on, `late` from 09:59 on."""
+        night = {"attempted": False, "refused": False, "armed": False, "taken": False, "judged": False}
+        doc = {
+            "schema": "quantdesk/auto-arm-state@1",
+            "ny_date": self.day,
+            "ts": "@NOW@",
+            "granted": True,
+            "grant_figures_sha256": FIGURES_SHA,
+            **over,
+            "night": {**night, **over.get("night", {})},
+        }
+        name = "out.auto-arm-state" + (f".{phase}" if phase else "") + (f".{k}" if k else "")
+        (self.stub / name).write_text(json.dumps(doc) + "\n" if text is None else text)
+
+    def check_unit(self, result: str = "success", status: int = 0, at: str | None = "09:20:41", day: str = "") -> None:
+        when = f"@{epoch(day or self.day, at)}" if at else ""
+        (self.stub / f"show.{CHECK_UNIT}").write_text(
+            f"Result={result}\nExecMainCode=1\nExecMainStatus={status}\nExecMainExitTimestamp={when}\n"
+        )
+
+    def green(self) -> None:
+        d, now, prev = self.day, self.now, self.prev
+        eod = {"date": prev, "ran_at": iso(epoch(prev, "16:45:10")), "compared": 4, "mismatches": 0, "orphans": 0}
+        self.put(f"execution/eod/{prev}.json", {**eod, "code": "OK"})
+        pager = {"schema": "quantdesk-execution/pager-check@1", "ny_date": d, "ts": iso(epoch(d, "09:05:07"))}
+        self.put("execution/pager-check.json", {**pager, "channels": {"pushover": "accepted", "telegram": "accepted"}})
+        self.health()
+        flat = {"schema": "quantdesk-execution/flat-view@1", "ts": iso(now - 3), "positions": 0, "working_orders": 0}
+        self.put("execution/flat-view.json", flat)
+        (self.srv / "execution" / "latches").mkdir(exist_ok=True)
+        self.put("control/.lock", "")
+        armed = {"ts": iso(epoch(d, "09:25:09")), "event": "armed", "session": d, "armed": False, "names": ["ZZZQ"]}
+        self.put("options-clone/journal/options_clone.jsonl", json.dumps({**armed, "half_day": d in HALF}) + "\n")
+        (self.srv / "options-clone" / "state").mkdir(parents=True, exist_ok=True)
+        pipe = {"slot": "pre-open", "session": d, "checked_at": iso(epoch(d, "08:56:30")), "fails": 0, "warns": 1}
+        checks = [{"id": "radar.close", "detail": "ZZZQ 123.45"}]
+        self.put(f"options-clone/var/pipeline-check/{d}-pre-open.json", {**pipe, "unreachable": [], "checks": checks})
+        self.put("policy/paper-figures.json", {"nonce": "ab" * 32, "arm": FIGURES})
+        for app, (var, repo, container) in APPS.items():
+            ref = f"ghcr.io/algorythmos-ai/{repo}@sha256:{hashlib.sha256(app.encode()).hexdigest()}"
+            self.put(f"releases/{app}.env", f"{var}={ref}\n")
+            (self.stub / f"image.{container}").write_text(ref + "\n")
+            if container.startswith("cid-"):
+                (self.stub / f"running.{app}").write_text("")
+        (self.stub / "active").write_text(SESSION_UNIT + "\n")
+        self.check_unit()
+        (self.stub / "chrony").write_text(
+            "Reference ID    : A9FEA97B (169.254.169.123)\nSystem time     : 0.000012345 seconds fast of NTP time\n"
+            "Leap status     : Normal\n"
+        )
+        self.state()
+        (self.stub / "out.auto-arm-request").write_text("armed\n")
+
+    # ---- running a helper
+    def run(self, script: str, *args: str, **env: str) -> Result:
+        settings = {
+            "QD_TEST_PATHS": "1",  # the library takes its paths from the environment for the tests only
+            "QD_ROOT": str(self.srv),
+            "QD_RUN": str(self.run_dir),
+            "QD_PAGING": str(self.etc / "paging"),
+            "STUB_PAGES": str(self.pages),
+            "STUB_LOG": str(self.tmp / "stub.log"),
+            "STUB_STATE": str(self.stub),
+            "STUB_SHARED": str(STUBS),
+            **self.env,
+            **env,
+        }
+        argv = [
+            "bash",
+            "-c",
+            'PATH="$1:$PATH"; shift; exec env "$@"',
+            "_",
+            f"{self.bin}:{STUBS}",
+            *(f"{k}={v}" for k, v in settings.items()),
+            str(ROOT / "bin" / script),
+            *args,
+        ]
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=120)
+        (self.tmp / "stdout").write_text(r.stdout)
+        with (self.tmp / "out").open("a") as fh:
+            fh.write(r.stdout + r.stderr)
+        return Result(self, r.returncode, r.stdout + r.stderr)
+
+    def decide(self, **env: str) -> Result:
+        return self.run("qd-arm-decide", **env)
+
+    def night(self, **env: str) -> Result:
+        return self.run("qd-auto-arm", **env)
+
+    # ---- what the helpers left
+    @property
+    def decisions(self) -> Path:
+        return self.srv / "auto-arm" / "decisions"
+
+    @property
+    def marks(self) -> Path:
+        return self.srv / "auto-arm" / "state"
+
+    @property
+    def decision_path(self) -> Path:
+        return self.decisions / f"{self.day}.json"
+
+    @property
+    def confirm_path(self) -> Path:
+        return self.decisions / f"{self.day}.confirm.json"
+
+    def decision(self) -> dict[str, Any]:
+        doc = json.loads(self.decision_path.read_text())
+        assert isinstance(doc, dict)
+        return doc
+
+    def outcome(self) -> dict[str, Any]:
+        doc = json.loads((self.marks / f"{self.day}.outcome").read_text())
+        assert isinstance(doc, dict)
+        return doc
+
+    def calls(self, job: str) -> int:
+        p = self.stub / f"calls.{job}"
+        return int(p.read_text()) if p.exists() else 0
+
+    def started_at(self, job: str) -> list[str]:
+        p = self.stub / f"at.{job}"
+        if not p.exists():
+            return []
+        return [dt.datetime.fromtimestamp(int(t), NY).strftime("%H:%M:%S") for t in p.read_text().split()]
+
+    def on_sleep(self, script: str) -> None:
+        """What happens on the host during the unit's first wait."""
+        hook = self.stub / "on-sleep"
+        hook.write_text(f"#!/usr/bin/env bash\n{script}\n")
+        hook.chmod(0o755)
+
+    def reboot(self) -> None:
+        """/run is a tmpfs: it is empty after a reboot. The data disk keeps what was written to it."""
+        shutil.rmtree(self.run_dir)
+        self.run_dir.mkdir()
+
+
+@pytest.fixture
+def w(tmp_path: Path) -> World:
+    return World(tmp_path)
+
+
+def reds(doc: dict[str, Any]) -> list[str]:
+    return [k for k, v in doc["items"].items() if v is not True]
+
+
+# =====================================================================================================================
+# the decision step
+# =====================================================================================================================
+
+
+def test_every_item_true_is_green_and_the_file_says_so(w: World) -> None:
+    r = w.decide()
+    assert (r.rc, r.stdout) == (0, "green"), r.out
+    doc = w.decision()
+    assert doc["schema"] == "quantdesk-infra/arm-decision@1"
+    assert doc["ny_date"] == DAY and doc["green"] is True and doc["red"] == []
+    assert tuple(doc["items"]) == ITEMS and all(v is True for v in doc["items"].values())
+    assert doc["session"] == {"kind": "full", "close": f"{DAY}T16:00:00-05:00"}
+    assert doc["figures_sha256"] == FIGURES_SHA
+    assert doc["ts"] == iso(w.now), "an aware time, now"
+
+
+def test_every_item_is_in_the_file_with_its_value_its_source_and_its_age(w: World) -> None:
+    w.decide()
+    ev = w.decision()["evidence"]
+    assert tuple(ev) == ITEMS
+    for name, e in ev.items():
+        assert set(e) >= {"value", "source", "age_s"}, name
+        assert isinstance(e["value"], str) and re.fullmatch(r"[a-z_]{2,24}", e["value"]), (name, e)
+        assert isinstance(e["source"], str) and e["source"], name
+        assert isinstance(e["age_s"], int) and e["age_s"] >= 0, (name, e)
+    assert ev["pager_passed_today"]["age_s"] == epoch(DAY, "09:40:00") - epoch(DAY, "09:05:07")
+    assert ev["gateway_ready"]["age_s"] == 2 and ev["account_flat"]["age_s"] == 3
+    assert ev["previous_reconcile_ok"]["of"] == PREV, "the previous session, by name"
+    assert ev["disk_ok"]["free_gib"] == 50 and ev["clock_ok"]["offset_ms"] == 0
+
+
+def test_the_folder_is_roots_and_readable_but_no_other_account_can_write_it(w: World) -> None:
+    w.decide()
+    assert stat.S_IMODE(w.decisions.stat().st_mode) == 0o755 and stat.S_IMODE(w.decision_path.stat().st_mode) == 0o644
+    assert [p.name for p in w.decisions.iterdir()] == [f"{DAY}.json"], "one dated file, and no temporary file left"
+    assert stat.S_IMODE((w.srv / "auto-arm").stat().st_mode) == 0o755
+
+
+Change = Callable[[World], Any]
+
+
+def _rm(rel: str) -> Change:
+    return lambda w: (w.srv / rel).unlink()
+
+
+def _text(rel: str, text: str) -> Change:
+    return lambda w: w.put(rel, text)
+
+
+def _edit(rel: str, **over: Any) -> Change:
+    return lambda w: w.edit(rel, **over)
+
+
+def _not_a_folder(rel: str) -> Change:
+    def go(w: World) -> None:
+        p = w.srv / rel
+        if p.is_dir():
+            shutil.rmtree(p)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("not a folder")
+
+    return go
+
+
+def _link(rel: str) -> Change:
+    def go(w: World) -> None:
+        p = w.srv / rel
+        if p.exists():
+            p.unlink()
+        p.symlink_to(w.tmp / "elsewhere")
+
+    return go
+
+
+def _env(**env: str) -> Change:
+    return lambda w: w.env.update(env)
+
+
+def _stub(name: str, text: str | None) -> Change:
+    def go(w: World) -> None:
+        if text is None:
+            (w.stub / name).unlink()
+        else:
+            (w.stub / name).write_text(text)
+
+    return go
+
+
+def _journal(*lines: dict[str, Any]) -> Change:
+    return lambda w: w.put("options-clone/journal/options_clone.jsonl", "".join(json.dumps(x) + "\n" for x in lines))
+
+
+def _pager(**over: Any) -> Change:
+    return _edit("execution/pager-check.json", **over)
+
+
+def _channels(**ch: str) -> dict[str, Any]:
+    return {"channels": {"pushover": "accepted", "telegram": "accepted", **ch}}
+
+
+def _chrony(offset: str, leap: str = "Normal") -> Change:
+    return _stub("chrony", f"System time     : {offset} seconds slow of NTP time\nLeap status     : {leap}\n")
+
+
+EOD = f"execution/eod/{PREV}.json"
+PIPE = f"options-clone/var/pipeline-check/{DAY}-pre-open.json"
+HEALTH, LEASE, FLAT = "execution/health.json", "execution/health-lease.json", "execution/flat-view.json"
+BLOCK, LATCHES, MARKER = "execution/reconcile_block.json", "execution/latches", "execution/auto-arm-suspended"
+PAGER, FIG = "execution/pager-check.json", "policy/paper-figures.json"
+JOURNAL = "options-clone/journal/options_clone.jsonl"
+TAG_REF = "ghcr.io/algorythmos-ai/quantdesk-api:main"
+OTHER_REF = "ghcr.io/algorythmos-ai/quantdesk-execution@sha256:" + "0" * 64
+ODD_SHOW = "Result=success\nExecMainStatus=0\nExecMainExitTimestamp=Mon 2026-12-28 14:20:41 UTC\n"
+T_0856_PREV = iso(epoch(PREV, "08:56:30"))
+
+# (the item that must turn red, the value the file must give it, what was changed): one item false, stale, missing or
+# unreadable at a time; every other item stays true.
+RED: dict[str, tuple[str, str, Change]] = {
+    # the previous session's reconcile
+    "eod-missing": ("previous_reconcile_ok", "missing", _rm(EOD)),
+    "eod-mismatch": ("previous_reconcile_ok", "not_ok", _edit(EOD, code="RECONCILE_MISMATCH")),
+    "eod-failed": ("previous_reconcile_ok", "not_ok", _edit(EOD, code="EOD_RECONCILE_FAILED")),
+    "eod-ok-in-lower-case": ("previous_reconcile_ok", "not_ok", _edit(EOD, code="ok")),
+    "eod-of-another-day": ("previous_reconcile_ok", "unreadable", _edit(EOD, date="2026-12-23")),
+    "eod-not-json": ("previous_reconcile_ok", "unreadable", _text(EOD, '{"code": "OK"')),
+    "eod-empty": ("previous_reconcile_ok", "unreadable", _text(EOD, "")),
+    "eod-a-list": ("previous_reconcile_ok", "unreadable", _text(EOD, '["OK"]')),
+    "eod-a-link": ("previous_reconcile_ok", "unreadable", _link(EOD)),
+    "eod-no-run-time": ("previous_reconcile_ok", "unreadable", _edit(EOD, ran_at=None)),
+    "eod-run-before-its-day": ("previous_reconcile_ok", "unreadable", _edit(EOD, ran_at="2026-12-23T21:45:00+00:00")),
+    # block, latch, kill, off-file, suspended
+    "block": ("no_reconcile_block", "present", _text(BLOCK, '{"code":"X"}')),
+    "block-a-dangling-link": ("no_reconcile_block", "present", _link(BLOCK)),
+    "latch-unprotected": ("no_latch", "in_force", _text(f"{LATCHES}/unprotected", '{"key":"x","code":"U"}')),
+    "latch-stop-slippage": ("no_latch", "in_force", _text(f"{LATCHES}/stop_slippage", '{"key":"x"}')),
+    "latch-day": ("no_latch", "in_force", _text(f"{LATCHES}/day", json.dumps({"key": DAY}))),
+    "latch-week": ("no_latch", "in_force", _text(f"{LATCHES}/week", '{"key":"2026-W53"}')),
+    "latch-correlated": ("no_latch", "in_force", _text(f"{LATCHES}/correlated", json.dumps({"key": DAY}))),
+    "latch-engine": ("no_latch", "in_force", _text(f"{LATCHES}/engine_options_clone", json.dumps({"key": DAY}))),
+    "latch-unreadable": ("no_latch", "unreadable", _text(f"{LATCHES}/day", "{")),
+    "latch-without-a-key": ("no_latch", "unreadable", _text(f"{LATCHES}/week", "{}")),
+    "latch-a-link": ("no_latch", "unreadable", _link(f"{LATCHES}/unprotected")),
+    "latch-folder-not-a-folder": ("no_latch", "unreadable", _not_a_folder(LATCHES)),
+    "kill-root": ("no_kill", "in_force", _text("control/ROOT", '{"type":"kill","state":1}')),
+    "kill-engine": ("no_kill", "in_force", _text("control/options_clone", '{"type":"kill","state":2}')),
+    "kill-stray-file": ("no_kill", "in_force", _text("control/stop", "")),
+    "kill-folder-missing": ("no_kill", "unreadable", lambda w: shutil.rmtree(w.srv / "control")),
+    "kill-folder-not-a-folder": ("no_kill", "unreadable", _not_a_folder("control")),
+    "off-file": ("no_off_file", "present", _text("options-clone/state/entries_off", "")),
+    "off-file-folder-missing": ("no_off_file", "unreadable", lambda w: shutil.rmtree(w.srv / "options-clone/state")),
+    "suspended": ("not_suspended", "present", _text(MARKER, '{"code":"LATCH"}')),
+    "suspended-empty-marker": ("not_suspended", "present", _text(MARKER, "")),
+    "suspended-a-dangling-link": ("not_suspended", "unreadable", _link(MARKER)),
+    "suspended-is-a-folder": ("not_suspended", "unreadable", lambda w: (w.srv / MARKER).mkdir()),
+    # the pager check
+    "pager-missing": ("pager_passed_today", "missing", _rm(PAGER)),
+    "pager-yesterday": ("pager_passed_today", "stale", _pager(ny_date=PREV, ts=iso(epoch(PREV, "09:05:07")))),
+    "pager-date-today-time-yesterday": ("pager_passed_today", "stale", _pager(ts=iso(epoch(PREV, "09:05:07")))),
+    "pager-from-the-future": ("pager_passed_today", "stale", _pager(ts=iso(epoch(DAY, "09:40:06")))),
+    "pager-pushover-refused": ("pager_passed_today", "failed", _pager(**_channels(pushover="refused"))),
+    "pager-telegram-unreachable": ("pager_passed_today", "failed", _pager(**_channels(telegram="unreachable"))),
+    "pager-not-configured": ("pager_passed_today", "failed", _pager(**_channels(pushover="not_configured"))),
+    "pager-one-channel-only": ("pager_passed_today", "failed", _pager(channels={"telegram": "accepted"})),
+    "pager-a-third-channel": ("pager_passed_today", "failed", _pager(**_channels(relay="accepted"))),
+    "pager-another-schema": ("pager_passed_today", "unreadable", _pager(schema="x")),
+    "pager-not-json": ("pager_passed_today", "unreadable", _text(PAGER, "accepted")),
+    "pager-time-without-offset": ("pager_passed_today", "unreadable", _pager(ts=f"{DAY}T14:05:07")),
+    # the serving gateway
+    "health-missing": ("gateway_ready", "missing", _rm(HEALTH)),
+    "health-stale": ("gateway_ready", "stale", lambda w: w.health(age=61)),
+    "health-from-the-future": ("gateway_ready", "stale", lambda w: w.health(age=-6)),
+    "health-down": ("gateway_ready", "down", lambda w: w.health(status="down")),
+    "health-degraded": ("gateway_ready", "degraded", lambda w: w.health(status="degraded", stream="degraded")),
+    "health-ok-with-a-check-not-ok": ("gateway_ready", "degraded", lambda w: w.health(lease="degraded")),
+    "health-not-json": ("gateway_ready", "unreadable", _text(HEALTH, "ok")),
+    "health-lease-missing": ("gateway_ready", "missing", _rm(LEASE)),
+    "health-lease-stale": ("gateway_ready", "stale", _edit(LEASE, ts=iso(epoch(DAY, "09:38:00")))),
+    "health-lease-not-held": ("gateway_ready", "degraded", _edit(LEASE, token=None)),
+    # the bot, read again now
+    "bot-no-line-today": ("bot_running", "not_reported", _journal({"event": "journal_created"})),
+    "bot-yesterdays-line": ("bot_running", "not_reported", _journal({"event": "armed", "session": PREV})),
+    "bot-journal-missing": ("bot_running", "unreadable", _rm(JOURNAL)),
+    "bot-journal-a-link": ("bot_running", "unreadable", _link(JOURNAL)),
+    "bot-reported-in-then-stopped": ("bot_running", "stopped", _stub("active", "")),
+    "bot-exits-only-unit": ("bot_running", "stopped", _stub("active", "qd-options-clone-exits.service\n")),
+    # the pre-open checks: failed is red, and not run is red
+    "window-check-failed": ("arm_window_check_passed", "failed", lambda w: w.check_unit("exit-code", 3)),
+    "window-check-exit-3-called-success": ("arm_window_check_passed", "failed", lambda w: w.check_unit("success", 3)),
+    "window-check-timed-out": ("arm_window_check_passed", "failed", lambda w: w.check_unit("timeout", 0)),
+    "window-check-never-ran": ("arm_window_check_passed", "not_run", lambda w: w.check_unit("success", 0, None)),
+    "window-check-ran-yesterday": ("arm_window_check_passed", "not_run", lambda w: w.check_unit(day=PREV)),
+    "window-check-skipped": ("arm_window_check_passed", "not_run", lambda w: w.check_unit("exec-condition", 0, None)),
+    "window-check-no-answer": ("arm_window_check_passed", "unreadable", _stub(f"show.{CHECK_UNIT}", "")),
+    "window-check-systemd-fails": ("arm_window_check_passed", "unreadable", _stub("show.fail", "")),
+    "window-check-odd-time": ("arm_window_check_passed", "unreadable", _stub(f"show.{CHECK_UNIT}", ODD_SHOW)),
+    "pipeline-check-not-run": ("pipeline_check_passed", "not_run", _rm(PIPE)),
+    "pipeline-check-run-yesterday": ("pipeline_check_passed", "not_run", _edit(PIPE, checked_at=T_0856_PREV)),
+    "pipeline-check-failed": ("pipeline_check_passed", "failed", _edit(PIPE, fails=2)),
+    "pipeline-check-of-another-session": ("pipeline_check_passed", "unreadable", _edit(PIPE, session=PREV)),
+    "pipeline-check-after-close-slot": ("pipeline_check_passed", "unreadable", _edit(PIPE, slot="after-close")),
+    "pipeline-check-not-json": ("pipeline_check_passed", "unreadable", _text(PIPE, "{")),
+    "pipeline-check-fails-not-a-number": ("pipeline_check_passed", "unreadable", _edit(PIPE, fails="0")),
+    # flat, and no working order
+    "flat-view-missing": ("account_flat", "missing", _rm(FLAT)),
+    "flat-view-stale": ("account_flat", "stale", _edit(FLAT, ts=iso(epoch(DAY, "09:38:59")))),
+    "flat-view-not-json": ("account_flat", "unreadable", _text(FLAT, "0 0")),
+    "a-position": ("account_flat", "not_flat", _edit(FLAT, positions=1)),
+    "positions-unknown": ("account_flat", "unreadable", _edit(FLAT, positions=None)),
+    "positions-as-text": ("account_flat", "unreadable", _edit(FLAT, positions="0")),
+    "a-working-order": ("no_working_order", "working", _edit(FLAT, working_orders=2)),
+    "working-orders-unknown": ("no_working_order", "unreadable", _edit(FLAT, working_orders=None)),
+    # the figures and the standing yes
+    "figures-file-missing": ("figures_match", "unreadable", _rm(FIG)),
+    "figures-file-a-link": ("figures_match", "unreadable", _link(FIG)),
+    "figures-not-json": ("figures_match", "unreadable", _text(FIG, "{")),
+    "figures-changed": ("figures_match", "differ", _edit(FIG, arm={**FIGURES, "max_positions": 2})),
+    "figures-field-missing": ("figures_match", "unreadable", _edit(FIG, arm={"max_positions": 1})),
+    "grant-hash-differs": ("figures_match", "differ", lambda w: w.state(grant_figures_sha256="f" * 64)),
+    "no-standing-yes": ("figures_match", "no_grant", lambda w: w.state(granted=False, grant_figures_sha256=None)),
+    "state-not-read": ("figures_match", "unreadable", _stub("out.auto-arm-state", "")),
+    "state-read-fails": ("figures_match", "unreadable", _stub("rc.auto-arm-state", "1")),
+    "state-not-json": ("figures_match", "unreadable", _stub("out.auto-arm-state", "granted\n")),
+    "state-of-another-day": ("figures_match", "unreadable", lambda w: w.state(ny_date=PREV)),
+    "state-stale": ("figures_match", "unreadable", lambda w: w.state(ts=iso(epoch(DAY, "09:38:00")))),
+    "state-hash-malformed": ("figures_match", "unreadable", lambda w: w.state(grant_figures_sha256="abc")),
+    "state-granted-not-a-boolean": ("figures_match", "unreadable", lambda w: w.state(granted="yes")),
+    # the images
+    "image-differs": ("images_approved", "differ", _stub("image.cid-execution", OTHER_REF + "\n")),
+    "image-by-tag": ("images_approved", "differ", _stub("image.cid-api", TAG_REF + "\n")),
+    "service-not-running": ("images_approved", "not_running", _stub("running.market-data", None)),
+    "bot-container-gone": ("images_approved", "not_running", _stub("image.qd-options-clone-session", None)),
+    "release-file-missing": ("images_approved", "unreadable", _rm("releases/api.env")),
+    "release-not-pinned": ("images_approved", "unreadable", _text("releases/api.env", f"QD_IMAGE_API={TAG_REF}\n")),
+    # the deploy lock, the disk, the clock
+    "deploy-running": ("deploy_lock_free", "held", _env(STUB_LOCKED="1")),
+    "disk-low": ("disk_ok", "low", _env(STUB_DF=f"{15 * 1048576 - 1} {100 * 1048576}")),
+    "disk-unreadable": ("disk_ok", "unreadable", _env(STUB_DF_FAIL="1")),
+    "disk-garbage": ("disk_ok", "unreadable", _env(STUB_DF_GARBAGE="1")),
+    "clock-off": ("clock_ok", "off", _chrony("0.100100000")),
+    "clock-unsynchronised": ("clock_ok", "unsynchronised", _chrony("0.000000001", "Not synchronised")),
+    "clock-no-answer": ("clock_ok", "unreadable", _stub("chrony", None)),
+    "clock-no-offset": ("clock_ok", "unreadable", _stub("chrony", "Leap status     : Normal\n")),
+}
+# two items read one fact
+ALSO = {
+    "health-missing": "reconcile_clean",
+    "health-stale": "reconcile_clean",
+    "health-from-the-future": "reconcile_clean",
+    "health-not-json": "reconcile_clean",
+    "flat-view-missing": "no_working_order",
+    "flat-view-stale": "no_working_order",
+    "flat-view-not-json": "no_working_order",
+}
+
+
+@pytest.mark.parametrize("case", RED)
+def test_one_item_false_stale_missing_or_unreadable_is_red_and_named(w: World, case: str) -> None:
+    item, value, change = RED[case]
+    change(w)
+    r = w.decide()
+    assert (r.rc, r.stdout) == (3, "red"), r.out
+    doc = w.decision()
+    assert doc["green"] is False and doc["items"][item] is False
+    assert set(reds(doc)) == {item, ALSO.get(case, item)}, "this item, and no other"
+    assert doc["red"] == reds(doc)
+    assert doc["evidence"][item]["value"] == value
+    assert tuple(doc["items"]) == ITEMS, "a red file still names every item"
+
+
+def test_reconcile_unclean_in_a_fresh_health_document_is_its_own_red(w: World) -> None:
+    w.health(status="degraded", reconcile="degraded")
+    assert w.decide().rc == 3
+    doc = w.decision()
+    assert reds(doc) == ["gateway_ready", "reconcile_clean"]
+    assert doc["evidence"]["reconcile_clean"]["value"] == "unclean"
+
+
+@pytest.mark.parametrize("age", [0, 59, 60, -5])
+def test_readiness_up_to_a_minute_old_is_fresh(w: World, age: int) -> None:
+    w.health(age=age)
+    w.edit(FLAT, ts=iso(w.now - age))
+    assert w.decide().rc == 0 and w.decision()["evidence"]["gateway_ready"]["age_s"] == max(age, 0)
+
+
+def test_a_latch_whose_day_or_week_is_over_is_not_in_force(w: World) -> None:
+    w.put(f"{LATCHES}/day", json.dumps({"key": PREV, "code": "DAY"}))
+    w.put(f"{LATCHES}/week", json.dumps({"key": "2026-W52"}))
+    w.put(f"{LATCHES}/days.json", "{}")  # the latches' own bookkeeping, not a latch
+    assert w.decide().rc == 0
+
+
+def test_no_latch_folder_yet_is_no_latch(w: World) -> None:
+    """Execution makes the folder with its first latch, and reads a folder that is not there as no latch."""
+    (w.srv / LATCHES).rmdir()
+    assert w.decide().rc == 0 and w.decision()["evidence"]["no_latch"]["value"] == "none"
+
+
+def test_the_disk_limit_itself_is_enough(w: World) -> None:
+    w.env["STUB_DF"] = f"{15 * 1048576} {100 * 1048576}"
+    assert w.decide().rc == 0 and w.decision()["evidence"]["disk_ok"]["free_gib"] == 15
+
+
+def test_the_clock_at_its_limit_is_in_tolerance(w: World) -> None:
+    _chrony("0.100000000")(w)
+    assert w.decide().rc == 0 and w.decision()["evidence"]["clock_ok"]["offset_ms"] == 100
+
+
+def test_the_deploy_lock_is_asked_for_not_looked_for(w: World) -> None:
+    """The lock file is there after the first deploy, for ever; only flock can say whether a deploy holds it."""
+    w.run_dir.joinpath("deploy.lock").write_text("")
+    assert w.decide().rc == 0, "a lock file that exists and is free is green"
+    assert w.decide(STUB_LOCKED="1").rc == 3
+
+
+# ---- the calendar: the session, its kind and close, and the previous session
+
+
+def test_a_closed_day_writes_no_decision(tmp_path: Path) -> None:
+    w = World(tmp_path, day=CLOSED, prev="2026-12-31")
+    r = w.decide()
+    assert (r.rc, r.stdout) == (4, "closed"), r.out
+    assert not w.decisions.exists() and w.calls("auto-arm-state") == 0
+
+
+def test_a_day_the_calendar_now_calls_closed_keeps_no_earlier_decision(tmp_path: Path) -> None:
+    w = World(tmp_path, day=CLOSED, prev="2026-12-31")
+    w.put(f"auto-arm/decisions/{CLOSED}.json", '{"green": true}')
+    assert w.decide().rc == 4 and not w.decision_path.exists()
+
+
+def test_a_half_day_is_a_session_and_its_own_close_is_written(tmp_path: Path) -> None:
+    w = World(tmp_path, day="2026-12-24", prev="2026-12-23")
+    assert w.decide().rc == 0
+    assert w.decision()["session"] == {"kind": "half", "close": "2026-12-24T13:00:00-05:00"}
+    assert w.decision()["evidence"]["session_today"]["value"] == "half"
+
+
+TODAY_ROW = f'"close": "{DAY}T16:00:00-05:00", "half_day": false'
+
+
+def _today(row: str) -> dict[str, str]:
+    return {"STUB_CURL_ANSWER": calendar_answer(DAY).replace(TODAY_ROW, row)}
+
+
+CAL_BAD = {
+    "no-answer": {"STUB_CURL_EXIT": "28"},
+    "http-503": {"STUB_CURL_ANSWER": calendar_answer(DAY, code=503)},
+    "not-json": {"STUB_CURL_ANSWER": "<html>\n200"},
+    "another-range": {"STUB_CURL_ANSWER": calendar_answer("2026-12-21")},
+    "no-row-today-and-none-after": {"STUB_CURL_ANSWER": calendar_answer(DAY, [s for s in SESSIONS if s < DAY])},
+    "no-row-today-and-none-before": {"STUB_CURL_ANSWER": calendar_answer(DAY, [s for s in SESSIONS if s > DAY])},
+    "no-row-before-today": {"STUB_CURL_ANSWER": calendar_answer(DAY, [s for s in SESSIONS if s >= DAY])},
+    "two-rows-today": {"STUB_CURL_ANSWER": calendar_answer(DAY, [*SESSIONS, DAY])},
+    "today-without-a-close": _today('"close": null, "half_day": false'),
+    "today-closing-another-day": _today('"close": "2026-12-29T16:00:00-05:00", "half_day": false'),
+    "today-half-day-not-a-boolean": _today(f'"close": "{DAY}T16:00:00-05:00", "half_day": "no"'),
+}
+
+
+@pytest.mark.parametrize("case", CAL_BAD)
+def test_a_calendar_that_cannot_be_read_is_red_never_closed_and_never_open(w: World, case: str) -> None:
+    assert TODAY_ROW in calendar_answer(DAY)
+    r = w.decide(**CAL_BAD[case])
+    assert (r.rc, r.stdout) == (3, "red"), r.out
+    doc = w.decision()
+    assert doc["items"]["session_today"] is False and doc["evidence"]["session_today"]["value"] == "unreadable"
+    assert doc["session"] is None, "no session kind or close is made up"
+    assert doc["items"]["previous_reconcile_ok"] is False, "nor a previous session"
+
+
+def test_the_helper_that_fails_open_is_never_what_decides(w: World) -> None:
+    """qd-session-today lets a job run on every error: right for a check, wrong for an arming."""
+    assert w.decide(STUB_CURL_EXIT="28").rc == 3
+    assert not (w.stub / "session-today.called").exists()
+    for script in ("qd-arm-decide", "qd-auto-arm"):
+        code = [x for x in (ROOT / "bin" / script).read_text().splitlines() if not x.lstrip().startswith("#")]
+        assert not any("qd-session-today" in x for x in code), script
+
+
+def test_the_previous_session_comes_from_the_calendar_not_from_the_newest_file(w: World) -> None:
+    """Monday after a holiday: Friday's file is there (the job runs on holidays too) and says OK. Thursday's is the
+    one that counts."""
+    friday = {"date": HOLIDAY_FILE_DAY, "ran_at": iso(epoch(HOLIDAY_FILE_DAY, "16:45:00")), "code": "OK"}
+    w.put(f"execution/eod/{HOLIDAY_FILE_DAY}.json", friday)
+    (w.srv / EOD).unlink()
+    assert w.decide().rc == 3
+    doc = w.decision()
+    assert reds(doc) == ["previous_reconcile_ok"] and doc["evidence"]["previous_reconcile_ok"]["of"] == PREV
+
+
+def test_a_bad_newest_file_of_a_day_without_a_session_does_not_matter(w: World) -> None:
+    w.put(f"execution/eod/{HOLIDAY_FILE_DAY}.json", {"date": HOLIDAY_FILE_DAY, "code": "EOD_RECONCILE_FAILED"})
+    assert w.decide().rc == 0
+
+
+def test_the_time_or_the_zone_unreadable_writes_nothing_and_is_not_green(w: World) -> None:
+    (w.stub / "clock").write_text("fail")
+    r = w.decide()
+    assert r.rc not in (0, 3, 4) and r.stdout == "" and not w.decision_path.exists()
+    w.clock("09:40:00")
+    (w.stub / "zone").write_text("UTC")  # a host without the zone data answers in UTC
+    r = w.decide()
+    assert r.rc not in (0, 3, 4) and r.stdout == "" and not w.decision_path.exists()
+
+
+# ---- what the file may hold
+
+
+def test_nothing_read_from_another_services_file_is_copied_into_the_decision(w: World) -> None:
+    """No secret, account number, symbol or price: only this step's own words, whole numbers, dates and the hash."""
+    w.edit(EOD, code="ZZZQ", note="PA3ZZZ000042", compared="123.45")
+    w.edit(PAGER, channels={"pushover": "ZZZQ", "telegram": "123.45"})
+    w.health(status="ZZZQ261231C00500000", reconcile="PA3ZZZ000042")
+    w.edit(FLAT, positions="ZZZQ", working_orders=123.45)
+    w.edit(PIPE, fails="ZZZQ 123.45")
+    w.put(f"{LATCHES}/day", json.dumps({"key": "ZZZQ", "code": "PA3ZZZ000042"}))
+    w.put("control/ROOT", json.dumps({"reason_code": "ZZZQ", "actor": "PA3ZZZ000042"}))
+    w.put(MARKER, "ZZZQ 123.45 PA3ZZZ000042")
+    w.state(grant_figures_sha256="ZZZQ", night={"note": "123.45"})
+    show = "Result=ZZZQ\nExecMainStatus=PA3ZZZ000042\nExecMainExitTimestamp=123.45\n"
+    (w.stub / f"show.{CHECK_UNIT}").write_text(show)
+    (w.stub / "chrony").write_text("System time     : ZZZQ seconds\nLeap status     : PA3ZZZ000042\n")
+    r = w.decide()
+    assert r.rc == 3
+    text = w.decision_path.read_text()
+    for planted in (*PLANTED, KEY, "fake-token"):
+        assert planted not in text and planted not in r.out, planted
+    assert socket.gethostname() not in text and str(w.srv) not in text
+
+
+def test_the_figures_themselves_never_leave_the_owners_file(w: World) -> None:
+    r = w.decide()
+    text = w.decision_path.read_text()
+    assert "budgets" not in text and "nonce" not in text and "ab" * 32 not in text
+    assert w.decision()["figures_sha256"] == FIGURES_SHA, "the hash alone, of the six figures in one spelling"
+    assert "budgets" not in r.out and "ab" * 32 not in r.out
+    assert FIGURES_SHA not in (w.stub / "docker.log").read_text(), "and nothing of them goes to a container"
+
+
+def test_a_red_night_with_no_readable_figures_carries_no_hash(w: World) -> None:
+    (w.srv / FIG).unlink()
+    w.decide()
+    assert w.decision()["figures_sha256"] is None
+
+
+def test_a_second_run_replaces_the_days_file_whole(w: World) -> None:
+    w.put(BLOCK, "{}")
+    assert w.decide().rc == 3
+    (w.srv / BLOCK).unlink()
+    w.clock("09:41:00")
+    w.green()
+    assert w.decide().rc == 0
+    assert [p.name for p in w.decisions.iterdir()] == [f"{DAY}.json"]
+    assert w.decision()["green"] is True and w.decision()["ts"] == iso(w.now)
+
+
+def test_a_decision_that_cannot_be_written_is_not_green(w: World) -> None:
+    (w.srv / "auto-arm").write_text("in the way")
+    r = w.decide()
+    assert r.rc not in (0, 3, 4) and r.stdout == ""
+
+
+def test_the_decision_takes_no_argument_and_has_no_switch(w: World) -> None:
+    for arg in ("--dry-run", "--force", "green", "--date=2026-12-28"):
+        r = w.run("qd-arm-decide", arg)
+        assert r.rc == 2 and not w.decision_path.exists(), arg
+
+
+# =====================================================================================================================
+# the unit: one night
+# =====================================================================================================================
+
+ARMED = {"attempted": True, "armed": True, "taken": True, "judged": True}
+WITHDRAWN = {"attempted": True, "armed": False, "taken": False, "judged": True}
+REFUSED = {"attempted": True, "refused": True, "armed": False, "taken": False, "judged": True}
+DID_NOT_ARM = "QuantDesk NOTICE: automatic arming: did not arm |"
+Night = dict[str, Any]
+
+
+def green_night(w: World, late: Night | None = None, sent: Night | None = None) -> None:
+    """The api's state as the requester's container prints it: at the decision, from the request on, and after 09:59.
+    Before 09:59 the api has not judged its deadline yet."""
+    late = ARMED if late is None else late
+    w.state()
+    w.state("sent", night={**late, "judged": False} if sent is None else sent)
+    w.state("late", night=late)
+
+
+def test_a_green_night_arms_once_and_is_confirmed_from_the_api_after_its_deadline(w: World) -> None:
+    green_night(w)
+    r = w.night()
+    assert r.rc == 0, r.out
+    assert w.started_at("auto-arm-request") == ["09:48:05"], "one start, no earlier than the api's window"
+    assert w.started_at("auto-arm-state") == ["09:40:00", "09:47:00", "09:48:35", "09:59:30"]
+    doc = w.outcome()
+    assert doc["schema"] == "quantdesk-infra/arm-outcome@1" and doc["ny_date"] == DAY
+    assert (doc["outcome"], doc["reasons"], doc["confirmed"]) == ("armed_confirmed", [], True)
+    assert (doc["request"], doc["message"], doc["ping"]) == ("armed", "none", "ok")
+    assert (r.ok, r.fail) == (1, 0) and not r.telegram and not r.pushover, "no message on a night that armed"
+    assert w.decision()["green"] is True and w.decision()["ts"] == iso(epoch(DAY, "09:47:00"))
+
+
+def test_the_requester_is_the_separate_container_and_gets_no_secret_or_figure(w: World) -> None:
+    green_night(w)
+    w.night()
+    argv = (w.stub / "argv.auto-arm-request").read_text()
+    assert "--name qd-execution-auto-arm-request auto-arm auto-arm-request" in argv
+    log = (w.stub / "docker.log").read_text()
+    assert FIGURES_SHA not in log and KEY not in log and "paper-figures" not in log and "fake-token" not in log
+
+
+def test_the_night_is_measured_again_right_before_the_request(w: World) -> None:
+    """Green at 09:40 is eight minutes old at 09:48. A block that appears in between is seen: no request."""
+    w.on_sleep(f"echo '{{}}' > '{w.srv / BLOCK}'")
+    green_night(w)
+    r = w.night()
+    assert w.calls("auto-arm-request") == 0 and w.outcome()["reasons"] == ["no_reconcile_block"]
+    assert w.decision()["green"] is False and w.decision()["ts"] == iso(epoch(DAY, "09:47:00"))
+    assert len(r.telegram) == 1 and (r.rc, r.ok, r.fail) == (0, 1, 0)
+
+
+@pytest.mark.parametrize(
+    ("start", "request_at"),
+    [
+        ("09:40:00", "09:48:05"),
+        ("09:46:30", "09:48:05"),
+        ("09:48:04", "09:48:05"),
+        ("09:48:05", "09:48:05"),
+        ("09:50:00", "09:50:00"),
+        ("09:54:00", "09:54:00"),
+    ],
+)
+def test_the_request_starts_inside_its_window_only(w: World, start: str, request_at: str) -> None:
+    w.clock(start)
+    w.green()
+    green_night(w)
+    assert w.night().rc == 0
+    assert w.started_at("auto-arm-request") == [request_at]
+    assert w.outcome()["outcome"] == "armed_confirmed"
+
+
+@pytest.mark.parametrize("start", ["09:54:01", "09:55:00", "09:55:01", "09:58:00", "10:30:00", "15:59:00", "23:10:00"])
+def test_a_start_after_the_window_never_arms(w: World, start: str) -> None:
+    w.clock(start)
+    w.green()
+    green_night(w)
+    r = w.night()
+    assert w.calls("auto-arm-request") == 0 and not w.confirm_path.exists()
+    assert w.outcome()["outcome"] == "did_not_arm" and w.outcome()["reasons"] == ["window_passed"]
+    assert len(r.telegram) == 1 and r.telegram[0].startswith(DID_NOT_ARM)
+    assert (r.rc, r.ok, r.fail) == (0, 1, 0)
+
+
+def test_a_wait_that_ends_past_the_window_does_not_start_the_request(w: World) -> None:
+    """The time is read again after every wait, right before the start."""
+    (w.stub / "oversleep").write_text("900")
+    green_night(w)
+    r = w.night()
+    assert w.calls("auto-arm-request") == 0 and w.outcome()["reasons"] == ["window_passed"]
+    assert len(r.telegram) == 1
+
+
+def test_a_decision_that_takes_too_long_does_not_start_the_request(w: World) -> None:
+    w.clock("09:53:30")
+    w.green()
+    green_night(w)
+    (w.stub / "takes.auto-arm-state").write_text("31")  # the decision's own read of the api ends at 09:54:01
+    w.night()
+    assert w.calls("auto-arm-request") == 0 and w.outcome()["reasons"] == ["window_passed"]
+
+
+@pytest.mark.parametrize("start", ["03:00:00", "09:30:00", "09:39:59"])
+def test_a_start_before_its_slot_does_nothing_and_leaves_nothing(w: World, start: str) -> None:
+    w.clock(start)
+    r = w.night()
+    assert r.rc == 0 and (r.ok, r.fail) == (0, 0) and not r.telegram
+    assert not (w.srv / "auto-arm").exists() and w.calls("auto-arm-request") == 0 and w.calls("auto-arm-state") == 0
+    assert not (w.stub / "slept").exists(), "it does not wait for its slot: the timer starts it"
+
+
+@pytest.mark.parametrize(
+    "case", ["block", "pager-pushover-refused", "window-check-never-ran", "no-standing-yes", "kill-root", "suspended"]
+)
+def test_a_red_night_sends_no_request_and_one_message(w: World, case: str) -> None:
+    item, _, change = RED[case]
+    change(w)
+    r = w.night()
+    assert r.rc == 0, r.out
+    assert w.calls("auto-arm-request") == 0 and not w.confirm_path.exists()
+    assert w.outcome()["outcome"] == "did_not_arm" and w.outcome()["reasons"] == [item]
+    assert len(r.telegram) == 1 and r.telegram[0].startswith(DID_NOT_ARM)
+    assert r.telegram[0].endswith("silent=false"), "normal priority: it shows on the phone, with its sound"
+    assert not r.pushover, "and it does not ring through: Pushover carries only the two waking priorities"
+    assert (r.ok, r.fail) == (1, 0), "told: the outside check is satisfied"
+    assert not (w.stub / "slept").exists(), "a red night is told at once, not at 09:59"
+
+
+def test_the_message_names_the_red_items_in_fixed_words_and_nothing_else(w: World) -> None:
+    w.put(BLOCK, json.dumps({"code": "ZZZQ", "n": 123.45}))
+    w.edit(FLAT, positions=1, note="PA3ZZZ000042")
+    w.edit(EOD, code="ZZZQ261231C00500000")
+    r = w.night()
+    (line,) = r.telegram
+    title, body, _ = line.split(" | ", 2)
+    assert title == "QuantDesk NOTICE: automatic arming: did not arm"
+    for words in ("previous session's reconcile", "reconcile block", "account not flat"):
+        assert words in body, body
+    assert DAY in body
+    assert re.fullmatch(r"[A-Za-z0-9 ,.:;()'/-]+", body), "plain words"
+    for planted in (*PLANTED, socket.gethostname(), "quantdesk-host", str(w.srv), "$", "sha256", FIGURES_SHA, "srv"):
+        assert planted not in body and planted not in title
+    assert not re.search(r"\d+\.\d+\.\d+\.\d+", body), "no address"
+    assert len(body) <= 400
+
+
+def test_every_red_item_has_its_own_fixed_words(w: World) -> None:
+    """Twenty items red at once is still one message, and it fits."""
+    cases = "eod-missing block latch-day kill-root off-file suspended pager-missing health-missing bot-no-line-today"
+    cases += " window-check-failed pipeline-check-failed flat-view-missing figures-changed image-differs deploy-running"
+    for case in (*cases.split(), "disk-low", "clock-off"):
+        RED[case][2](w)
+    r = w.night(STUB_CURL_ANSWER=calendar_answer(DAY, code=503))
+    assert len(r.telegram) == 1 and w.outcome()["reasons"] == list(ITEMS)
+    body = r.telegram[0].split(" | ", 2)[1]
+    assert len(body) <= 1000 and not any(i in body for i in ITEMS), "words for a person, not item names"
+    assert len(set(body.split(": ", 1)[1].split("; "))) == len(ITEMS)
+
+
+def test_a_closed_day_is_an_outcome_with_no_decision_and_no_message(tmp_path: Path) -> None:
+    w = World(tmp_path, day=CLOSED, prev="2026-12-31")
+    r = w.night()
+    assert r.rc == 0 and w.outcome()["outcome"] == "closed_day" and w.outcome()["reasons"] == []
+    assert not w.decisions.exists() and not r.telegram and not r.pushover
+    assert (r.ok, r.fail) == (1, 0) and w.calls("auto-arm-request") == 0 and w.calls("auto-arm-state") == 0
+
+
+# ---- the confirmation: root's second check, written for execution before 09:59
+
+
+def test_the_confirmation_is_roots_dated_file_written_once_the_arming_is_taken(w: World) -> None:
+    green_night(w)
+    w.night()
+    doc = json.loads(w.confirm_path.read_text())
+    assert doc == {
+        "schema": "quantdesk-infra/arm-confirm@1",
+        "ny_date": DAY,
+        "ts": iso(epoch(DAY, "09:48:35")),
+        "figures_sha256": FIGURES_SHA,
+    }
+    assert stat.S_IMODE(w.confirm_path.stat().st_mode) == 0o644
+    assert sorted(p.name for p in w.decisions.iterdir()) == [f"{DAY}.confirm.json", f"{DAY}.json"]
+
+
+def test_the_confirmation_waits_for_the_take(w: World) -> None:
+    green_night(w)
+    w.state("sent", 1, night={"attempted": True, "armed": True})  # answered, not yet taken
+    w.state("sent", 2, text="")  # the api not read
+    w.night()
+    assert json.loads(w.confirm_path.read_text())["ts"] == iso(epoch(DAY, "09:49:35")), "the third look"
+    assert w.outcome()["outcome"] == "armed_confirmed"
+
+
+NOT_CONFIRMED: dict[str, Night] = {
+    "never-taken": {"night": {"attempted": True, "armed": True}},
+    "not-armed": {"night": {"attempted": True, "taken": True}},
+    "no-attempt-on-record": {"night": {"armed": True, "taken": True}},
+    "refused-and-armed": {"night": {**ARMED, "refused": True}},
+    "taken-as-text": {"night": {**ARMED, "taken": "yes"}},
+    "the-yes-withdrawn": {"night": ARMED, "granted": False},
+    "other-figures": {"night": ARMED, "grant_figures_sha256": "f" * 64},
+    "another-day": {"night": ARMED, "ny_date": PREV},
+    "a-stale-answer": {"night": ARMED, "ts": iso(epoch(DAY, "09:40:00"))},
+}
+
+
+@pytest.mark.parametrize("case", NOT_CONFIRMED)
+def test_no_confirmation_unless_the_api_serves_this_nights_arming_as_taken(w: World, case: str) -> None:
+    """And an arming the api then serves as taken, without the confirmation, is not called confirmed: the unit fails."""
+    green_night(w)
+    w.state("sent", **NOT_CONFIRMED[case])
+    r = w.night()
+    assert not w.confirm_path.exists()
+    assert w.started_at("auto-arm-state")[-2] <= "09:58:30", "the last look before the deadline"
+    assert w.outcome()["outcome"] == "not_established" and w.outcome()["confirmed"] is False
+    assert (r.rc, r.ok, r.fail) == (1, 0, 1) and not r.telegram
+
+
+def test_no_confirmation_is_written_at_or_after_0959(w: World) -> None:
+    w.clock("09:54:00")
+    w.green()
+    green_night(w)
+    (w.stub / "takes.auto-arm-request").write_text("300")  # the requester's container answers at 09:59:00
+    r = w.night()
+    assert w.calls("auto-arm-request") == 1 and not w.confirm_path.exists()
+    assert w.outcome()["outcome"] == "not_established" and (r.rc, r.ok, r.fail) == (1, 0, 1)
+
+
+# ---- the outcome is read from the api after its deadline, never taken from the request's answer
+
+
+@pytest.mark.parametrize("word", ["armed", "unclear", "refused", "already_sent", "", "ZZZQ", "armed\narmed", "{}"])
+def test_whatever_the_requester_answered_an_arming_served_and_taken_after_0959_is_armed(w: World, word: str) -> None:
+    green_night(w)
+    (w.stub / "out.auto-arm-request").write_text(word + "\n")
+    r = w.night()
+    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0)
+    assert w.calls("auto-arm-request") == 1 and "ZZZQ" not in json.dumps(w.outcome())
+    assert w.outcome()["request"] in ("armed", "unclear", "refused", "already_sent", "unknown")
+
+
+def test_a_request_answered_armed_whose_arming_is_withdrawn_did_not_arm(w: World) -> None:
+    """The api withdraws an arming execution did not report taken by 09:59. One message; the 200 proved nothing."""
+    green_night(w, late=WITHDRAWN, sent={"attempted": True, "armed": True})
+    r = w.night()
+    assert w.outcome()["request"] == "armed" and not w.confirm_path.exists()
+    assert w.outcome()["outcome"] == "did_not_arm" and w.outcome()["reasons"] == ["not_taken"]
+    assert len(r.telegram) == 1 and r.telegram[0].startswith(DID_NOT_ARM) and "not taken" in r.telegram[0]
+    assert (r.rc, r.ok, r.fail) == (0, 1, 0)
+
+
+def test_an_arming_confirmed_and_then_withdrawn_did_not_arm(w: World) -> None:
+    green_night(w, late=WITHDRAWN, sent={**ARMED, "judged": False})
+    r = w.night()
+    assert w.confirm_path.exists() and w.outcome()["reasons"] == ["not_taken"]
+    assert len(r.telegram) == 1 and (r.rc, r.ok, r.fail) == (0, 1, 0)
+
+
+@pytest.mark.parametrize(
+    ("late", "reason"),
+    [
+        (REFUSED, "request_refused"),
+        ({"attempted": False, "judged": True}, "not_requested"),
+        ({**ARMED, "taken": False}, "not_taken"),
+        ({**ARMED, "armed": False}, "not_taken"),
+        ({**ARMED, "taken": "yes"}, "not_taken"),
+        ({**ARMED, "armed": 1}, "not_taken"),
+        ({**ARMED, "refused": True}, "request_refused"),
+    ],
+)
+def test_anything_but_served_and_taken_did_not_arm(w: World, late: Night, reason: str) -> None:
+    green_night(w, late=late)
+    r = w.night()
+    assert w.outcome()["outcome"] == "did_not_arm" and w.outcome()["reasons"] == [reason]
+    assert len(r.telegram) == 1 and (r.rc, r.ok, r.fail) == (0, 1, 0)
+
+
+def test_a_refused_request_is_not_asked_about_again_until_the_deadline(w: World) -> None:
+    green_night(w, late=REFUSED)
+    w.night()
+    assert w.started_at("auto-arm-state") == ["09:40:00", "09:47:00", "09:48:35", "09:59:30"]
+
+
+LATE_UNREADABLE = {
+    "nothing": "",
+    "a-word": "armed\n",
+    "not-json": "{\n",
+    "no-date": json.dumps({"schema": "quantdesk/auto-arm-state@1", "ts": "@NOW@", "night": ARMED}) + "\n",
+    "another-schema": json.dumps({"schema": "x", "ny_date": DAY, "ts": "@NOW@", "granted": True, "night": ARMED})
+    + "\n",
+}
+
+
+@pytest.mark.parametrize("case", LATE_UNREADABLE)
+def test_an_outcome_that_cannot_be_read_is_not_claimed_either_way(w: World, case: str) -> None:
+    """Not armed-and-confirmed, and not "did not arm": the unit fails, and the outside check is told /fail."""
+    green_night(w)
+    w.state("late", text=LATE_UNREADABLE[case])
+    r = w.night()
+    assert r.rc == 1 and (r.ok, r.fail) == (0, 1)
+    assert w.outcome()["outcome"] == "not_established" and w.outcome()["reasons"] == []
+    assert not r.telegram, "no message that claims the night did not arm"
+    assert w.calls("auto-arm-request") == 1
+    assert w.started_at("auto-arm-state")[-1] == "10:02:00", "it asks again for a while, then gives up"
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"night": {**ARMED, "judged": False}},
+        {"night": ARMED, "ny_date": PREV},
+        {"night": ARMED, "ts": iso(epoch(DAY, "09:58:59"))},
+        {"night": ARMED, "ts": iso(epoch(DAY, "09:59:40"))},
+    ],
+    ids=["deadline-not-judged", "another-day", "answered-before-the-deadline", "stamped-ahead"],
+)
+def test_an_api_that_has_not_judged_its_deadline_today_establishes_nothing(w: World, over: Night) -> None:
+    green_night(w)
+    w.state("late", 1, **over)
+    w.state("late", night={**ARMED, "judged": False})
+    r = w.night()
+    assert r.rc == 1 and (r.ok, r.fail) == (0, 1) and w.outcome()["outcome"] == "not_established"
+    assert w.started_at("auto-arm-state")[-1] == "10:02:00"
+
+
+def test_an_api_that_judges_a_little_late_is_read_again(w: World) -> None:
+    green_night(w)
+    w.state("late", 1, night={**ARMED, "judged": False})
+    r = w.night()
+    assert w.started_at("auto-arm-state")[-2:] == ["09:59:30", "09:59:45"]
+    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0)
+    assert w.calls("auto-arm-request") == 1
+
+
+# ---- the message and the ping
+
+
+def test_a_message_the_pager_did_not_take_fails_the_ping_and_the_unit(w: World) -> None:
+    RED["block"][2](w)
+    r = w.night(STUB_TG_ANSWER='{"ok":false}')
+    assert w.outcome()["outcome"] == "did_not_arm" and w.outcome()["message"] == "not_accepted"
+    assert len(r.telegram) == 1, "one message, not a second try"
+    assert (r.ok, r.fail) == (0, 1) and r.rc == 1, "the outside check alarms, and qd-alert@ pages the failed unit"
+
+
+def test_no_pager_configured_is_a_message_not_accepted(w: World) -> None:
+    RED["pager-missing"][2](w)
+    (w.etc / "paging").write_text(f"QD_HC_PING_KEY={KEY}\n")
+    r = w.night()
+    assert not r.telegram and w.outcome()["message"] == "not_accepted" and (r.ok, r.fail, r.rc) == (0, 1, 1)
+
+
+def test_a_ping_the_outside_service_did_not_take_fails_the_unit(w: World) -> None:
+    green_night(w)
+    (w.etc / "paging").write_text(PAGING.replace(f"QD_HC_PING_KEY={KEY}\n", ""))
+    r = w.night()
+    assert w.outcome()["outcome"] == "armed_confirmed" and w.outcome()["ping"] == "not_taken"
+    assert r.rc == 1, "never silent: qd-alert@ pages the failed unit"
+
+
+@pytest.mark.parametrize(
+    "setting", [None, "", "QD_AUTO_ARM_CHECK=\n", "QD_AUTO_ARM_CHECK=Not A Slug\n", "QD_AUTO_ARM_CHECK=x\n"]
+)
+def test_the_checks_name_is_a_setting_and_without_it_the_unit_fails_loudly(w: World, setting: str | None) -> None:
+    if setting is None:
+        (w.etc / "auto-arm").unlink()
+    else:
+        (w.etc / "auto-arm").write_text(setting)
+    green_night(w)
+    r = w.night()
+    assert r.rc == 1 and "hc-ping.com" not in w.pages.read_text(), "no ping to a check nobody named"
+    assert w.outcome()["outcome"] == "armed_confirmed" and w.outcome()["ping"] == "not_set"
+
+
+def test_the_ping_goes_to_the_check_the_setting_names(w: World) -> None:
+    (w.etc / "auto-arm").write_text("# the outside check\nQD_AUTO_ARM_CHECK=qd-some-freed-check\n")
+    green_night(w)
+    assert w.night().rc == 0
+    assert f'hc-ping.com/{KEY}/qd-some-freed-check"' in w.pages.read_text()
+    assert KEY not in Path(f"{w.pages}.argv").read_text(), "the ping key never on a command line"
+
+
+def test_messages_and_pings_go_nowhere_else(w: World) -> None:
+    RED["block"][2](w)
+    r = w.night()
+    assert set(r.hosts) == {"api.telegram.org", "hc-ping.com"}, r.hosts
+
+
+# ---- once a night, whatever is started again
+
+
+def test_a_second_start_after_the_night_is_done_does_nothing_more(w: World) -> None:
+    green_night(w)
+    a = w.night()
+    w.clock("10:05:00")
+    b = w.night()
+    assert w.calls("auto-arm-request") == 1 and w.calls("auto-arm-state") == 4
+    assert (b.ok, b.fail) == (a.ok, a.fail) == (1, 0) and not b.telegram and b.rc == 0
+
+
+def test_a_second_start_after_a_red_night_sends_no_second_message_even_when_all_is_green_again(w: World) -> None:
+    RED["block"][2](w)
+    a = w.night()
+    (w.srv / BLOCK).unlink()
+    w.clock("09:45:00")
+    w.green()
+    green_night(w)
+    b = w.night()
+    assert len(a.telegram) == len(b.telegram) == 1 and (b.ok, b.fail) == (1, 0)
+    assert w.calls("auto-arm-request") == 0 and w.outcome()["outcome"] == "did_not_arm"
+
+
+def test_a_red_decision_is_final_for_the_night(w: World) -> None:
+    """A unit that died after a red decision and before its message: started again with everything green, it still
+    does not arm, and it does not measure the night again."""
+    RED["block"][2](w)
+    assert w.decide().rc == 3
+    (w.srv / BLOCK).unlink()
+    w.clock("09:45:00")
+    w.green()
+    green_night(w)
+    r = w.night()
+    assert w.calls("auto-arm-request") == 0 and w.outcome()["outcome"] == "did_not_arm"
+    assert w.outcome()["reasons"] == ["no_reconcile_block"] and len(r.telegram) == 1
+    assert w.decision()["ts"] == iso(epoch(DAY, "09:40:00")), "the red decision stands as written"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ['{"green": true, "items": {}}', "", "{", '{"green": true}', "[]"],
+    ids=["no-items", "empty", "cut", "bare", "list"],
+)
+def test_a_decision_file_that_cannot_be_read_back_is_red(w: World, text: str) -> None:
+    w.decide()
+    w.decision_path.write_text(text)
+    r = w.night()
+    assert w.calls("auto-arm-request") == 0 and w.outcome()["outcome"] == "did_not_arm" and len(r.telegram) == 1
+    assert w.outcome()["reasons"] == ["decision_unreadable"]
+
+
+def test_a_decision_of_another_day_under_todays_name_is_not_green(w: World) -> None:
+    w.decide()
+    w.decision_path.write_text(json.dumps({**w.decision(), "ny_date": PREV}))
+    w.night()
+    assert w.calls("auto-arm-request") == 0 and w.outcome()["reasons"] == ["decision_unreadable"]
+
+
+def go_down_during_the_request(w: World) -> None:
+    green_night(w)
+    (w.stub / "kill.auto-arm-request").write_text("")
+    r = w.night()
+    assert r.rc != 0 and w.calls("auto-arm-request") == 1
+    assert not (w.marks / f"{DAY}.outcome").exists(), "it died before any outcome"
+    (w.stub / "kill.auto-arm-request").unlink()
+    w.reboot()
+
+
+@pytest.mark.parametrize("restart_at", ["09:48:20", "09:50:00", "09:54:00", "09:56:00", "09:58:30"])
+def test_a_host_that_goes_down_during_the_request_never_requests_again(w: World, restart_at: str) -> None:
+    go_down_during_the_request(w)
+    w.clock(restart_at)
+    w.green()
+    r = w.night()
+    assert w.calls("auto-arm-request") == 1, "the mark on the data disk outlives the reboot"
+    assert w.started_at("auto-arm-state")[2:] == [restart_at, "09:59:30"], "no new decision; the outcome after 09:59"
+    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0)
+
+
+@pytest.mark.parametrize("restart_at", ["09:58:31", "09:59:10", "10:20:00", "15:00:00"])
+def test_a_host_back_too_late_to_confirm_requests_nothing_and_claims_nothing(w: World, restart_at: str) -> None:
+    go_down_during_the_request(w)
+    w.clock(restart_at)
+    w.green()
+    r = w.night()
+    assert w.calls("auto-arm-request") == 1 and not w.confirm_path.exists()
+    assert w.outcome()["outcome"] == "not_established" and (r.rc, r.ok, r.fail) == (1, 0, 1)
+
+
+def test_after_a_reboot_with_the_request_sent_a_withdrawn_arming_is_one_message(w: World) -> None:
+    go_down_during_the_request(w)
+    w.clock("10:20:00")
+    w.state("late", night=WITHDRAWN)
+    r = w.night()
+    assert w.calls("auto-arm-request") == 1 and w.outcome()["reasons"] == ["not_taken"]
+    assert len(r.telegram) == 1 and (r.rc, r.ok, r.fail) == (0, 1, 0)
+
+
+def test_no_confirmation_once_the_decision_is_no_longer_green(w: World) -> None:
+    """Started again after the request, with the day's decision measured again by hand and red: no confirmation."""
+    go_down_during_the_request(w)
+    w.clock("09:50:00")
+    w.green()
+    w.put(BLOCK, "{}")
+    assert w.decide().rc == 3
+    r = w.night()
+    assert not w.confirm_path.exists() and w.calls("auto-arm-request") == 1
+    assert w.outcome()["outcome"] == "not_established" and (r.rc, r.ok, r.fail) == (1, 0, 1)
+
+
+def test_the_mark_is_on_the_data_disk_before_the_requester_starts(w: World) -> None:
+    green_night(w)
+    (w.stub / "kill.auto-arm-request").write_text("")
+    w.night()
+    mark = w.marks / f"{DAY}.request"
+    assert mark.is_file() and stat.S_IMODE(w.marks.stat().st_mode) == 0o700
+    assert not list(w.run_dir.rglob("*request*")), "nothing of it under /run"
+
+
+def test_a_mark_that_cannot_be_written_starts_no_request(w: World) -> None:
+    w.marks.mkdir(parents=True, mode=0o700)
+    (w.marks / f"{DAY}.request").mkdir()  # in the way: the mark cannot be made
+    green_night(w)
+    r = w.night()
+    assert w.calls("auto-arm-request") == 0, "no durable mark, no request"
+    assert w.outcome()["reasons"] == ["state_unwritable"] and len(r.telegram) == 1
+
+
+def test_a_reboot_between_the_decision_and_the_window_decides_again_and_arms_once(w: World) -> None:
+    assert w.decide().rc == 0
+    w.reboot()
+    w.clock("09:44:00")
+    w.green()
+    green_night(w)
+    r = w.night()
+    assert w.started_at("auto-arm-request") == ["09:48:05"] and w.outcome()["outcome"] == "armed_confirmed"
+    assert w.started_at("auto-arm-state")[:3] == ["09:40:00", "09:44:00", "09:47:00"], "measured again, not remembered"
+    assert r.rc == 0
+
+
+def test_a_reboot_after_the_window_with_nothing_sent_did_not_arm(w: World) -> None:
+    assert w.decide().rc == 0
+    w.reboot()
+    w.clock("09:56:00")
+    r = w.night()
+    assert w.calls("auto-arm-request") == 0 and w.outcome()["reasons"] == ["window_passed"]
+    assert len(r.telegram) == 1 and (r.rc, r.ok, r.fail) == (0, 1, 0)
+
+
+def test_a_unit_that_died_while_sending_its_message_does_not_send_it_twice(w: World) -> None:
+    RED["block"][2](w)
+    assert w.decide().rc == 3
+    w.marks.mkdir(parents=True, mode=0o700)
+    (w.marks / f"{DAY}.message").write_text("sending\n")  # written before the message is handed to the pager
+    r = w.night()
+    assert not r.telegram, "it may have left already: never a second one"
+    assert (r.ok, r.fail) == (0, 1) and r.rc == 1, "not known to be accepted: the outside check is told /fail"
+    assert w.outcome()["outcome"] == "did_not_arm" and w.outcome()["message"] == "not_accepted"
+
+
+def test_a_unit_that_died_after_its_message_was_accepted_sends_the_success_ping_and_no_message(w: World) -> None:
+    RED["block"][2](w)
+    assert w.decide().rc == 3
+    w.marks.mkdir(parents=True, mode=0o700)
+    (w.marks / f"{DAY}.message").write_text("accepted\n")
+    r = w.night()
+    assert not r.telegram and (r.rc, r.ok, r.fail) == (0, 1, 0) and w.outcome()["message"] == "accepted"
+
+
+def test_yesterdays_marks_and_outcome_do_not_count_today(w: World) -> None:
+    w.marks.mkdir(parents=True, mode=0o700)
+    for suffix in ("request", "message"):
+        (w.marks / f"{PREV}.{suffix}").write_text("accepted\n")
+    (w.marks / f"{PREV}.outcome").write_text(json.dumps({"ny_date": PREV, "outcome": "armed_confirmed", "ping": "ok"}))
+    w.put(f"auto-arm/decisions/{PREV}.confirm.json", "{}")
+    green_night(w)
+    r = w.night()
+    assert w.calls("auto-arm-request") == 1 and w.outcome()["outcome"] == "armed_confirmed" and r.ok == 1
+    assert json.loads(w.confirm_path.read_text())["ny_date"] == DAY
+
+
+def test_an_outcome_file_of_another_day_under_todays_name_does_not_end_the_night(w: World) -> None:
+    w.marks.mkdir(parents=True, mode=0o700)
+    (w.marks / f"{DAY}.outcome").write_text(json.dumps({"ny_date": PREV, "outcome": "armed_confirmed"}))
+    green_night(w)
+    w.night()
+    assert w.calls("auto-arm-request") == 1 and w.outcome()["ny_date"] == DAY
+
+
+def test_the_time_unreadable_at_the_start_does_nothing_but_fail(w: World) -> None:
+    (w.stub / "clock").write_text("fail")
+    r = w.night()
+    assert r.rc == 1 and w.calls("auto-arm-request") == 0 and (r.ok, r.fail) == (0, 1)
+    assert not (w.srv / "auto-arm").exists()
+
+
+def test_the_time_lost_while_waiting_starts_no_request(w: World) -> None:
+    w.on_sleep(f"echo UTC > '{w.stub}/zone'")
+    green_night(w)
+    r = w.night()
+    assert w.calls("auto-arm-request") == 0 and w.outcome()["reasons"] == ["time_unreadable"]
+    assert len(r.telegram) == 1
+
+
+# ---- the unit's last word when its run ended some other way
+
+
+def test_a_run_that_ended_without_an_outcome_is_told_to_the_outside_check_as_a_failure(w: World) -> None:
+    green_night(w)
+    (w.stub / "kill.auto-arm-request").write_text("")
+    w.night()
+    w.clock("09:48:30")
+    r = w.run("qd-auto-arm", "stopped")
+    assert (r.rc, r.ok, r.fail) == (0, 0, 1)
+    assert w.calls("auto-arm-request") == 1 and w.calls("auto-arm-state") == 2, "the last word starts nothing"
+
+
+def test_the_last_word_adds_nothing_to_a_night_that_was_told(w: World) -> None:
+    green_night(w)
+    w.night()
+    r = w.run("qd-auto-arm", "stopped")
+    assert (r.rc, r.ok, r.fail) == (0, 1, 0), "the one success ping of the run, no second ping"
+
+
+def test_the_last_word_before_the_slot_says_nothing(w: World) -> None:
+    w.clock("09:30:00")
+    r = w.run("qd-auto-arm", "stopped")
+    assert (r.rc, r.ok, r.fail) == (0, 0, 0)
+
+
+def test_the_unit_takes_no_other_argument_and_has_no_switch(w: World) -> None:
+    for args in (["--dry-run"], ["--force"], ["arm"], ["--now"], ["request"], ["stopped", "x"]):
+        r = w.run("qd-auto-arm", *args)
+        assert r.rc == 2 and w.calls("auto-arm-request") == 0 and not (w.srv / "auto-arm").exists(), args
+
+
+# =====================================================================================================================
+# what ships: the two helpers and the one unit
+# =====================================================================================================================
+
+
+def test_nothing_that_ships_has_a_dry_run_a_test_switch_or_a_setting_from_the_environment() -> None:
+    """Hard rule 1. Every QD_ name the two helpers read is set by the library, which ignores the environment on the
+    host; the one setting is a file beside the paging file."""
+    lib = (ROOT / "bin" / "qd-lib.sh").read_text()
+    for script in ("qd-arm-decide", "qd-auto-arm"):
+        text = (ROOT / "bin" / script).read_text()
+        code = "\n".join(x for x in text.splitlines() if not x.lstrip().startswith("#"))
+        assert not re.search(r"dry.?run|simulat|shadow|QD_TEST|STUB_|fixture|--force|--skip", code, re.I), script
+        assert not re.search(r"\$\{[A-Z][A-Z0-9_]*:[-=]", code), f"{script}: a default for a name from the environment"
+        for name in sorted(set(re.findall(r"\$\{?(QD_[A-Z0-9_]+)", code))):
+            assert re.search(rf"\b{name}=", lib), f"{script} reads {name}, which the library does not set"
+        assert os.access(ROOT / "bin" / script, os.X_OK)
+    assert 'QD_ARM_ITEMS="' + " ".join(ITEMS) + '"' in lib
+
+
+def units() -> tuple[str, str]:
+    return (
+        (ROOT / "systemd" / "qd-auto-arm.service").read_text(),
+        (ROOT / "systemd" / "qd-auto-arm.timer").read_text(),
+    )
+
+
+def test_one_unit_runs_every_step_and_one_timer_starts_it() -> None:
+    service, timer = units()
+    lines = service.splitlines()
+    assert "ExecStart=/usr/local/sbin/qd-auto-arm" in lines and "Type=oneshot" in lines
+    assert sum(1 for x in lines if x.startswith("ExecStart=")) == 1, "the steps are one program, in order"
+    assert "OnCalendar=Mon..Fri 09:40:00 America/New_York" in timer.splitlines()
+    assert "Unit=qd-auto-arm.service" in timer.splitlines() and "AccuracySec=1s" in timer.splitlines()
+    assert sorted(p.name for p in (ROOT / "systemd").glob("*arm*")) == ["qd-auto-arm.service", "qd-auto-arm.timer"]
+
+
+def test_no_job_file_gives_the_decision_the_request_or_the_confirmation_a_timer_of_its_own() -> None:
+    for f in sorted((ROOT / "jobs").glob("*.yaml")):
+        for job in yaml.safe_load(f.read_text())["jobs"]:
+            assert "auto-arm" not in job["name"] and not any("auto-arm" in a for a in job.get("args", [])), (f, job)
+
+
+def test_a_start_missed_while_the_host_was_down_is_not_made_up_for() -> None:
+    """Persistent=false, as every timer of the session: after a reboot past 09:40 the unit does not run, and the
+    outside check alarms on the silence. (Started by hand after the window, it tells the owner it did not arm.)"""
+    service, timer = units()
+    assert "Persistent=false" in timer.splitlines() and "WantedBy=timers.target" in timer.splitlines()
+    assert "Restart=" not in service and "WantedBy" not in service, "nothing starts it again by itself"
+
+
+def test_the_unit_pages_when_it_fails_and_tells_the_outside_check_however_it_ended() -> None:
+    service, _ = units()
+    lines = service.splitlines()
+    assert "OnFailure=qd-alert@%n.service" in lines
+    assert "ExecStopPost=-/usr/local/sbin/qd-auto-arm stopped" in lines
+    (limit,) = [int(x.split("=")[1]) for x in lines if x.startswith("TimeoutStartSec=")]
+    assert 22 * 60 + 30 < limit <= 30 * 60, "09:40 to the last outcome read at 10:02, the message and the ping"
+
+
+def test_the_unit_waits_for_the_turn_up_check_and_for_docker() -> None:
+    service, _ = units()
+    (after,) = [x for x in service.splitlines() if x.startswith("After=")]
+    for unit in ("qd-clone-turnup.service", "docker.service", "time-sync.target", "qd-secrets.service"):
+        assert unit in after.split("=", 1)[1].split()
+
+
+def test_the_installer_takes_the_unit_as_it_takes_every_static_unit() -> None:
+    """bin/qd-install-units copies systemd/*.service and *.timer and enables every timer file there: it needs no line
+    for this one."""
+    text = (ROOT / "bin" / "qd-install-units").read_text()
+    assert "install -m 0644 systemd/*.slice systemd/*.service systemd/*.timer /etc/systemd/system/" in text
+    assert "static_timers=(systemd/*.timer)" in text and "qd-auto-arm" not in text and "qd-arm-decide" not in text
+    assert "install -m 0755 bin/qd-* " in text
+
+
+def test_the_pager_checks_exit_3_is_still_quiet_at_0905_and_is_red_here(w: World) -> None:
+    """The 09:05 unit takes exit 3 as success (it must not ring at 01:05 Sydney). Here the same failed check is red."""
+    argv = [sys.executable, str(ROOT / "bin" / "qd-render-units"), "--out", str(w.tmp / "units")]
+    jobs = str(ROOT / "jobs" / "execution.yaml")
+    rendered = subprocess.run([*argv, jobs], capture_output=True, text=True, check=False)
+    assert rendered.returncode == 0, rendered.stderr
+    assert "SuccessExitStatus=3" in (w.tmp / "units" / "qd-execution-pager-check.service").read_text().splitlines()
+    w.edit(PAGER, channels={"pushover": "unreachable", "telegram": "accepted"})
+    r = w.night()
+    assert w.outcome()["reasons"] == ["pager_passed_today"] and len(r.telegram) == 1
