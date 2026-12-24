@@ -271,8 +271,11 @@ sudo jq '.arm.budgets[0].usd as $b | .arm.max_gross_usd >= 2*$b and .arm.per_tra
 
 ## 6. Session report, night of Thu 24 to Fri 25 Dec
 
-Written Fri 25 Dec, 06:10 Sydney, from read-only reads of the host. All times are Sydney. **The end-of-day reconcile runs
-at 08:45 and is not in this report yet.** Until it is read, the night is not called clean.
+Written Fri 25 Dec, 06:10 Sydney, and completed at 08:55, from read-only reads of the host. All times are Sydney.
+
+**The end-of-day reconcile ran at 08:45 and is clean:** code `OK`, 0 mismatches, 0 orders at the broker that the journal
+does not hold. It compared 0 fills, because there were none, so it says nothing yet about reconciling a real trade. At
+08:52 no unit was failed, nothing was armed and every app was healthy.
 
 **Result: ran disarmed.** The owner had not replied by 01:20, so under the rule agreed that day the root kill was not
 cleared, the stop test was not run, and gates 1 and 8 stayed open. No system fault caused it. No order was sent.
@@ -293,6 +296,8 @@ cleared, the stop test was not run, and gates 1 and 8 stayed open. No system fau
   11:28 New York), was flat at its 04:20 check with a clean reconcile, and ended normally with 0 trades.
 - The do-not-exercise sweep at 03:55 ended normally.
 - No container restarted, and no QuantDesk service failed after the deploy afternoon.
+- The bot's review at 08:30: its journal's chain verified, no reason given against the session.
+- Execution sent no alert overnight. Its page list holds one entry, `ARM_WINDOW_NOT_READY`, from Thu 15:02.
 
 ### Every fault, warning, refusal and odd exit
 
@@ -304,12 +309,12 @@ cleared, the stop test was not run, and gates 1 and 8 stayed open. No system fau
 | 02:00 to 02:08 | Market word `unknown` for all 5 names, 5 bars each | From the code: not enough bars yet for the averages |
 | 02:04 | The only signal, refused as `entries-off` | Expected while disarmed with a kill on. It also failed the room and spread checks, so on this record an armed desk would have refused it too |
 | 02:41 | Two tunnel errors, `context canceled` | A console request ended before its answer. No sign of an outage |
-| 04:16:28 | **Execution: `BrokenPipeError` while answering an engine-state read** | The caller hung up before the answer. Once in the night, unarmed. The caller and the delay are not known. It may be the slow poll of M3, W4 |
+| 04:16:28 | **Execution: `BrokenPipeError` while answering an engine-state read** | The caller stopped waiting before the answer. Once in the night, with nothing open. It was a temporary job on the engines network, very probably the options bot, whose client waits 5 seconds and tries up to three times. The answer needs the gateway's lock, which a poll holds while it reads the broker. A busy execution is **likely, not proven**. With a trade open, such a delay could trigger M3. W4 |
 | 06:01:49 | The owner cleared the root kill on the host | After the close. The owner then chose to leave it clear. Reason not given. The desk is not armed |
 
 Execution's journal holds one `disarm` line, from Thu 14:53. It is the line that starts every new journal, which the
-scorer leaves out when the journal's chain verifies. No other disarm was written. Pages received on the phone were not
-compared with the host's records.
+scorer leaves out when the journal's chain verifies. No other disarm was written. The bot's own alerts were not read, and
+pages received on the phone were not compared with the host's records.
 
 ### What the night did not prove
 
@@ -331,6 +336,8 @@ seen the reasoning. Deploy window: Sat 26 Dec 12:00 to Mon 28 Dec 19:45.
 | W7 | Explain the larger pre-open warning | cause written down |
 | W8 | Score 23 Dec, then 24 Dec, before Monday's; stage the lab's decisions and `plans` folders | a result for each day, or the owner's written word |
 | W9 | Night card rewritten for a full session | checked twice against the timers |
+| W10 | Execution: position findings on two different symbols in consecutive polls no longer disarm the desk (`gateway.py:1393-1417`) | test passes; two reviews |
+| W11 | Install infra `dc6b8be` in its own reviewed slot | installed and healthy, or a new date set |
 
 **To be proven by Mon 28 Dec, 17:30 Sydney:** W1 to W6, W8 and W9, with a clean reconcile and no latch in force. If W2, W3
 or W4 is not proven, the lead says so and recommends running disarmed. Gates 1, 2, 4 and 5 are done again that night.
