@@ -181,8 +181,9 @@ def test_only_the_listed_session_job_is_started_again_after_a_failure() -> None:
 
 
 def test_the_unit_pings_for_the_jobs_that_cannot() -> None:
-    text = named_job("options-clone", "session")
-    assert "ExecStartPost=-/usr/local/sbin/qd-hc-ping qd-options-clone-session" in text.splitlines()
+    # The session job pings nothing itself: a ping at its start stayed green on 21 and 22 Dec 2026 while the job stopped
+    # at 09:05. qd-clone-turnup pings its check, from the bot's journal (tests/test_clone_turnup.py).
+    assert "qd-hc-ping" not in named_job("options-clone", "session")
     for name, mode in (("expiry-sweep", "result"), ("eod-reconcile", "result"), ("pager-check", "exit")):
         lines = named_job("execution", name).splitlines()
         assert f"ExecStopPost=-/usr/local/sbin/qd-hc-ping qd-execution-{name} {mode}" in lines

@@ -32,7 +32,9 @@ Design (from the production renderer, adapted to containers):
     failing), so a restart clears them and entries can be on again. Until the engine keeps them on disk, a
     "stopped early" page is read with docs/runbooks/incident.md, "session started again".
   * PINGS: the dead-man ping the unit sends for a job that cannot send its own (monitoring/healthchecks.md):
-    "start" once the job's command was started, "result" when the unit stops, by systemd's result.
+    "result" when the unit stops, by systemd's result, or "exit" by the job's exit code. The session job of
+    options-clone is not here: a ping at its start stayed green while it stopped at 09:05 (21 Dec 2026), so
+    qd-clone-turnup pings for it, from what the bot wrote in its journal.
   * CONDITIONS: a helper whose word decides whether the job runs today. The unit skips the job only when the
     helper prints exactly `closed`: ExecCondition=/bin/sh -c 'test "$$(helper)" != closed' (`$$` is a literal `$`
     in a unit file). systemd skips a unit whose ExecCondition exits 1 to 254 and does not mark it failed, so
@@ -79,9 +81,8 @@ ALERT = "/usr/local/sbin/qd-alert"
 TIMEOUT = "/usr/bin/timeout"
 TIMEOUT_KILL_S = 60  # after timeout's TERM, the KILL
 TIMEOUT_BACKSTOP_S = 300  # RuntimeMaxSec of a restartable job: its time limit plus this
-# (project, job) -> (healthchecks.io slug, "start", "result" or "exit"). The slugs are in monitoring/healthchecks.md.
+# (project, job) -> (healthchecks.io slug, "result" or "exit"). The slugs are in monitoring/healthchecks.md.
 PINGS = {
-    ("options-clone", "session"): ("qd-options-clone-session", "start"),
     ("execution", "expiry-sweep"): ("qd-execution-expiry-sweep", "result"),
     ("execution", "eod-reconcile"): ("qd-execution-eod-reconcile", "result"),
     ("execution", "pager-check"): ("qd-execution-pager-check", "exit"),
@@ -198,7 +199,6 @@ def service(job: dict[str, Any]) -> str:
             *([f"ExecCondition=/bin/sh -c 'test \"$$({helper})\" != closed'"] if helper else []),
             f"ExecStartPre=-/usr/bin/docker rm -f {base}",
             f"ExecStart={argv}",
-            *([f"ExecStartPost=-{HC_PING} {slug}"] if when == "start" else []),
             f"ExecStopPost=-/usr/bin/docker rm -f {base}",
             *([f"ExecStopPost=-{HC_PING} {slug} {when}"] if when in ("result", "exit") else []),
             *([f"ExecStopPost=-{ALERT} --stopped %n {codes}"] if no_restart else []),

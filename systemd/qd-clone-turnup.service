@@ -1,0 +1,11 @@
+[Unit]
+Description=QuantDesk: did the options bot turn up today, and did it finish its day
+After=docker.service
+OnFailure=qd-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/qd-clone-turnup
+# At worst sixteen journal reads 192 s, two calendar reads 24 s, the wait 120 s, the page 48 s, the ping 5 s: 389 s, inside
+# the dead-man check's 10 minutes.
+TimeoutStartSec=450

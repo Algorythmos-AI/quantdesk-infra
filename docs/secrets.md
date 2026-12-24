@@ -13,7 +13,8 @@ The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI check
 1. `qd-secrets.service` runs `qd-render-secrets` as root at boot and every 15 minutes (`qd-secrets.timer`).
 2. The Secret Manager reads run as `qd-secrets` (`qd-sm-read`), the only non-root uid `qd-firewall` lets reach the
    metadata server, with the access token of the VM's service account `qd-host-secrets`. That account holds
-   `roles/secretmanager.secretAccessor` on each secret below, one binding per secret, and nothing else.
+   `roles/secretmanager.secretAccessor` on each secret below, one binding per secret, and nothing else (but for the
+   right to add to the report bucket, while the owner has [the host report](runbooks/host-report.md) on).
 3. Everything is read into a stage first. If Secret Manager is unreachable, a required secret is missing, a read
    is refused or a value is empty, **nothing changes**: a live file is never truncated or removed by a failed read.
    The one exception is an `absent-ok` secret (the Pushover pair, below): when Secret Manager holds no value for it,

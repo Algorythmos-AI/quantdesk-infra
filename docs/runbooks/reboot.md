@@ -76,13 +76,20 @@ Then from outside the host:
 | the clock is not synchronised | wait for chrony (`chronyc sources`); `qd-clock-check` pages over 100 ms and execution disarms by itself at 2 s |
 | anything about an open position | [kill-and-flatten.md](kill-and-flatten.md) first, then [incident.md](incident.md) |
 
-Restart one app that is running, on the release it already has (outside the window; `qd-up` only starts what is
-not running):
+Restart one app that is running, on the release it already has (`qd-up` only starts what is not running). **Only when
+disarmed and flat, and never Mon-Fri 03:45-20:00 New York: the command does not check this.** First, `sudo qd-status`
+says `armed: no`, and the Alpaca app shows no position and no working order. While execution restarts, nothing sends an
+exit or a stop, and Kill 3 has nobody to close the position. With a position open, go to
+[kill-and-flatten.md](kill-and-flatten.md), not here.
 
 ```bash
 sudo docker compose -p qd-<project> -f /srv/quantdesk/infra/compose/qd-<project>.yaml \
-  --env-file /srv/quantdesk/releases/<app>.env up -d --no-deps --wait <service>
+  --env-file /srv/quantdesk/releases/<app>.env restart <service>
 ```
+
+`restart`, not `up -d`: `up -d` leaves a running container whose settings did not change as it is, so an app that hangs
+would go on hanging. `restart` does not wait: after two minutes `sudo qd-status` must say running/healthy again. It does not load a changed
+compose file or a changed `account.env`. Never restart two apps at once; execution comes before market-data.
 
 (`qd-platform` holds api and console: pass both `--env-file` lines. `sudo qd-deploy <app> <digest>` with the digest
 already running changes nothing and starts nothing.)

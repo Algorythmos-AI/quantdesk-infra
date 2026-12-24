@@ -51,6 +51,7 @@ execution puts that engine into kill 1 within 30 seconds):
 sudo systemctl stop qd-gap-hunter-gap-hunter-session.service     # or qd-options-clone-session.service
 sudo systemctl stop qd-gap-hunter-gap-hunter-session.timer       # so it does not start again today
 ```
+Stopping options-clone by hand can send an URGENT `qd-options-clone-session failed` page: acknowledge it.
 
 ## 3. Manual fallback: the flatten card (Alpaca app)
 

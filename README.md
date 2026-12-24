@@ -15,6 +15,7 @@ session, never with a secret value, an order or another project.
 
 ```
 docs/architecture.md     the blueprint (plan sections 1-11, made concrete for this host)
+docs/host-watch.md       how the server is watched, and who may do what (one picture)
 docs/secrets.md          which app gets which secret (names only)
 docs/decisions/          the owner's decision records (D-0NN), append-only
 docs/runbooks/           go-live, kill and flatten, incident (and its write-up template), alert tiers (every
@@ -29,7 +30,7 @@ bin/                     qd-deploy, qd-rollback, qd-status, qd-render-units, qd-
                          qd-secrets-after, qd-up, qd-install-units, qd-egress-reset,
                          qd-firewall, qd-networks, qd-backup, qd-restore-test, qd-anchor, qd-alert,
                          qd-clock-check, qd-disk-check, qd-md-live, qd-deploy-notify, qd-proxy-check, qd-kill,
-                         qd-session-today, qd-main-digest,
+                         qd-session-today, qd-clone-turnup, qd-main-digest, qd-report, qd-report-send,
                          qd-lib.sh
 jobs.schema.json         the jobs.yaml schema; jobs/<app>.yaml are the vendored copies the host renders
 monitoring/              healthchecks.io checks and the ping contract; SLO definitions
