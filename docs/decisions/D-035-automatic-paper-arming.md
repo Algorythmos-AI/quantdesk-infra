@@ -7,8 +7,7 @@
   it by merging, and until then nothing of it is built into a release and no code may follow it.
 - **Supersedes:** nothing. **Amends:** D-030, and D-032 items 9 and 3, for the paper account only (the table below).
 
-The design is [../design/auto-arm.md](../design/auto-arm.md) (pull request 185, not merged when this record was
-drafted). This record says what is decided. The design says how, and what is still open.
+The design is [../design/auto-arm.md](../design/auto-arm.md) (pull request 185; it is merged before this record). This record says what is decided. The design says how, and what is still open.
 
 ## Context
 
@@ -40,7 +39,7 @@ drafted). This record says what is decided. The design says how, and what is sti
    and then stays off under item 3.
 7. **Later nights.** If the first night is clean, later nights use the normal rules. If it is not, the system stays
    off until the owner switches it on again. If the first night takes no trade, the one-contract test moves to the
-   next night, and no new switch-on is needed. What counts as clean is an open question, below.
+   next night, and no new switch-on is needed. What counts as clean is to be confirmed, below.
 8. **Agents.** An agent never holds a key, never places an order and never arms. Keys, commands on the server, merges
    to main, accepting records, and kills remain the owner's alone.
 9. **"Ready" means proven.** The owner gives the standing yes only when every must-hold item of the design is
@@ -55,18 +54,25 @@ The owner accepts the limits listed in the section "Open for the owner" of the d
 commit of the design that he merges. He may strike any of them there before he merges. They are not written out here:
 a record holds no detail of a defect that is not yet fixed.
 
-## Open question for the owner: what counts as a clean first night
+## To confirm with the owner before this record is merged
 
-Item 7 needs a meaning of "clean" that the system can apply by itself. Proposed, for the owner to accept or change by
-editing this section before he merges:
+**This section is removed before the merge.** A merged record is not rewritten, so each point below is settled first
+and its answer is written into the Decision above. Each is the drafter's reading of the owner's words, not his words.
 
-- the night ended flat;
-- the end-of-day reconcile is clean;
-- a stop was resting at the broker before any exit;
-- no disarm, no kill, no lost page.
-
-The other way is that he clears the one-contract mode by hand, once, after he has seen the first night's result. That
-adds a second switch-on. The design's section "Open for the owner" marks two further points as questions for him.
+1. **What counts as a clean first night** (item 7). Proposed, so that the system can apply it by itself: the night
+   ended flat; the end-of-day reconcile is clean; a stop was resting at the broker before any exit; no disarm, no
+   kill, no lost page. The other way: he clears the one-contract mode by hand, once, after he has seen the first
+   night's result. That adds a second switch-on.
+2. **A first night with no trade** (item 7, its third sentence). Proposed: the one-contract test moves to the next
+   night, with no new switch-on.
+3. **A night that only failed to arm** (item 3, its last sentence). Proposed: it is not a stop, and the next night is
+   checked afresh. A red check that comes from a real fault still stops, because the fault itself does.
+4. **"Ready" and the date** (item 9). Proposed: he gives the standing yes only when every must-hold item is proven;
+   Monday 28 December is the planned first night; if an item is not proven by 17:30 Sydney time that day, there is
+   no standing yes that night, and the first night moves to the next session for which every item is proven.
+5. **The limits of the design's section "Open for the owner".** Its lines f, h and k need his answer; the others are
+   defaults he may strike. The design (pull request 185) is merged **before** this record, with those answers in it,
+   so that "as that section stands in the commit he merges" names one text.
 
 ## Rules this record changes
 
@@ -76,11 +82,11 @@ are at each repository's `integration` branch on 25 Dec 2026. Repository names a
 
 | Repository | File and line | The words | What it becomes |
 |---|---|---|---|
-| organisation log | `algorythmos-handbook` `docs/decisions.md`, the D-030 entry | the owner alone arms every session (text not read for this draft: that repository was not at hand) | gains a pointer to D-035: on the paper account one standing yes replaces arming each session; live is unchanged |
+| organisation log | `algorythmos-handbook` `docs/decisions.md:37`, the D-030 entry (read on 25 Dec 2026) | "Only the owner opens and funds the account, holds and enters keys, sets every dollar limit and arms a session" | gains a pointer to D-035: on the paper account one standing yes replaces arming each session; live is unchanged |
 | infra | `docs/decisions/D-032-paper-account.md:50-54` (item 9) | "arms each session" | read with D-035. The text is not rewritten (records are append-only); D-032's status line and index line gain "amended by D-035" |
 | infra | `docs/decisions/D-032-paper-account.md:94-96` (amendment, point 3) | "and arms each session" | the same |
 | infra | `docs/decisions/D-032-paper-account.md:31-35` (item 3) | "No code in the order path branches on `env` (the page prefix, the api's `ENV_MISMATCH` check and the console's label may)" | one named exception, and no more: **the paper-only check of an automatic arming**, where the api issues one and in one line of execution where it is taken. Read with D-035; the text is not rewritten |
-| infra | `docs/decisions/D-032-paper-account.md:85-88` and `docs/handover/deploy-paper-2026-12-22.md:527-531` | "the first armed session is Mon 28 Dec, with the same gates read again that morning" | on an automatic night the system's own checks take the place of the owner reading the gates; the gate of the broker stop test is replaced by item 6 |
+| infra | `docs/decisions/D-032-paper-account.md:85-86` and `docs/handover/deploy-paper-2026-12-22.md:529-531` | "the first armed session is Mon 28 Dec"; in the handover page, "with the same gates read again that morning" | on an automatic night the system's own checks take the place of the owner reading the gates; the gate of the broker stop test is replaced by item 6 |
 | infra | `AGENTS.md:8-9` | "arms every session" | arms every session on the live account; on the paper account gives the one standing yes of D-035 |
 | infra | `README.md:133-134` | "`quantdesk-execution`, armed by the owner" | armed by the owner, or on the paper account by its own rules under D-035 |
 | infra | `docs/architecture.md:24-25` | "sets every dollar limit and arms every session" | as `AGENTS.md` |
@@ -89,7 +95,7 @@ are at each repository's `integration` branch on 25 Dec 2026. Repository names a
 | infra | `docs/runbooks/go-live-checklist.md:82-88` | "The one-contract canary (P5 pre-step, owner-attended)", "Its abort rule is kill 3 at any step that does not read as written" | stands for the live account; on the paper account the first automatic night of item 6 takes its place |
 | infra | `docs/runbooks/p5-record.md:24` | "with the owner attended, ending in kill 3" | the same |
 | infra | `bin/qd-rehearsal:634-641, 652-655` | an arming row is staged as `owner`, `execution` or `unknown` | gains a named kind for an automatic arming made under the standing yes, so that the scorer can tell it from `unknown` |
-| api | `AGENTS.md:12` | "arms trading sessions" (in "The owner alone") | as infra `AGENTS.md` |
+| api | `AGENTS.md:12` | "arms trading sessions" (in the list of what the owner alone does) | as infra `AGENTS.md` |
 | api | `README.md:19` | the row of `POST /control/arm`: "owner: Access JWT **and** `x-qd-step-up` (TOTP)" | stands; one row added for the automatic route |
 | api | `README.md:277-278` | "or arms trading by itself: only the owner"; "It never accepts an arm record, a kill or a clear from a machine key" | one exception named: the automatic arming of D-035, paper only. Kill and clear stay the owner's |
 | api | `SECURITY.md:18` | "Owner routes ... refuse any machine key; arming and clearing a kill also need a single-use TOTP code" | stands for the owner's routes; the automatic route is described beside it |
@@ -99,23 +105,25 @@ are at each repository's `integration` branch on 25 Dec 2026. Repository names a
 | console | `src/lib/safety.ts:416` | "No entry is sent until the owner arms again." | the same |
 | console | `src/lib/safety.ts:507-508` | "Trading is off until the owner arms it." | the same; `test/unit/safety.test.ts:141` pins these words and changes with them |
 | core | `AGENTS.md:12` | "arms trading sessions" | as infra `AGENTS.md` |
-| core | `contracts/control.schema.json:5` | "Only the owner arms" | only the owner arms, or the paper account itself under D-035 (a contract change, copied to every repository) |
+| core | `contracts/control.schema.json:5` | "Only the owner arms" | only the owner arms, or the paper account itself under D-035. A contract change in core. Its copies follow by each repository's own sync: `contracts/control.schema.json:5` in api, console, execution, gap-hunter, market-data and options-clone; research `src/quantdesk_research/schemas/core/control.schema.json:5`; console `src/gen/control.ts:4` |
 | core | `src/quantdesk_core/safety.py:4, 236` | "Trading is off unless the owner arms it for one session"; "The owner's arming for one session" | the same |
 | execution | `AGENTS.md:12, 24` | "arms trading sessions"; "Keys and arming are the owner's." | as infra `AGENTS.md` |
 | execution | `src/quantdesk_execution/gateway.py:6` | "The owner's arm record is read from quantdesk-api" | names the automatic arming beside the owner's |
 | execution | `scripts/check_no_paper_host.py:1-3` and `tests/unit/test_d032_env.py` (`test_d032_env_isolation`) | the word "paper" appears nowhere in shipped source past a file's first line; no order-path module names or compares the environment | both stand, with the one named exception of D-032 item 3 above: one listed line in execution where an automatic arming is refused unless it is for the paper account. The check and the test name that one place and refuse any other |
+| execution | `docs/runbooks/arming-refusals.md:49` | "until the owner arms again" | until the owner arms again, or on the paper account switches automatic arming on again |
 | execution | `docs/runbooks/first-contract-canary.md:1-4` | "owner-attended"; "the owner, at the console and with the phone, for the whole run" | stands for the live account; a first section says that on the paper account item 6 of D-035 takes its place |
 | execution | `docs/runbooks/first-contract-canary.md:20-33, 56-57` | "The abort rule"; "no stop at the broker within 60 seconds of the fill means abort" | the same: on the paper account the system's own closers act without him |
 | gap-hunter | `AGENTS.md:12` | "arms trading sessions" | as infra `AGENTS.md` |
 | market-data | `AGENTS.md:13` | "arms trading sessions" | as infra `AGENTS.md` |
 | options-clone | `AGENTS.md:39` | "and arms sessions" | as infra `AGENTS.md` |
+| options-clone | `docs/differences.md:228` | "The owner arms with" (his limit for one contract) | words that also hold for the standing yes; the limit itself is unchanged |
 | research | `AGENTS.md:11, 35` | "Keys and arming are the owner's."; "and arms sessions" | as infra `AGENTS.md` |
 | research | `registry/records/experiments/QD-EXP-0004.md:74` | "A session counts only when execution was armed by the owner for it" | amended in place, by a change the owner merges that says what was already seen (the design's limit i): an automatic arming under the standing yes counts |
 | research | `registry/records/experiments/QD-EXP-0004.md:83-100` | "An arming counts only when it is the owner's." | the same amendment |
 | research | `registry/records/experiments/QD-EXP-0004.md:358-362, 371-373` | the verdict words "took no arm that was not the owner's", "took an arm not from the owner"; the stop rule "the owner disarms before the next session" | the same amendment; it also says how the one-contract night is scored |
 
 **These lines stand** and are listed so that nobody changes them: every "Agents never ... arm trading" line (infra
-`AGENTS.md:12-14`, api `AGENTS.md:14`, infra `docs/runbooks/kill-and-flatten.md:3`, `docs/runbooks/p5-record.md:3`,
+`AGENTS.md:12-14`, api `AGENTS.md:14`, core `README.md:71`, infra `docs/runbooks/kill-and-flatten.md:3`, `docs/runbooks/p5-record.md:3`,
 and the same sentence in each other repository). Item 8 keeps them. The console's live-readiness pages
 (`src/app/readiness/page.tsx:51, 103`, `src/app/live/page.tsx:62`) speak of the live account and stand.
 
