@@ -55,7 +55,9 @@ differ (finding S1).
 - A. While you are awake and watching, leave the refused arming standing and fix the cause; it then arms **by itself**.
   Disarm at once if the cause is not understood, if you stop watching, or at 03:30 Sydney. **Recommended.**
 - B. Always disarm at once. Safest and simplest, but Monday then scores `fail`.
-- Until answered: B. Answer: ______
+- Until answered: B. Answer: **A, with Kill 1 pressed at once**, the owner, Thu 24 Dec 2026, about 11:30 Sydney (in the
+  lead's session). On `ARM_REFUSED`: press Kill 1, leave the arming standing, find the cause. Clear the kill only when
+  the cause is understood and fixed, and before 03:30 Sydney; otherwise disarm. Never arm a second time.
 
 **Q4. Do you accept that a fault tonight can make Monday's score `fail`, even if Monday itself runs perfectly?**
 QD-EXP-0004 counts everything from Wed 16:00 New York in Monday's session.
