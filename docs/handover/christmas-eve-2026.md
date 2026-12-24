@@ -49,6 +49,10 @@ answered" line holds.
 
 **Q2. When is the first armed paper session?** Answered 24 Dec by the owner: **Thu 24 Dec New York, the half day**, if
 all eight gates pass. This also accepts that the canary runbook asks for a full-length day.
+**Changed Thu 24 Dec 2026, about 14:35 Sydney:** the deploy did not start before its time limits, so the lead held it
+and the owner agreed. Nothing was installed, and nothing is armed on the night of 24 December. The deploy resumes
+**Fri 25 Dec, 12:00 Sydney**. The first possible armed session is Mon 28 Dec New York (Tue 29 Dec, 01:30 Sydney), if all
+eight gates pass.
 
 **Q3. What do we do if an arming is refused tonight?** The safe answer and the answer that protects Monday's score
 differ (finding S1).
