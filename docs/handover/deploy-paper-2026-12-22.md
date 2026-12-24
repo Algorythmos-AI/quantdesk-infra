@@ -300,8 +300,13 @@ systemctl list-timers 'qd-*' --all
 ```
 
 Pass: `exit 0`, `egress-proxy restarted, healthy`, `cloudflared restarted, healthy`, `tunnel opened (200)`; no next run
-for an execution or options-clone timer; `qd-clone-turnup.timer` next at 09:30 New York. Exit 2: refused, nothing
-changed. Exit 1 naming "the way out": `sudo qd-egress-reset` once, then the undo below.
+for an execution or options-clone timer; `qd-clone-turnup.timer` next at 09:30 New York. `qd-report.timer`
+also shows a next run within 10 minutes: expected, its unit is skipped. Exit 2: refused, nothing changed. Exit 1 means
+installed, with something to look at, so no undo by reflex:
+
+- it names "the way out": `sudo qd-egress-reset` once. If that prints `tunnel opened (200)`, go on with the last two
+  lines of the block. If it does not, use the undo below.
+- it names timers that are not active: `systemctl status <timer>`, still run the last two lines, then stop and tell me.
 
 Straight after a pass, in healthchecks.io: the schedule of `qd-options-clone-session` becomes `30 9,16 * * 1-5`, New York,
 grace 10 minutes. With the old one it rings falsely at 09:10. If the check was paused, run
@@ -796,7 +801,10 @@ with other figures than the file's is an R6 fail that evening.
 5. Secret Manager: re-enable the **newest** version of **each** live secret (the render reads `latest`, the most
    recently created version: re-enabling an older one leaves the file the marker; or add the old value again as a new version) (`qd-execution-alpaca-live-key-id` and `-secret-key`), and
    disable both paper secrets, then check the render as in 6.2. Without this the live files stay the marker, and the old image reads the marker as its key.
-6. Infra: `sudo git -C /srv/quantdesk/infra checkout $(cat ~/paper-infra-before.txt)`,
+6. If step 3a was done, first the two lines at the top of its undo (the `disable --now` and the `rm`): the old install
+   does not remove `qd-clone-turnup.timer`, and it would page URGENT for a bot that is off. Put the healthchecks.io
+   schedule back too.
+   Infra: `sudo git -C /srv/quantdesk/infra checkout $(cat ~/paper-infra-before.txt)`,
    `sudo /srv/quantdesk/infra/bin/qd-install-units`, `sudo systemctl start qd-secrets.service`. The install re-enables the
    execution and clone timers: stop them again (`sudo systemctl stop 'qd-execution-*.timer' 'qd-options-clone-*.timer'`)
    until step 8. The infra you go back to predates #160, so its install does not reset the way out (it also leaves the
