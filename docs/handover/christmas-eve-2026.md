@@ -64,7 +64,8 @@ QD-EXP-0004 counts everything from Wed 16:00 New York in Monday's session.
 - A. Yes. The rule stands, and the first session that can score clean may then be Tue 29 Dec. **Recommended:** changing
   a scoring rule hours before the session it judges weakens the evidence.
 - B. No: run tonight disarmed. This removes the arming risks, though an execution fault still counts.
-- Until answered: the lead asks again before arming. Answer: ______
+- Until answered: the lead asks again before arming. Answer: **A**, the owner, Thu 24 Dec 2026, about 11:35 Sydney (in the
+  lead's session). The rule stands.
 
 **Q5. What must paper show before real money?** Your plan is ten clean armed paper sessions. D-032 item 10 says paper does
 not count toward P5's ten clean sessions, which are **live** ones after day one, and QD-EXP-0004 leaves the paper
