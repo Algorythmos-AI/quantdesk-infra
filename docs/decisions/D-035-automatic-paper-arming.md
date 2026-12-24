@@ -40,8 +40,9 @@ The design is [../design/auto-arm.md](../design/auto-arm.md) (pull request 185; 
 7. **Later nights.** If the first night is clean, later nights use the normal rules. If it is not, the system stays
    off until the owner switches it on again. **Clean means all four:** the night ended flat; the end-of-day reconcile
    is clean; a stop was resting at the broker before any exit; no disarm, no kill and no lost page. The system applies
-   this by itself (the owner's answer of 25 Dec 2026). If the first night takes no trade, the one-contract test moves
-   to the next night, and no new switch-on is needed (to be confirmed, below).
+   this by itself (the owner's answer of 25 Dec 2026). If a night in the one-contract test takes no trade, the test
+   moves to the next night and the one-contract limit stays; no new switch-on is needed (the owner's answer of
+   25 Dec 2026).
 8. **Agents.** An agent never holds a key, never places an order and never arms. Keys, commands on the server, merges
    to main, accepting records, and kills remain the owner's alone.
 9. **"Ready" means proven.** The owner gives the standing yes only when every must-hold item of the design is
@@ -62,8 +63,7 @@ a record holds no detail of a defect that is not yet fixed.
 and its answer is written into the Decision above. Each is the drafter's reading of the owner's words, not his words.
 
 1. *Settled 25 Dec 2026: what counts as a clean first night. The owner's answer is in item 7.*
-2. **A first night with no trade** (item 7, its third sentence). Proposed: the one-contract test moves to the next
-   night, with no new switch-on.
+2. *Settled 25 Dec 2026: a first night with no trade. The owner's answer is in item 7.*
 3. **A night that only failed to arm** (item 3, its last sentence). Proposed: it is not a stop, and the next night is
    checked afresh. A red check that comes from a real fault still stops, because the fault itself does.
 4. **"Ready" and the date** (item 9). Proposed: he gives the standing yes only when every must-hold item is proven;
