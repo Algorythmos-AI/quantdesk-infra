@@ -1,0 +1,605 @@
+"""Quiet hours of the host's pages, and the outside check for a dead server (docs/runbooks/quiet-hours.md).
+
+In the owner's quiet hours a page goes out without sound on both channels, except danger: the order service is down
+and a trade is open, or it cannot be told. A setting that is missing or cannot be read never quietens anything."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+STUBS = ROOT / "tests" / "stubs"
+KEY = "fake-ping-key-for-tests"
+SLUG = "qd-trade-open"
+PAGING = (
+    f"QD_HC_PING_KEY={KEY}\nQD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\nQD_TELEGRAM_CHAT_ID=-1007\n"
+    f"QD_PUSHOVER_APP_TOKEN={'a' * 30}\nQD_PUSHOVER_USER_KEY={'u' * 30}\n"
+)
+DATE = """#!/usr/bin/env bash
+# Test double: the real date command, at the time in $STUB_CLOCK (epoch seconds).
+if [[ "${STUB_NO_TIME:-}" == 1 ]]; then exit 1; fi
+t=$(cat "$STUB_CLOCK")
+/bin/date -d "@$t" "$@" 2>/dev/null || exec /bin/date -r "$t" "$@"
+"""
+NIGHT = "22:00-07:00 Europe/London"
+SILENT, LOUD = "priority=-1 retry= expire=", "priority=2 retry=60 expire=3000"
+
+
+def at(zone: str, local: str, fold: int = 0) -> int:
+    return int(dt.datetime.fromisoformat(local).replace(tzinfo=ZoneInfo(zone), fold=fold).timestamp())
+
+
+def iso(t: float) -> str:
+    return dt.datetime.fromtimestamp(t, dt.UTC).isoformat()
+
+
+class Host:
+    def __init__(self, tmp: Path) -> None:
+        self.tmp, self.srv = tmp, tmp / "srv"
+        self.exec = self.srv / "execution"
+        (self.exec / "journal").mkdir(parents=True)
+        (self.srv / "owner").mkdir()
+        (self.srv / "infra").mkdir()
+        self.bin = tmp / "bin"
+        self.bin.mkdir()
+        for name, text in {"date": DATE, "sleep": "#!/usr/bin/env bash\nexit 0\n"}.items():
+            (self.bin / name).write_text(text)
+            (self.bin / name).chmod(0o755)
+        self.pages = tmp / "pages"
+        for s in ("", ".pushover", ".argv", ".hosts"):
+            Path(f"{self.pages}{s}").write_text("")
+        (tmp / "paging").write_text(PAGING)
+        self.setting = self.srv / "owner" / "quiet-hours.env"
+        self.now = at("Europe/London", "2026-12-28T23:30:00")
+        self.env: dict[str, str] = {}
+        self.out = ""
+
+    @property
+    def now(self) -> int:
+        return int((self.tmp / "clock").read_text())
+
+    @now.setter
+    def now(self, t: int) -> None:
+        (self.tmp / "clock").write_text(str(t))
+
+    def quiet(self, value: str = NIGHT) -> None:
+        self.setting.write_text(f"QD_QUIET_HOURS={value}\n")
+
+    def alive(self, age: int = 2) -> None:
+        (self.exec / "health.json").write_text(json.dumps({"schema": "quantdesk/health@1", "ts": iso(self.now - age)}))
+
+    def view(self, positions: Any = 0, working: Any = 0, age: int = 2, **over: Any) -> None:
+        t = iso(self.now - age)
+        doc = {"schema": "quantdesk-execution/flat-view@1", "ts": t, "as_of": t}
+        doc = {**doc, "positions": positions, "working_orders": working, **over}
+        (self.exec / "flat-view.json").write_text(json.dumps(doc))
+
+    def journal(self, *rows: tuple[str, int]) -> None:
+        """Rows of (schema, seconds ago). The first line of every journal is an old control record."""
+        lines = [{"schema": "quantdesk/control@1", "ts": iso(self.now - 90_000)}]
+        lines += [{"schema": f"quantdesk/{s}@1", "ts": iso(self.now - ago)} for s, ago in rows]
+        (self.exec / "journal" / "execution.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+
+    def flat(self) -> None:
+        self.view()
+        self.journal(("order_event", 7200))
+
+    def run(self, *cmd: str) -> int:
+        r = subprocess.run(
+            ["bash", *cmd],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env={
+                "PATH": f"{self.bin}:{STUBS}:{os.environ['PATH']}",
+                "QD_TEST_PATHS": "1",
+                "QD_ROOT": str(self.srv),
+                "QD_RUN": str(self.tmp / "run"),
+                "QD_PAGING": str(self.tmp / "paging"),
+                "STUB_PAGES": str(self.pages),
+                "STUB_CLOCK": str(self.tmp / "clock"),
+                **self.env,
+            },
+        )
+        self.out = r.stdout + r.stderr
+        return r.returncode
+
+    def lib(self, script: str) -> int:
+        return self.run("-c", f'set -euo pipefail; . "{ROOT}/bin/qd-lib.sh"; {script}')
+
+    def watch(self, seconds: int = 0) -> list[str]:
+        """One run of qd-trade-watch, `seconds` later; the words it sent the outside check."""
+        self.now += seconds
+        before = len(self.words())
+        assert self.run(str(ROOT / "bin" / "qd-trade-watch")) == 0, self.out
+        return self.words()[before:]
+
+    def words(self) -> list[str]:
+        got = re.findall(rf"hc-ping\.com/{KEY}/{SLUG}(/[a-z]+)?\"", self.pages.read_text())
+        return [w.lstrip("/") or "done" for w in got]
+
+    @property
+    def telegram(self) -> list[str]:
+        return [p for p in self.pages.read_text().splitlines() if p.startswith("QuantDesk ")]
+
+    @property
+    def pushover(self) -> list[str]:
+        return Path(f"{self.pages}.pushover").read_text().splitlines()
+
+    def rang(self) -> bool:
+        """The one page of priority 5, on both channels: did it make a sound? Both must agree."""
+        (tg,), (po,) = self.telegram, self.pushover
+        assert (tg.endswith("silent=false"), po.endswith(LOUD)) in ((True, True), (False, False)), (tg, po)
+        assert po.endswith((LOUD, SILENT))
+        return po.endswith(LOUD)
+
+
+@pytest.fixture
+def h(tmp_path: Path) -> Host:
+    return Host(tmp_path)
+
+
+# ---- the hours
+
+
+@pytest.mark.parametrize(
+    ("value", "zone", "local", "fold", "quiet"),
+    [
+        (NIGHT, "Europe/London", "2026-12-28T21:59:59", 0, False),
+        (NIGHT, "Europe/London", "2026-12-28T22:00:00", 0, True),
+        (NIGHT, "Europe/London", "2026-12-29T00:00:00", 0, True),
+        (NIGHT, "Europe/London", "2026-12-29T06:59:59", 0, True),
+        (NIGHT, "Europe/London", "2026-12-29T07:00:00", 0, False),
+        # hours that do not pass midnight
+        ("01:00-06:30 Europe/London", "Europe/London", "2026-12-29T00:59:59", 0, False),
+        ("01:00-06:30 Europe/London", "Europe/London", "2026-12-29T01:00:00", 0, True),
+        ("01:00-06:30 Europe/London", "Europe/London", "2026-12-29T06:29:59", 0, True),
+        ("01:00-06:30 Europe/London", "Europe/London", "2026-12-29T06:30:00", 0, False),
+        # the night the clocks go forward: both edges hold in local time; a start in the lost hour begins after it
+        (NIGHT, "Europe/London", "2027-03-27T21:59:59", 0, False),
+        (NIGHT, "Europe/London", "2027-03-27T22:00:00", 0, True),
+        (NIGHT, "Europe/London", "2027-03-28T06:59:59", 0, True),
+        (NIGHT, "Europe/London", "2027-03-28T07:00:00", 0, False),
+        ("01:30-07:00 Europe/London", "Europe/London", "2027-03-28T00:59:59", 0, False),
+        ("01:30-07:00 Europe/London", "Europe/London", "2027-03-28T02:00:00", 0, True),
+        # the night they go back: the repeated hour is quiet both times
+        (NIGHT, "Europe/London", "2026-10-24T21:59:59", 0, False),
+        (NIGHT, "Europe/London", "2026-10-24T22:00:00", 0, True),
+        (NIGHT, "Europe/London", "2026-10-25T01:30:00", 0, True),
+        (NIGHT, "Europe/London", "2026-10-25T01:30:00", 1, True),
+        (NIGHT, "Europe/London", "2026-10-25T06:59:59", 0, True),
+        (NIGHT, "Europe/London", "2026-10-25T07:00:00", 0, False),
+        # another zone, on its own two days
+        ("22:00-07:00 America/New_York", "America/New_York", "2027-03-14T06:59:59", 0, True),
+        ("22:00-07:00 America/New_York", "America/New_York", "2027-03-14T07:00:00", 0, False),
+        ("22:00-07:00 America/New_York", "America/New_York", "2026-11-01T06:59:59", 0, True),
+        ("22:00-07:00 America/New_York", "America/New_York", "2026-11-01T07:00:00", 0, False),
+    ],
+)
+def test_the_hours_hold_at_both_edges_in_the_owners_own_time(
+    h: Host, value: str, zone: str, local: str, fold: int, quiet: bool
+) -> None:
+    h.quiet(value)
+    h.now = at(zone, local, fold)
+    assert h.lib("qd_page t b 5") == 0, h.out
+    assert h.rang() is not quiet
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        None,
+        "",
+        "QD_QUIET_HOURS=\n",
+        "QD_QUIET_HOURS=22:00-07:00\n",
+        "QD_QUIET_HOURS=22:00-07:00 Europe/Nowhere\n",
+        "QD_QUIET_HOURS=22:00-07:00 ../../etc/passwd\n",
+        "QD_QUIET_HOURS=22:00-24:00 Europe/London\n",
+        "QD_QUIET_HOURS=22-07 Europe/London\n",
+        "QD_QUIET_HOURS=22:00-22:00 Europe/London\n",
+        "QD_QUIET_HOURS=22:00-07:00 Europe/London\r\n",
+        'QD_QUIET_HOURS="22:00-07:00 Europe/London"\n',
+        "#QD_QUIET_HOURS=22:00-07:00 Europe/London\n",
+        f"QD_QUIET_HOURS={NIGHT}\nQD_QUIET_HOURS={NIGHT}\n",
+    ],
+)
+def test_a_setting_that_is_missing_or_cannot_be_read_rings(h: Host, text: str | None) -> None:
+    if text is not None:
+        h.setting.write_bytes(text.encode())
+    assert h.lib("qd_page t b 5") == 0 and h.rang(), h.out
+
+
+def test_a_setting_that_is_a_link_or_a_clock_that_cannot_be_read_rings(h: Host, tmp_path: Path) -> None:
+    h.quiet()
+    h.env["STUB_NO_TIME"] = "1"
+    assert h.lib("qd_page t b 5") == 0 and h.rang(), h.out
+    h.env.clear()
+    for f in (h.pages, Path(f"{h.pages}.pushover")):
+        f.write_text("")
+    h.setting.rename(tmp_path / "elsewhere")
+    h.setting.symlink_to(tmp_path / "elsewhere")
+    assert h.lib("qd_page t b 5") == 0 and h.rang(), h.out
+
+
+@pytest.mark.parametrize(("prio", "word"), [(5, "URGENT"), (4, "ALERT"), (3, "NOTICE"), (2, "INFO")])
+def test_in_the_quiet_hours_every_priority_is_sent_and_none_sounds(h: Host, prio: int, word: str) -> None:
+    """Sent as before, on the same channels and under the same word: only the sound is gone."""
+    h.quiet()
+    assert h.lib(f'qd_page t b {prio}; echo "$QD_PAGE_SENT"') == 0 and "yes" in h.out
+    (tg,) = h.telegram
+    assert tg.startswith(f"QuantDesk {word}: t | b |") and tg.endswith("silent=true")
+    assert h.pushover == ([f"QuantDesk {word}: t | b | {SILENT}"] if prio >= 4 else [])
+
+
+def test_a_page_with_retries_and_the_notice_of_a_failed_channel_are_quiet_too(h: Host) -> None:
+    h.quiet()
+    h.env["STUB_PO_ANSWER"] = '{"status":0}'
+    assert h.lib("qd_page_sure t b 5") == 0
+    assert len(h.pushover) == 3 and all(p.endswith(SILENT) for p in h.pushover)
+    assert len(h.telegram) == 2 and all(p.endswith("silent=true") for p in h.telegram)
+
+
+# ---- danger
+
+
+def _nothing(h: Host) -> None:
+    pass
+
+
+def _position(h: Host) -> None:
+    h.view(positions=1)
+
+
+def _order(h: Host) -> None:
+    h.view(working=1)
+
+
+def _old_position(h: Host) -> None:
+    h.view(positions=1, age=86_400)
+
+
+def _no_view(h: Host) -> None:
+    (h.exec / "flat-view.json").unlink()
+
+
+def _torn_view(h: Host) -> None:
+    (h.exec / "flat-view.json").write_text('{"schema": "quantdesk-exec')
+
+
+def _text_view(h: Host) -> None:
+    h.view(positions="0")
+
+
+def _other_view(h: Host) -> None:
+    h.view(schema="quantdesk-execution/flat-view@2")
+
+
+def _future_view(h: Host) -> None:
+    h.view(age=-6)
+
+
+def _timeless_view(h: Host) -> None:
+    h.view(as_of=None)
+
+
+def _no_journal(h: Host) -> None:
+    (h.exec / "journal" / "execution.jsonl").unlink()
+
+
+def _empty_journal(h: Host) -> None:
+    (h.exec / "journal" / "execution.jsonl").write_text("")
+
+
+def _torn_journal(h: Host) -> None:
+    with (h.exec / "journal" / "execution.jsonl").open("a") as f:
+        f.write('{"schema": "quantdesk/order_ev')
+
+
+def _order_since(h: Host) -> None:
+    h.view(age=400)
+    h.journal(("order_event", 399))
+
+
+def _order_just_before(h: Host) -> None:
+    """The orders are read just before the positions: a send at that moment is in neither."""
+    h.view(age=400)
+    h.journal(("order_event", 429))
+
+
+def _only_new_lines(h: Host) -> None:
+    """The last lines read are all later than the view: what stands before them was not looked at."""
+    h.view(age=4000)
+    h.journal(("order_event", 3990), *[("control", 3000)] * 200)
+
+
+UNSAFE: tuple[Callable[[Host], None], ...] = (
+    _position,
+    _order,
+    _old_position,
+    _no_view,
+    _torn_view,
+    _text_view,
+    _other_view,
+    _future_view,
+)
+UNSAFE += (
+    _timeless_view,
+    _no_journal,
+    _empty_journal,
+    _torn_journal,
+    _order_since,
+    _order_just_before,
+    _only_new_lines,
+)
+
+
+def _flat_for_days(h: Host) -> None:
+    """The order service wrote nothing for two days, and its journal shows no order since: still flat."""
+    h.view(age=172_800)
+    h.journal(("order_event", 180_000), ("control", 100), ("intent", 90))
+
+
+def _order_long_before(h: Host) -> None:
+    h.view(age=400)
+    h.journal(("order_event", 431))
+
+
+@pytest.mark.parametrize("change", UNSAFE)
+def test_the_order_service_down_with_a_trade_open_or_not_known_rings(h: Host, change: Callable[[Host], None]) -> None:
+    h.quiet()
+    h.flat()
+    change(h)
+    assert h.lib("QD_PAGE_DANGER=order-service-down qd_page_sure t b 5") == 0 and h.rang(), h.out
+
+
+@pytest.mark.parametrize("change", [_nothing, _flat_for_days, _order_long_before])
+def test_the_order_service_down_while_flat_does_not_ring(h: Host, change: Callable[[Host], None]) -> None:
+    h.quiet()
+    h.flat()
+    change(h)
+    assert h.lib("QD_PAGE_DANGER=order-service-down qd_page_sure t b 5") == 0 and not h.rang(), h.out
+
+
+def test_any_other_page_is_quiet_even_with_a_trade_open(h: Host) -> None:
+    h.quiet()
+    _position(h)
+    assert h.lib("qd_page t b 5") == 0 and not h.rang()
+
+
+def test_the_word_from_the_callers_environment_is_ignored(h: Host) -> None:
+    h.quiet()
+    _position(h)
+    h.env["QD_PAGE_DANGER"] = "order-service-down"
+    assert h.lib("qd_page t b 5") == 0 and not h.rang()
+
+
+@pytest.mark.parametrize("unit", ["qd-execution-eod-reconcile.service", "qd-options-clone-session.service"])
+def test_a_failed_job_is_told_quietly_and_loudly_outside_the_hours(h: Host, unit: str) -> None:
+    h.quiet()
+    _position(h)
+    assert h.run(str(ROOT / "bin" / "qd-alert"), unit) == 0 and not h.rang()
+    for f in (h.pages, Path(f"{h.pages}.pushover")):
+        f.write_text("")
+    h.now = at("Europe/London", "2026-12-29T12:00:00")
+    assert h.run(str(ROOT / "bin" / "qd-alert"), "x" + unit) == 0
+    assert h.telegram[0].endswith("silent=false")
+
+
+def test_every_page_that_the_order_service_is_down_says_so_to_the_pager() -> None:
+    """qd-deploy, qd-rollback and a run that stopped part-way: the pages that name an app as down carry the word."""
+    deploy, rollback, lib = (ROOT / "bin" / f for f in ("qd-deploy", "qd-rollback", "qd-lib.sh"))
+    word = 'QD_PAGE_DANGER="$(qd_down_word "$app")" qd_page_sure "'
+    for f, titles in {
+        deploy: ("$app is down: deploy and rollback both failed", "first deploy of $app failed"),
+        rollback: ("$app is down: rollback failed",),
+    }.items():
+        for t in titles:
+            assert word + t in f.read_text(), t
+    assert 'QD_PAGE_DANGER="$(qd_down_word "$_qd_app")" qd_page "$_qd_app: ' in lib.read_text()
+
+
+@pytest.mark.parametrize(("app", "word"), [("execution", "order-service-down"), ("api", "no"), ("console", "no")])
+def test_only_the_order_service_down_can_be_danger(h: Host, app: str, word: str) -> None:
+    assert h.lib(f"qd_down_word {app}") == 0 and h.out.strip() == word
+
+
+# ---- the outside check
+
+
+def test_started_again_and_again_while_a_trade_is_open_and_done_once_flat(h: Host) -> None:
+    h.alive()
+    h.flat()
+    assert h.watch() == ["done"]
+    assert h.watch(30) == [], "flat: once is enough"
+    h.now += 30
+    h.alive()
+    _position(h)
+    assert h.watch() == ["start"]
+    for _ in range(3):
+        h.now += 30
+        h.alive()
+        assert h.watch() == ["start"], "at least every minute"
+    h.flat()
+    assert h.watch() == ["done"]
+    assert not h.telegram and not h.pushover
+
+
+def test_flat_is_said_again_once_an_hour(h: Host) -> None:
+    h.alive()
+    h.flat()
+    assert h.watch() == ["done"]
+    h.now += 3599
+    assert h.watch() == []
+    assert h.watch(1) == ["done"]
+
+
+def test_an_order_that_may_fill_counts_as_a_trade_and_so_does_not_knowing(h: Host) -> None:
+    h.alive()
+    h.flat()
+    _order(h)
+    assert h.watch()[-1] == "start"
+    h.now += 30
+    h.alive()
+    _no_view(h)
+    assert h.watch() == ["start"]
+
+
+@pytest.mark.parametrize(("age", "said"), [(60, ["start"]), (61, [])])
+def test_a_dead_order_service_with_a_trade_open_is_silence(h: Host, age: int, said: list[str]) -> None:
+    h.flat()
+    _position(h)
+    h.alive()
+    h.watch()
+    h.alive(age - 30)
+    assert h.watch(30) == said
+
+
+def test_a_dead_order_service_while_flat_rings_nobody(h: Host) -> None:
+    h.alive()
+    h.flat()
+    h.watch()
+    for _ in range(20):
+        assert "start" not in h.watch(600)
+    assert not h.telegram and not h.pushover
+
+
+def test_flat_as_its_last_word_ends_the_watch_even_when_the_service_died_right_after(h: Host) -> None:
+    h.alive()
+    h.flat()
+    _position(h)
+    h.watch()
+    h.now += 200
+    h.flat()
+    assert h.watch() == ["done"], "the last thing it wrote is flat: the outside check must not ring"
+
+
+def test_a_service_that_died_before_its_new_trade_was_seen_starts_the_clock_once(h: Host) -> None:
+    """Flat at the last look, then an order went out and the service died within the same half minute."""
+    h.alive()
+    h.flat()
+    assert h.watch() == ["done"]
+    h.journal(("order_event", -10))
+    assert h.watch(100) == ["start"]
+    assert h.watch(30) == [] and h.watch(30) == [], "never again: the silence is the signal"
+
+
+def test_after_a_gap_the_check_is_first_brought_back_or_it_would_never_ring_again(h: Host) -> None:
+    """healthchecks.io: a start does not bring a check back that is down, and one that is down never rings again."""
+    h.flat()
+    _position(h)
+    h.alive()
+    assert h.watch() == ["done", "start"], "nothing on record: a new host, or the first run"
+    h.now += 150
+    h.alive()
+    assert h.watch() == ["start"]
+    h.now += 151
+    h.alive()
+    assert h.watch() == ["done", "start"]
+
+
+def test_a_ping_that_did_not_arrive_is_not_counted(h: Host) -> None:
+    h.alive()
+    h.flat()
+    h.env["STUB_CURL_EXIT"] = "22"
+    assert h.watch() == ["done"] and h.watch(30) == ["done"]
+    h.env.clear()
+    assert h.watch(30) == ["done"] and h.watch(30) == []
+    h.journal(("order_event", -10))
+    h.env["STUB_CURL_EXIT"] = "22"
+    assert h.watch(100) == ["start"]
+    h.env.clear()
+    assert h.watch(30) == ["start"] and h.watch(30) == []
+
+
+@pytest.mark.parametrize(("age", "pages"), [(299, 0), (300, 1)])
+def test_the_host_rings_itself_after_five_minutes_without_a_life_sign(h: Host, age: int, pages: int) -> None:
+    h.quiet()
+    h.flat()
+    _position(h)
+    h.alive(age)
+    h.watch()
+    assert len(h.telegram) == len(h.pushover) == pages
+    if pages:
+        assert h.rang() and "order service is down" in h.telegram[0]
+        h.watch(30)
+        assert len(h.pushover) == 1, "once an hour: Pushover repeats it by itself until it is acknowledged"
+        h.alive()
+        h.watch(30)
+        h.alive(300)
+        h.watch(30)
+        assert len(h.pushover) == 2, "it came back and went again: a new page"
+
+
+def test_a_missing_health_file_with_a_trade_open_rings_and_one_while_flat_does_not(h: Host) -> None:
+    h.quiet()
+    h.flat()
+    h.watch()
+    assert not h.telegram
+    _position(h)
+    h.watch(30)
+    assert h.rang()
+
+
+def test_the_page_is_tried_again_until_a_channel_takes_it(h: Host) -> None:
+    h.flat()
+    _position(h)
+    h.env.update(STUB_CURL_EXIT="28", STUB_CURL_ANSWER="x", STUB_PO_ANSWER='{"status":0}')
+    h.watch()
+    tries = len(h.pushover)
+    h.env.clear()
+    h.watch(30)
+    assert len(h.pushover) == tries + 1 and h.pushover[-1].endswith(LOUD)
+    h.watch(30)
+    assert len(h.pushover) == tries + 1
+
+
+def test_the_watch_only_reads_the_order_services_folder(h: Host) -> None:
+    h.alive()
+    h.flat()
+    before = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in h.exec.rglob("*") if p.is_file()}
+    h.watch()
+    assert {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in h.exec.rglob("*") if p.is_file()} == before
+    text = "\n".join(x for x in (ROOT / "bin" / "qd-trade-watch").read_text().splitlines() if not x.startswith("#"))
+    assert not re.search(r"\b(docker|qd_compose|qd-job|qd_lock|flock)\b", text), "nothing here can hold up an order"
+
+
+def test_the_unit_runs_twice_a_minute_all_week_and_is_harmless_without_its_program() -> None:
+    timer = (ROOT / "systemd" / "qd-trade-watch.timer").read_text().splitlines()
+    service = (ROOT / "systemd" / "qd-trade-watch.service").read_text().splitlines()
+    assert "OnCalendar=*:*:00/30" in timer and "Unit=qd-trade-watch.service" in timer
+    assert "ConditionPathExists=/srv/quantdesk/infra/bin/qd-trade-watch" in service
+    assert "ExecStart=/usr/local/sbin/qd-trade-watch" in service and "OnFailure=qd-alert@%n.service" in service
+    assert os.access(ROOT / "bin" / "qd-trade-watch", os.X_OK)
+
+
+def test_the_check_can_be_started_by_hand_for_the_owners_test(h: Host) -> None:
+    assert h.run(str(ROOT / "bin" / "qd-hc-ping"), SLUG, "start") == 0
+    assert h.words() == ["start"]
+
+
+# ---- the apps get the same file
+
+
+def test_every_service_that_pages_gets_the_owners_one_file_and_no_other_does() -> None:
+    want = {("qd-execution", "execution"), ("qd-execution", "job"), ("qd-platform", "api"), ("qd-platform", "job")}
+    want |= {("qd-market-data", "market-data"), ("qd-market-data", "job")}
+    got = set()
+    for f in sorted((ROOT / "compose").glob("*.yaml")):
+        for name, svc in yaml.safe_load(f.read_text())["services"].items():
+            for e in svc.get("env_file") or []:
+                if e["path"] == "/srv/quantdesk/owner/quiet-hours.env":
+                    assert e["required"] is False, "without the file the app starts, and rings"
+                    got.add((f.stem, name))
+        assert "QD_QUIET_HOURS:" not in f.read_text(), "no default and no second place"
+    assert got == want
