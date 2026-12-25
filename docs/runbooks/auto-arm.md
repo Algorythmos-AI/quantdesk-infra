@@ -82,18 +82,18 @@ be read. It is never read as "the owner withdrew".
 
 When the request was refused, or turned away without using the night's one attempt, the message also gives the codes the
 requester was answered with, at most five and then how many more, for example `arm request refused (SETTINGS_CHANGED)`.
-Two codes get a sentence, because the owner has to act; the night is shut until a new yes is given in the app.
-`ATTEMPT_UNREADABLE`: an arm request on record cannot be read. `ATTEMPT_AHEAD`: one dated for a later day is on record,
-from a clock that was ahead; the message says that alone. First see that the server's clock is right (`chronyc tracking`),
-then give the new yes.
-The codes are in the log and in the outcome file (`request_codes`) too. Only the codes of a fixed list are copied
+Two codes get a sentence of their own instead, because the owner has to act: the night is shut until a new yes is given
+in the app. `ATTEMPT_UNREADABLE`: an arm request on record cannot be read. `ATTEMPT_AHEAD`: one dated for a later day is
+on record, from a clock that was ahead; first see that the server's clock is right (`chronyc tracking`), then give the
+new yes. The codes are in the log and in the outcome file (`request_codes`) too. Only the codes of a fixed list are copied
 (`QD_ARM_CODES` in `bin/qd-lib.sh`); anything else is said as "other reason". The codes decide nothing: armed or not is
 read from the api. **A new code in the api, core or execution is "other reason" here until it is in that list.** The
 tests hold the list to `tests/fixtures/arm-codes.json`, and to the services' own source where it lies beside this
 checkout; this repository's CI has no such source. So whoever changes a code runs, in this repository,
 `pytest tests/test_auto_arm.py -k every_code` with `QD_TEST_SRC_API`, `QD_TEST_SRC_CORE` and `QD_TEST_SRC_EXECUTION`
 naming the three checkouts. The words the api only says at the owner's own Stop are left out by name, each with its
-reason (`OWNERS_STOP` in that test); a test says when the api uses one of them anywhere else.
+reason (`OWNERS_STOP` in that test), and so are its answers to the owner's own arm, yes and Clear
+(`OWNERS_ASK`); a test says when the api uses one of them anywhere else.
 
 The message names each reason in fixed words, by what was measured: a file that is missing, old or not readable is said
 as that, never as "in force", "not flat" or "do not match". It carries no symbol, price, account or host name. A unit that fails is

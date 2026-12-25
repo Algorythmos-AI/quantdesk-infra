@@ -364,14 +364,14 @@ codes_told() {
          | if length == 0 then "" else " (" + join(", ") + ")" end' <<<"$codes" 2>/dev/null || true
 }
 
-# not_armed_words <request_refused|not_requested>: the reason with its codes, and what the owner has to know when the api
-# shut the night for a request that is not tonight's own, or cannot be told from it. A new yes given after that request
-# opens it again. One dated for a later day comes from a clock that was ahead: then that alone is said, without the
-# reason and the codes (they are in the outcome file), since "no arm request on record" beside it says the contrary.
+# not_armed_words <request_refused|not_requested>: the reason with its codes. When the api shut the night for a request
+# that is not tonight's own (dated for a later day, by a clock that was ahead) or cannot be told from it (not readable),
+# that alone is said, with what the owner does: "no arm request on record" beside it says the contrary. The codes are in
+# the outcome file. A new yes given after that request opens the night again.
 not_armed_words() {
   case "$(jq -r '.codes | join(" ")' <<<"$codes" 2>/dev/null)" in
     *ATTEMPT_AHEAD*) echo "an arm request dated for a later day is on record, so tonight is not armed. See that the server's clock is right, then give a new yes in the app" ;;
-    *ATTEMPT_UNREADABLE*) echo "$(words "$1")$(codes_told); an arm request on record cannot be read: the night is shut until a new yes is given" ;;
+    *ATTEMPT_UNREADABLE*) echo "an arm request on record cannot be read, so tonight is not armed. Give a new yes in the app" ;;
     *) echo "$(words "$1")$(codes_told)" ;;
   esac
 }

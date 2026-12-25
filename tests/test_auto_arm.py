@@ -2430,7 +2430,7 @@ def test_the_codes_are_not_put_to_another_reason(w: World) -> None:
 # Where each service names the codes it can refuse with. Every word of a code's shape in these files counts, less the
 # few that are no code of a refusal: rather one too many known here than one that is not.
 SHUT = {
-    "ATTEMPT_UNREADABLE": "an arm request on record cannot be read: the night is shut until a new yes is given",
+    "ATTEMPT_UNREADABLE": "an arm request on record cannot be read, so tonight is not armed. Give a new yes in the app",
     "ATTEMPT_AHEAD": "an arm request dated for a later day is on record, so tonight is not armed. "
     "See that the server's clock is right, then give a new yes in the app",
 }
@@ -2448,8 +2448,7 @@ def test_a_night_shut_by_another_request_says_what_opens_it_again(w: World, code
     r = w.night()
     o = w.outcome()
     assert (o["outcome"], o["request_codes"]) == ("did_not_arm", ["ALREADY_ATTEMPTED", code])
-    before = "(ALREADY_ATTEMPTED, ATTEMPT_UNREADABLE); " if unreadable else f"{DAY}: "  # one dated ahead: that alone
-    assert len(r.telegram) == 1 and f"{before}{SHUT[code]}. Details" in r.telegram[0]
+    assert len(r.telegram) == 1 and f"{DAY}: {SHUT[code]}. Details" in r.telegram[0], "that alone"
 
 
 @pytest.mark.parametrize("told", [None, "ATTEMPT_UNREADABLE", "ATTEMPT_AHEAD"])
@@ -2492,6 +2491,14 @@ OWNERS_STOP = {
     "KILL_3_IN_FORCE": "which kill is in force after the owner's Stop failed",
     "KILL_UNREADABLE": "which kill is in force after the owner's Stop failed; listed, as execution says it too",
 }
+# The same for a word the api only answers to what the owner asks for: the arm, the standing yes and the kill's Clear,
+# when a stop came in between. Each of them has the owner at hand; the nightly request (`auto_arm`) has a machine's key.
+OWNERS_ASK = {
+    "STOP_SINCE_REQUEST": "the owner's own arm, yes or Clear was overtaken by a stop",
+    "KILL_CLEAR_REFUSED": "the owner's own Clear was refused",
+    "KILL_CLEAR_FAILED": "the owner's own Clear could not be written",
+}
+OWNERS_ASK_USED_IN = {"control.arm", "control._clear_overtaken", "control.kill_clear", "standing.grant"}
 # Where the api makes them, and the one function that may use those places.
 OWNERS_STOP_MADE_IN = {"kill_there", "_disarm_instead", "STILL_THERE"}
 OWNERS_STOP_USED_IN = {"kill"}
@@ -2507,7 +2514,8 @@ def codes_in(root: Path, patterns: tuple[str, ...]) -> set[str]:
 
 def codes_of(service: str, root: Path) -> set[str]:
     """The codes of `service` the host has to know."""
-    return codes_in(root, CODE_SOURCES[service]) - (set(OWNERS_STOP) if service == "quantdesk-api" else set())
+    left_out = {*OWNERS_STOP, *OWNERS_ASK} if service == "quantdesk-api" else set()
+    return codes_in(root, CODE_SOURCES[service]) - left_out
 
 
 def source_of(service: str) -> Path:
@@ -2558,6 +2566,36 @@ def test_the_words_of_the_owners_own_stop_are_made_nowhere_else_in_the_api() -> 
                 ):
                     uses.add(name)
     assert makes == OWNERS_STOP_MADE_IN and uses == OWNERS_STOP_USED_IN
+
+
+def test_the_words_for_the_owners_own_requests_are_not_listed_and_never_answer_the_nightly_one() -> None:
+    """In the api's source: every function that says it is given the owner, and nothing but the owner's own routes and
+    these functions themselves call it. An api that does not have the word yet passes."""
+    assert set(OWNERS_ASK) & known_codes() == set()
+    src = source_of("quantdesk-api") / "src" / "quantdesk_api"
+    trees = {f.stem: ast.parse(f.read_text()).body for f in sorted(src.rglob("*.py"))}
+    named = {
+        t.target.id
+        for body in trees.values()
+        for t in body
+        if isinstance(t, ast.AnnAssign) and isinstance(t.target, ast.Name)
+        if isinstance(t.value, ast.Constant) and t.value.value in OWNERS_ASK
+    }
+    says, calls = {}, set()
+    for module, body in trees.items():
+        for top in body:
+            if isinstance(top, ast.Import | ast.ImportFrom | ast.AnnAssign):
+                continue
+            name = f"{module}.{getattr(top, 'name', top.lineno)}"
+            for n in ast.walk(top):
+                word = getattr(n, "attr", getattr(n, "id", None))
+                if word in named or (isinstance(n, ast.Constant) and n.value in OWNERS_ASK):
+                    says[name] = top
+                if isinstance(n, ast.Call) and ast.unparse(n.func).split(".")[-1] in ("arm", "grant", "kill_clear"):
+                    calls.add(name)
+    assert set(says) <= OWNERS_ASK_USED_IN and calls <= {"app.create_app"}
+    for name, f in says.items():
+        assert isinstance(f, ast.FunctionDef) and "owner" in [a.arg for a in f.args.args], name
 
 
 def test_no_listed_code_can_be_a_symbol_or_a_number_and_none_is_listed_without_a_source() -> None:
