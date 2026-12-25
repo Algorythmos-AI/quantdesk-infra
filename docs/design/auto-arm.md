@@ -6,6 +6,9 @@ test rigs on private copies. **Nothing was checked on the host or at the broker.
 
 **Updated 25 Dec 2026 after a review of this design** (the next section). Where a line changed, a "Changed 25 Dec" note
 under its table or paragraph says what it said before and why. The section numbers, P1 to P9 and F1 to F12 are kept.
+**Changed again the same day** by the owner's second answer on a database that fails while a trade is open (the rule
+comes from pull request 189, part 1): F5, section 5, the drill of section 9 and item f. Those notes say "Changed 25 Dec,
+second answer".
 The decision record is D-035, `docs/decisions/D-035-automatic-paper-arming.md`, in its own pull request.
 
 Code references are repo-relative, at each repository's `integration` branch on 25 Dec 2026 (api `20a44ed`,
@@ -33,7 +36,7 @@ without seeing them first. "One reading" below means nobody confirmed it a secon
 | F2 | fault kept, fix corrected, "30 s" struck | relink from the outbox; after a restart at least two minutes can pass without a stop |
 | F3 | kept, wider, cause corrected | the clone never gets the broker's mark; execution publishes it |
 | F4 | kept, widened | more saves than one can stop an exit |
-| F5 | fault kept and restated, fix struck for now | the risk is larger than written; a choice is put to the owner |
+| F5 | fault kept and restated; the fix is now a must-hold item | the risk is larger than written; the owner decided on 25 Dec: execution closes the trade, with a cut-off |
 | F6 | kept, simplified | execution flattens a silent engine's own trades; the bound is about 12 minutes |
 | F7 | corrected | closers already exist; no new one is added |
 | F8 | kept, source named | loss limits are judged while a position is open, from the day's journalled arming record |
@@ -198,7 +201,7 @@ read in the code.
 | F2 | T2: an order lost to a crash between "the broker took it" and "saved" is relinked at load from the outbox; no new save before sending. After a restart **a position can be without its stop for at least two minutes**; the measured figure will come from the offline rig | rig: Kill 3 closes after a lost exit, not after a lost flatten or stop. Rig: the wait for the old lease alone was 120 s |
 | F3 | T3 and M3: one bad or late quote never sells a healthy position. Execution publishes the broker's mark and its time (`broker_mark`, `broker_mark_at`) in its engine-state answer; the clone reads it, and reads its clock after each answer arrives. Left as it is: with no price at all the clone sells blind, as the lab does | rig: sold at once. Read: the clone is never given a mark. Not proven: how often the broker updates its price for a held option |
 | F4 | A full disk never stops an exit: once the stop is cancelled, no failed save may keep the sell from going out or the stop from being rested again | rig: the stop was cancelled and nothing sold. Read: more saves on the exit, flatten and protect paths can raise in the same way |
-| F5 | A database outage: before the open it is red. Mid-trade: **open, a choice for the owner** (see "Open for the owner", item f). **Not changed this weekend** | rig: after about 110 s no exit, Kill 3 included. Read: the stop at the broker lasts only to the close |
+| F5 | A database outage: before the open it is red. Mid-trade: **the database rule below must be built in execution and proven.** After 45 s without a renewal, execution starts to close the trade; at a cut-off of at most 80 s, if the trade is still open, it puts the stop back. Both are starting values, to be set from measurement | rig: after about 110 s no exit, Kill 3 included. Rig, the rule tried by script: without a cut-off 4 of 8 start times ended with no stop; with one at 60 to 100 s the stop was back in 40 of 40 runs. That database refused at once. With one that hangs, first measurements (single runs) show the rule does not hold without step 0 of the rule below. Read: the stop at the broker lasts only to the close |
 | F6 | An engine that has been silent for 10 minutes in session while a trade of its own is open, **counted from execution's own start too**: execution flattens that engine's trades using the collared flatten it already has, sends a page at the waking priority, and suspends. In all about 12 minutes | rig: open until 15:50. Read: after 30 s entries go off; no close, no page, no latch |
 | F7 | The first-fill rule of section 3: the existing closers, proven by test | read: two closers and a latch exist, counted in tries and polls, not seconds |
 | F8 | After a restart: open trade protected, exits run once the old lease has expired (F2), **loss limits still counted** from the day's journalled arming record, no new entry until the owner | rig: unarmed, a loss past the limits tripped nothing |
@@ -265,7 +268,10 @@ new code. No item is called proven to meet a date.
   priority (`docs/red-green.md:942`) was not run. Then only the owner can end it, by closing the position himself at the
   broker. "Carry on as sole writer" is struck: it contradicts execution `AGENTS.md` rule 14 (never weaken a fail-closed
   default) and a test that pins it (`tests/unit/test_pre_freeze.py:155-157`: at 108 s an exit goes, at 110 s it is
-  refused). **Pending owner,** item f. Confirmed by a second reading.
+  refused). Confirmed by a second reading. **Changed 25 Dec, second answer:** said "Pending owner, item f" and, in the table,
+  "Not changed this weekend". The owner has answered: he is not woken and closes nothing by hand at night, so execution
+  closes the trade while its lease still lets it. The rule stands under "The database rule" below. It does not carry on
+  past the lease, so "sole writer" stays struck.
 - **F6.** Said "the heartbeat names the trades it manages". Execution knows its own trades, so the heartbeat stays as it
   is (`http_api.py:224-226`). "Counted from process start too" is kept: heartbeats are held in memory only and there is
   none after a restart (`kill/controller.py:40-50`), so a clone that was already dead when execution restarted must
@@ -313,6 +319,43 @@ new code. No item is called proven to meet a date.
   under automatic arming the suspended marker is set as well. Nobody has checked that page's priority. Confirmed by a
   second reading.
 
+**The database rule (F5).** The owner's answer of 25 Dec: "Yes, build the rule" (from pull request 189, part 1,
+which holds the first measurements). It is to be built in execution only.
+
+0. **First, a limit of our own on every database call.** A server that hangs answers nothing, so the limit must be kept
+   on execution's side: at most about 2 s of waiting for the database in one whole poll, then the poll goes on as with a
+   database that cannot be reached. This stands on its own, whatever becomes of the rest. A call given up may leave our
+   own old session holding its lock for a while: that is "cannot be reached", never "another holder".
+1. **Second 0, the first failed renewal:** no new entry (already so). The page goes out as today.
+2. **After 45 s without one good renewal, and at least three failed ones, with a trade open:** start the close. The time
+   counts from the start of the last good renewal. If a renewal succeeds before the stop is cancelled, do not close.
+3. **Cut-off, at most 80 s (first value 70 s):** after this cancel no stop and start no new sell. If the trade is still
+   open, take the working sell back, put the stop back and confirm it at the broker before the lease runs out. Never a
+   stop beside a sell whose cancel is not confirmed: that could sell twice. Then the trade stays without a stop, with
+   its own page: a named limit.
+4. **No fresh quote:** leave the stop alone and try again each poll until the cut-off. The stop is cancelled only when a
+   price for the sell is in hand.
+5. **Afterwards:** no new entry that night. Execution's suspended marker is set (P8), so automatic arming stays off
+   until the cause is fixed and the owner switches it on again. The marker must not need the database. The same when the
+   outage lasts 45 s with no trade open while armed: a reading of "after a fault it stays off", for him to strike.
+6. **Only for "cannot be reached".** When another holder has the lease, send nothing, as today. `acquire()` answers
+   False for both cases now; the rule must tell them apart.
+7. **Its own reason code,** shown in the night record as red: "the database failed; it closed the trade and stopped".
+
+**45 s, 70 s and 80 s are starting values.** They are set from measured worst cases with step 0 in place, and the reason
+is written down. The first rig's database refused at once, so its times are the best case.
+
+**To settle by test before the code is trusted:** a database that hangs; a broker that is slow or rate limited at the
+same moment; a sell that is partly filled, or that fills while it is being taken back (never sell more than is held);
+the database back at 44, 46, 79 and 81 s, and going up and down every few seconds; the clone's own exit, or Kill 3, in
+the same seconds; a full disk (F4) together with the lost database; no send after the moment a second gateway may take
+the lease. Also to check, with the evidence stated: no backup, update or timer restarts Postgres during a session.
+
+**Proof wanted:** a failing test first for each line of the rule and each point above, on SQLite and on a real Postgres
+that is stopped, paused and restarted; then the offline night with the clone joined; two independent reviews; then the
+owner's drill (section 9, item 5). It is released together with the fixes of execution pull requests 57 and 62. What the
+rule does not cover is in "Open for the owner", item f.
+
 The turn-up check of P2 is on `main` (`dc6b8be`) and **not installed** on the host: install it in its own slot first.
 
 **The first automatic night is the canary:** one contract and one trade at most, then no new entry that night. No
@@ -338,7 +381,7 @@ anyone".)
   exit unfilled after five minutes (a page only today); a position held overnight (a page only today); the week and
   peak loss limits (the week latches end with the week, and execution has no peak latch); three broker refusals of a
   sell; two `blind` exits in one day (nothing counts them today); no reconcile result; a journal, contract or stop
-  fault; a trade the rules cannot explain.
+  fault; a trade the rules cannot explain; the database rule (F5).
 - **Not stops:** a missing or late confirmation by itself (section 2). The clone's own entry rules for a day (five
   entries, the pause and the end after losses in a row) are trading rules: they end entries for that day inside the
   clone and are unchanged.
@@ -349,7 +392,8 @@ On Monday all of them work through the suspended marker; the arming chain's pull
 prototype already stops the grant on any disarm row. "For the day" is struck. Which rules need new code: execution
 `gateway.py:944-948` (restore after a restart), clone `runner.py:1211-1222` (the five-minute page), execution
 `gateway.py:1524-1526` (limits unarmed). The clone's own entry rules for a day were listed under "for the day"; they
-are named here as trading rules, not stops: a reading for the owner to confirm.
+are named here as trading rules, not stops: a reading for the owner to confirm. **Changed 25 Dec, second answer:** the database
+rule was added to the list.
 
 ## 6. What the prototype proved
 
@@ -460,8 +504,10 @@ all 18 are still not caught. One run.
    on them would spoil the only evidence on the strategy. Using 24 Dec is safe only while the replay's cut date is 19,
    20 or 21 Dec; the cut date is the owner's to set, so confirm it with him first.
 5. **Drills on the host, disarmed, market closed:** stop the database (the page must be seen to go out while execution
-   keeps running, and again when execution restarts during the outage), fill a test disk, kill execution and the
-   clone, reboot, block both pagers, turn off the decision timer.
+   keeps running, and again when execution restarts during the outage; it need not be shown to wake the owner), fill a
+   test disk, kill execution and the clone, reboot, block both pagers, turn off the decision timer. The owner runs the
+   database drill after the database rule (F5) is proven by tests and in the offline night. No trade is open in the
+   drill, so it does not prove the close.
 
 **What only the market can prove:** a real stop resting and filling, cancel-then-sell timing, the broker refusing an
 oversell, real quotes and halts. That is why the first night is one contract with the strictest stop rules.
@@ -471,7 +517,9 @@ This proves that the machine follows its rules. It does not prove that the rules
 **Changed 25 Dec.** Item 3 said "the host's own tape and journals of 21 to 24 Dec". The clone ran on this host for the
 first time on 24 Dec, and its decisions used bars and chains that were fetched, not taped. Item 4 gained its last
 sentence: a later cut date would move the sealed sample onto 21 Dec and after (research
-`docs/p3-readiness-2026-12.md:44-45`). One reading. Item 5: the database drill gained its two cases (F5).
+`docs/p3-readiness-2026-12.md:44-45`). One reading. Item 5: the database drill gained its two cases (F5). **Changed
+25 Dec, second answer:** under the earlier answer to item f this drill also had to show that the page wakes the owner's phone.
+That is struck: he is not woken.
 
 ## New items found by the challenge
 
@@ -535,18 +583,25 @@ h and k carry his answers of 25 Dec 2026.
   until he switches on again; some nights are lost for a small cause. (This is decision 3 of the record: striking it
   here means changing the record too.)
 - **e.** "Did not arm" is one message at normal priority. Cost: he is not woken; he learns of it in the morning.
-- **f. Answered by the owner, 25 Dec 2026: f1, by hand for the first nights. The database goes out in the middle of
-  a trade.** After about 110 s the order service can send nothing: no exit, no close before the end of the session,
-  no Kill 3. The stop resting at the broker protects only until the close. A contract can then run into its expiry,
-  or stay open overnight without a stop. The phone is paged, again and again, and the way out is closing by hand at
-  the broker.
-  - **f1.** Live with it for the first nights; the way out is by hand. Cost: the risk above, and he must act when woken.
-  - **f2.** Build one narrow rule: with the database out of reach for 60 s and a trade open, the order service closes
-    the trade at once, while it still may. Cost: new code on the order path, two reviews, no author yet.
-  - **His answer: f1.** f2 is not built. Under f2 any pause of the database longer than a minute would close a healthy
-    trade, and f2 is no help when the order service restarts while the database is out. Two things must be in place
-    before the first night, and each is a must-hold item: the steps for closing by hand are in his hands, and the
-    page has been shown to wake his phone, in the database drill of section 9.
+- **f. Answered by the owner, 25 Dec 2026, his second answer: execution closes the trade itself. The database goes out in the
+  middle of a trade.** After about 110 s the order service can send nothing: no exit, no close before the end of the
+  session, no Kill 3. The stop resting at the broker protects only until the close. A contract can then run into its
+  expiry, or stay open overnight without a stop.
+  - **His answer:** the database rule of section 4 (F5) is to be built, and it is a must-hold item. He is not woken and
+    does not close trades by hand at night. The alarm is still sent, and the steps for closing by hand stay ready for
+    the morning.
+  - **Cost:** a database that is away for longer than the rule's first limit (45 s to start with) closes a healthy
+    trade, and automatic arming then stays off until he switches it on again. It is new code on the order path, with two
+    reviews.
+  - **What the rule does not cover:** (1) the order service restarts while the database is down: it holds no lease and
+    can send nothing; (2) the whole server or its network is down, or the broker cannot be reached; (3) a trade that
+    could not be sold before the cut-off. In these cases the stop at the broker is the only protection, and it ends at
+    the close. The broker offers orders that last beyond a day for options as limit orders only, by its own guide, so a
+    stop cannot be kept overnight. This needs a second way to trade before real money.
+  - **Changed 25 Dec, second answer.** Said "f1, by hand for the first nights", with the closing rule (f2, after 60 s) not
+    built. This answer replaces it. Two must-hold items that rested on him waking are struck: the steps for closing by
+    hand in his hands, and the page shown to wake his phone. The plain f2 is not what is built: without a cut-off it can
+    end with no stop (F5).
 - **g.** One of the 20 outside checks is freed for the outcome ping. Cost: the job that loses its check can fail to
   start without an alarm from outside.
 - **h. Answered by the owner, 25 Dec 2026: what counts as a clean first night.** His rule: if the first night is clean, later nights use the
