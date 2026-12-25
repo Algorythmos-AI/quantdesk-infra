@@ -2370,13 +2370,14 @@ def test_a_stall_until_right_before_0959_on_an_old_answer_is_not_confirmed(w: Wo
     assert not w.outcome()["confirmed"] and not [p for p in w.decisions.iterdir() if "confirm" in p.name]
 
 
+@pytest.mark.parametrize("program", ["chmod", "mv"])
 @pytest.mark.parametrize(("at", "kept"), [("09:49:35", True), ("09:49:36", False), ("09:55:00", False)])
 def test_the_apis_answer_must_still_be_at_most_a_minute_old_when_the_confirmation_is_written(
-    w: World, at: str, kept: bool
+    w: World, program: str, at: str, kept: bool
 ) -> None:
-    """The host stalls between the api's answer (09:48:35) and the write, and wakes well before 09:59."""
+    """The host stalls between the api's answer (09:48:35) and the write, or in it, and wakes well before 09:59."""
     green_night(w, late=ARMED if kept else WITHDRAWN, sent={**ARMED, "judged": False})
-    _clock_moves_at(w, "chmod", at)
+    _clock_moves_at(w, program, at)
     r = w.night()
     assert w.started_at("auto-arm-state")[2] == "09:48:35"
     assert w.confirm_path.exists() == kept == w.outcome()["confirmed"]

@@ -686,8 +686,9 @@ if [[ -z "$unconfirmed" ]] && ! confirmed; then
       if [[ "$look" =~ ^taken\ [0-9]{9,11}$ ]]; then
         answered="${look#taken }"               # the time of the api's answer
         # The decision must still read green, every off switch must still be clear, and the clock must be before 09:59,
-        # all read after the api answered; the clock once more when the file is in place, since the host may have
-        # stalled in between. A confirmation that is in place at 09:59:00 or later is taken away again.
+        # all read after the api answered; the clock and the age of that answer once more when the file is in place,
+        # since the host may have stalled in between. A confirmation that is in place at 09:59:00 or later, or on an
+        # answer that is too old by then, is taken away again.
         f="$QD_ARM_DECISIONS/$day.confirm.json"; tmp="$QD_ARM_DECISIONS/.$day.confirm.json.tmp"
         # shellcheck disable=SC2016
         if ! now_today || (( QD_NY_SOD >= DEADLINE )); then not_confirmed confirm_too_late
@@ -703,9 +704,10 @@ if [[ -z "$unconfirmed" ]] && ! confirmed; then
         # the host may have stalled since the api answered: its answer must still be fresh when the file is written
         elif (( QD_NY_EPOCH - answered > QD_ARM_FRESH_S )); then not_confirmed confirm_answer_old
         elif ! mv -f "$tmp" "$f" 2>/dev/null || ! confirmed; then not_confirmed confirm_unwritable
-        elif ! now_today || (( QD_NY_SOD >= DEADLINE )); then
+        elif { late=confirm_too_late; ! now_today || (( QD_NY_SOD >= DEADLINE )); } \
+            || { late=confirm_answer_old; (( QD_NY_EPOCH - answered > QD_ARM_FRESH_S )); }; then
           rm -f "$f" 2>/dev/null || true
-          not_confirmed confirm_too_late
+          not_confirmed "$late"
           [[ ! -e "$f" && ! -L "$f" ]] || qd_log "$day: the late confirmation could not be taken away"
         else
           qd_log "$day: the arming is served as taken: confirmed"
