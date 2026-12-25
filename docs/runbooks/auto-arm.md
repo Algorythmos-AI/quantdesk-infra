@@ -20,14 +20,24 @@ one program (`bin/qd-auto-arm`); no step has a timer of its own.
 |---|---|
 | 09:40:00 | **decide**: `qd-arm-decide` measures the host and writes `/srv/quantdesk/auto-arm/decisions/<day>.json`. A day without a session: no decision, outcome "closed day". Red: outcome "did not arm", told at once |
 | 09:47:00 | **look once more**: measured again, the file replaced; red now is "did not arm" |
-| 09:48:05 | **request, once**: the requester's container is started (09:48:05 to 09:54:00 only). A mark on the data disk is written first; with it no request is started again that day, after any restart or reboot |
-| to 09:58:30 | **confirm**: once the api serves tonight's arming as taken by execution, `<day>.confirm.json` is written beside the decision. Never at or after 09:59:00 |
+| 09:48:05 | **request, once**: the requester's container is started (09:48:05 to 09:54:00 only). A mark on the data disk is written first; with it no request is started again that day, after any restart or reboot. Right before the mark every off switch is read again |
+| to 09:58:30 | **confirm**: once the api serves tonight's arming as taken by execution, `<day>.confirm.json` is written beside the decision, after every off switch is read again. The clock is read again once the file is in place: at or after 09:59:00 it is taken away and the night is not confirmed |
 | 09:59:30 | **outcome**: read from the api after its 09:59 deadline (asked again every 15 s until 10:02:00), never taken from the requester's answer |
 
 After a reboot: the timer is `Persistent=false`, so a 09:40 missed while the host was down is not made up for; that
 night does not arm and the outside check alarms on the silence. Started by hand after 09:54:00 the unit requests
 nothing and tells "did not arm: arming window passed". Started again after the request was sent, it never sends a
 second one: it goes on to confirm (until 09:58:30) and to the outcome.
+
+**One run at a time.** The whole run holds one lock, taken before anything is read or removed; `qd-arm-decide` by hand
+takes the same one. A second run does nothing, writes nothing, sends nothing and ends with exit 0. So while somebody
+runs `sudo qd-auto-arm` by hand, the unit started by the timer ends at once: if that run by hand is then killed, no
+outcome is written and only the outside check's silence tells. Do not run it by hand between 09:40 and 10:03.
+
+**The off switches** are the entries off-file, the kill folder, the loss latches, the reconcile block and both
+"suspended" markers. One that is set, or cannot be read, after the last look stops the night there: "stopped right
+before the request" or "stopped before the confirmation", with the switch named as it was found. Why a night was not
+confirmed is kept in `/srv/quantdesk/auto-arm/state/<day>.unconfirmed` and stays that night's answer after a restart.
 
 ## The decision
 
@@ -43,6 +53,12 @@ an account number, a symbol or a price. The items and what each reads are listed
 or on a later date. The job runs at 16:45 on every weekday, half days too. A run by hand before that is red with the
 value `before_close`, also when it said OK: it knows nothing of the rest of the day.
 
+The bot's `armed` line counts only with a time of today of its own, the arm-window check only if it ended at 09:15 or
+later today, and the clock only while chrony's last update is at most two hours old.
+
+A file with a second JSON document in it is unreadable, and so red, wherever one is read. **Limit:** the same key twice
+in one object is not seen: `jq` keeps the last. Our own services write these files.
+
 A red decision is final for the night: the unit does not measure again after it. That includes a red decision made by
 hand that morning with `sudo qd-arm-decide`, also before 09:40.
 
@@ -52,17 +68,27 @@ hand that morning with `sudo qd-arm-decide`, also before 09:40.
 
 | Outcome | Means | Message | Outside check |
 |---|---|---|---|
-| `armed_confirmed` | the api serves the arming as taken after 09:59, and root confirmed it in time | none | success |
+| `armed_confirmed` | the api serves the arming as armed and taken after 09:59, its switch is on, execution left no "suspended" marker, and root confirmed it in time. Also when the owner withdrew the standing yes after the take: by rule tonight still runs and later nights do not (`note` in the file and the log says it) | none | success |
 | `closed_day` | no session today | none | success |
-| `did_not_arm` | with its reasons: the red items, or the window passed, the request refused, the arming not taken by 09:59, or taken and let go again before the check | ONE, `NOTICE: automatic arming: did not arm` (Telegram, with sound) | success when the pager accepted the message, otherwise `/fail` |
-| `not_established` | none of the three could be shown: the api was not readable after 09:59, or served as taken an arming root did not confirm | none | `/fail`, and the unit fails |
+| `did_not_arm` | with its reasons: the red items, or the window passed, the request refused, the arming not taken by 09:59, taken and let go again, taken and then suspended or stopped, or taken and not confirmed (stopped, too late, or the confirmation could not be written) | ONE, `NOTICE: automatic arming: did not arm` (Telegram, with sound) | success when the pager accepted the message, otherwise `/fail` |
+| `not_established` | none of the three could be shown: the api was not readable after 09:59, its switch was not known, or it served as armed an arming root did not confirm | ONE, `NOTICE: automatic arming: not known`, with why; it does not claim that the night armed or did not | `/fail`, and the unit fails |
+
+The night's own fields go first: no state of the switch makes up for an arming that is not served as armed and taken.
+A switch that is missing, or has no `ended_by`, is not known; it is asked again until 10:02:00 like an api that cannot
+be read. It is never read as "the owner withdrew".
 
 When the request was refused, or turned away without using the night's one attempt, the message also gives the codes the
 requester was answered with, at most five and then how many more, for example `arm request refused (SETTINGS_CHANGED)`.
-They are in the log and in the outcome file (`request_codes`) too. Only words of a code's shape are copied; anything
-else is said as "unreadable reason". The codes decide nothing: armed or not is read from the api.
+They are in the log and in the outcome file (`request_codes`) too. Only the codes of a fixed list are copied
+(`QD_ARM_CODES` in `bin/qd-lib.sh`); anything else is said as "other reason". The codes decide nothing: armed or not is
+read from the api. **A new code in the api, core or execution is "other reason" here until it is in that list.** The
+tests hold the list to `tests/fixtures/arm-codes.json`, and to the services' own source where it lies beside this
+checkout; this repository's CI has no such source. So whoever changes a code runs, in this repository,
+`pytest tests/test_auto_arm.py -k every_code` with `QD_TEST_SRC_API`, `QD_TEST_SRC_CORE` and `QD_TEST_SRC_EXECUTION`
+naming the three checkouts.
 
-The message names each reason in fixed words and carries no symbol, price, account or host name. A unit that fails is
+The message names each reason in fixed words, by what was measured: a file that is missing, old or not readable is said
+as that, never as "in force", "not flat" or "do not match". It carries no symbol, price, account or host name. A unit that fails is
 paged by `qd-alert@` as every failed unit is. A run that died without an outcome sends `/fail` from its `ExecStopPost`.
 
 ## The outside check: its name is a setting
@@ -182,9 +208,11 @@ Nothing here invents the other side; each item is red, or the outcome not establ
   `refused`, `unclear`, `already_sent`, `outside_window`, `no_decision`, `mark_unreadable`, `mark_unwritable`); it
   decides nothing. `state` prints one JSON line, `quantdesk/auto-arm-state@1`: `ny_date`, `ts` (when the api
   answered), `granted`, `granted_at`, `grant_figures_sha256`, `night` {`attempted`, `refused`, `armed`, `taken`,
-  `judged`}, and `outcome` as the api gives it (`taken`, `did_not_arm`, `pending`): without it an arming taken and let
+  `judged`}, `switch` {`state`: `on`, `off`, `suspended` or `not_known`; `ended_by`: null or an object}, and `outcome` as the api gives it (`taken`, `did_not_arm`, `pending`): without it an arming taken and let
   go again before 09:59 is told as "arming not taken by 09:59". **`granted_at` is needed for the host's marker to end** (below): without it
-  the marker stays, and every night stays red, until the owner removes the file.
+  the marker stays, and every night stays red, until the owner removes the file. **Without `switch` no night is ever
+  `armed_confirmed`**: execution's release with it goes on before this unit is enabled. Unknown keys are ignored. A line
+  of more than 2,000 characters is not read, and the log says how long it was; the longest real one has under 700.
 - **The api**: reads the day's decision itself; serves the state above, where `judged` is true only once it has applied
   its 09:59 rule to tonight's arming (kept because execution reported it taken, or withdrawn); hashes the grant's six
   figures by core's canonical JSON, as `qd-arm-decide` does; does not use the night's one attempt up on a request
