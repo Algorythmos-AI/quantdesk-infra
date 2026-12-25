@@ -49,6 +49,9 @@ if [[ "$(qd_app_field "$app" 3)" == "-" ]]; then
   check="start check"
   down="and its release file names the image from before the rollback: the next job starts on it, so disable its timers or deploy a good image first"
 fi
+# Can compose create the service at all, as the files stand? Asked here, and again before anything changes.
+project=$(qd_app_field "$app" 2)
+qd_config_ok "$project" "$app" || exit 2
 # The first change is next: an override of the window is recorded and paged here, not for a command refused above.
 if qd_window_app "$app"; then qd_window_gate "$app" || exit 2; fi
 
@@ -66,7 +69,7 @@ else
 fi
 # The pull can take minutes: arming, the window and running jobs are checked again before anything changes (before
 # the api's schema reads too, so no refusal can come after a step-down).
-if ! qd_regate "$app"; then
+if ! qd_regate "$app" || ! qd_config_ok "$project" "$app"; then
   qd_record "$app" rollback refused-after-pull "$cur" "$prev" || true
   qd_die "refused after the pull; nothing changed"
 fi

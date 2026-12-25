@@ -120,6 +120,38 @@ qd_compose() {   # qd_compose <project> <compose args...>
   docker "${args[@]}" "$@"
 }
 
+# qd_config_ok <project> [<app>]: can the project's services be created as its files stand now? Asked before anything is
+# stopped or changed: compose reads the owner's env files when it creates a service, and one line it cannot read makes it
+# refuse the whole project, when the old container may be gone already. It starts nothing and asks no daemon. For an app
+# that is handed the quiet hours, the host reads that line too: compose cleans quotes, a comment or a second line away,
+# so the app would hold hours that the host does not. Prints what is wrong and fails; the text of a file is never
+# printed. An answer that does not come in time is no refusal: the change then goes on as it did without this check.
+QD_QUIET_APPS="api execution market-data"     # the apps whose containers are handed QD_QUIET_FILE
+qd_config_ok() {
+  local project="$1" app="${2:-}" err rc=0 f bad=""
+  err=$(qd_compose_quick "$project" config -q 2>&1 >/dev/null) || rc=$?
+  if (( rc == 124 || rc == 137 )); then
+    qd_log "compose did not say in time whether it can read the configuration of $project; going on"
+  elif (( rc != 0 )); then
+    for f in "$QD_QUIET_FILE" "$QD_ROOT/owner/execution/account.env" "$QD_RELEASES"/*.env "$(qd_compose_file "$project")"; do
+      if [[ "$err" == *"$f"* ]]; then bad="$f"; break; fi
+    done
+    if [[ "$bad" == "$QD_QUIET_FILE" ]]; then
+      qd_log "refused: compose cannot read $bad (the owner's quiet hours), so no service of $project could be created. What runs is left alone. Take the setting away with sudo rm -r $bad, then write it again (docs/runbooks/quiet-hours.md, B)."
+    elif [[ -n "$bad" ]]; then
+      qd_log "refused: compose cannot read $bad, so no service of $project could be created. What runs is left alone."
+    else
+      qd_log "refused: compose cannot read the configuration of $project, and does not name a file. What runs is left alone. It says why with: sudo docker compose -p $project -f $(qd_compose_file "$project") config -q"
+    fi
+    return 1
+  fi
+  if [[ -n "$app" && " $QD_QUIET_APPS " == *" $app "* && "$(qd_quiet_state)" == unusable ]]; then
+    qd_log "refused: the host cannot use the line in $QD_QUIET_FILE, but $app would be handed what compose makes of it, so the two could keep different quiet hours. What runs is left alone. Take the setting away with sudo rm -r $QD_QUIET_FILE, then write it again (docs/runbooks/quiet-hours.md, B)."
+    return 1
+  fi
+  return 0
+}
+
 # Inside the deploy window, or in the QD_WINDOW_LEAD_MIN minutes before it opens? Holidays count as window days (the host does not hold the calendar; the cautious side).
 # Fails CLOSED: if the time cannot be read, or is not New York's (a host without the zone data answers in UTC), the
 # answer is "inside".
@@ -190,7 +222,7 @@ qd_quiet_text() {
     quiet) echo "set; now: quiet" ;;
     sounds) echo "set; now: with sound" ;;
     none) echo "none: every page rings" ;;
-    *) echo "NOT USABLE: every page rings" ;;
+    *) echo "NOT USABLE: every page of the host rings" ;;
   esac
 }
 
@@ -625,6 +657,14 @@ qd_record() {
   printf '%s\n' "$line" >> "$QD_DEPLOY_LOG/deploys.jsonl" || return 1
 }
 
+# qd_record_ready <what>: a command that must leave <what> in the deploy record is refused when the record has no folder,
+# before anything else is asked or done.
+qd_record_ready() {
+  install -d -m 0755 "$QD_DEPLOY_LOG" && return 0
+  qd_log "refused: $1 could not be written to the deploy record; nothing changed"
+  return 1
+}
+
 # The deploy window, in two steps, so nothing is recorded or paged for a command that is then refused for another
 # reason (already running, not the :main digest, no previous release, a bad jobs file).
 #   qd_window_check <subject>   early: 0 when <subject> (an app, base, units) may be changed now: outside the window,
@@ -932,7 +972,7 @@ QD_ARM_FRESH_S=60                            # a live document older than this i
 QD_ARM_AHEAD_S=5                             # ... and one stamped further ahead of the clock than this is not believed
 
 # qd_arm_alone: one run at a time. Takes the night's one lock for this process, on descriptor 7, held until it ends;
-# taken before anything is read or removed. The holder writes its process id into the lock file: qd-arm-decide, when
+# taken before anything is read or removed. The holder writes its process id and its name into the lock file: qd-arm-decide, when
 # qd-auto-arm itself started it, finds its parent's id there and shares the descriptor it inherited; started by hand
 # during a night it does not get the lock. Returns 1 when another run holds the lock, 2 when the lock cannot be made
 # (then there is no night either). What a run starts and may outlive it (a sleep, a container's client) is started with

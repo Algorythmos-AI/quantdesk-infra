@@ -52,6 +52,7 @@ if [[ "$app" == base ]]; then
   # The proxy carries execution's broker connection and market-data's streams: restarting it inside the window is a
   # deploy of both.
   qd_window_gate base || exit 2
+  qd_config_ok qd-platform || exit 2
   # The pinned images first, under a time limit; then arming and the window again, so a slow registry cannot carry a
   # proxy restart into the window. `up` itself then pulls nothing.
   if ! qd_compose_pull qd-platform postgres egress-proxy cloudflared; then
@@ -59,9 +60,9 @@ if [[ "$app" == base ]]; then
     qd_log "could not pull the base images; nothing changed"
     exit 1
   fi
-  if [[ -e "$QD_ARMED" ]] || ! qd_window_check base || ! qd_window_gate base; then
+  if [[ -e "$QD_ARMED" ]] || ! qd_window_check base || ! qd_window_gate base || ! qd_config_ok qd-platform; then
     qd_record base deploy refused-after-pull "" "" || true
-    qd_log "refused after the pull (armed, or the window opened); nothing changed"
+    qd_log "refused after the pull (armed, the window opened, or the configuration cannot be read); nothing changed"
     exit 2
   fi
   qd_finish_from_here base deploy "restarting postgres, egress-proxy and cloudflared" || qd_die "cannot write $QD_DEPLOY_LOG/switch.log; nothing changed"
@@ -122,6 +123,12 @@ else
   fi
 fi
 
+# Can compose create the service at all, as the files stand? Asked here, and again after the pull.
+project=$(qd_app_field "$app" 2)
+if [[ -n "$QD_OVERRIDE" ]]; then qd_record_ready "the override for $app" || exit 2; fi
+if $allow_non_main; then qd_record_ready "--allow-non-main" || exit 2; fi
+qd_config_ok "$project" "$app" || exit 2
+
 # The first change is next: an override of the window is recorded and paged here, not for a command refused above.
 if qd_window_app "$app"; then qd_window_gate "$app" || exit 2; fi
 # --allow-non-main is written to the deploy record for every app, and paged as well for a window-gated one (fixed
@@ -140,8 +147,8 @@ if ! qd_pull "$ref"; then
   qd_log "could not pull $ref; nothing changed"
   exit 1
 fi
-# The pull can take minutes: arming, the window and running jobs are checked again before the swap.
-if ! qd_regate "$app"; then
+# The pull can take minutes: arming, the window, running jobs and the configuration are checked again before the swap.
+if ! qd_regate "$app" || ! qd_config_ok "$project" "$app"; then
   qd_record "$app" deploy refused-after-pull "$from" "$ref" || true
   qd_log "refused after the pull; nothing changed (the image stays pulled)"
   exit 2
