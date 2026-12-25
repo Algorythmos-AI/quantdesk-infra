@@ -67,7 +67,8 @@
 # compares only the arm records whose span touches the session's date.
 # For QD-EXP-0004 it also stages execution's order events and intents (field-filtered), the api's arm and disarm
 # audit rows of the day (action, ts, actor kind, reason, an arm's issued_at and env; on a night the api armed by itself
-# also the rows of the grant and of that arming, each with the account as a token, never its label), a count of the
+# also the rows of the grant and of that arming, and any row whose action this command does not know, each with the
+# account as a token, never its label), a count of the
 # day's api snapshots per env (R6), both desks' plan lines and
 # execution's version for the session (its running container's image digest, only when its container started before the session's first
 # paper arm; otherwise null). The clone's journal is staged filtered to the rows and fields the scorers read. A root
@@ -722,8 +723,13 @@ auto_kid="${QD_AUTO_ARM_KEY_ID:-auto-arm}"
 # it (a newer grant, a revoke, a disarm, a kill, a kill cleared); the attempt; execution's word that it took the arm;
 # and a withdrawal. A take or a withdrawal of the span can name an arm made before it (the api writes a withdrawal when
 # it next looks): that automatic arm is then staged too, with its grant and whatever ended that grant since, so that
-# research can tell whose it was. An owner's own arm of before the span never is. Each row of such a night then also
-# carries its number in the chain (seq), the grant an arm names (grant_seq), the arm a take or a withdrawal names
+# research can tell whose it was. An owner's own arm of before the span never is.
+# The api writes five more actions, which say nothing about who armed or ended what ($passed_over: a refused arm or
+# grant, the owner's step-up used or failed, a delivery closed): they are left out. A row with an action this command
+# does not know may be anything, an end of the grant too, so it is never left out silently: it is staged as any other
+# row, in the span and between the grant and the span's start, and research then does not judge the night. Its name is
+# staged when it has the form of the api's own ([a-z_], at most 24); of any other form it is null.
+# Each row of such a night then also carries its number in the chain (seq), the grant an arm names (grant_seq), the arm a take or a withdrawal names
 # (arm_seq) and whether it was taken. `auto` is a row of the api's own automatic actor, sent by the requester's key
 # ($QD_AUTO_ARM_KEY_ID, default auto-arm, as compose/qd-execution.yaml names it) or, for a withdrawal, by nobody. On
 # every other night the rows and their six fields are as they always were.
@@ -732,7 +738,8 @@ auto_kid="${QD_AUTO_ARM_KEY_ID:-auto-arm}"
 # in every run, null for a row the api writes with no account (a kill, its clearing). A label of another shape refuses.
 # A kill made on the host with qd-kill writes no audit row, so it is not among them.
 in_span="ts::timestamptz > '$prev_close'::timestamptz AND ts::timestamptz <= '$day_close'::timestamptz"
-six="'action', action, 'ts', ts,
+passed_over="'arm_refused', 'step_up_failed', 'step_up_used', 'close_delivery', 'grant_refused'"
+six="'action', CASE WHEN action ~ '^[a-z_]{1,24}\$' THEN action END, 'ts', ts,
   'actor_kind', CASE WHEN actor = 'auto.standing' THEN
                        CASE WHEN action = 'auto_withdrawn' THEN 'auto'
                             WHEN action IN ('arm', 'auto_attempt', 'auto_refused')
@@ -756,12 +763,10 @@ SELECT CASE WHEN auto.arms = 0 THEN json_build_object($six) ELSE json_build_obje
   'arm_seq', CASE WHEN action IN ('arm_taken', 'auto_withdrawn') THEN payload::json #> '{arm_seq}' END,
   'taken', CASE WHEN action = 'arm_taken' THEN payload::json #> '{record,taken}' END) END
   FROM audit, auto WHERE (action IN ('arm', 'disarm') AND $in_span)
-    OR (auto.arms > 0 AND $in_span
-        AND action IN ('kill', 'kill_clear', 'standing_grant', 'standing_revoke', 'auto_attempt', 'auto_refused',
-                       'auto_withdrawn', 'arm_taken'))
+    OR (auto.arms > 0 AND $in_span AND action NOT IN ($passed_over))
     OR (auto.arms > 0 AND action = 'arm' AND actor = 'auto.standing' AND seq::text IN (SELECT arm FROM named))
     OR (auto.arms > 0 AND seq >= auto.grant_seq AND ts::timestamptz <= '$prev_close'::timestamptz
-        AND action IN ('standing_grant', 'standing_revoke', 'disarm', 'kill', 'kill_clear')) ORDER BY seq"
+        AND action NOT IN ('arm', 'auto_attempt', 'auto_refused', 'auto_withdrawn', 'arm_taken', $passed_over)) ORDER BY seq"
 if ! [[ "$prev_close" =~ $iso_re && "$day_close" =~ $iso_re ]]; then
   qd_log "the staged calendar has no previous session or no close for $day: no api-audit.jsonl"
 elif [[ -n "$pg" ]] && rows=$(docker exec "$pg" psql -U qd_admin -d quantdesk -At -v ON_ERROR_STOP=1 -c "$audit_sql" </dev/null 2>/dev/null); then
@@ -778,8 +783,8 @@ elif [[ -n "$pg" ]] && rows=$(docker exec "$pg" psql -U qd_admin -d quantdesk -A
       then .
       elif type == "object" and (keys == ["account_ref", "action", "actor_kind", "arm_seq", "env", "grant_seq",
                                           "issued_at", "reason", "seq", "taken", "ts"])
-        and (.action | IN("arm", "disarm", "kill", "kill_clear", "standing_grant", "standing_revoke", "auto_attempt",
-                          "auto_refused", "auto_withdrawn", "arm_taken"))
+        and (.action == null or ((.action | type) == "string" and (.action | test("\\A[a-z_]{1,24}\\z"))
+             and (.action | IN("arm_refused", "step_up_failed", "step_up_used", "close_delivery", "grant_refused") | not)))
         and (.actor_kind | IN("owner", "execution", "auto", "unknown")) and (.seq | whole)
         and (.grant_seq == null or (.grant_seq | whole)) and (.arm_seq == null or (.arm_seq | whole))
         and (.taken | IN(null, true, false))
