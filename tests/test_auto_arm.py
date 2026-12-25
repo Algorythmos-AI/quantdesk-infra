@@ -1927,6 +1927,16 @@ def _before_confirm(script: str, late: Night | None = None) -> Change:
     return change
 
 
+def _switched(switch: Night, granted: bool) -> Change:
+    """Still served as armed and taken after 09:59, with a switch that says otherwise."""
+
+    def change(w: World) -> None:
+        green_night(w)
+        w.state("late", night=ARMED, switch=switch, granted=granted)
+
+    return change
+
+
 def _clock_moves_at(w: World, program: str, hms: str) -> None:
     """The host stalls: the clock is at `hms` once `program` has worked on the confirmation file."""
     double = w.bin / program
@@ -1984,6 +1994,14 @@ OTHER_WORDS: dict[str, tuple[str, Change]] = {
         _then(green_night, lambda w: w.on_sleep(f"echo 330 > '{w.stub}/oversleep'")),
     ),
     "state_unwritable": ("the night's mark could not be written", _mark_in_the_way),
+    "suspended_after_take": (
+        "taken, then automatic arming was suspended",
+        _switched({"state": "suspended", "ended_by": None}, True),
+    ),
+    "stopped_after_take": (
+        "taken, then stopped by a safety stop",
+        _switched({"state": "off", "ended_by": {"action": "x", "reason": None, "ts": "x"}}, False),
+    ),
     "stopped_before_request": ("stopped right before the request", _before_request("echo x > SRV/control/ROOT")),
     "stopped_before_confirm": ("stopped before the confirmation", _before_confirm("echo x > SRV/control/ROOT")),
     "confirm_unwritable": ("taken, but the confirmation could not be written", _confirm_in_the_way),
@@ -1998,9 +2016,15 @@ OTHER_WORDS: dict[str, tuple[str, Change]] = {
 
 def test_the_table_of_reasons_is_whole() -> None:
     text = (ROOT / "bin" / "qd-auto-arm").read_text()
-    body = text[text.index("\nwords() {") : text.index("# tell <reasons...>")]
+    body = text[text.index("\nwords() {") : text.index("# tell <")]
     named = dict(re.findall(r'^ {4}([a-z_]+)\) echo "([^"]+)" ;;$', body, re.M))
-    assert named == {r: t for r, (t, _) in OTHER_WORDS.items()}, "the items' words are by what was measured (MEASURED)"
+    # the items' words are by what was measured (MEASURED); these three are of the message that says "not known"
+    not_known = {
+        "switch_not_known": "served as armed, but the switch is not known",
+        "not_confirmed": "served as armed without the server's confirmation",
+        "state_not_read": NOT_READ,
+    }
+    assert named == {**{r: t for r, (t, _) in OTHER_WORDS.items()}, **not_known}
     assert [i for i, _ in ITEM_WORDS.values()] == list(ITEMS)
 
 
@@ -2037,6 +2061,18 @@ def test_a_reconcile_run_before_the_close_is_told_like_any_other_red_item(w: Wor
     (line,) = r.telegram
     assert "previous session's reconcile not OK" in line and not r.pushover
     assert w.calls("auto-arm-request") == 0
+
+
+def test_the_drill_on_a_day_without_a_session_says_closed_and_leaves_the_next_session_alone(tmp_path: Path) -> None:
+    """docs/runbooks/auto-arm.md, "A drill": the decision by hand, then the unit, on a Saturday; then Monday's night."""
+    w = World(tmp_path, day="2026-12-26", prev="2026-12-24")
+    r = w.decide()
+    assert (r.rc, r.stdout) == (4, "closed") and not r.telegram and not w.decisions.exists()
+    r = w.night()
+    assert (r.rc, r.telegram, r.pushover) == (0, [], []) and w.outcome()["outcome"] == "closed_day"
+    assert w.outcome()["message"] == "none" and w.calls("auto-arm-request") == 0 and not (w.srv / HOST_MARKER).exists()
+    left = sorted(p.name for p in w.marks.iterdir())
+    assert left == ["2026-12-26.outcome"], "nothing that a later day reads"
 
 
 def test_a_closed_day_is_an_outcome_with_no_decision_and_no_message(tmp_path: Path) -> None:

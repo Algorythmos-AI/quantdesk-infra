@@ -146,6 +146,31 @@ The timer is new, so installing it starts nothing: it first runs at the next wee
 stopped by hand and is enabled again may run its service at once; for this one, outside 09:40 to 09:54 on a session
 day, that run requests nothing.
 
+## A drill, on a day without a session
+
+For a weekend or a holiday, by New York's date, with nothing armed. It proves that the programs start, that the host's
+calendar is read, and that a closed day sends nothing. It does not prove a request, a confirmation or a message. Every
+file it leaves carries its own date, so the next session's night starts clean. Both commands are **untried**.
+
+**Never on a session day:** a red decision made by hand is final for that night.
+
+1. `sudo qd-arm-decide; echo "exit $?"`
+   *Pass:* the last two lines are `closed` and `exit 4`. No message, no decision file. `red` and `exit 3`: the calendar
+   could not be read, or the day has a session; stop. The red decision counts for that New York date only.
+2. After 09:40 New York time of that day (earlier the unit ends at once and writes nothing):
+   `sudo systemctl start qd-auto-arm.service; sudo sh -c 'cat /srv/quantdesk/auto-arm/state/*.outcome | tail -n 1'`
+   *Pass:* a line with that day's `ny_date`, `"outcome":"closed_day"`, `"message":"none"`, and `"ping":"not_set_up"`
+   while no outside check is named (`"ok"` once it is). The phone stays silent.
+
+To see that the kill folder's lock file is there (looks only; the decision does not count it as a kill):
+
+```
+sudo ls -l /srv/quantdesk/control/.lock
+```
+
+*Pass:* one line that begins with `-rw-rw-r--`. `No such file or directory`: no program has set or cleared a kill yet;
+the first that does makes it.
+
 ## Switching it off, without an install
 
 ```

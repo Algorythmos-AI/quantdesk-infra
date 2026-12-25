@@ -957,7 +957,11 @@ qd_arm_state() {
   timeout -k 2 10 docker rm -f qd-execution-auto-arm-state >/dev/null 2>&1 </dev/null 7>&- || true
   out=$(timeout -k 5 60 "$1/qd-job" execution auto-arm-state auto-arm state 2>/dev/null </dev/null 7>&-) || return 1
   out=$(printf '%s\n' "$out" | sed -n '$p')
-  [[ "$out" == "{"*"}" && ${#out} -le 2000 ]] || return 1
+  if (( ${#out} > 2000 )); then
+    qd_log "the requester's state document has ${#out} characters, more than the 2000 taken: not read" >&2
+    return 1
+  fi
+  [[ "$out" == "{"*"}" ]] || return 1
   printf '%s\n' "$out"
 }
 

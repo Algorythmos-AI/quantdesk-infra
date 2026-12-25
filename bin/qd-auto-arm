@@ -25,15 +25,18 @@
 #                               every 15 s until 10:02:00.
 #
 # The outcome, exactly one ($QD_ROOT/auto-arm/state/<day>.outcome):
-#   armed_confirmed   the api serves the arming as taken after 09:59 AND root's confirmation was written in time
+#   armed_confirmed   the api serves the arming as armed and taken after 09:59, its switch is on, the order service left
+#                     no "suspended" marker, AND root's confirmation was written in time. A yes the owner withdrew after
+#                     the take does not end the night by rule: confirmed too, with a note that later nights do not run.
 #   closed_day        the calendar has no session today
 #   did_not_arm       with its reasons: the decision's red items, or the window passed, the request refused, the arming
 #                     not taken by 09:59, or taken and let go again before the check, ... ONE message goes to the
 #                     owner's phone, at normal priority (NOTICE: Telegram, with its sound, no Pushover): fixed words for
 #                     each reason, the codes a refusal gave, and no symbol, price, account or host name. A mark is
 #                     written before it is handed to the pager, so it is never sent twice.
-#   not_established   none of the three could be shown (the api not readable after 09:59, or serving as taken an
-#                     arming root did not confirm). No message claims anything; the unit fails.
+#   not_established   none of the three could be shown (the api not readable after 09:59, its switch not known, or
+#                     serving as taken an arming root did not confirm). ONE message says "not known" and why; it does not
+#                     claim that the night armed or did not. The unit fails.
 #
 # The outside dead-man check gets the success ping only for armed_confirmed, for closed_day, and for did_not_arm whose
 # message the pager accepted. Every other end gets the fail ping, and a run that died gets it from ExecStopPost
@@ -302,6 +305,11 @@ words() {
     let_go) echo "taken, then let go before the check" ;;
     request_refused) echo "arm request refused" ;;
     not_requested) echo "no arm request on record" ;;
+    suspended_after_take) echo "taken, then automatic arming was suspended" ;;
+    stopped_after_take) echo "taken, then stopped by a safety stop" ;;
+    switch_not_known) echo "served as armed, but the switch is not known" ;;
+    not_confirmed) echo "served as armed without the server's confirmation" ;;
+    state_not_read) echo "the control service could not be read after 09:59" ;;
     stopped_before_request) echo "stopped right before the request" ;;
     stopped_before_confirm) echo "stopped before the confirmation" ;;
     confirm_unwritable) echo "taken, but the confirmation could not be written" ;;
@@ -350,11 +358,12 @@ codes_told() {
          | if length == 0 then "" else " (" + join(", ") + ")" end' <<<"$codes" 2>/dev/null || true
 }
 
-# tell <reasons...>: sets message to accepted or not_accepted. The mark is made first (never overwritten: a mark that
+# tell <did not arm|not known> <reasons...>: sets message to accepted or not_accepted. The mark is made first (never overwritten: a mark that
 # is there means the message may have left, and it is not sent again), then the message goes out once.
 message=none
 tell() {
-  local mark="$QD_ARM_STATE/$day.message" body sep="" r tmp
+  local mark="$QD_ARM_STATE/$day.message" title="automatic arming: $1" body sep="" r tmp
+  shift
   message=not_accepted
   if [[ -e "$mark" || -L "$mark" ]]; then
     if [[ -f "$mark" && ! -L "$mark" && "$(sed -n 1p "$mark" 2>/dev/null)" == accepted ]]; then message=accepted; fi
@@ -373,7 +382,7 @@ tell() {
   done
   [[ -n "$sep" ]] || body+="$(words none)"
   body+=". Details: the day's decision and outcome files on the server."
-  qd_page "automatic arming: did not arm" "$body" 3 telegram
+  qd_page "$title" "$body" 3 telegram
   [[ "$QD_PAGE_SENT_TELEGRAM" == yes ]] && message=accepted
   tmp="$QD_ARM_STATE/.$day.message.tmp"
   if printf '%s\n' "$message" > "$tmp" 2>/dev/null && mv -f "$tmp" "$mark" 2>/dev/null; then
@@ -385,12 +394,16 @@ tell() {
 }
 
 # ---- the end of the night: the message when it is due, the ping, the outcome file, the exit
+note=""          # what an outcome that sends no message still has to say; for the record and the log
 word=""          # the requester's own word for its answer, for the record; it decides nothing
 # finish <armed_confirmed|closed_day|did_not_arm|not_established> [reasons...]
 finish() {
   local outcome="$1" want=fail ping conf=false stamp tmp f
   shift
-  if [[ "$outcome" == did_not_arm ]]; then tell "$@"; fi
+  case "$outcome" in
+    did_not_arm) tell "did not arm" "$@" ;;
+    not_established) tell "not known" "$@" ;;
+  esac
   case "$outcome" in
     armed_confirmed|closed_day) want=ok ;;
     did_not_arm) [[ "$message" == accepted ]] && want=ok ;;
@@ -409,11 +422,11 @@ finish() {
   f="$QD_ARM_STATE/$day.outcome"; tmp="$QD_ARM_STATE/.$day.outcome.tmp"
   # shellcheck disable=SC2016
   if jq -nc --arg d "$day" --arg o "$outcome" --arg r "$*" --arg q "$word" --argjson c "$conf" --arg m "$message" \
-      --arg p "$ping" --argjson t "$stamp" --argjson k "$codes" '
+      --arg p "$ping" --arg n "$note" --argjson t "$stamp" --argjson k "$codes" '
       {schema: "quantdesk-infra/arm-outcome@1", ny_date: $d, outcome: $o,
        reasons: ($r | split(" ") | map(select(. != ""))), request: (if $q == "" then null else $q end),
        request_codes: $k.codes, request_codes_more: $k.more, request_codes_other: $k.other,
-       confirmed: $c, message: $m, ping: $p,
+       confirmed: $c, message: $m, ping: $p, note: (if $n == "" then null else $n end),
        ts: (if $t == null then null else ($t | strftime("%Y-%m-%dT%H:%M:%S+00:00")) end)}' > "$tmp" 2>/dev/null \
       && mv -f "$tmp" "$f" 2>/dev/null; then
     sync "$f" "$QD_ARM_STATE" 2>/dev/null || sync 2>/dev/null || true
@@ -422,7 +435,7 @@ finish() {
     qd_log "$day: the outcome file cannot be written"
     ping=unwritten
   fi
-  qd_log "$day: $outcome${*:+ ($*)}; message $message; ping $ping"
+  qd_log "$day: $outcome${*:+ ($*)}; message $message; ping $ping${note:+; $note}"
   [[ "$ping" == ok || "$ping" == not_set_up ]] && exit 0
   exit 1
 }
@@ -652,7 +665,9 @@ if [[ -z "$unconfirmed" ]] && ! confirmed; then
 fi
 
 # ---- the outcome: from the api, after its deadline
-wait_until "$OUTCOME_FROM" || finish not_established
+# armed is said only when the night's own fields say so AND the switch agrees: the order service may have let the arming go
+# and its report to the api may be lost. A stop's words are never copied, and a switch without `ended_by` is not known.
+wait_until "$OUTCOME_FROM" || finish not_established time_unreadable
 night="wait"
 while :; do
   if state=$(qd_arm_state "$BIN") && now_today; then
@@ -664,14 +679,22 @@ while :; do
         | if $t == null or ($now - $t) > $fresh or ($t - $now) > $ahead or $t < $deadline or .night.judged != true then "wait"
           else
             (if .night.attempted == true and .night.refused == false and .night.armed == true and .night.taken == true
-             then "armed"
+             then
+               (if (.switch | type) != "object" or (.switch | has("ended_by") | not) then "switch_not_known"
+                elif .switch.state == "suspended" then "suspended_after_take"
+                elif .switch.state == "off" and .granted == false and (.switch.ended_by | type) == "object"
+                then "stopped_after_take"
+                elif .switch.state == "off" and .granted == false and .switch.ended_by == null then "armed_withdrawn"
+                elif .switch.state == "on" and .granted == true and .switch.ended_by == null then "armed"
+                else "switch_not_known" end)
              elif .night.refused == true then "request_refused"
              elif .night.attempted != true then "not_requested"
              else "not_taken" end) as $flags
             # the api may give its one word for the night as well: then the two must agree, or neither is believed
+            | ($flags | IN("request_refused", "not_requested", "not_taken") | not) as $served
             | if has("outcome") | not then $flags
-              elif .outcome == "taken" and $flags == "armed" then $flags
-              elif .outcome == "did_not_arm" and $flags != "armed" then $flags
+              elif .outcome == "taken" and $served then $flags
+              elif .outcome == "did_not_arm" and ($served | not) then $flags
               # taken in time, and not in force any more: execution let it go, or a disarm or a kill came
               elif .outcome == "taken" and .night.attempted == true and .night.refused == false
                    and .night.taken == true and .night.armed == false then "let_go"
@@ -682,7 +705,20 @@ while :; do
   else
     night="wait"
   fi
-  case "$night" in armed|request_refused|not_requested|not_taken|let_go) break ;; *) night="wait" ;; esac
+  case "$night" in
+    armed|armed_withdrawn|switch_not_known)
+      # the order service's own marker counts whatever the api says
+      case "$(qd_arm_their_marker)" in
+        absent) ;;
+        present) night=suspended_after_take ;;
+        *) night=switch_not_known ;;
+      esac ;;
+  esac
+  case "$night" in
+    armed|armed_withdrawn|suspended_after_take|stopped_after_take|request_refused|not_requested|not_taken|let_go) break ;;
+    switch_not_known) ;;                              # asked again, as an answer that could not be read is
+    *) night="wait" ;;
+  esac
   now_today || break
   (( QD_NY_SOD < GIVE_UP )) || break
   left=$(( GIVE_UP - QD_NY_SOD )); (( left < OUTCOME_EVERY )) || left="$OUTCOME_EVERY"
@@ -690,15 +726,20 @@ while :; do
 done
 
 case "$night" in
-  armed)
-    if confirmed; then finish armed_confirmed; fi
+  armed|armed_withdrawn)
+    if confirmed; then
+      [[ "$night" == armed ]] || note="the standing yes was withdrawn: tonight still runs, later nights do not"
+      finish armed_confirmed
+    fi
     qd_log "$day: the api serves the arming as taken, and root did not confirm it"
-    finish not_established ;;
+    finish not_established not_confirmed ;;
+  suspended_after_take|stopped_after_take) finish did_not_arm "$night" ;;
+  switch_not_known) finish not_established switch_not_known ;;
   not_taken|let_go)
     # not in force any more because root did not confirm it: that, and why, is the reason
     # shellcheck disable=SC2046,SC2086  # one word each
     if [[ -n "$unconfirmed" ]]; then stops="$unconfirmed"; finish did_not_arm $(named $unconfirmed); fi
     finish did_not_arm "$night" ;;
   request_refused|not_requested) finish did_not_arm "$night" ;;
-  *) finish not_established ;;
+  *) finish not_established state_not_read ;;
 esac
