@@ -51,6 +51,10 @@ The design is [../design/auto-arm.md](../design/auto-arm.md) (pull request 185; 
    by 17:30 Sydney time that day (01:30 New York time), the system stays off that night, by its own rule, and the
    first automatic night moves to the next session for which every item is proven, with no new decision by the
    owner. No item is called proven to meet a date.
+10. **At night his phone rings only for danger.** It rings only when a trade is open and the system cannot protect or
+    close it. Every other message, "did not arm" among them, is still sent, without sound, and he reads it in the
+    morning. A page of the highest priority that cannot be delivered still stops new entries (the owner's answer of
+    25 Dec 2026).
 
 ## Accepted limits for the first nights
 
@@ -67,12 +71,12 @@ and its answer is written into the Decision above. Each is the drafter's reading
 2. *Settled 25 Dec 2026: a first night with no trade. The owner's answer is in item 7.*
 3. *Settled 25 Dec 2026: a night that only failed to arm. The owner's answer is in item 3.*
 4. *Settled 25 Dec 2026: "ready" and the date, and a missed Monday. The owner's answer is in item 9.*
-5. **The limits of the design's section "Open for the owner".** Its lines f, h and k carry his answers of 25 Dec 2026.
-   His answer to line f was replaced the same day by his second answer, "Yes, build the rule": when the database fails
-   while a trade is open, the order service closes the trade itself, by a rule that is a must-hold item of the design;
-   he is not woken and closes nothing by hand at night. The other lines are defaults he may strike. The design (pull
-   request 185) is merged **before** this record, with those answers in it, so that "as that section stands in the
-   commit he merges" names one text.
+5. **The limits of the design's section "Open for the owner".** Its lines a, b, c, e, f, h, j, k, l and m carry his
+   answers of 25 Dec 2026. His answer to line f was replaced the same day by his second answer, "Yes, build the
+   rule": when the database fails while a trade is open, the order service closes the trade itself, by a rule that
+   is a must-hold item of the design; he is not woken and closes nothing by hand at night. The other lines, d, g and
+   i, are defaults he may strike. The design (pull request 185) is merged **before** this record, with those answers
+   in it, so that "as that section stands in the commit he merges" names one text.
 
 ## Rules this record changes
 
