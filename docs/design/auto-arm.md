@@ -99,7 +99,7 @@ the outcome is "did not arm", one message. No trade was possible before the conf
 and with a marker here a single late message would end all later automatic nights. **Every real fault or kill does write
 the marker, whenever it happens, armed or not:** before the take, between the take and the confirmation, and after the
 arming has ended (an end-of-day reconcile mismatch, a position held overnight). This is a reading of the owner's rules 1
-and 4, set out here for him to see.
+and 4 ("Open for the owner", line n).
 
 **Changed 25 Dec.**
 
@@ -212,8 +212,11 @@ read in the code.
 | F11 | One check outside the host, which receives one ping a night, the final outcome (armed, red or closed day); silence is then the only alarm. **It is an extra alarm: no existing job loses its own** (changed 26 Dec) | read: the pager check's own failure pages nobody. The outside project is full, so it needs room first |
 | F12 | Job containers that share an address never start together: never start a group of timers together | seen on 24 Dec: `Address already in use` |
 
-By the owner's rule (the decision record, item 9), he gives the standing yes only when every item of this table is
-proven. The first automatic night is planned for Mon 28 Dec 2026: an item not proven by 17:30 Sydney that day (01:30
+By the owner's rule (the decision record, item 9), he gives the standing yes only when every must-hold item is
+proven. **The must-hold items are:** F1 to F12; B1, R1, M2 and the three broker refusals (below); everything section 6
+lists under "Not in it, and needed"; the clock check that disarms on one slow read ("New items", 1); the first night's
+one trade; no arming and no trade without live market data; and the new scoring record with the scorer's part, accepted
+by the owner. (Changed 26 Dec: said "every item of this table", which left the others out.) The first automatic night is planned for Mon 28 Dec 2026: an item not proven by 17:30 Sydney that day (01:30
 New York) means no standing yes, and with no standing yes the system does not arm. That is its own rule and needs no
 new code. No item is called proven to meet a date.
 
@@ -233,19 +236,19 @@ new code. No item is called proven to meet a date.
   sent is read from the durable intent and the outbox's orders, never from results held in memory, which a restart
   rebuilds from `rejected` rows only (`gateway.py:445-462`). Test: hold an exit, restart, re-post it; it sells exactly
   once. (d) The **judging** of a held exit is the owner's, in the new scoring record (section 7, trap 3; changed 26 Dec). Proposed: an exit that was
-  held and then sold is listed in the report, and one held for longer than a limit of his choosing makes the night not
-  clean. F6 must be proven before F1 counts as proven: with the clone as the only re-sender, a dead clone leaves a held
+  held and then sold is listed in the report, and one held for longer than a limit of his choosing is judged in the
+  night's score. It does not change what a clean first night means (line h). F6 must be proven before F1 counts as proven: with the clone as the only re-sender, a dead clone leaves a held
   exit unsent until F6 acts. Confirmed by a second reading and by a run.
 - **F2.** Said "order ids are saved before sending" and "the stop is back within 30 s". No new save is needed: the
   journal row is written before the call (execution `oms/sender.py:92`) and the ids can be found again at load
   (`outbox/store.py:298`). "30 s" is struck: a restarted execution may neither send nor cancel while the lease of the
   dead process still runs (`lease/lease.py:33, 43-51, 186-201`; `oms/sender.py:85-87, 247-250`), and tests hold that
   lease in place deliberately (`tests/unit/test_core_roles.py:507-512`). The relink, the next poll and the stop come
-  after that wait; nobody has run the total. **Pending owner.** Confirmed by a second reading and in a rig.
+  after that wait; nobody has run the total. Answered: line a. Confirmed by a second reading and in a rig.
 - **F3.** Said "and never loses a signal". T3 is a port fault: the lab loads the broker's mark each poll, the clone is
   given none (clone `intents.py:604`), so one lost quote read sells. Execution holds that mark (`types.py:62`). M3: the
   clone reads its clock once, before its reads (`runner.py:853`), so a slow answer makes a fresh quote look stamped
-  ahead. **Pending owner,** both because a rule is registered: a failed chain read still costs that bar's signal (a bar
+  ahead. Answered in lines b and c, both because a rule is registered: a failed chain read still costs that bar's signal (a bar
   is judged once), and one failed read of the stock bars still closes an open trade, as the lab does. Confirmed by a
   second reading. From two independent reviews of the fix (25 Dec), which sent it back, four requirements: the clock read
   after an answer is used only to tell whether a quote is stamped ahead of the clock, while every age and every
@@ -341,7 +344,7 @@ which holds the first measurements). It is to be built in execution only.
    price for the sell is in hand.
 5. **Afterwards:** no new entry that night. Execution's suspended marker is set (P8), so automatic arming stays off
    until the cause is fixed and the owner switches it on again. The marker must not need the database. The same when the
-   outage lasts 45 s with no trade open while armed: a reading of "after a fault it stays off", for him to strike.
+   outage lasts 45 s with no trade open while armed: a reading of "after a fault it stays off" (line n).
 6. **Only for "cannot be reached".** When another holder has the lease, send nothing, as today. `acquire()` answers
    False for both cases now; the rule must tell them apart.
 7. **Its own reason code,** shown in the night record as red: "the database failed; it closed the trade and stopped".
@@ -398,7 +401,7 @@ On Monday all of them work through the suspended marker; the arming chain's pull
 prototype already stops the grant on any disarm row. "For the day" is struck. Which rules need new code: execution
 `gateway.py:944-948` (restore after a restart), clone `runner.py:1211-1222` (the five-minute page), execution
 `gateway.py:1524-1526` (limits unarmed). The clone's own entry rules for a day were listed under "for the day"; they
-are named here as trading rules, not stops: a reading for the owner to confirm. **Changed 25 Dec, second answer:** the database
+are named here as trading rules, not stops (line n). **Changed 25 Dec, second answer:** the database
 rule was added to the list.
 
 ## 6. What the prototype proved
@@ -539,7 +542,7 @@ That is struck: he is not woken.
    switch-on.** A failing test comes first: a delayed answer with a true skew of zero must not disarm. The fix is
    provisional; it may not widen the 2 s bound. Confirmed by a second reading.
 2. **First night, one trade.** New code in execution; see the canary paragraph of section 4.
-3. **Leaving the one-contract mode.** Open: see "Open for the owner", item h.
+3. **Leaving the one-contract mode.** Answered: see "Open for the owner", item h.
 4. **Scoring Monday needs the earlier results.** Results for 21, 22 and 23 Dec have to be there first; without them the
    tool stops and gives no score. 23 Dec can be recorded without the lab's file; it then scores `insufficient` for good.
    Confirmed by a second reading.
@@ -562,7 +565,7 @@ That is struck: he is not woken.
 **The outcome ping (F11) and a red pager.** If a night did not arm because the pager itself is red, the ping must not
 cover that up. Three outcomes earn the success ping at the outside check: an arming that was confirmed; a closed day;
 and a night that did not arm **whose "did not arm" message the pager took**. Anything else gets the fail ping, and the
-outside service then raises the alarm by its own route. For that it needs at least one route to the phone that does not
+outside service then raises the alarm by its own route, at night without sound (line e): no trade is open then. For that it needs at least one route to the phone that does not
 hang on the host's pager settings. Nobody has checked what is attached there today.
 
 **The order in which execution's changes land** (`gateway.py` has one writer at a time):
@@ -600,7 +603,8 @@ standing yes.
 - **e. Answered by the owner, 25 Dec 2026: "Only for danger".** At night his phone rings only when a trade is open and
   the system cannot protect or close it. Every other message, "did not arm" among them, is still sent, without sound, and
   he reads it in the morning. A page of the highest priority that cannot be delivered still stops new entries. Where this
-  page says that a message has the waking priority (F6, F10), this answer decides whether it rings. Cost: he learns of a
+  page says that a message has the waking priority (F6, F10), this answer decides whether it rings. The ring itself, for
+  a trade that can be neither protected nor closed, is proven by test and by one real ring on his phone. Cost: he learns of a
   night that did not arm only in the morning.
 - **f. Answered by the owner, 25 Dec 2026, his second answer: execution closes the trade itself. The database goes out in the
   middle of a trade.** After about 110 s the order service can send nothing: no exit, no close before the end of the
@@ -647,6 +651,11 @@ standing yes.
   broker's price is old and low while the real bid is fine, a healthy trade can be sold at its stop. How the broker
   sets that price, and how often it moves, is not checked (see "Not checked by anyone"). The other way, using the
   broker's price only when a poll has no bid at all, is a change of a registered rule and needs its own record.
+- **n. Three readings of his rules,** used as written unless he strikes one. (1) A night whose confirmation is late or
+  missing only did not arm; it does not switch the system off for later nights (his answer in D-035, item 3). (2) A
+  database outage of 45 s while armed, with no trade open, is a fault: the system stays off until he switches it on
+  again. (3) The bot's own daily entry rules, such as the pause after losses in a row, are trading rules and not stops:
+  they end that day's entries and leave the next night alone.
 
 ## Not checked by anyone
 
