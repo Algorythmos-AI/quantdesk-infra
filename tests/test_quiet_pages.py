@@ -880,7 +880,7 @@ def test_the_look_at_the_way_out_is_one_short_request_of_the_hosts_own(h: Host) 
     _started(h)
     _speechless(h, 0.5)
     (look,) = Path(f"{h.pages}.proxy").read_text().splitlines()
-    assert "--max-time 5 " in look and "hc-ping.com" in look and KEY not in look
+    assert "--max-time 5 " in look and look.split()[-1] == "https://hc-ping.com/" and KEY not in look
 
 
 # ---- an order service that starts again and again: each life long enough for one life sign
