@@ -565,6 +565,11 @@ RED: dict[str, tuple[str, str, Change]] = {
     "eod-mismatch": ("previous_reconcile_ok", "not_ok", _edit(EOD, code="RECONCILE_MISMATCH")),
     "eod-failed": ("previous_reconcile_ok", "not_ok", _edit(EOD, code="EOD_RECONCILE_FAILED")),
     "eod-ok-in-lower-case": ("previous_reconcile_ok", "not_ok", _edit(EOD, code="ok")),
+    "eod-broker-unreadable": ("previous_reconcile_ok", "not_ok", _edit(EOD, code="EOD_RECONCILE_BROKER_UNREADABLE")),
+    "eod-not-flat": ("previous_reconcile_ok", "not_ok", _edit(EOD, code="EOD_NOT_FLAT")),
+    "eod-positions-unreadable": ("previous_reconcile_ok", "not_ok", _edit(EOD, code="EOD_POSITIONS_UNREADABLE")),
+    "eod-a-code-not-known-here": ("previous_reconcile_ok", "not_ok", _edit(EOD, code="SOMETHING_NEW")),
+    "eod-without-a-code": ("previous_reconcile_ok", "unreadable", _edit(EOD, code=None)),
     "eod-of-another-day": ("previous_reconcile_ok", "unreadable", _edit(EOD, date="2026-12-23")),
     "eod-not-json": ("previous_reconcile_ok", "unreadable", _text(EOD, '{"code": "OK"')),
     "eod-empty": ("previous_reconcile_ok", "unreadable", _text(EOD, "")),
@@ -726,6 +731,23 @@ def test_one_item_false_stale_missing_or_unreadable_is_red_and_named(w: World, c
     assert doc["red"] == reds(doc)
     assert doc["evidence"][item]["value"] == value
     assert tuple(doc["items"]) == ITEMS, "a red file still names every item"
+
+
+def test_a_last_session_that_did_not_end_ok_is_red_with_no_block_file_and_a_clean_gateway(w: World) -> None:
+    """No block file is not the same as a clean last night: the 16:45 job that could not read the broker's positions
+    writes no block. Two items, two facts: reconcile_clean is the gateway's running flag, previous_reconcile_ok the
+    result file of the last trading session, and only the word OK there is OK."""
+    w.edit(EOD, code="EOD_POSITIONS_UNREADABLE")
+    assert not (w.srv / BLOCK).exists()
+    r = w.night()
+    doc = w.decision()
+    assert doc["green"] is False and doc["red"] == ["previous_reconcile_ok"]
+    assert doc["items"]["reconcile_clean"] is True and doc["items"]["no_reconcile_block"] is True
+    assert w.calls("auto-arm-request") == 0 and w.outcome()["reasons"] == ["previous_reconcile_ok"]
+    assert len(r.telegram) == 1 and "previous session's reconcile not OK" in r.telegram[0]
+    assert "EOD_POSITIONS_UNREADABLE" not in w.decision_path.read_text() + r.telegram[0], (
+        "the code itself is not copied"
+    )
 
 
 def test_reconcile_unclean_in_a_fresh_health_document_is_its_own_red(w: World) -> None:
