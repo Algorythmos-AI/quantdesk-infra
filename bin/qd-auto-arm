@@ -603,9 +603,12 @@ if [[ -z "$unconfirmed" ]] && ! confirmed; then
         # shellcheck disable=SC2016
         look=$(TZ=America/New_York jq -r --arg d "$day" --arg h "$sha" --argjson now "$QD_NY_EPOCH" \
           --argjson fresh "$QD_ARM_FRESH_S" --argjson ahead "$QD_ARM_AHEAD_S" "$QD_JQ_TIME"'
-          if type == "object" and .schema == "quantdesk/auto-arm-state@1" and .ny_date == $d and (.night | type) == "object" then
+          if type == "object" and .schema == "quantdesk/auto-arm-state@1" and .ny_date == $d and (.night | type) == "object"
+             and .night.ny_date == $d then
             (.ts | qd_epoch) as $t
+            # the api may give its own word for the night: any but "taken" contradicts an arming that is taken
             | if $t == null or ($now - $t) > $fresh or ($t - $now) > $ahead then "wait"
+              elif .night.refused != true and has("outcome") and .outcome != "taken" then "wait"
               elif .night.refused == true then "refused"
               elif .granted == true and .grant_figures_sha256 == $h and .night.attempted == true
                    and .night.refused == false and .night.armed == true and .night.taken == true then "taken"
@@ -656,7 +659,8 @@ while :; do
     # shellcheck disable=SC2016
     night=$(TZ=America/New_York jq -r --arg d "$day" --argjson now "$QD_NY_EPOCH" --argjson fresh "$QD_ARM_FRESH_S" \
       --argjson ahead "$QD_ARM_AHEAD_S" --argjson deadline "$(( QD_NY_EPOCH - QD_NY_SOD + DEADLINE ))" "$QD_JQ_TIME"'
-      if type == "object" and .schema == "quantdesk/auto-arm-state@1" and .ny_date == $d and (.night | type) == "object" then
+      if type == "object" and .schema == "quantdesk/auto-arm-state@1" and .ny_date == $d and (.night | type) == "object"
+             and .night.ny_date == $d then
         (.ts | qd_epoch) as $t
         | if $t == null or ($now - $t) > $fresh or ($t - $now) > $ahead or $t < $deadline or .night.judged != true then "wait"
           else
