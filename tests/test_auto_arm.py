@@ -2463,6 +2463,24 @@ NO_CODE = {
     "KILLS",
 }  # an http verb, a prefix, a field, a record kind, a word
 PINNED = json.loads((ROOT / "tests" / "fixtures" / "arm-codes.json").read_text())
+# The api's words that are never sent to the host, so the host does not list them: each only comes back on the owner's
+# own Stop (`/control/kill`), when its file could not be written. `ARMING` and `STANDING_YES` each begin a pair.
+OWNERS_STOP = {
+    "ARMING": "the beginning of the next two",
+    "ARMING_ENDED": "what became of the arming at the owner's Stop",
+    "ARMING_NOT_ENDED": "what became of the arming at the owner's Stop",
+    "STANDING_YES": "the beginning of the next two",
+    "STANDING_YES_ENDED": "what became of the standing yes at the owner's Stop",
+    "STANDING_YES_NOT_ENDED": "what became of the standing yes at the owner's Stop",
+    "NO_KILL_IN_FORCE": "which kill is in force after the owner's Stop failed",
+    "KILL_1_IN_FORCE": "which kill is in force after the owner's Stop failed",
+    "KILL_2_IN_FORCE": "which kill is in force after the owner's Stop failed",
+    "KILL_3_IN_FORCE": "which kill is in force after the owner's Stop failed",
+    "KILL_UNREADABLE": "which kill is in force after the owner's Stop failed (listed all the same: execution's word too)",
+}
+# Where the api makes them, and the one function that may use those places.
+OWNERS_STOP_MADE_IN = {"kill_there", "_disarm_instead", "STILL_THERE"}
+OWNERS_STOP_USED_IN = {"kill"}
 
 
 def codes_in(root: Path, patterns: tuple[str, ...]) -> set[str]:
@@ -2471,6 +2489,18 @@ def codes_in(root: Path, patterns: tuple[str, ...]) -> set[str]:
     found = {n.value for f in files for n in ast.walk(ast.parse(f.read_text())) if isinstance(n, ast.Constant)
              if isinstance(n.value, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*[A-Z0-9]", n.value)}  # fmt: skip
     return {c for c in found if not c.startswith("QD_")} - NO_CODE
+
+
+def codes_of(service: str, root: Path) -> set[str]:
+    """The codes of `service` the host has to know."""
+    return codes_in(root, CODE_SOURCES[service]) - (set(OWNERS_STOP) if service == "quantdesk-api" else set())
+
+
+def source_of(service: str) -> Path:
+    root = Path(os.environ.get(f"QD_TEST_SRC_{service.split('-')[1].upper()}", ROOT.parent / service))
+    if not root.is_dir():
+        pytest.skip(f"no source of {service} beside this checkout: only the pinned list was checked")
+    return root
 
 
 def known_codes() -> set[str]:
@@ -2488,10 +2518,32 @@ def test_the_host_knows_every_code_the_services_can_refuse_with(service: str) ->
 def test_the_host_knows_every_code_in_the_services_source_beside_this_checkout(service: str) -> None:
     """The source itself, when it is there: QD_TEST_SRC_<SERVICE>, or the folder of its name beside this repository.
     This repository's CI has neither, so whoever changes a service's codes runs it (docs/runbooks/auto-arm.md)."""
-    root = Path(os.environ.get(f"QD_TEST_SRC_{service.split('-')[1].upper()}", ROOT.parent / service))
-    if not root.is_dir():
-        pytest.skip(f"no source of {service} beside this checkout: only the pinned list was checked")
-    assert codes_in(root, CODE_SOURCES[service]) - known_codes() == set()
+    assert codes_of(service, source_of(service)) - known_codes() == set()
+
+
+def test_the_words_of_the_owners_own_stop_are_not_listed_unless_another_service_says_them_too() -> None:
+    others = {c for service, pin in PINNED.items() if service != "quantdesk-api" for c in pin["codes"]}
+    assert set(OWNERS_STOP) & known_codes() == set(OWNERS_STOP) & others == {"KILL_UNREADABLE"}
+
+
+def test_the_words_of_the_owners_own_stop_are_made_nowhere_else_in_the_api() -> None:
+    """Should the api use one of them on another path, the host may be sent it: then it belongs in the list."""
+    makes, uses = set(), set()
+    for f in sorted((source_of("quantdesk-api") / "src" / "quantdesk_api").glob("*.py")):
+        for top in ast.parse(f.read_text()).body:
+            if isinstance(top, ast.Import | ast.ImportFrom):
+                continue
+            target = top.target if isinstance(top, ast.AnnAssign) else top
+            name = getattr(target, "name", getattr(target, "id", f"{f.name}:{top.lineno}"))
+            for n in ast.walk(top):
+                if isinstance(n, ast.Constant) and n.value in OWNERS_STOP:
+                    makes.add(name)
+                elif (
+                    getattr(n, "attr", getattr(n, "id", None)) in OWNERS_STOP_MADE_IN
+                    and name not in OWNERS_STOP_MADE_IN
+                ):
+                    uses.add(name)
+    assert makes == OWNERS_STOP_MADE_IN and uses == OWNERS_STOP_USED_IN
 
 
 def test_no_listed_code_can_be_a_symbol_or_a_number_and_none_is_listed_without_a_source() -> None:
