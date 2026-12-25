@@ -16,6 +16,9 @@ Without QD_API_REPO, testcontainers or a Docker that answers, it is skipped (`ma
 The checkout is only read. The one container it starts is stopped and removed at the end, and no other is touched.
 Every value here is a test value: the password is made for the run, and nothing leaves this machine."""
 
+# The api's own modules are found when the test runs (QD_API_REPO), not when this repository is linted.
+# mypy: disable-error-code="import-not-found, attr-defined, no-untyped-call"
+
 from __future__ import annotations
 
 import datetime as dt
