@@ -194,6 +194,11 @@ def epoch(day: str, hms: str) -> int:
     return int(dt.datetime.fromisoformat(f"{day}T{hms}").replace(tzinfo=NY).timestamp())
 
 
+def ny_iso(day: str, hms: str) -> str:
+    """With New York's own offset of that day, summer or winter."""
+    return dt.datetime.fromisoformat(f"{day}T{hms}").replace(tzinfo=NY).isoformat()
+
+
 def iso(t: float) -> str:
     """As core's storage form: UTC, +00:00."""
     return dt.datetime.fromtimestamp(t, dt.UTC).isoformat()
@@ -206,9 +211,7 @@ def calendar_answer(day: str, sessions: list[str] | None = None, code: int = 200
     for s in SESSIONS if sessions is None else sessions:
         if start <= s <= end:
             close = "13:00:00" if s in HALF else "16:00:00"
-            rows.append(
-                {"date": s, "open": f"{s}T09:30:00-05:00", "close": f"{s}T{close}-05:00", "half_day": s in HALF}
-            )
+            rows.append({"date": s, "open": ny_iso(s, "09:30:00"), "close": ny_iso(s, close), "half_day": s in HALF})
     body = {"covers": {"start": start, "end": end}, "sessions": rows, "start": start, "end": end}
     return f"{json.dumps(body)}\n{code}"
 
@@ -637,7 +640,8 @@ RED: dict[str, tuple[str, str, Change]] = {
     "eod-a-list": ("previous_reconcile_ok", "unreadable", _text(EOD, '["OK"]')),
     "eod-a-link": ("previous_reconcile_ok", "unreadable", _link(EOD)),
     "eod-no-run-time": ("previous_reconcile_ok", "unreadable", _edit(EOD, ran_at=None)),
-    "eod-run-before-its-day": ("previous_reconcile_ok", "unreadable", _edit(EOD, ran_at="2026-12-23T21:45:00+00:00")),
+    "eod-run-before-its-day": ("previous_reconcile_ok", "before_close", _edit(EOD, ran_at="2026-12-23T21:45:00+00:00")),
+    "eod-run-by-hand-at-11": ("previous_reconcile_ok", "before_close", _edit(EOD, ran_at=f"{PREV}T11:00:00-05:00")),
     # block, latch, kill, off-file, suspended
     "block": ("no_reconcile_block", "present", _text(BLOCK, '{"code":"X"}')),
     "block-a-dangling-link": ("no_reconcile_block", "present", _link(BLOCK)),
@@ -1256,6 +1260,56 @@ def test_the_previous_session_comes_from_the_calendar_not_from_the_newest_file(w
     doc = w.decision()
     assert reds(doc) == ["previous_reconcile_ok", "not_suspended"]
     assert doc["evidence"]["previous_reconcile_ok"]["of"] == PREV
+
+
+AUTUMN, SPRING = (
+    "2026-11-01",
+    "2027-03-14",
+)  # the clocks change: New York is UTC-5 at 16:00 on the first, UTC-4 on the second
+
+
+@pytest.mark.parametrize(
+    ("day", "prev", "ran_at", "good"),
+    [
+        # a full day before it
+        ("2026-12-29", "2026-12-28", "2026-12-28T15:59:59-05:00", False),
+        ("2026-12-29", "2026-12-28", "2026-12-28T20:59:59.999999+00:00", False),
+        ("2026-12-29", "2026-12-28", "2026-12-28T16:00:00-05:00", True),
+        ("2026-12-29", "2026-12-28", "2026-12-28T00:10:00-05:00", False),
+        # a half day before it: its session is over at 13:00, and the job still runs at 16:45
+        (DAY, PREV, f"{PREV}T13:30:00-05:00", False),
+        (DAY, PREV, f"{PREV}T15:59:59-05:00", False),
+        (DAY, PREV, f"{PREV}T16:00:00-05:00", True),
+        # written after midnight for the day before, and days later
+        ("2026-12-29", "2026-12-28", "2026-12-29T00:10:00-05:00", True),
+        (DAY, PREV, "2026-12-26T09:00:00-05:00", True),
+        # the days the clocks change (Sundays: no real session, the arithmetic is what is tested)
+        ("2026-11-02", AUTUMN, "2026-11-01T20:59:59+00:00", False),
+        ("2026-11-02", AUTUMN, "2026-11-01T21:00:00+00:00", True),
+        ("2027-03-15", SPRING, "2027-03-14T19:59:59+00:00", False),
+        ("2027-03-15", SPRING, "2027-03-14T20:00:00+00:00", True),
+    ],
+)
+def test_the_reconcile_counts_only_when_it_ran_after_the_close_of_its_day(
+    tmp_path: Path, day: str, prev: str, ran_at: str, good: bool
+) -> None:
+    """At or after 16:00 New York on the session's own date, or later: an OK of a run by hand before that says nothing
+    about the day, and stands when the 16:45 run never wrote."""
+    w = World(tmp_path, day=day, prev=prev)
+    after = (dt.date.fromisoformat(day) + dt.timedelta(days=1)).isoformat()
+    w.env["STUB_CURL_ANSWER"] = calendar_answer(day, [prev, day, after])
+    w.edit(f"execution/eod/{prev}.json", ran_at=ran_at)
+    r = w.decide()
+    doc = w.decision()
+    assert doc["evidence"]["previous_reconcile_ok"]["of"] == prev, r.out
+    assert doc["items"]["previous_reconcile_ok"] is good and not (w.srv / HOST_MARKER).exists()
+    assert doc["evidence"]["previous_reconcile_ok"]["value"] == ("ok" if good else "before_close")
+
+
+def test_the_reconcile_job_runs_after_that_hour_on_every_weekday_half_days_too() -> None:
+    jobs = yaml.safe_load((ROOT / "jobs" / "execution.yaml").read_text())["jobs"]
+    (job,) = [j for j in jobs if j["name"] == "eod-reconcile"]
+    assert job["calendar"] == "Mon..Fri 16:45", "one time for every weekday, with no other for a half day"
 
 
 def test_a_bad_newest_file_of_a_day_without_a_session_does_not_matter(w: World) -> None:
