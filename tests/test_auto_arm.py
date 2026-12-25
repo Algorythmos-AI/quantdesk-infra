@@ -213,6 +213,9 @@ def calendar_answer(day: str, sessions: list[str] | None = None, code: int = 200
     return f"{json.dumps(body)}\n{code}"
 
 
+ACCOUNT = "owner/execution/account.env"  # the env_file of execution's compose services
+
+
 class Result:
     def __init__(self, w: World, rc: int, out: str) -> None:
         self.w, self.rc, self.out = w, rc, out
@@ -331,6 +334,7 @@ class World:
         pipe = {"slot": "pre-open", "session": d, "checked_at": iso(epoch(d, "08:56:30")), "fails": 0, "warns": 1}
         checks = [{"id": "radar.close", "detail": "ZZZQ 123.45"}]
         self.put(f"options-clone/var/pipeline-check/{d}-pre-open.json", {**pipe, "unreachable": [], "checks": checks})
+        self.put(ACCOUNT, "QD_ACCOUNT_REF=paper-main\n")
         self.put("policy/paper-figures.json", {"nonce": "ab" * 32, "arm": FIGURES})
         for app, (var, repo, container) in APPS.items():
             ref = f"ghcr.io/algorythmos-ai/{repo}@sha256:{hashlib.sha256(app.encode()).hexdigest()}"
@@ -457,6 +461,58 @@ def test_every_item_true_is_green_and_the_file_says_so(w: World) -> None:
     assert "session" not in doc
     assert doc["figures_sha256"] == FIGURES_SHA
     assert doc["ts"] == iso(w.now), "an aware time, now"
+
+
+def test_the_decision_names_the_account_the_order_service_is_given(w: World) -> None:
+    """The one label of execution's owner file, which its compose services are given; the api refuses a decision whose
+    label is not the request's. The items stay the twenty the api asks for."""
+    w.put(ACCOUNT, "# the paper period\n\nQD_ACCOUNT_REF=other-label\n")
+    assert w.decide().rc == 0
+    assert w.decision()["account_ref"] == "other-label" and list(w.decision()["items"]) == list(ITEMS)
+
+
+NO_ACCOUNT: dict[str, tuple[str | None, str]] = {
+    "no-file": (None, "missing"),
+    "empty-file": ("", "missing"),
+    "another-line-only": ("OTHER=paper-main\n", "missing"),
+    "commented-out": ("#QD_ACCOUNT_REF=paper-main\n", "missing"),
+    "empty-value": ("QD_ACCOUNT_REF=\n", "unreadable"),
+    "blank-value": ("QD_ACCOUNT_REF=  \n", "unreadable"),
+    "two-values": ("QD_ACCOUNT_REF=paper-main\nQD_ACCOUNT_REF=live-main\n", "unreadable"),
+    "the-same-twice": ("QD_ACCOUNT_REF=paper-main\nQD_ACCOUNT_REF=paper-main\n", "unreadable"),
+    "one-plain-one-exported": ("QD_ACCOUNT_REF=paper-main\nexport QD_ACCOUNT_REF=live-main\n", "unreadable"),
+    "two-words": ("QD_ACCOUNT_REF=paper-main live-main\n", "unreadable"),
+    "a-number-not-a-label": ("QD_ACCOUNT_REF=pa-0000\n", "unreadable"),
+}
+
+
+@pytest.mark.parametrize("case", NO_ACCOUNT)
+def test_no_one_account_label_is_red_as_not_ready_and_the_log_says_why(w: World, case: str) -> None:
+    text, why = NO_ACCOUNT[case]
+    if text is None:
+        (w.srv / ACCOUNT).unlink()
+    else:
+        w.put(ACCOUNT, text)
+    r = w.decide()
+    doc = w.decision()
+    assert r.rc == 3 and reds(doc) == ["gateway_ready"] == doc["red"] and len(doc["items"]) == 20
+    assert doc["account_ref"] is None and doc["evidence"]["gateway_ready"]["value"] == f"account_{why}"
+    assert f"owner/execution/account.env: the account label is {why}" in r.out
+    assert "pa-0000" not in r.out + json.dumps(doc), "what is there instead is not copied"
+
+
+def test_an_account_file_that_is_a_link_is_not_followed(w: World) -> None:
+    real = w.put("elsewhere", "QD_ACCOUNT_REF=paper-main\n")
+    (w.srv / ACCOUNT).unlink()
+    (w.srv / ACCOUNT).symlink_to(real)
+    assert w.decide().rc == 3 and w.decision()["account_ref"] is None
+
+
+def test_a_gateway_that_is_not_ready_keeps_its_own_word_beside_a_missing_label(w: World) -> None:
+    (w.srv / ACCOUNT).unlink()
+    w.health(status="down")
+    r = w.decide()
+    assert w.decision()["evidence"]["gateway_ready"]["value"] == "down" and "the account label is missing" in r.out
 
 
 def test_every_item_is_in_the_file_with_its_value_its_source_and_its_age(w: World) -> None:
@@ -1118,7 +1174,7 @@ def test_the_close_is_a_time_with_an_offset_today_and_is_written_as_the_calendar
     assert (doc["session_kind"], doc["session_close"]) == ("full", f"{DAY}T21:00:00+00:00")
     assert set(doc) == {
         *("schema", "ny_date", "ts", "green", "red", "session_kind", "session_close"),
-        *("figures_sha256", "items", "evidence"),
+        *("account_ref", "figures_sha256", "items", "evidence"),
     }, "flat fields, and no other"
 
 
@@ -2164,6 +2220,18 @@ def test_one_unit_runs_every_step_and_one_timer_starts_it() -> None:
     assert "OnCalendar=Mon..Fri 09:40:00 America/New_York" in timer.splitlines()
     assert "Unit=qd-auto-arm.service" in timer.splitlines() and "AccuracySec=1s" in timer.splitlines()
     assert sorted(p.name for p in (ROOT / "systemd").glob("*arm*")) == ["qd-auto-arm.service", "qd-auto-arm.timer"]
+
+
+def test_the_unit_is_skipped_when_the_checkout_does_not_have_the_program() -> None:
+    """An older checkout installed over this one leaves the unit, its timer and the program in place beside an older
+    library. The program in the checkout is what is gone then, with the compose service: a condition that does not hold
+    skips the unit, which is no failure and pages nothing. The installed copy proves nothing."""
+    service, _ = units()
+    found = [x for x in service.split("[Service]")[0].splitlines() if x.startswith("Condition")]
+    lib = (ROOT / "bin" / "qd-lib.sh").read_text()
+    assert 'QD_ROOT="${QD_ROOT:-/srv/quantdesk}"' in lib and 'QD_INFRA="${QD_INFRA:-$QD_ROOT/infra}"' in lib
+    assert found == ["ConditionPathExists=/srv/quantdesk/infra/bin/qd-auto-arm"]
+    assert (ROOT / "bin" / "qd-auto-arm").is_file()
 
 
 def test_no_job_file_gives_the_decision_the_request_or_the_confirmation_a_timer_of_its_own() -> None:
