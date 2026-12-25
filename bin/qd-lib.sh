@@ -157,25 +157,28 @@ QD_QUIET_FILE="$QD_ROOT/owner/quiet-hours.env"      # one line, written by the o
 QD_PAGE_DANGER=no                                   # set by the caller of a page, for that page; never from outside
 QD_LIFE_S=60                                        # an order service that wrote no health for longer is not alive (its own rule)
 
-# qd_quiet_state: prints quiet or sounds (inside or outside the owner's quiet hours), none (no file) or unreadable. The file's one line is QD_QUIET_HOURS=HH:MM-HH:MM Area/City: from
-# the first time up to, not including, the second, on the clock of that zone, over midnight when the first is the later.
-# Anything else (a link, two lines, equal times, a zone the host does not know, no time) is unreadable. Never fails.
+# qd_quiet_state: prints quiet or sounds (inside or outside the owner's quiet hours), none (no file) or unusable. The
+# file's one line is QD_QUIET_HOURS=HH:MM-HH:MM Area/City: from the first time up to, not including, the second, on the
+# clock of that zone, over midnight when the first is the later. The apps take the same line by the same rule
+# (quantdesk-api quiet.py): a zone with a slash that the machine knows, more than 0 and at most 12 hours from start to
+# end (longer is the day: they were swapped). Anything else, a link, two lines or no time, is unusable. Never fails.
 qd_quiet_state() {
   if [[ ! -e "$QD_QUIET_FILE" && ! -L "$QD_QUIET_FILE" ]]; then echo none; return 0; fi
-  if ! _qd_quiet_read; then echo unreadable; fi
+  if ! _qd_quiet_read; then echo unusable; fi
   return 0
 }
 _qd_quiet_read() {
-  local line now from to
+  local line now from to span LC_ALL=C
   [[ -f "$QD_QUIET_FILE" && ! -L "$QD_QUIET_FILE" ]] || return 1
   line=$(grep '^QD_QUIET_HOURS=' "$QD_QUIET_FILE" 2>/dev/null) || return 1       # two lines never match below
   [[ "$line" =~ ^QD_QUIET_HOURS=([01][0-9]|2[0-3]):([0-5][0-9])-([01][0-9]|2[0-3]):([0-5][0-9])\ ([A-Za-z_]+(/[A-Za-z0-9_+-]+)+)$ ]] || return 1
   from=$(( 10#${BASH_REMATCH[1]}${BASH_REMATCH[2]} )); to=$(( 10#${BASH_REMATCH[3]}${BASH_REMATCH[4]} ))
+  span=$(( ((10#${BASH_REMATCH[3]} - 10#${BASH_REMATCH[1]}) * 60 + 10#${BASH_REMATCH[4]} - 10#${BASH_REMATCH[2]} + 1440) % 1440 ))
   [[ -f "/usr/share/zoneinfo/${BASH_REMATCH[5]}" ]] || return 1                  # date takes an unknown zone for UTC
   now=$(TZ="${BASH_REMATCH[5]}" date '+%H%M' 2>/dev/null) || return 1
   [[ "$now" =~ ^[0-2][0-9][0-5][0-9]$ ]] || return 1
   now=$(( 10#$now ))
-  (( from != to )) || return 1
+  (( span > 0 && span <= 720 )) || return 1
   if (( (from < to && now >= from && now < to) || (from > to && (now >= from || now < to)) )); then echo quiet
   else echo sounds; fi
 }
@@ -187,7 +190,7 @@ qd_quiet_text() {
     quiet) echo "set; now: quiet" ;;
     sounds) echo "set; now: with sound" ;;
     none) echo "none: every page rings" ;;
-    *) echo "NOT READABLE: every page rings" ;;
+    *) echo "NOT USABLE: every page rings" ;;
   esac
 }
 
@@ -204,7 +207,8 @@ qd_trade_state() {
   now=$(date +%s 2>/dev/null) || now=""
   if [[ ! "$now" =~ ^[0-9]{9,11}$ || ! -f "$view" || -L "$view" ]]; then echo unknown; return 0; fi
   # shellcheck disable=SC2016
-  got=$(timeout 5 head -c 65536 "$view" 2>/dev/null | timeout 5 jq -r --argjson now "$now" "$QD_JQ_TIME"'
+  got=$(timeout 5 head -c 65536 "$view" 2>/dev/null | timeout 5 jq -rs --argjson now "$now" "$QD_JQ_TIME"'
+    (if length == 1 then .[0] else error("not one document") end) |
     def count: type == "number" and . >= 0 and . == floor;
     if type == "object" and .schema == "quantdesk-execution/flat-view@1" and (.positions | count) and (.working_orders | count)
     then (.as_of | qd_epoch) as $t
@@ -233,8 +237,8 @@ qd_life_age() {
   now=$(date +%s 2>/dev/null) || return 0
   [[ "$now" =~ ^[0-9]{9,11}$ && -f "$f" && ! -L "$f" ]] || return 0
   # shellcheck disable=SC2016
-  timeout 5 head -c 1048576 "$f" 2>/dev/null | timeout 5 jq -r --argjson now "$now" "$QD_JQ_TIME"'
-    (.ts | qd_epoch) as $t | if $t == null or $t - $now > 5 then empty else [$now - $t, 0] | max end' 2>/dev/null || true
+  timeout 5 head -c 1048576 "$f" 2>/dev/null | timeout 5 jq -rs --argjson now "$now" "$QD_JQ_TIME"'
+    (if length == 1 then .[0] else error("not one document") end) | (.ts | qd_epoch) as $t | if $t == null or $t - $now > 5 then empty else [$now - $t, 0] | max end' 2>/dev/null || true
 }
 
 # qd_down_word <app>: what a page saying that <app> is down puts in QD_PAGE_DANGER. Only the order service's can be danger.

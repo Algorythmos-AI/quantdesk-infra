@@ -141,7 +141,13 @@ process that dies, sends nothing, so both checks page after their grace.
 
 ### Integrations: which checks ring Pushover
 
-**Since the owner's decision of 2026-12-25 only `qd-trade-open` keeps Pushover**; every other check goes to Telegram and
+**Since the owner's decision of 2026-12-25 only `qd-trade-open` keeps Pushover**, and `qd-api-desk-watch` until
+`qd-trade-open` is live and has been seen to ring (it says `POSITION_UNPROTECTED`, and `SNAPSHOT_STALE` while a trade is
+held; it also fails while armed and flat, which is no danger). With a trade open and the order service silent or dead,
+the host pages 300 to 330 s after its last life sign and `qd-trade-open` rings at most 360 s after it; with the whole
+server dead it rings at most 300 s later, and healthchecks.io's own delay comes on top. Not covered: the whole server dead within 30 s of the first order after being
+flat, and `POSITION_UNPROTECTED`, which is the order service's own alarm
+([../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md), "When it rings"). Every other check goes to Telegram and
 email ([../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md), part A, not done yet). The table below is what
 holds until then, and what "Owner steps" 4 sets up.
 

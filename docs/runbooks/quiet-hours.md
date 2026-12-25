@@ -15,10 +15,14 @@ QD_QUIET_HOURS=<START>-<END> <Area/City>
 ```
 
 Times are `HH:MM`, from the start up to, not including, the end, on the clock of that zone, summer and winter. A start
-later than the end passes midnight. There is no default. Without the file, or with a line that is not exactly this (two
-lines, quotes, equal times, a zone the host does not know), every page rings. The host reads the file at every page.
-Execution, the api and market-data get the same file as an environment file, when their containers are next created;
-each app applies it from the release that knows it.
+later than the end passes midnight. The zone has a slash (`Etc/UTC`, not `UTC`) and exists on the machine; from start to
+end is more than 0 and at most 12 hours, so start and end swapped is refused. There is no default. Without the file, or
+with a line that is not exactly this (two lines, quotes, a second space), there are no quiet hours: every page rings,
+and `qd-status` says `NOT USABLE`. The host and the apps hold one rule and one table of good and bad settings.
+
+The one file reaches the host's pages at every page; and as an environment file execution's service and its jobs, the
+api's `api` and `job` services, and market-data's service and jobs. **A service keeps the value it was started with**:
+after a change it must be created again. A job reads it at each run. Each app applies it from the release that knows it.
 
 **A page of the host** (`qd_page`) that is not danger goes out in those hours on the same channels, under the same word
 and as often as before, at Pushover's priority -1 and with Telegram's `disable_notification`.
@@ -48,6 +52,26 @@ minute, all week) tells it one word:
 | a trade open or not known, and the order service alive | `start`, every time |
 | flat | a success ping ("done"), then once an hour |
 | the order service not alive, and not flat | nothing. If the last word was "done", one `start`, so that the clock runs |
+
+### When it rings, if the order service or the server dies with a trade open
+
+Counted from the programs and tested with their clocks; healthchecks.io's own delay after the grace is not measured.
+
+| What dies | Who tells | After |
+|---|---|---|
+| the order service is silent or dead, the server lives | the host's own page (`qd-trade-watch`, rings) | 300 to 330 s after its last life sign |
+| the same | the check: the last `start` is sent at most 60 s after the last life sign, then the grace runs | at most 360 s after its last life sign |
+| the order service dies between an entry and the first `start` | the order is in the journal before it is sent, so the next look (at most 30 s) finds "not known" and sends one `start`; then the host's page as above | check: at most 330 s after the entry |
+| the whole server, which is the one that pings | the check alone: the last `start` was at most 30 s before | at most 300 s |
+| `qd-trade-watch` alone (its timer off, or failing) | the check alone | at most 300 s |
+| the whole server, within 30 s of the first order after being flat | **nobody, by this check**: the last word was "done" | not covered |
+
+In the last case the checks that hear a dead server by its silence (`qd-execution`, `qd-api-desk-watch`) still speak:
+with sound as long as they keep Pushover, without it afterwards. The broker holds the stop meanwhile.
+
+`qd-api-desk-watch` also says `POSITION_UNPROTECTED`. The new check does **not** cover that word: an order service that is
+alive and cannot protect a position raises its own alarm, which rings. After step C4 a position that is unprotected
+while the order service's own alarm is broken too makes no sound at night.
 
 After a `start` with no word following, healthchecks.io rings when the grace has passed. So a dead server and a dead
 order service both ring while a trade is open, and while flat neither does. After a gap the watch sends "done" and then
@@ -81,9 +105,11 @@ Do the next step only when the last one passed. Flat, nothing armed, outside the
    choice. Proposed: change `qd-drill`, since step C2 proves the same ring. Name and slug `qd-trade-open`, kind Simple,
    period **365 days**, grace **5 minutes**, not paused.
    *Pass:* the project shows `qd-trade-open` with "365 days" and "5 minutes".
-2. **Pushover on this check only.** On `qd-trade-open` switch Pushover (emergency priority) on. On every other check
-   switch Pushover off, and leave Telegram and email on.
-   *Pass:* in the list of checks the Pushover icon is lit on one row, `qd-trade-open`.
+2. **Pushover on two checks only.** On `qd-trade-open` switch Pushover (emergency priority) on. On `qd-api-desk-watch`
+   leave it on until step C4: until the new check has been seen to ring, it is the one that says that a held position is
+   not protected, or that the order service is silent. On every other check switch Pushover off, and leave Telegram and
+   email on.
+   *Pass:* in the list of checks the Pushover icon is lit on two rows, `qd-trade-open` and `qd-api-desk-watch`.
 3. **Its "up again" message without sound.** In Integrations, open the Pushover integration: the priority for "down"
    is emergency; if there is one for "up", set the lowest.
    *Pass:* the integration's page shows both.
@@ -116,7 +142,7 @@ Do the next step only when the last one passed. Flat, nothing armed, outside the
    sudo qd-status | grep 'quiet hours'
    ```
 
-   *Pass:* `quiet hours  set; now: with sound` by day (`now: quiet` inside the hours). `NOT READABLE` or `none`: every
+   *Pass:* `quiet hours  set; now: with sound` by day (`now: quiet` inside the hours). `NOT USABLE` or `none`: every
    page rings; go back to step 1.
 4. After the apps' containers were created again by their release, see that they hold it. **Untried.** Once for each:
 
@@ -154,6 +180,9 @@ Do the next step only when the last one passed. Flat, nothing armed, outside the
    ```
 
    *Pass:* the check is green again, and nothing makes a sound.
+4. Only after steps 1 to 3 passed: on the website switch Pushover off on `qd-api-desk-watch`, and leave Telegram and
+   email on.
+   *Pass:* the Pushover icon is lit on one row, `qd-trade-open`.
 
 ## The undo
 
