@@ -107,7 +107,8 @@ Every service, without exception (checked by `ci/check-compose-hardening.py`):
 a fixed non-root `user`; memory, CPU and pids limits; `logging: local` with rotation (10 MB × 5); a healthcheck
 (the image's own `HEALTHCHECK` test for the app images, explicit for the infra images); no published port; secrets
 as file mounts only (`/run/secrets/<name>`); long-running services `restart: unless-stopped`. The `job` services
-sit behind the `jobs` profile, so `up` never starts them; their memory limit is the job's `memory_max`.
+sit behind the `jobs` profile, so `up` never starts them; their memory limit is the job's `memory_max`. So does
+execution's one-shot `auto-arm`, which only `qd-auto-arm` starts.
 
 ### Networks
 
@@ -115,7 +116,7 @@ sit behind the `jobs` profile, so `up` never starts them; their memory limit is 
 
 | Network | Subnet | Internal | Members (address) |
 |---|---|---|---|
-| `qd-internal` | `<qd-internal subnet>` | yes | fixed addresses: egress-proxy, postgres, api, console, cloudflared, api job, execution, market-data, market-data job, execution job |
+| `qd-internal` | `<qd-internal subnet>` | yes | fixed addresses: egress-proxy, postgres, api, console, cloudflared, api job, execution, market-data, market-data job, execution job, execution's `auto-arm` (in no proxy rule) |
 | `qd-engines` | `<qd-engines subnet>` | yes | fixed addresses: api, execution, market-data; engine jobs and execution's job take any free address |
 | `qd-egress` | `<qd-egress subnet>` | no | fixed addresses: egress-proxy, cloudflared |
 

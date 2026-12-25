@@ -1,8 +1,12 @@
 # The night's automatic paper arming: the host side
 
 **State: built, not installed, never run on the host.** The owner's decision record that permits automatic
-arming is not accepted yet, and the api and execution do not provide their side yet ("What the other services must
+arming is not accepted yet, and no released api or execution provides its side yet ("What the other services must
 provide", below). Until both are there, every night this unit runs ends "did not arm", with its one message.
+
+**Installed before the rest is there it does no harm.** While the api, execution's program, the key, the standing yes
+or the outside check is missing, a night is red: no request, one message at normal priority with the reasons, exit 0,
+no page.
 
 Paper account only. The host never arms anything: it decides whether the night is green, starts the requester's own
 container once, confirms, and tells the outcome. The api and execution check the night again on their side.
@@ -59,10 +63,48 @@ no free check, and which one is freed for this is the owner's decision. The name
 QD_AUTO_ARM_CHECK=<the check's slug>
 ```
 
-Schedule `40 9 * * 1-5` in America/New_York, grace 25 minutes (the last ping of a night is at 10:03). Without the file,
-or with a name that is not a slug, the unit sends no ping and fails every night, which pages. The check must reach
+Schedule `40 9 * * 1-5` in America/New_York, grace 25 minutes (the last ping of a night is at 10:03). **Without the
+file** (not set up yet) no ping is sent, and a closed day or a "did not arm" whose message was accepted ends well; an
+armed night without it, or a message not accepted, fails the unit, which pages. **With a name in it that is not a
+slug** every night fails and pages: a setting that is there must work. So write the file before the standing yes is
+given: until then nothing outside the host notices a night that never ran. The check must reach
 the owner by a channel that does not depend on the host's pager credentials: it is what speaks when the message could
 not be sent.
+
+## Before the install, in this order
+
+1. **The key's name in Secret Manager**: `qd-execution-auto-arm-key` created and bound to the host's account, even with
+   no value yet, BEFORE this checkout reaches the host. A name that does not exist answers 403, which refuses the whole
+   render: every render pages, and after a reboot `/run` holds no secret and no container starts
+   ([../secrets.md](../secrets.md), the binding). A name with no version is fine: no file is written, and only the
+   requester's container cannot start.
+2. The checkout, `sudo qd-install-units`, then `sudo systemctl start qd-secrets.service` and a look at its result.
+3. The same key under the id `auto-arm` in `qd-api-ingest-keys`, and in the api's scopes `auto-arm` with control
+   `auto_arm` and read `control`. Nothing else.
+4. api and execution recreated by their next deploy: only then do they have the decisions folder.
+5. `/etc/quantdesk/auto-arm` with the outside check's name. The standing yes last.
+
+The timer is new, so installing it starts nothing: it first runs at the next weekday 09:40 New York. A timer that was
+stopped by hand and is enabled again may run its service at once; for this one, outside 09:40 to 09:54 on a session
+day, that run requests nothing.
+
+## Switching it off, without an install
+
+```
+sudo systemctl disable --now qd-auto-arm.timer
+sudo systemctl stop qd-auto-arm.service      # only if it is running now
+```
+
+Nothing else starts the unit and nothing else reads what it writes except the api and execution, for which no decision
+and no confirmation mean no automatic arming. Everything else goes on working. An outside check, once named, must be
+paused by the owner: it alarms on the silence. This does not end an arming already given: that is `disarm` or the kill
+switch.
+
+- The next `qd-install-units` of a checkout that has the timer switches it on again. To keep it off, disable it again
+  after the install.
+- **Going back to an older checkout: disable the timer FIRST.** `qd-install-units` does not remove a unit of
+  `systemd/` that the older checkout does not have: the timer would stay on with a program that no longer fits the
+  older `qd-lib.sh`, and fail, and page, every weekday. After the disable the files left behind start nothing.
 
 ## Suspended: two markers, one rule
 
@@ -98,12 +140,16 @@ owner on its own channel.
 
 Nothing here invents the other side; each item is red, or the outcome not established, until it exists.
 
-- **A compose service `auto-arm` in `qd-execution`**: the requester's container, with its own key, the decisions
-  folder mounted read-only. Two commands, run as `qd-job execution <name> auto-arm <name>`:
-  `auto-arm-request` sends the one request and prints one word on its last line (`armed`, `refused`, `unclear`,
-  `window`, `already_sent`, `red`); `auto-arm-state` prints one JSON line,
-  `quantdesk/auto-arm-state@1`: `ny_date`, `ts` (when the api answered), `granted`, `granted_at`,
-  `grant_figures_sha256`, `night` {`attempted`, `refused`, `armed`, `taken`, `judged`}, and optionally `outcome`.
+- **The requester's program**, in execution's image as `python -m quantdesk_execution.auto_arm`. The container is the
+  compose service `auto-arm` of `compose/qd-execution.yaml`: its own key and nothing else secret, one fixed address no
+  proxy rule names, the decisions folder read-only, never started by `up` and never restarted. Two arguments:
+  `request` sends the one request, inside its own window and once a night by its own mark in
+  `/srv/quantdesk/auto-arm/requester`, and prints one JSON line whose `result` is kept for the record (`requested`,
+  `refused`, `unclear`, `already_sent`, `outside_window`, `no_decision`, `mark_unreadable`, `mark_unwritable`); it
+  decides nothing. `state` prints one JSON line, `quantdesk/auto-arm-state@1`: `ny_date`, `ts` (when the api
+  answered), `granted`, `granted_at`, `grant_figures_sha256`, `night` {`attempted`, `refused`, `armed`, `taken`,
+  `judged`}, and optionally `outcome`. **`granted_at` is needed for the host's marker to end** (below): without it
+  the marker stays, and every night stays red, until the owner removes the file.
 - **The api**: reads the day's decision itself; serves the state above, where `judged` is true only once it has applied
   its 09:59 rule to tonight's arming (kept because execution reported it taken, or withdrawn); hashes the grant's six
   figures by core's canonical JSON, as `qd-arm-decide` does; does not use the night's one attempt up on a request
