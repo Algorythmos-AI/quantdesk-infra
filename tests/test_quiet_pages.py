@@ -86,9 +86,11 @@ class Host:
         (self.exec / "flat-view.json").write_text(json.dumps(doc))
 
     def journal(self, *rows: tuple[str, int]) -> None:
-        """Rows of (schema, seconds ago). The first line of every journal is an old control record."""
+        """Rows of (schema, seconds ago), each with the time field of its contract: an intent has `created_at`, the
+        others `ts`. The first line of every journal is an old control record."""
         lines = [{"schema": "quantdesk/control@1", "ts": iso(self.now - 90_000)}]
-        lines += [{"schema": f"quantdesk/{s}@1", "ts": iso(self.now - ago)} for s, ago in rows]
+        for s, ago in rows:
+            lines.append({"schema": f"quantdesk/{s}@1", "created_at" if s == "intent" else "ts": iso(self.now - ago)})
         (self.exec / "journal" / "execution.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
 
     def flat(self) -> None:
@@ -337,6 +339,11 @@ def _order_just_before(h: Host) -> None:
     h.journal(("order_event", 429))
 
 
+def _order_without_a_time(h: Host) -> None:
+    with (h.exec / "journal" / "execution.jsonl").open("a") as f:
+        f.write('{"schema": "quantdesk/order_event@1"}\n')
+
+
 def _only_new_lines(h: Host) -> None:
     """The last lines read are all later than the view: what stands before them was not looked at."""
     h.view(age=4000)
@@ -362,6 +369,7 @@ UNSAFE += (
     _order_just_before,
     _only_new_lines,
 )
+UNSAFE += (_order_without_a_time,)
 
 
 def _flat_for_days(h: Host) -> None:
