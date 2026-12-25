@@ -5,8 +5,8 @@ which rows the query picks and not only its text.
 
 Each line of the file is one row of the api's `audit` table: seq, ts, actor, action, account_ref and payload (an object
 here, stored as its JSON text as the api stores it). The query runs on sqlite, with the few Postgres forms it uses put
-in sqlite's terms. That is not Postgres: a mistake that only Postgres refuses is found by
-tests/test_rehearsal_postgres.py, not here. A form this file does not know is an error of sqlite, so the query then prints nothing and the test fails."""
+in sqlite's terms. That is not Postgres: a mistake that only Postgres refuses is found by test_rehearsal_postgres.py,
+not here. A form this file does not know is an error of sqlite, so the query then prints nothing and the test fails."""
 
 import datetime as dt
 import json
