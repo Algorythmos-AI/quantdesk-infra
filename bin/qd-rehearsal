@@ -532,11 +532,11 @@ mapfd() { printf '%s' "$map"; }   # a builtin: the map reaches jq only through t
 #           pattern for "a code" is not enough: a ticker or an option symbol can match one. A codes that is neither a
 #           list nor null is staged as "other";
 #   halted  written at the clone's last look: true, false or null, else "other".
-# bar, action, setup, side, already, reason, failed, contract_miss.reason and why.codes are staged as the desk wrote
-# them. A non-blank line that is not a JSON object refuses the staging wherever it stands in the file: it could hold a
-# ticker, and a line left out could turn a failed night into a passed one. jq reads the lines through `inputs` so that
-# the first such line ends the run with an error; a filter run once per line exits by its last line alone. Blank lines
-# stay (they are not counted).
+# bar, action, setup, side, already, reason, failed, the shock gate's paused_until, contract_miss.reason and why.codes
+# are staged as the desk wrote them. A non-blank line that is not a JSON object refuses the staging wherever it stands
+# in the file: it could hold a ticker, and a line left out could turn a failed night into a passed one. jq reads the
+# lines through `inputs` so that the first such line ends the run with an error; a filter run once per line exits by
+# its last line alone. Blank lines stay (they are not counted).
 for n in lab.jsonl clone-decisions.jsonl; do
   [[ -f "$new/$n" ]] || continue
   jq -n -R -r '
