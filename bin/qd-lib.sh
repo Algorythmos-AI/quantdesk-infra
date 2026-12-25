@@ -216,10 +216,11 @@ qd_trade_state() {
   # shellcheck disable=SC2016
   got=$(timeout 5 tail -n 200 "$journal" 2>/dev/null | timeout 5 jq -Rrs --argjson since "$(( ${got#flat } - 30 ))" "$QD_JQ_TIME"'
     split("\n") as $l
-    | [$l[:-1][] | (try fromjson catch null) | if type == "object" then {s: .schema, t: (.ts | qd_epoch)} else {t: null} end] as $r
-    | if ($r | length) == 0 or $l[-1] != "" or any($r[]; .t == null) then "unknown"
-      elif ($r | length) >= 200 and $r[0].t > $since then "unknown"
-      elif any($r[]; .t > $since and .s != "quantdesk/control@1" and .s != "quantdesk/intent@1") then "unknown"
+    | [$l[:-1][] | (try fromjson catch null) | if type == "object"
+        then {step: (.schema != "quantdesk/control@1" and .schema != "quantdesk/intent@1"), t: ((.ts // .created_at) | qd_epoch)}
+        else {step: true, t: null} end] as $r
+    | if ($r | length) == 0 or $l[-1] != "" or any($r[]; .step and (.t == null or .t > $since)) then "unknown"
+      elif ($r | length) >= 200 and all($r[]; .t == null or .t > $since) then "unknown"
       else "flat" end' 2>/dev/null) || got=""
   if [[ "$got" == flat ]]; then echo flat; else echo unknown; fi
   return 0
