@@ -44,6 +44,9 @@
 # day, and a did_not_arm whose message was accepted, end with exit 0 too (ping "not_set_up"). Installed before the api,
 # the order service and the owner's yes are there, a night is one message and no page. An arming is never quiet that way.
 #
+# One run at a time: the whole run holds one lock (qd_arm_alone), taken before anything is read or removed. A second run
+# does nothing, sends nothing, writes nothing and ends with exit 0, and `stopped` says nothing while a run holds the lock.
+#
 # A red decision is final for the night: started again, the unit reads it and does not measure again. No argument but
 # `stopped`, no switch, and no setting from the environment.
 set -uo pipefail
@@ -130,6 +133,9 @@ confirmed() {
 # now_today: the New York time, read again. Fails when it cannot be read or the day is no longer the run's day.
 now_today() { qd_ny_now && [[ "$QD_NY_DAY" == "$day" ]]; }
 
+# pause <seconds>: a sleep that does not hold the night's lock when this run is killed.
+pause() { sleep "$1" 7>&-; }
+
 # wait_until <seconds of the day>: fails when the time is lost on the way. The time is read again after every sleep.
 wait_until() {
   local left
@@ -137,7 +143,7 @@ wait_until() {
     now_today || return 1
     left=$(( $1 - QD_NY_SOD ))
     (( left > 0 )) || return 0
-    sleep "$left" || return 1
+    pause "$left" || return 1
   done
 }
 
@@ -299,6 +305,16 @@ did_not_arm_as_decided() {
 }
 
 # ---- the start
+qd_arm_alone; alone=$?
+if (( alone == 1 )); then
+  qd_log "another run holds the night's lock: nothing is done here"
+  exit 0
+fi
+if (( alone != 0 )) && [[ "$mode" == night ]]; then
+  qd_log "the night's lock cannot be made: nothing is measured, requested or recorded"
+  if check_name; then qd_hc "$CHECK" fail; fi
+  exit 1
+fi
 if ! qd_ny_now; then
   qd_log "the New York time cannot be read"
   if check_name; then qd_hc "$CHECK" fail; fi
@@ -412,8 +428,8 @@ if [[ "$requested" == no ]]; then
     fi
     qd_log "$day: green; starting the requester, once"
     # a state read that was cut off may still hold the one address both runs have
-    timeout -k 2 10 docker rm -f qd-execution-auto-arm-state qd-execution-auto-arm-request >/dev/null 2>&1 </dev/null || true
-    answer=$(timeout -k 5 120 "$BIN/qd-job" execution auto-arm-request auto-arm request 2>/dev/null </dev/null) || true
+    timeout -k 2 10 docker rm -f qd-execution-auto-arm-state qd-execution-auto-arm-request >/dev/null 2>&1 </dev/null 7>&- || true
+    answer=$(timeout -k 5 120 "$BIN/qd-job" execution auto-arm-request auto-arm request 2>/dev/null </dev/null 7>&-) || true
     # shellcheck disable=SC2016
     word=$(printf '%s\n' "$answer" | sed -n '$p' | jq -r '
       if type == "object" and (.result | IN("requested", "refused", "unclear", "already_sent", "outside_window",
@@ -434,7 +450,7 @@ if ! confirmed; then
   v=$(verdict)
   if [[ "$v" == "green "* ]]; then
     sha="${v#green }"
-    [[ "$fresh" == yes ]] && { sleep "$CONFIRM_EVERY" || true; }
+    [[ "$fresh" == yes ]] && { pause "$CONFIRM_EVERY" || true; }
     while now_today && (( QD_NY_SOD <= CONFIRM_LAST )); do
       look="wait"
       if state=$(qd_arm_state "$BIN") && now_today; then
@@ -469,7 +485,7 @@ if ! confirmed; then
         fi
         break
       fi
-      sleep "$CONFIRM_EVERY" || break
+      pause "$CONFIRM_EVERY" || break
     done
   else
     qd_log "$day: the decision does not read green any more: no confirmation"
@@ -510,7 +526,7 @@ while :; do
   now_today || break
   (( QD_NY_SOD < GIVE_UP )) || break
   left=$(( GIVE_UP - QD_NY_SOD )); (( left < OUTCOME_EVERY )) || left="$OUTCOME_EVERY"
-  sleep "$left" || break
+  pause "$left" || break
 done
 
 case "$night" in

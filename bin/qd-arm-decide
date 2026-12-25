@@ -64,7 +64,8 @@
 # Prints one word and exits: green 0, red 3, closed 4 (a day without a session: NO decision is written, and one of
 # today from an earlier run is removed). Anything else (5: the time cannot be read, or the file cannot be written; 2:
 # usage) is not a decision; there is then no file for today, which the requester reads as red.
-# Every run measures again and replaces the day's file whole. No argument, no switch.
+# Every run measures again and replaces the day's file whole. One run at a time, under the lock of the whole night
+# (qd_arm_alone): started by hand while qd-auto-arm runs, it measures, removes and writes nothing. No argument, no switch.
 set -uo pipefail
 QD_PROG=qd-arm-decide
 # shellcheck source=bin/qd-lib.sh
@@ -173,6 +174,7 @@ compose_ps() {
 }
 
 # ---- the day, and whether it has a session
+qd_arm_alone || undecided "another run is measuring or doing the night, or the lock cannot be made"
 qd_ny_now || undecided "the New York time cannot be read"
 day="$QD_NY_DAY"
 out_file="$QD_ARM_DECISIONS/$day.json"

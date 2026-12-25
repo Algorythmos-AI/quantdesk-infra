@@ -777,6 +777,25 @@ QD_ARM_SUSPENDED="$QD_ARM_DIR/suspended"     # root's own marker: a session with
 QD_ARM_FRESH_S=60                            # a live document older than this is stale (the gateway's own rule)
 QD_ARM_AHEAD_S=5                             # ... and one stamped further ahead of the clock than this is not believed
 
+# qd_arm_alone: one run at a time. Takes the night's one lock for this process, on descriptor 7, held until it ends;
+# taken before anything is read or removed. The holder writes its process id into the lock file: qd-arm-decide, when
+# qd-auto-arm itself started it, finds its parent's id there and shares the descriptor it inherited; started by hand
+# during a night it does not get the lock. Returns 1 when another run holds the lock, 2 when the lock cannot be made
+# (then there is no night either). What a run starts and may outlive it (a sleep, a container's client) is started with
+# 7>&-, so that a run that was killed leaves no lock behind.
+qd_arm_alone() {
+  local lock="$QD_RUN/auto-arm.lock"
+  if [[ -f "$lock" && ! -L "$lock" && "$(sed -n 1p "$lock" 2>/dev/null)" == "$PPID" ]] && { : >&7; } 2>/dev/null; then
+    flock -n 7 && return 0
+    return 1
+  fi
+  install -d -m 0755 "$QD_RUN" 2>/dev/null || return 2
+  [[ ! -L "$lock" ]] && ( : >> "$lock" ) 2>/dev/null || return 2
+  exec 7>>"$lock"
+  flock -n 7 || return 1
+  printf '%s\n' "$$" > "$lock" 2>/dev/null || return 2
+}
+
 # jq: qd_epoch reads an ISO-8601 time with an offset (Z or +hh:mm), fractions dropped, as seconds; null for anything
 # else (a time without an offset is not a time). qd_nyday is the New York date of such seconds: run jq with
 # TZ=America/New_York for it.
@@ -832,8 +851,8 @@ qd_arm_folders() {
 qd_arm_state() {
   local out
   qd_arm_folders || return 1
-  timeout -k 2 10 docker rm -f qd-execution-auto-arm-state >/dev/null 2>&1 </dev/null || true
-  out=$(timeout -k 5 60 "$1/qd-job" execution auto-arm-state auto-arm state 2>/dev/null </dev/null) || return 1
+  timeout -k 2 10 docker rm -f qd-execution-auto-arm-state >/dev/null 2>&1 </dev/null 7>&- || true
+  out=$(timeout -k 5 60 "$1/qd-job" execution auto-arm-state auto-arm state 2>/dev/null </dev/null 7>&-) || return 1
   out=$(printf '%s\n' "$out" | sed -n '$p')
   [[ "$out" == "{"*"}" && ${#out} -le 2000 ]] || return 1
   printf '%s\n' "$out"
