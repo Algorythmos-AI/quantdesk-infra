@@ -8,7 +8,9 @@ the files execution does not write yet, the api's state) is a double here; none 
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import fcntl
 import hashlib
 import json
 import os
@@ -18,7 +20,7 @@ import socket
 import stat
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -183,6 +185,16 @@ CHRONYC = """#!/usr/bin/env bash
 [[ -f "$STUB_STATE/chrony" ]] || exit 1
 cat "$STUB_STATE/chrony"
 """
+FLOCK = """#!/usr/bin/env bash
+# Test double (macOS has no flock): `flock -n <descriptor>` takes a real lock. STUB_LOCKED=1: a deploy holds its lock,
+# which the decision asks for on descriptor 8.
+[[ "${STUB_LOCKED:-}" == 1 && "${*: -1}" == 8 ]] && exit 1
+exec python3 -c 'import fcntl, sys
+try:
+    fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(1)' "${*: -1}"
+"""
 SPY = """#!/usr/bin/env bash
 # Test double: the fail-open helper must never be asked; if it is, it says a session day is closed and leaves a mark.
 echo called >> "$STUB_STATE/session-today.called"
@@ -246,6 +258,7 @@ class World:
         for d in (self.srv, self.run_dir, self.etc, self.stub, self.bin):
             d.mkdir()
         doubles = {"date": DATE, "sleep": SLEEP, "docker": DOCKER, "systemctl": SYSTEMCTL, "chronyc": CHRONYC}
+        doubles["flock"] = FLOCK
         for name, text in {**doubles, "qd-session-today": SPY}.items():
             (self.bin / name).write_text(text)
             (self.bin / name).chmod(0o755)
@@ -2342,6 +2355,69 @@ def test_the_time_lost_while_waiting_starts_no_request(w: World) -> None:
     r = w.night()
     assert w.calls("auto-arm-request") == 0 and w.outcome()["reasons"] == ["time_unreadable"]
     assert len(r.telegram) == 1
+
+
+# ---- one run at a time: one lock over the whole run, taken before anything is read or removed
+
+
+@contextlib.contextmanager
+def another_run(w: World) -> Iterator[None]:
+    """Another run holds the night's lock."""
+    with (w.run_dir / "auto-arm.lock").open("a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def everything(w: World) -> dict[str, bytes]:
+    return {str(p.relative_to(w.srv)): p.read_bytes() for p in sorted(w.srv.rglob("*")) if p.is_file()}
+
+
+@pytest.mark.parametrize("at", ["09:30:00", "09:40:00", "09:50:00", "10:20:00"])
+def test_a_second_run_does_nothing_at_all_and_its_last_word_does_not_fail_the_first(w: World, at: str) -> None:
+    green_night(w)
+    assert w.decide().rc == 0
+    before, calls = everything(w), w.calls("auto-arm-state")
+    w.clock(at)
+    with another_run(w):
+        r = w.night()
+        assert r.rc == 0 and everything(w) == before and w.calls("auto-arm-state") == calls
+        r = w.run("qd-auto-arm", "stopped")
+        assert r.rc == 0 and everything(w) == before
+    assert (r.ok, r.fail) == (0, 0) and not r.telegram and not r.pushover and not r.hosts
+    assert w.calls("auto-arm-request") == 0
+
+
+def test_the_last_word_of_a_run_that_died_is_a_failure_once_no_run_holds_the_lock(w: World) -> None:
+    with another_run(w):
+        assert w.run("qd-auto-arm", "stopped").fail == 0
+    assert w.run("qd-auto-arm", "stopped").fail == 1
+
+
+def test_a_run_started_by_hand_while_the_night_waits_leaves_the_night_as_it_is(w: World) -> None:
+    """The whole program twice, not a stand-in for the lock: the second starts in the first one's first wait."""
+    green_night(w)
+    unit, out = ROOT / "bin" / "qd-auto-arm", w.tmp / "second"
+    w.on_sleep(f"rm -f \"$0\"; '{unit}' > '{out}' 2>&1; echo \"rc $?\" >> '{out}'; '{unit}' stopped >> '{out}' 2>&1")
+    r = w.night()
+    assert "rc 0" in out.read_text() and w.calls("auto-arm-request") == 1
+    assert w.started_at("auto-arm-state")[:2] == ["09:40:00", "09:47:00"], "measured by the first run alone"
+    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0) and not r.telegram
+
+
+def test_a_decision_made_by_hand_during_a_run_removes_and_writes_nothing(w: World) -> None:
+    assert w.decide().rc == 0
+    before = everything(w)
+    with another_run(w):
+        r = w.decide()
+    assert r.rc not in (0, 3, 4) and r.stdout == "" and everything(w) == before
+
+
+def test_no_lock_no_night(w: World) -> None:
+    green_night(w)
+    (w.run_dir / "auto-arm.lock").mkdir()
+    r = w.night()
+    assert (r.rc, r.ok, r.fail) == (1, 0, 1) and w.calls("auto-arm-request") == 0
+    assert not (w.srv / "auto-arm").exists() and w.decide().rc not in (0, 3, 4)
 
 
 # ---- the unit's last word when its run ended some other way
