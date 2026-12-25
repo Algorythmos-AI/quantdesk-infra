@@ -720,13 +720,13 @@ check "R1-R5: the evidence staged field-filtered, the reconcile block only as pr
              deliveries: {serve: [{code: \"LATCH_UNPROTECTED\", channel: \"pushover\", accepted: true, ts: \"2026-12-21T15:10:02+00:00\", date: \"2026-12-21\"},
                                   {code: \"DISARMED_OWNER\", channel: \"telegram\", accepted: true, ts: \"2026-12-20T15:00:00+00:00\", date: \"2026-12-20\"},
                                   {code: \"LATCH_UNPROTECTED\", channel: \"telegram\", accepted: false, ts: \"2026-12-21T15:10:03+00:00\", date: \"2026-12-21\"}], job: null},
-             journal_chain_ok: false}' \
+             journal_chain_ok: false, auto_first_night: null}' \
        '$STAGE/execution-evidence.json' >/dev/null && ! grep -rqE 'SYMX|\"b9\"|\"order\"|acct-x|1\.55' '$STAGE' \
     && jq -se 'map(select(.event == \"sent\"))[0] | .order_type == \"limit\" and .broker_status == \"accepted\"' '$STAGE/execution-orders.jsonl' >/dev/null"
 rm -rf "$T"
 setup; run "$LAB" "$D"
 check "R1-R5: none of execution's evidence files there: each null, the block absent, nothing refused" \
-  bash -c "test $rc = 0 && jq -e '. == {eod: null, reconcile_block: false, latch_unprotected: null, pager_check: null, pages: null, deliveries: {serve: null, job: null}, journal_chain_ok: false}' '$STAGE/execution-evidence.json' >/dev/null"
+  bash -c "test $rc = 0 && jq -e '. == {eod: null, reconcile_block: false, latch_unprotected: null, pager_check: null, pages: null, deliveries: {serve: null, job: null}, journal_chain_ok: false, auto_first_night: null}' '$STAGE/execution-evidence.json' >/dev/null"
 rm -rf "$T"
 setup; X="$QD_ROOT/execution"; mkdir -p "$X/eod"
 echo '{"code":"OK","compared":4,"date":"2026-12-21","mismatches":"none","orphans":0,"ran_at":"2026-12-21T21:45:02Z"}' > "$X/eod/$D.json"
@@ -770,6 +770,53 @@ rm -rf "$T"
 setup; X="$QD_ROOT/execution"; mkdir -p "$X/latches"; ln -s /etc/hostname "$X/latches/unprotected"; run "$LAB" "$D"
 check "R1-R5: an evidence file that is a symbolic link refuses, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
 rm -rf "$T"
+
+# ---- the rules of the automatic nights ----
+# The order service's mark of the first automatic night (its data folder's auto-arm-first-night: state, ny_date, ts),
+# staged as `auto_first_night` with its state and ts only. No file is null (no mark yet: the first night); a file that is
+# there and cannot be read as one, a link included, is "unreadable", never null and never a refused evening.
+mark_is() {   # mark_is <json>: staged, the key there, and exactly that value
+  [[ "$rc" == 0 ]] && jq -e --argjson w "$1" 'has("auto_first_night") and .auto_first_night == $w' "$STAGE/execution-evidence.json" >/dev/null
+}
+for state in pending passed; do
+  setup; echo '{"ny_date": "2026-12-18", "state": "'$state'", "ts": "2026-12-18T21:45:02.123456+00:00"}' > "$QD_ROOT/execution/auto-arm-first-night"
+  run "$LAB" "$D"
+  check "the first automatic night's mark, $state: its state and ts, nothing else" \
+    mark_is '{"state":"'$state'","ts":"2026-12-18T21:45:02.123456+00:00"}'
+  rm -rf "$T"
+done
+setup; run "$LAB" "$D"
+check "no mark of the first automatic night: the key is staged as null" mark_is null
+rm -rf "$T"
+OK_MARK='{"ny_date": "2026-12-18", "state": "passed", "ts": "2026-12-18T21:45:02+00:00"}'
+for bad in '' 'not json' '[]' '"passed"' '{"state":"passed"}' "$OK_MARK $OK_MARK" "${OK_MARK/passed/done}" "${OK_MARK/\"passed\"/true}" \
+           "${OK_MARK/2026-12-18T21:45:02+00:00/yesterday}" "${OK_MARK/T21:45:02+00:00/T21:45:02}" "${OK_MARK/\"ny_date\": \"2026-12-18\", /}" \
+           "${OK_MARK/\"ny_date\": \"2026-12-18\"/\"ny_date\": \"2026-12-21\"}" "$OK_MARK$(printf '%4096s' '')"; do
+  setup; printf '%s\n' "$bad" > "$QD_ROOT/execution/auto-arm-first-night"; run "$LAB" "$D"
+  check "a mark of another shape (${bad:0:72}): unreadable, the evening goes on" mark_is '"unreadable"'
+  rm -rf "$T"
+done
+setup; echo "$OK_MARK" > "$T/mark"; ln -s "$T/mark" "$QD_ROOT/execution/auto-arm-first-night"; run "$LAB" "$D"
+check "a mark that is a symbolic link, though to a good one: unreadable, never read through" mark_is '"unreadable"'
+rm -rf "$T"
+setup; ln -s "$T/nowhere" "$QD_ROOT/execution/auto-arm-first-night"; run "$LAB" "$D"
+check "a mark that is a dangling link: unreadable, never null" mark_is '"unreadable"'
+rm -rf "$T"
+setup; mkdir "$QD_ROOT/execution/auto-arm-first-night"; run "$LAB" "$D"
+check "a folder where the mark should be: unreadable" mark_is '"unreadable"'
+rm -rf "$T"
+setup; mv "$QD_ROOT/execution" "$T/x"; ln -s "$T/x" "$QD_ROOT/execution"; run "$LAB" "$D"
+check "execution's data folder is a link: whether there is a mark is not known: unreadable, never null" mark_is '"unreadable"'
+rm -rf "$T"
+if [[ "$(/usr/bin/id -u)" != 0 ]]; then   # root reads anything
+  setup; echo "$OK_MARK" > "$QD_ROOT/execution/auto-arm-first-night"; chmod 000 "$QD_ROOT/execution/auto-arm-first-night"; run "$LAB" "$D"
+  check "a mark that may not be read: unreadable" mark_is '"unreadable"'
+  rm -rf "$T"
+  setup; chmod 0311 "$QD_ROOT/execution"; run "$LAB" "$D"
+  check "execution's data folder cannot be listed: unreadable, never null" mark_is '"unreadable"'
+  chmod 0755 "$QD_ROOT/execution"; rm -rf "$T"
+fi
+# ---- end of the rules of the automatic nights ----
 
 setup; run
 check "no argument: usage, exit 2" bash -c "test $rc = 2 && grep -q usage '$T/out'"
