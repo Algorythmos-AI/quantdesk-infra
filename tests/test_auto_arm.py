@@ -1551,6 +1551,11 @@ def _night_of(late: Night) -> Change:
     return lambda w: green_night(w, late=late)
 
 
+def _let_go(w: World) -> None:
+    green_night(w)
+    w.state("late", night={**ARMED, "armed": False}, outcome="taken")
+
+
 def _then(*changes: Change) -> Change:
     def change(w: World) -> None:
         for c in changes:
@@ -1596,6 +1601,7 @@ ITEM_WORDS = {
 OTHER_WORDS: dict[str, tuple[str, Change]] = {
     "window_passed": ("arming window passed", _late("09:54:01")),
     "not_taken": ("arming not taken by 09:59", _night_of(WITHDRAWN)),
+    "let_go": ("taken, then let go before the check", _let_go),
     "request_refused": ("arm request refused", _night_of(REFUSED)),
     "not_requested": ("no arm request on record", _night_of({"judged": True})),
     "decision_unreadable": ("decision file not readable", _decision_unreadable),
@@ -1720,10 +1726,11 @@ ANSWERS = "requested refused unclear already_sent outside_window no_decision mar
 @pytest.mark.parametrize("word", ANSWERS)
 def test_whatever_the_requester_answered_an_arming_served_and_taken_after_0959_is_armed(w: World, word: str) -> None:
     green_night(w)
-    w.answer(word, None, "ZZZQ")
+    w.answer(word, None, "SETTINGS_CHANGED", "ZZZQ 123.45")
     r = w.night()
-    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0)
+    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0) and not r.telegram
     assert w.calls("auto-arm-request") == 1 and "ZZZQ" not in json.dumps(w.outcome())
+    assert w.outcome()["request_codes"] == ["SETTINGS_CHANGED"], "kept, and it decides nothing either"
     assert w.outcome()["request"] == word, "its own word is kept for the record, and decides nothing"
 
 
@@ -1734,6 +1741,126 @@ def test_an_answer_that_is_not_the_requesters_is_unknown_and_decides_nothing(w: 
     r = w.night()
     assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0)
     assert w.outcome()["request"] == "unknown" and w.calls("auto-arm-request") == 1
+
+
+NOT_ON_RECORD: Night = {"judged": True}
+MANY = [f"CODE_{c}" for c in "ABCDEFG"]
+LONGEST = "A" + "B" * 47
+CODES: dict[str, tuple[Any, str, list[str], int, bool]] = {
+    "one": (["SETTINGS_CHANGED"], " (SETTINGS_CHANGED)", ["SETTINGS_CHANGED"], 0, False),
+    "five": (MANY[:5], " (CODE_A, CODE_B, CODE_C, CODE_D, CODE_E)", MANY[:5], 0, False),
+    "seven": (MANY, " (CODE_A, CODE_B, CODE_C, CODE_D, CODE_E, 2 more)", MANY[:5], 2, False),
+    "longest": ([LONGEST], f" ({LONGEST})", [LONGEST], 0, False),
+    "too-long": ([LONGEST + "B"], " (unreadable reason)", [], 0, True),
+    "one-letter": (["A"], " (unreadable reason)", [], 0, True),
+    "good-and-bad": (
+        ["KILL_IN_FORCE", "zzzq 123.45"],
+        " (KILL_IN_FORCE, unreadable reason)",
+        ["KILL_IN_FORCE"],
+        0,
+        True,
+    ),
+    "two-lines": (["KILL\nZZZQ 123.45"], " (unreadable reason)", [], 0, True),
+    "a-line-end": (["KILL_IN_FORCE\n"], " (unreadable reason)", [], 0, True),
+    "not-words": ([7, None, {"a": "ZZZQ"}], " (unreadable reason)", [], 0, True),
+    "not-a-list": ("KILL_IN_FORCE", " (unreadable reason)", [], 0, True),
+    "none": ([], "", [], 0, False),
+    "null": (None, "", [], 0, False),
+}
+
+
+def _answered(w: World, codes: Any) -> None:
+    doc = {"result": "refused", "ny_date": DAY, "status": 422, "codes": codes}
+    (w.stub / "out.auto-arm-request").write_text(json.dumps(doc) + "\n")
+
+
+@pytest.mark.parametrize("case", CODES)
+def test_the_refusals_codes_are_told_logged_and_recorded_and_nothing_else_of_them_is_copied(
+    w: World, case: str
+) -> None:
+    codes, told, kept, more, unreadable = CODES[case]
+    green_night(w, late=REFUSED)
+    _answered(w, codes)
+    r = w.night()
+    (line,) = r.telegram
+    assert f"arm request refused{told}. Details" in line and not r.pushover
+    assert f"the requester answered: refused{told} (the outcome" in r.out
+    doc = w.outcome()
+    assert doc["reasons"] == ["request_refused"] and doc["request_codes"] == kept
+    assert (doc["request_codes_more"], doc["request_codes_unreadable"]) == (more, unreadable)
+    everything = r.out + line + "".join(p.read_text() for p in w.marks.iterdir())
+    assert "ZZZQ" not in everything and "123.45" not in everything
+    assert (r.rc, r.ok, r.fail) == (0, 1, 0) and len(w.night().telegram) == 1
+
+
+def test_a_request_turned_away_without_using_the_attempt_is_told_with_its_codes(w: World) -> None:
+    green_night(w, late=NOT_ON_RECORD)
+    _answered(w, ["SETTINGS_CHANGED"])
+    r = w.night()
+    assert w.outcome()["reasons"] == ["not_requested"] and len(r.telegram) == 1
+    assert "no arm request on record (SETTINGS_CHANGED). Details" in r.telegram[0]
+
+
+def test_the_codes_are_not_put_to_another_reason(w: World) -> None:
+    green_night(w, late=WITHDRAWN)
+    _answered(w, ["SETTINGS_CHANGED"])
+    r = w.night()
+    assert w.outcome()["reasons"] == ["not_taken"] and "SETTINGS_CHANGED" not in r.telegram[0]
+
+
+@pytest.mark.parametrize("second", ["kept", "spoiled"])
+def test_the_codes_outlive_a_restart_and_are_checked_again_when_read(w: World, second: str) -> None:
+    """The unit dies after the answer and before the outcome: the next start tells the codes from the night's mark."""
+    green_night(w, late=REFUSED)
+    _answered(w, ["SETTINGS_CHANGED"])
+    w.night()
+    for name in ("outcome", "message"):
+        (w.marks / f"{DAY}.{name}").unlink()
+    if second == "spoiled":
+        mark = w.marks / f"{DAY}.request"
+        mark.write_text(mark.read_text().replace("SETTINGS_CHANGED", "zzzq 123.45"))
+    r = w.night()
+    assert w.calls("auto-arm-request") == 1 and len(r.telegram) == 2, "this test took the message's mark away"
+    told = "(SETTINGS_CHANGED)" if second == "kept" else "arm request refused. Details"
+    assert told in r.telegram[1] and "zzzq" not in r.telegram[1] + json.dumps(w.outcome())
+
+
+LET_GO = {**ARMED, "armed": False}
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_an_arming_taken_and_let_go_before_the_check_did_not_arm_in_its_own_words(w: World, confirmed: bool) -> None:
+    """A disarm, a kill, or the order service letting it go, between the take and 09:59."""
+    green_night(w, late=LET_GO, sent={**(ARMED if confirmed else LET_GO), "judged": False})
+    w.state("late", night=LET_GO, outcome="taken")
+    r = w.night()
+    assert w.outcome()["outcome"] == "did_not_arm" and w.outcome()["reasons"] == ["let_go"]
+    assert w.confirm_path.exists() == confirmed == w.outcome()["confirmed"]
+    assert w.started_at("auto-arm-state")[-1] == "09:59:30", "known at the first look, not waited for"
+    assert len(r.telegram) == 1 and "taken, then let go before the check" in r.telegram[0] and not r.pushover
+    assert (r.rc, r.ok, r.fail) == (0, 1, 0)
+
+
+@pytest.mark.parametrize(
+    ("late", "word", "reasons"),
+    [
+        (LET_GO, "did_not_arm", ["not_taken"]),
+        ({**LET_GO, "refused": True}, "taken", None),
+        ({**LET_GO, "attempted": False}, "taken", None),
+        ({**LET_GO, "armed": 0}, "taken", None),
+        ({**LET_GO, "taken": "yes"}, "taken", None),
+    ],
+)
+def test_let_go_is_said_only_when_the_api_says_taken_and_every_flag_agrees(
+    w: World, late: Night, word: str, reasons: list[str] | None
+) -> None:
+    green_night(w, late=late)
+    w.state("late", night=late, outcome=word)
+    r = w.night()
+    if reasons is None:
+        assert w.outcome()["outcome"] == "not_established" and not r.telegram and r.rc == 1
+    else:
+        assert w.outcome()["reasons"] == reasons and len(r.telegram) == 1 and r.rc == 0
 
 
 def test_a_request_answered_armed_whose_arming_is_withdrawn_did_not_arm(w: World) -> None:
