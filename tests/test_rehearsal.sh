@@ -410,16 +410,23 @@ echo '{"bar":"10:02","root":"R1","action":"entered","word":"R1 above","event":"e
 echo '{"bar":"10:02","root":"R1","action":"entered"}' >> "$QD_ROOT/options-clone/state/decisions/$D.jsonl"
 # The clone's quote-not-usable refusals, as it logs them: the nearest contract at the chain (its age and count also in
 # `why`, its codes in the miss only), the chosen contract at the last look (with `halted`), and values no scorer may be
-# handed in clear.
+# handed in clear: codes that are not the stale code (a ticker with an underscore and an option symbol among them) and
+# ages that are not a number.
 QNU='"reason":"quote-not-usable","failed":["contract"]'
 { printf '{"bar":"11:10","root":"R1","action":"signal-refused","word":"R1 above","signals":['
   printf '{"setup":"s","side":"call","contract_miss":{"reason":"quote-not-usable","expiry":"2026-12-21","modelled":true,"delta":0.5,"codes":["QUOTE_STALE"],"age_s":7.25,"candidates":3,"occ":"SYMX261221C00001000"},%s,"why":{"age_s":7.25,"candidates":3}},' "$QNU"
   printf '{"setup":"s","side":"put","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE","QUOTE_LOCKED","QUOTE_STALE"],"age_s":45,"halted":true,"occ":"SYMX261221P00001000"},%s,"why":{}},' "$QNU"
   printf '{"setup":"t","side":"call","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE"],"age_s":5.5,"halted":false},%s,"why":{}},' "$QNU"
   printf '{"setup":"t","side":"put","contract_miss":{"reason":"quote-not-usable","codes":null,"age_s":null,"halted":null},%s,"why":{}},' "$QNU"
-  printf '{"setup":"u","side":"call","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE","R1","SYMX261221C00001000",101,null,"quote_stale","X",["QUOTE_STALE"],"R1\\nQUOTE_STALE"],"age_s":2,"halted":"R1"},%s,"why":{}},' "$QNU"
+  printf '{"setup":"u","side":"call","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE","R1","SYMX261221C00001000",101,null,"quote_stale","X",["QUOTE_STALE"],"R1\\nQUOTE_STALE","BRK_B","SYMX_261221C00001000","FREE_TEXT_R1","QUOTE_STALE_R1","QUOTE_CROSSED","STREAM_GAP"],"age_s":2,"halted":"R1"},%s,"why":{}},' "$QNU"
   printf '{"setup":"u","side":"put","contract_miss":{"reason":"quote-not-usable","codes":"R1","age_s":2,"halted":1},%s,"why":{}},' "$QNU"
-  printf '{"setup":"v","side":"call","contract_miss":{"reason":"quote-not-usable","codes":{"R1":["QUOTE_STALE"]},"age_s":2,"halted":["R1"]},%s,"why":{}}' "$QNU"
+  printf '{"setup":"v","side":"call","contract_miss":{"reason":"quote-not-usable","codes":{"R1":["QUOTE_STALE"]},"age_s":2,"halted":["R1"]},%s,"why":{}},' "$QNU"
+  printf '{"setup":"w","side":"call","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE"],"age_s":"R1 45","halted":false},%s,"why":{}},' "$QNU"
+  printf '{"setup":"w","side":"put","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE"],"age_s":"45","halted":false},%s,"why":{}},' "$QNU"
+  printf '{"setup":"x","side":"call","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE"],"age_s":true,"halted":false},%s,"why":{}},' "$QNU"
+  printf '{"setup":"x","side":"put","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE"],"age_s":{"R1":45},"halted":false},%s,"why":{}},' "$QNU"
+  printf '{"setup":"y","side":"call","contract_miss":{"reason":"stale-quote","age_s":["R1",45]},%s,"why":{}},' "$QNU"
+  printf '{"setup":"y","side":"put","contract_miss":{"reason":"stale-quote","age_s":12.3},%s,"why":{}}' "$QNU"
   printf ']}\n'; } >> "$QD_ROOT/options-clone/state/decisions/$D.jsonl"
 # health@1's version is execution's package version, the same on every build: never the build's identity
 echo '{"schema":"quantdesk/health@1","service":"execution","version":"0.1.0","status":"ok"}' > "$QD_ROOT/execution/health.json"
@@ -453,24 +460,33 @@ check "the decision lines: only the fields the scorers read, so no ticker in cle
 staged_miss() {   # staged_miss <n>...: the staged contract_miss of those signals of the 11:10 line, keys sorted, one a line
   local n
   for n in "$@"; do
-    jq -scS --argjson n "$n" '.[-1] | select(.bar == "11:10" and .action == "signal-refused" and (.signals | length) == 7)
+    jq -scS --argjson n "$n" '.[-1] | select(.bar == "11:10" and .action == "signal-refused" and (.signals | length) == 13)
       | .signals[$n] | select(.reason == "quote-not-usable" and .failed == ["contract"]) | .contract_miss' \
       "$STAGE/clone-decisions.jsonl" 2>/dev/null
   done
 }
-check "a quote-not-usable refusal at the chain: the staged line keeps market-data's codes and the quote's age" \
+check "a quote-not-usable refusal at the chain: the staged line keeps market-data's stale code and the quote's age" \
   test "$(staged_miss 0; jq -sc '.[-1].signals[0].why' "$STAGE/clone-decisions.jsonl" 2>/dev/null)" \
     = '{"age_s":7.25,"codes":["QUOTE_STALE"],"reason":"quote-not-usable"}'$'\n''{}'
-check "a quote-not-usable refusal at the last look: every code in its order, the age, and halted as written (true, false, null)" \
-  test "$(staged_miss 1 2 3)" = '{"age_s":45,"codes":["QUOTE_STALE","QUOTE_LOCKED","QUOTE_STALE"],"halted":true,"reason":"quote-not-usable"}
+check "a quote-not-usable refusal at the last look: the stale code in its place, any other code as other, the age, and halted as written (true, false, null)" \
+  test "$(staged_miss 1 2 3)" = '{"age_s":45,"codes":["QUOTE_STALE","other","QUOTE_STALE"],"halted":true,"reason":"quote-not-usable"}
 {"age_s":5.5,"codes":["QUOTE_STALE"],"halted":false,"reason":"quote-not-usable"}
 {"age_s":null,"codes":null,"halted":null,"reason":"quote-not-usable"}'
-check "a code that is not an upper-case code with an underscore is staged as other in its place, never dropped; so is a code list or a halted that is not one; no ticker in clear" \
-  test "$(staged_miss 4 5 6; sed "s/$tok//g" "$STAGE/clone-decisions.jsonl" | grep -cE 'R1|SYMX|101')" \
-    = '{"age_s":2,"codes":["QUOTE_STALE","other","other","other","other","other","other","other","other"],"halted":"other","reason":"quote-not-usable"}
+check "a code is kept only when it is exactly QUOTE_STALE: every other element (another code, a ticker with an underscore, an option symbol, text) is staged as other in its place, never dropped; so is a code list or a halted that is not one" \
+  test "$(staged_miss 4 5 6)" \
+    = '{"age_s":2,"codes":["QUOTE_STALE","other","other","other","other","other","other","other","other","other","other","other","other","other","other"],"halted":"other","reason":"quote-not-usable"}
 {"age_s":2,"codes":"other","halted":"other","reason":"quote-not-usable"}
-{"age_s":2,"codes":"other","halted":"other","reason":"quote-not-usable"}
-0'
+{"age_s":2,"codes":"other","halted":"other","reason":"quote-not-usable"}'
+check "an age is kept only when it is a number or null: text, a boolean, an object or a list is staged as other, for either reason" \
+  test "$(staged_miss 7 8 9 10 11 12)" \
+    = '{"age_s":"other","codes":["QUOTE_STALE"],"halted":false,"reason":"quote-not-usable"}
+{"age_s":"other","codes":["QUOTE_STALE"],"halted":false,"reason":"quote-not-usable"}
+{"age_s":"other","codes":["QUOTE_STALE"],"halted":false,"reason":"quote-not-usable"}
+{"age_s":"other","codes":["QUOTE_STALE"],"halted":false,"reason":"quote-not-usable"}
+{"age_s":"other","reason":"stale-quote"}
+{"age_s":12.3,"reason":"stale-quote"}'
+check "nothing of a refused quote's codes, age or halt reaches the staged line in clear" \
+  test "$(sed "s/$tok//g" "$STAGE/clone-decisions.jsonl" | grep -cE 'R1|SYMX|101|BRK|FREE|CROSSED|LOCKED|GAP|quote_stale')" = 0
 check "the clone's journal: only the rows and fields the scorers read, its roots as this run's tokens" \
   bash -c "jq -se 'map(.event) == [\"armed\",\"names\",\"premarket\",\"session_end\"]
              and .[1] == {ts: \"2026-12-21T14:26:00+00:00\", event: \"names\", names: [\"$tok\"], dropped: {\"$tok\": \"levels_bars_quality\"}}
@@ -777,4 +793,42 @@ rm -rf "$T"
 setup; echo 'not json R1' >> "$LAB"; run "$LAB" "$D"
 check "a decision line that is not JSON: exit 2, nothing staged (it could hold a ticker)" bash -c "test $rc = 2 && test ! -e '$STAGE'"
 rm -rf "$T"
+# A line that is not a JSON object refuses wherever it stands, in either desk's file: jq's exit says only how its last
+# input went, so a bad line before the last one must not be skipped. STALE is a refusal the scorer would explain, CUT a
+# crossed-quote refusal cut short before its end: staged without CUT, the night would read as explained.
+STALE='{"bar":"10:06","root":"R1","action":"signal-refused","signals":[{"setup":"s","side":"call","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE"],"age_s":7.5},"reason":"quote-not-usable","failed":["contract"],"why":{}}]}'
+CUT='{"bar":"10:04","root":"R1","action":"signal-refused","signals":[{"setup":"s","side":"call","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_CROSSED"'
+desk_file() { if [[ "$1" == paper ]]; then printf '%s' "$LAB"; else printf '%s' "$QD_ROOT/options-clone/state/decisions/$D.jsonl"; fi; }
+for desk in paper clone; do
+  while IFS='|' read -r where what bad <&3; do
+    setup; f=$(desk_file "$desk")
+    case "$where" in
+      first) printf '%s\n%s\n%s\n' "$bad" "$STALE" "$STALE" > "$f" ;;
+      middle) printf '%s\n%s\n%s\n' "$STALE" "$bad" "$STALE" > "$f" ;;
+      last) printf '%s\n%s\n%s\n' "$STALE" "$STALE" "$bad" > "$f" ;;
+      next-to-last-before-a-blank) printf '%s\n%s\n\n' "$STALE" "$bad" > "$f" ;;
+      last-with-no-newline) printf '%s\n%s\n%s' "$STALE" "$STALE" "$bad" > "$f" ;;
+    esac
+    run "$LAB" "$D"
+    check "the $desk desk's decisions, $what as the $where line: exit 2, nothing staged" \
+      bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q 'is not a JSON object' '$T/out'"
+    rm -rf "$T"
+  done 3<<LINES
+first|text that is not JSON|not json R1
+first|a JSON array|["R1"]
+middle|a line cut short|$CUT
+middle|a JSON string|"R1"
+middle|a JSON number|101
+middle|two objects on one line|{"bar":"10:04"} {"root":"R1"}
+next-to-last-before-a-blank|a line cut short|$CUT
+last|a line cut short|$CUT
+last|JSON null|null
+last-with-no-newline|a line cut short|$CUT
+LINES
+  setup; f=$(desk_file "$desk"); if [[ "$desk" == paper ]]; then staged=lab.jsonl; else staged=clone-decisions.jsonl; fi
+  printf '%s\n\n%s\n   \n%s\n' "$STALE" "$STALE" "$STALE" > "$f"; run "$LAB" "$D"
+  check "the $desk desk's decisions, three whole lines with blank lines between: exit 0, the three staged" \
+    bash -c "test $rc = 0 && test \"\$(grep -c QUOTE_STALE '$STAGE/$staged')\" = 3"
+  rm -rf "$T"
+done
 exit "$fails"
