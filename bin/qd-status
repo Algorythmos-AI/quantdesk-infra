@@ -121,6 +121,7 @@ unset tg_token tg_chat
   missing)   echo "pushover   OFF: no Pushover pair in $QD_PAGING (render secrets after this release); Telegram pages alone" ;;
   *)         echo "pushover   OFF: MALFORMED value (not 30 letters and digits; a stray character?); Telegram pages alone" ;;
 esac
+echo "quiet hours  $(qd_quiet_text)"
 for f in "$QD_RUN"/alert/channel-failed.*; do
   [[ -e "$f" ]] || continue
   n="${f##*/channel-failed.}"

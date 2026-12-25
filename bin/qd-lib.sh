@@ -157,10 +157,15 @@ QD_QUIET_FILE="$QD_ROOT/owner/quiet-hours.env"      # one line, written by the o
 QD_PAGE_DANGER=no                                   # set by the caller of a page, for that page; never from outside
 QD_LIFE_S=60                                        # an order service that wrote no health for longer is not alive (its own rule)
 
-# qd_quiet_now: is it inside the owner's quiet hours? The file's one line is QD_QUIET_HOURS=HH:MM-HH:MM Area/City: from
+# qd_quiet_state: prints quiet or sounds (inside or outside the owner's quiet hours), none (no file) or unreadable. The file's one line is QD_QUIET_HOURS=HH:MM-HH:MM Area/City: from
 # the first time up to, not including, the second, on the clock of that zone, over midnight when the first is the later.
-# Anything else (no file, a link, two lines, equal times, a zone the host does not know, no time) is "no": the page rings.
-qd_quiet_now() {
+# Anything else (a link, two lines, equal times, a zone the host does not know, no time) is unreadable. Never fails.
+qd_quiet_state() {
+  if [[ ! -e "$QD_QUIET_FILE" && ! -L "$QD_QUIET_FILE" ]]; then echo none; return 0; fi
+  if ! _qd_quiet_read; then echo unreadable; fi
+  return 0
+}
+_qd_quiet_read() {
   local line now from to
   [[ -f "$QD_QUIET_FILE" && ! -L "$QD_QUIET_FILE" ]] || return 1
   line=$(grep '^QD_QUIET_HOURS=' "$QD_QUIET_FILE" 2>/dev/null) || return 1       # two lines never match below
@@ -170,9 +175,20 @@ qd_quiet_now() {
   now=$(TZ="${BASH_REMATCH[5]}" date '+%H%M' 2>/dev/null) || return 1
   [[ "$now" =~ ^[0-2][0-9][0-5][0-9]$ ]] || return 1
   now=$(( 10#$now ))
-  if (( from < to )); then (( now >= from && now < to ))
-  elif (( from > to )); then (( now >= from || now < to ))
-  else return 1; fi
+  (( from != to )) || return 1
+  if (( (from < to && now >= from && now < to) || (from > to && (now >= from || now < to)) )); then echo quiet
+  else echo sounds; fi
+}
+# qd_quiet_now: only "quiet" quietens; every other word rings.
+qd_quiet_now() { [[ "$(qd_quiet_state)" == quiet ]]; }
+# qd_quiet_text: the same for qd-status, without the hours or the zone.
+qd_quiet_text() {
+  case "$(qd_quiet_state)" in
+    quiet) echo "set; now: quiet" ;;
+    sounds) echo "set; now: with sound" ;;
+    none) echo "none: every page rings" ;;
+    *) echo "NOT READABLE: every page rings" ;;
+  esac
 }
 
 # qd_trade_state: prints open, flat or unknown, from what the order service last wrote on the data volume. Reads only.
