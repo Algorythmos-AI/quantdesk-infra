@@ -1179,8 +1179,9 @@ qd_arm_state() {
 # -> <the checks that are not ok...>": "ready" only when the report is at most QD_ARM_FRESH_S old and has exactly one
 # each of QD_ARM_DATA_CHECKS, every one of them ok. Otherwise the word of the first that is not: down, degraded, missing,
 # unreadable (also one given twice, or a report that is not this one); or stale, or silent (no answer within 5 s).
-# The report's other checks (request budget, tape, single routes) cost no night, so neither its own status nor the
-# HTTP code is asked for: it answers 503 with the whole report in the body when any check is down.
+# The report's other checks (request budget, tape, single routes) cost no night, so its own status is not asked for and
+# HTTP 503 counts like 200: market-data answers 503, with the whole report in the body, when any check is down. Any other
+# HTTP code is unreadable.
 # What it cannot show: a stream that is connected and subscribed but sends nothing is "ok" in that report: a stream's ok
 # means that its socket has not been seen to fail. And market-data stamps `ts` when it is asked, so the age only catches a
 # wrong clock or a stored copy, never old facts: the entitlement is probed about every 10 minutes, the calendar may be up

@@ -105,7 +105,8 @@ Every check of [../../monitoring/healthchecks.md](../../monitoring/healthchecks.
 and job pings added with #57. A check added there gets its row here in the same pull request.
 
 In the quiet hours only `qd-trade-open` may ring, and `qd-api-desk-watch` until `qd-trade-open` is live and has been
-seen to ring (step C4 there): those keep Pushover, and the others reach Telegram (that chat is
+seen to ring (step C2 there): those keep Pushover, and so does `qd-drill`, which is paused and rings only in the
+owner's drill. The others reach Telegram (that chat is
 muted on the phone) and email. That is the owner's own step ([quiet-hours.md](quiet-hours.md), part A); until it is done
 they ring as their tier says.
 

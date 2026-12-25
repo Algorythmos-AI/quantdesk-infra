@@ -43,7 +43,8 @@ check that does not exist is ignored.
 **What is lost:** for these three, a job that never starts is silent. The project is then full.
 
 **Two more come beside the 20** (owner decision, 2026-12-26): `qd-trade-open` and the automatic arming's. No existing job
-loses its check for them, `qd-drill` included, so room is made first. How is the owner's choice (proposed: a bigger plan):
+loses its check for them, `qd-drill` included, so room is made first. How is the owner's choice (proposed: a
+plan that holds at least 22 checks; the first paid plan may hold only 20 too):
 [../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md), part A, step 1.
 
 ## The checks
@@ -146,7 +147,8 @@ process that dies, sends nothing, so both checks page after their grace.
 
 ### Integrations: which checks ring Pushover
 
-**Since the owner's decision of 2026-12-25 only `qd-trade-open` keeps Pushover**, and `qd-api-desk-watch` until
+**Since the owner's decision of 2026-12-25 only `qd-trade-open` keeps Pushover, beside the paused `qd-drill`** (it rings
+only in the owner's drill), and `qd-api-desk-watch` until
 the lead says otherwise ([../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md), "Later"; it says `POSITION_UNPROTECTED`, and `SNAPSHOT_STALE` while a trade is
 held; it also fails while armed and flat, which is no danger). With a trade open and the order service silent or dead,
 the host pages 300 to 330 s after its last life sign (30 to 60 s after it can no longer be read at all) and `qd-trade-open` rings at most 360 s after it; one that lives but

@@ -19,7 +19,7 @@ The owner's steps, one at a time, while disarmed and flat. "Step" below is a ste
 7. The scopes, and their look: step 5.
 8. With the setting: B4 and B5.
 9. Part C.
-10. The arming check's name: step 6. Then [auto-arm.md](auto-arm.md), "A drill, on a day without a session". The standing yes last.
+10. The arming's outside check, made on the website ([auto-arm.md](auto-arm.md), "The outside check", its step 1), and its name: step 6. Then [auto-arm.md](auto-arm.md), "A drill, on a day without a session". The standing yes last.
 
 ## What the host does
 
@@ -168,18 +168,19 @@ Do the next step only when the last one passed. Flat, nothing armed, outside the
 1. **Make room for two more checks.** The project holds 20 checks and is full. No check is taken from an existing job
    (owner decision, 2026-12-26): `qd-trade-open` and the arming night's own check ([auto-arm.md](auto-arm.md), "The outside
    check") come beside the 20, and `qd-drill` keeps its place. So the account's limit has to rise first. How is the owner's
-   choice; proposed: a bigger plan, for the **same** project, since the server has one ping key and a check in another
-   project would never hear it.
+   choice; proposed: a plan that holds at least 22 checks, for the **same** project, since the server has one ping key and
+   a check in another project would never hear it. The first paid plan may hold only 20 too: look before paying.
    *Pass:* the account's page shows a limit of 22 checks or more, and the project still lists all 20.
 2. **Make the check.** A new one, name and slug `qd-trade-open`, kind Simple, period **365 days**, grace **5 minutes**, not
    paused.
    *Pass:* the project shows `qd-trade-open` with "365 days" and "5 minutes", and 21 checks in all (22 if the arming
    night's is made already).
-3. **Pushover on two checks only.** On `qd-trade-open` switch Pushover (emergency priority) on. On `qd-api-desk-watch`
+3. **Pushover on three checks only.** On `qd-trade-open` switch Pushover (emergency priority) on. On `qd-api-desk-watch`
    leave it on ("Later" below): until the new check has been seen to ring, it is the one that says that a held position is
-   not protected, or that the order service is silent. On every other check switch Pushover off, and leave Telegram and
-   email on.
-   *Pass:* in the list of checks the Pushover icon is lit on two rows, `qd-trade-open` and `qd-api-desk-watch`.
+   not protected, or that the order service is silent. On `qd-drill` leave it on too: it is paused, and rings only when
+   the owner runs the drill. On every other check switch Pushover off, and leave Telegram and email on.
+   *Pass:* in the list of checks the Pushover icon is lit on three rows, `qd-trade-open`, `qd-api-desk-watch` and
+   `qd-drill`, and `qd-drill` shows "paused".
 4. **Its "up again" message without sound.** In Integrations, open the Pushover integration: the priority for "down"
    is emergency; if there is one for "up", set the lowest.
    *Pass:* the integration's page shows both.
@@ -332,7 +333,7 @@ Not part of this install, and not before the order service that writes `flat-vie
 live, and the ring of step C2 has been heard once.
 
 On the website switch Pushover off on `qd-api-desk-watch`, and leave Telegram and email on.
-*Pass:* the Pushover icon is lit on one row, `qd-trade-open`.
+*Pass:* the Pushover icon is lit on two rows, `qd-trade-open` and `qd-drill` (paused).
 
 **Until then**, at night: that check also rings when **nothing is open**, if the server, the egress proxy or the api is
 silent, or if the system is armed and the api hears nothing from the order service. Look whether a trade is open; if none

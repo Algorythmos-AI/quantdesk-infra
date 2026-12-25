@@ -1,8 +1,9 @@
 # The night's automatic paper arming: the host side
 
-**State: built, not installed, never run on the host.** The owner's decision record that permits automatic
-arming is not accepted yet, and no released api or execution provides its side yet ("What the other services must
-provide", below). Until both are there, every night this unit runs ends "did not arm", with its one message.
+**State: built, not installed, never run on the host.** The owner's decision record that permits automatic arming,
+D-035, is accepted when the final reviewer's merge of it reaches `main`, and not before. No released api or execution
+provides its side yet ("What the other services must provide", below). Until both are there, every night this unit runs
+ends "did not arm", with its one message.
 
 **Installed before the rest is there it does no harm.** While the api, execution's program, the key, the standing yes
 or the outside check is missing, a night is red: no request, one message at normal priority with the reasons, exit 0,
@@ -32,7 +33,7 @@ The owner's steps, one at a time, while disarmed and flat. "Step" below is a ste
 7. The scopes, and their look: step 5.
 8. With the setting: B4 and B5.
 9. [quiet-hours.md](quiet-hours.md), part C.
-10. The arming check's name: step 6. Then "A drill, on a day without a session". The standing yes last.
+10. The arming's outside check, made on the website ("The outside check", its step 1), and its name: step 6. Then "A drill, on a day without a session". The standing yes last.
 
 ## The night, New York time
 
@@ -44,7 +45,7 @@ one program (`bin/qd-auto-arm`); no step has a timer of its own.
 | 09:40:00 | **decide**: `qd-arm-decide` measures the host and writes `/srv/quantdesk/auto-arm/decisions/<day>.json`. A day without a session: no decision, outcome "closed day". Red: outcome "did not arm", told at once |
 | 09:47:00 | **look once more**: measured again, the file replaced; red now is "did not arm" |
 | 09:48:05 | **request, once**: the requester's container is started (09:48:05 to 09:54:00 only). A mark on the data disk is written first; with it no request is started again that day, after any restart or reboot. Right before the mark live market data and every off switch are read again |
-| to 09:58:30 | **confirm**: once the api serves tonight's arming as taken by execution, `<day>.confirm.json` is written beside the decision, after every off switch is read again. The clock is read again once the file is in place: at or after 09:59:00 it is taken away and the night is not confirmed |
+| to 09:58:30 | **confirm**: once the api serves tonight's arming as taken by execution, `<day>.confirm.json` is written beside the decision, after every off switch is read again. The clock is read again once the file is in place: at or after 09:59:00, or when the api's answer is by then more than 60 s old, it is taken away and the night is not confirmed |
 | 09:59:30 | **outcome**: read from the api after its 09:59 deadline (asked again every 15 s until 10:02:00), never taken from the requester's answer |
 
 After a reboot: the timer is `Persistent=false`, so a 09:40 missed while the host was down is not made up for; that
@@ -116,7 +117,7 @@ hand that morning with `sudo qd-arm-decide`, also before 09:40.
 |---|---|---|---|
 | `armed_confirmed` | the api serves the arming as armed and taken after 09:59, its switch is on, execution left no "suspended" marker, and root confirmed it in time. Also when the owner withdrew the standing yes after the take: by rule tonight still runs and later nights do not (`note` in the file and the log says it) | none | success |
 | `closed_day` | no session today | none | success |
-| `did_not_arm` | with its reasons: the red items, or the window passed, the request refused, the arming not taken by 09:59, taken and let go again, taken and then suspended or stopped, or taken and not confirmed (stopped, too late, the api's answer more than 60 s old when the confirmation was to be written, or the confirmation could not be written), or the night's lock held by another command | ONE, `NOTICE: automatic arming: did not arm` (Telegram: silent in the owner's quiet hours, with sound outside them, [quiet-hours.md](quiet-hours.md)) | success when the pager accepted the message, otherwise `/fail` |
+| `did_not_arm` | with its reasons: the red items, or the window passed, the request refused, the arming not taken by 09:59, taken and let go again, taken and then suspended or stopped, or taken and not confirmed (stopped, too late, the api's answer more than 60 s old when the confirmation was to be written or was just in place, or the confirmation could not be written), or the night's lock held by another command | ONE, `NOTICE: automatic arming: did not arm` (Telegram: silent in the owner's quiet hours, with sound outside them, [quiet-hours.md](quiet-hours.md)) | success when the pager accepted the message, otherwise `/fail` |
 | `not_established` | none of the three could be shown: the api was not readable after 09:59, its switch was not known, or it served as armed an arming root did not confirm | ONE, `NOTICE: automatic arming: not known`, with why; it does not claim that the night armed or did not | `/fail`, and the unit fails |
 
 The night's own fields go first: no state of the switch makes up for an arming that is not served as armed and taken.
@@ -153,13 +154,24 @@ is made first: [quiet-hours.md](quiet-hours.md), part A, step 1. The name is one
 QD_AUTO_ARM_CHECK=<the check's slug>
 ```
 
-Schedule `40 9 * * 1-5` in America/New_York, grace 25 minutes (the last ping of a night is at 10:03). **Without the
-file** (not set up yet) no ping is sent, and a closed day or a "did not arm" whose message was accepted ends well; an
-armed night without it, or a message not accepted, fails the unit, which pages. **With a name in it that is not a
-slug** every night fails and pages: a setting that is there must work. So write the file before the standing yes is
-given: until then nothing outside the host notices a night that never ran. The check must reach
-the owner by a channel that does not depend on the host's pager credentials: it is what speaks when the message could
-not be sent.
+**How the owner makes the check** (website; after quiet-hours.md, part A, and before step 6 of the install below).
+**Untried.**
+
+1. In the **same** healthchecks.io project as the others (the server has one ping key), add a check. Name and slug: the
+   owner's choice, both the same, beginning with `qd-`, then only small letters, digits and hyphens (example:
+   `qd-auto-arm`). Kind **Cron**, schedule `40 9 * * 1-5`, time zone **America/New_York**, grace **25 minutes** (the last
+   ping of a night is at 10:03), not paused. Telegram and email on, **Pushover off**: a night that did not arm never
+   rings. A new check may get every integration by default (not checked): look at the row.
+   *Pass:* the project shows the check with these values, 22 checks in all (`qd-trade-open` among them), and no lit
+   Pushover icon on its row.
+
+A check that was never pinged does not alarm. The drill below, after step 6, sends its first ping.
+
+**Without the file** (not set up yet) no ping is sent, and a closed day or a "did not arm" whose message was accepted
+ends well; an armed night without it, or a message not accepted, fails the unit, which pages. **With a name in it that
+is not a slug** every night fails and pages: a setting that is there must work. So write the file before the standing yes
+is given: until then nothing outside the host notices a night that never ran. The check must reach the owner by a channel
+that does not depend on the host's pager credentials: it is what speaks when the message could not be sent.
 
 ## Before the checkout
 
@@ -257,7 +269,7 @@ before this release does not know `auto_arm`, `arm_taken` and `auto_suspended`.
    *Pass:* one or two lines with `auto_suspended` and the outcome `stored` (the order service sends that report every
    minute), and none with `scopes_unavailable` or `KEY_SCOPE`. `scopes_unavailable`: the way back above, at once.
    `KEY_SCOPE`: a word is missing at the key it names. **Nothing printed proves nothing:** no machine asked in that time; look again.
-6. The outside check's name ("The outside check: its name is a setting" says how to make the check first). **Untried.**
+6. The outside check's name. The check itself is made first: "The outside check: its name is a setting", its step 1, passed. **Untried.**
 
    ```
    printf 'QD_AUTO_ARM_CHECK=%s\n' '<slug>' | sudo install -m 0644 /dev/stdin /etc/quantdesk/auto-arm

@@ -1,6 +1,7 @@
 # Automatic paper arming and unattended sessions: design and evidence
 
-Draft for the owner, Fri 25 Dec 2026. Nothing here is built or decided until its decision record is merged. Times are
+Draft for the owner, Fri 25 Dec 2026. Nothing here is decided before its decision record, D-035, is accepted: that is
+when the final reviewer's merge of it reaches `main`. What is built already is said in the notes "Code, 26 Dec". Times are
 New York unless they say Sydney (New York + 16 hours until 13 March 2027). Findings come from code, simulations and
 test rigs on private copies. **Nothing was checked on the host or at the broker.** No figures or account numbers belong on this page.
 
@@ -11,10 +12,12 @@ comes from pull request 189, part 1): F5, section 5, the drill of section 9 and 
 second answer".
 **Changed 26 Dec 2026** by the owner's decisions on lines d, g and i (an extra outside alarm; a new scoring record). Those
 notes say "Changed 26 Dec".
-**Brought to the code's state the same day**, in sections 2 and 3 only (and P6's line in the first table): the note
+**Brought to the code's state the same day**, in sections 2 and 3 only (and P6's line in the first table, F11, and the
+reconcile marker of section 5): the note
 "Code, 26 Dec" says what is built, and where. Built means written and tested on a branch. It does not mean reviewed,
 released, installed or proven.
-The decision record is D-035, `docs/decisions/D-035-automatic-paper-arming.md`, in its own pull request.
+The decision record is D-035, `docs/decisions/D-035-automatic-paper-arming.md`, in its own pull request. It is accepted
+when the final reviewer's merge of it reaches `main`, and not before.
 
 Code references are repo-relative, at each repository's `integration` branch on 25 Dec 2026 (api `20a44ed`,
 execution `243488c`, core `db5e664`, clone `57f5c8d`, research `d4b54a5`, market-data `50e669b`, infra `6735283`),
@@ -155,7 +158,7 @@ and 4 ("Open for the owner", line n).
 
 - **P3 to P6.** The lines of the table above now say what the host's code does, and for P5 execution's. The host reads
   the outcome from the api from 09:59:30, until 10:02:00 at the latest. Before it confirms, the api's answer must be at
-  most 60 s old, looked at again right before the confirmation is written.
+  most 60 s old, looked at again right before the confirmation is written and once more when it is in place.
 - **P6 and P8, how a report reaches the api.** Execution now reports the take, a refused or dropped arming, and a
   disarm, each until the api answers it: a take only until 09:59, the others at most until the session or the day is
   over. No poll waits for a report. **The client gives a report up after 3 s, and it goes out again after 6 s:** 5 s
@@ -179,7 +182,9 @@ there** (the owner's rule of 26 Dec): market-data's own health report, at most 6
 live streams, the halt feed and the calendar, each exactly once and each `ok`; not `ok`, missing, stale, unreadable or
 no answer within 5 s is red. It is read at both looks and right before the request. Its other checks (request budget,
 tape, single routes) cost no night. This does not show a stream that is connected and subscribed and sends nothing: the
-report calls that `ok`.
+report calls that `ok` ("Open for the owner", line o). And the 60 s say nothing about the age of the facts: market-data
+stamps the report (`ts`) when it is asked, so that limit only catches a wrong clock or a stored copy. The access is
+probed about every 10 minutes, and the calendar may be up to 24 hours old.
 
 The decision file carries today's session kind and its close, from the calendar, and the account's label. On a closed
 day no decision is written.
@@ -233,7 +238,7 @@ read in the code.
 | F8 | After a restart: open trade protected, exits run once the old lease has expired (F2), **loss limits still counted** from the day's journalled arming record, no new entry until the owner | rig: unarmed, a loss past the limits tripped nothing |
 | F9 | A flatten that does not fill puts the stop back between tries. It already does in the normal case. **No build** | read: stop back after 10 s. The earlier rig figure (299 s) was not run again |
 | F10 | A reboot never leaves a trade unmanaged without a waking page. Covered by F6, F11, the one-trade cap in execution, and a drill | read: the clone's session is not started again, and nothing installed notices |
-| F11 | One check outside the host, which receives one ping a night, the final outcome (armed, red or closed day); silence is then the only alarm. **It is an extra alarm: no existing job loses its own** (changed 26 Dec) | read: the pager check's own failure pages nobody. The outside project is full, so it needs room first |
+| F11 | One check outside the host, which receives one ping a night: success for an armed night, a closed day, and a red night whose message was accepted; `/fail` for every other end, and for a run that died. So it alarms on a `/fail`, and on silence. **It is an extra alarm: no existing job loses its own** (changed 26 Dec) | read: the pager check's own failure pages nobody. The outside project is full, so it needs room first |
 | F12 | Job containers that share an address never start together: never start a group of timers together | seen on 24 Dec: `Address already in use` |
 
 By the owner's rule (the decision record, item 9), he gives the standing yes only when every must-hold item is
@@ -414,7 +419,8 @@ anyone".)
 - **Needs new code before it suspends:** any execution restart (today the owner's arming is restored after one); an
   exit unfilled after five minutes (a page only today); a position held overnight (a page only today); the week and
   peak loss limits (the week latches end with the week, and execution has no peak latch); three broker refusals of a
-  sell; two `blind` exits in one day (nothing counts them today); no reconcile result; a journal, contract or stop
+  sell; two `blind` exits in one day (nothing counts them today); no reconcile result (**Code, 26 Dec:** built, the host's
+  own marker, which `bin/qd-arm-decide` writes); a journal, contract or stop
   fault; a trade the rules cannot explain; the database rule (F5).
 - **Not stops:** a missing or late confirmation by itself (section 2). The clone's own entry rules for a day (five
   entries, the pause and the end after losses in a row) are trading rules: they end entries for that day inside the
@@ -684,6 +690,10 @@ standing yes.
   that harmed no trade. (4) The bot's own daily entry rules, such as the pause after losses in a row, are trading rules
   and not stops: they end that day's entries and leave the next night alone. Cost: after such a day the next night
   still arms by itself.
+- **o. A stream that is connected and silent arms the night. Not answered by him yet.** Merging this page does not
+  accept it. Market-data calls a stream `ok` that is connected and subscribed and sends nothing, so the night can arm on
+  it. Cost: such a night is armed without live data and may pass without a trade. Execution still refuses every
+  entry on an option quote older than 5 s (`QUOTE_STALE`).
 
 ## Not checked by anyone
 
