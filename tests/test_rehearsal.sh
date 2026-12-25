@@ -884,6 +884,56 @@ rm -rf "$T"
 setup; eod_file "$D" "$TONIGHT_RAN" OK; ln -s "$QD_ROOT/execution/eod/$D.json" "$QD_ROOT/execution/eod/2026-12-18.json"; run "$LAB" "$D"
 check "the result of the run before is a symbolic link: refused as every evidence file, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
 rm -rf "$T"
+# A page of execution's quiet hours: its key ends in `@quiet` before the delivery ledger's own bucket. It is the same page
+# as the one under the plain key, sent without sound: staged and counted alike. research reads a page of a code and a
+# day as delivered when any row of it says accepted, so where both kinds were written for one code and day and one of
+# them reached no channel, no row of that code and day may say accepted.
+latch_file() {   # latch_file <alerts|alerts-jobs> <key>=<via> ...: core's delivery latches of that folder
+  local dir="$QD_ROOT/execution/$1" kv out='{}'; shift; mkdir -p "$dir"
+  for kv in "$@"; do
+    out=$(jq -c --arg k "${kv%=*}" --arg v "${kv##*=}" '.[$k] = {firing: true, since: "2026-12-21T15:10:02+00:00", via: $v}' <<<"$out")
+  done
+  printf '%s\n' "$out" > "$dir/state.json"
+}
+delivered_is() {   # delivered_is <serve as "channel code accepted;...">|<job alike>: every staged row, no other field
+  [[ "$rc" == 0 ]] && [[ "$(jq -r '.deliveries | [.serve, .job] | map(if type == "array" then map(
+      if keys == ["accepted", "channel", "code", "date", "ts"] and .date == "2026-12-21" and .ts == "2026-12-21T15:10:02+00:00"
+      then "\(.channel) \(.code) \(.accepted)" else "odd" end) | join(";") else tostring end) | join("|")' \
+    "$STAGE/execution-evidence.json")" == "$1" ]]
+}
+K=no_stop_order_unknown_t1:2026-12-21; N=NO_STOP_ORDER_UNKNOWN_T1
+setup; latch_file alerts "pushover|$K@quiet@987654=sent" "telegram|$K@quiet@987654=spooled"; run "$LAB" "$D"
+check "a page sent without sound is staged as the plain page is, under the plain code" delivered_is "pushover $N true;telegram $N false|null"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@quiet@987654=spooled" "telegram|$K@quiet@987654=spooled"; run "$LAB" "$D"
+check "a page without sound that no channel took is a lost page" delivered_is "pushover $N false;telegram $N false|null"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@quiet@987654=sent" "pushover|$K@987655=sent"; run "$LAB" "$D"
+check "both kinds for one code and day, both delivered: delivered" delivered_is "pushover $N true;pushover $N true|null"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@quiet@987654=sent" "pushover|$K@987655=spooled" "telegram|$K@987655=spooled" \
+  "pushover|disarmed_latch:2026-12-21@987655=sent"; run "$LAB" "$D"
+check "the plain page lost, the one without sound delivered: no row of that code and day says accepted, another code's stays" \
+  delivered_is "pushover DISARMED_LATCH true;pushover $N false;pushover $N false;telegram $N false|null"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@quiet@987654=spooled" "pushover|$K@987655=sent"; run "$LAB" "$D"
+check "the page without sound lost, the plain one delivered: the same" delivered_is "pushover $N false;pushover $N false|null"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@987655=sent"; latch_file alerts-jobs "pushover|$K@quiet@987654=spooled"; run "$LAB" "$D"
+check "one kind delivered by the gateway, the other lost by a job: the loss shows in both folders" \
+  delivered_is "pushover $N false|pushover $N false"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@quiet@987654=spooled" "telegram|$K@quiet@987654=sent" "pushover|$K@987655=sent" "telegram|$K@987655=spooled"
+run "$LAB" "$D"
+check "each kind taken by one channel: neither is lost, every row as it was" \
+  delivered_is "pushover $N false;pushover $N true;telegram $N true;telegram $N false|null"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@987654=spooled" "pushover|$K@987655=sent"; run "$LAB" "$D"
+check "one kind only, in two half hours: as before" delivered_is "pushover $N false;pushover $N true|null"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@loud@987654=sent" "pushover|$K@quiet=sent" "pushover|$K@quiet@quiet@987654=sent"; run "$LAB" "$D"
+check "a key with any other mark is passed over, as before" delivered_is "|null"
+rm -rf "$T"
 # ---- end of the rules of the automatic nights ----
 
 setup; run
