@@ -934,6 +934,71 @@ rm -rf "$T"
 setup; latch_file alerts "pushover|$K@loud@987654=sent" "pushover|$K@quiet=sent" "pushover|$K@quiet@quiet@987654=sent"; run "$LAB" "$D"
 check "a key with any other mark is passed over, as before" delivered_is "|null"
 rm -rf "$T"
+# The audit query itself, run over a made-up audit table (tests/fixtures/audit_sql.py: sqlite, not Postgres): the arm
+# that a withdrawal or a take of the span names is staged though it was made before the span, with its grant and
+# whatever ended that grant since; and nothing else of before the span.
+audit_table() {   # audit_table <rows, one JSON object a line>: docker answers the audit query from them
+  printf '%s\n' "$1" > "$T/audit.jsonl"; mkdir -p "$T/bin"
+  cat > "$T/bin/docker" <<EOF
+#!/usr/bin/env bash
+if [[ "\$*" == *"FROM audit"* ]]; then
+  echo "docker \$*" >> "\$STUB_LOG"; exec python3 -I "$HERE/fixtures/audit_sql.py" "$T/audit.jsonl" "\${*: -1}" 2>> "$T/sql.err"
+fi
+exec "$HERE/stubs/docker" "\$@"
+EOF
+  chmod +x "$T/bin/docker"
+}
+table_run() { PATH="$T/bin:$PATH" run "$LAB" "$D"; }
+api_row() {   # api_row <seq> <ts> <actor> <action> <account or -> <payload>: a row as the api writes it (audit.append)
+  jq -nc --argjson s "$1" --arg t "$2" --arg a "$3" --arg n "$4" --arg r "$5" --argjson p "$6" \
+    '{seq: $s, ts: $t, actor: $a, action: $n, account_ref: (if $r == "-" then null else $r end), payload: $p}'
+}
+yes_row() { api_row "$1" "$2" owner standing_grant "${3:-paper-main}" '{"record":{"env":"paper"},"via":"access"}'; }
+arm_row() {   # arm_row <seq> <ts to the second, no zone> <grant seq> [<account>]
+  api_row "$1" "$2.734512Z" auto.standing arm "${4:-paper-main}" '{"record":{"env":"paper","issued_at":"'"$2"'Z"},"via":"auto-arm","auto":{"grant_seq":'"$3"'}}'
+}
+taken_row() { api_row "$1" "$2" gateway-1 arm_taken paper-main '{"record":{"taken":'"$4"'},"via":"gateway-1","arm_seq":'"$3"'}'; }
+gone_row() { api_row "$1" "$2" auto.standing auto_withdrawn paper-main '{"arm_seq":'"$3"',"codes":["TAKE_REFUSED"]}'; }
+kill_row() { api_row "$1" "$2" owner "$3" - '{"via":"access"}'; }
+EARLIER="$(yes_row 1 2026-12-15T15:00:00Z)
+$(arm_row 2 2026-12-16T14:48:05 1)
+$(taken_row 3 2026-12-16T14:49:00Z 2 true)
+$(api_row 4 2026-12-16T20:00:00Z owner disarm paper-main '{"record":{"reason_code":"OWNER","ts":"2026-12-16T20:00:00Z"},"via":"access"}')
+$(yes_row 5 2026-12-17T15:00:00Z)
+$(arm_row 6 2026-12-18T14:48:05 5)
+$(kill_row 7 2026-12-18T15:00:00Z kill)
+$(kill_row 8 2026-12-18T15:10:00Z kill_clear)
+$(api_row 9 2026-12-18T15:20:00Z owner standing_revoke paper-main '{"via":"access"}')
+$(api_row 10 2026-12-18T15:30:00Z owner arm paper-main '{"record":{"env":"paper","issued_at":"2026-12-18T15:30:00Z"},"via":"access"}')
+$(yes_row 11 2026-12-18T20:00:00Z)"
+TONIGHT="$(api_row 13 2026-12-21T14:48:04Z auto.standing auto_attempt paper-main '{"via":"auto-arm"}')
+$(arm_row 14 2026-12-21T14:48:05 11)
+$(taken_row 15 2026-12-21T14:49:00Z 14 true)"
+seqs() { jq -r .seq "$STAGE/api-audit.jsonl" 2>/dev/null | tr '\n' ' '; }
+setup; audit_table "$EARLIER"$'\n'"$TONIGHT"; table_run
+check "the query over a made-up table: tonight's own rows, its grant from before the span and no other earlier row" \
+  test "$rc $(seqs)" = "0 11 13 14 15 "
+rm -rf "$T"
+for case in "gone_row 12 2026-12-21T14:47:00Z 6" "taken_row 12 2026-12-21T14:47:00Z 6 false"; do
+  setup; audit_table "$EARLIER"$'\n'"$($case)"$'\n'"$TONIGHT"; table_run
+  check "an earlier night's arm named in the span (${case%% *}): staged, with its grant and all that followed it, no owner's arm, nothing older" \
+    test "$rc $(seqs)" = "0 5 6 7 8 9 11 12 13 14 15 "
+  check "and that arm in the same fields as tonight's: its grant, its own time, the automatic actor (${case%% *})" \
+    jq -se 'map(select(.seq == 6))[0] | .action == "arm" and .actor_kind == "auto" and .grant_seq == 5 and .env == "paper"
+            and .issued_at == "2026-12-18T14:48:05Z" and .ts == "2026-12-18T14:48:05.734512Z"' "$STAGE/api-audit.jsonl"
+  rm -rf "$T"
+done
+setup; audit_table "$EARLIER"$'\n'"$TONIGHT"$'\n'"$(gone_row 16 2026-12-21T15:00:00Z 99)"; table_run
+check "a withdrawal that names an arm the api does not hold: only the row itself" test "$rc $(seqs)" = "0 11 13 14 15 16 "
+rm -rf "$T"
+setup; audit_table "$EARLIER"$'\n'"$TONIGHT"$'\n'"$(gone_row 16 2026-12-21T21:00:01Z 6)"; table_run
+check "a withdrawal written after this session's close: another session's, nothing is staged for it" test "$rc $(seqs)" = "0 11 13 14 15 "
+rm -rf "$T"
+setup; audit_table "$EARLIER"$'\n'"$(gone_row 12 2026-12-21T14:47:00Z 6)
+$(api_row 13 2026-12-21T14:50:00Z owner arm paper-main '{"record":{"env":"paper","issued_at":"2026-12-21T14:50:00Z"},"via":"access"}')"; table_run
+check "a night armed by hand, an earlier automatic arm withdrawn in its span: its one row in its six fields, as before" \
+  bash -c "test $rc = 0 && jq -se '. == [{action: \"arm\", ts: \"2026-12-21T14:50:00Z\", actor_kind: \"owner\", reason: null, issued_at: \"2026-12-21T14:50:00Z\", env: \"paper\"}]' '$STAGE/api-audit.jsonl'"
+rm -rf "$T"
 # ---- end of the rules of the automatic nights ----
 
 setup; run
