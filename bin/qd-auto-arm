@@ -28,9 +28,10 @@
 #   armed_confirmed   the api serves the arming as taken after 09:59 AND root's confirmation was written in time
 #   closed_day        the calendar has no session today
 #   did_not_arm       with its reasons: the decision's red items, or the window passed, the request refused, the arming
-#                     not taken by 09:59, ... ONE message goes to the owner's phone, at normal priority (NOTICE:
-#                     Telegram, with its sound, no Pushover): fixed words for each reason, and no symbol, price, account
-#                     or host name. A mark is written before it is handed to the pager, so it is never sent twice.
+#                     not taken by 09:59, or taken and let go again before the check, ... ONE message goes to the
+#                     owner's phone, at normal priority (NOTICE: Telegram, with its sound, no Pushover): fixed words for
+#                     each reason, the codes a refusal gave, and no symbol, price, account or host name. A mark is
+#                     written before it is handed to the pager, so it is never sent twice.
 #   not_established   none of the three could be shown (the api not readable after 09:59, or serving as taken an
 #                     arming root did not confirm). No message claims anything; the unit fails.
 #
@@ -165,6 +166,7 @@ words() {
     clock_ok) echo "clock out of tolerance" ;;
     window_passed) echo "arming window passed" ;;
     not_taken) echo "arming not taken by 09:59" ;;
+    let_go) echo "taken, then let go before the check" ;;
     request_refused) echo "arm request refused" ;;
     not_requested) echo "no arm request on record" ;;
     decision_unreadable) echo "decision file not readable" ;;
@@ -174,6 +176,37 @@ words() {
     time_unreadable) echo "time not readable" ;;
     *) echo "reason not named" ;;
   esac
+}
+
+# The codes the requester's answer gave, for the log, the outcome file and the message; they decide nothing. Only words
+# of a code's shape are ever copied: at most five, then how many more; anything else is said as "unreadable reason".
+NO_CODES='{"codes":[],"more":0,"unreadable":false}'
+codes="$NO_CODES"
+# codes_of <the answer>: prints {"codes": [...], "more": n, "unreadable": bool}
+codes_of() {
+  # shellcheck disable=SC2016
+  jq -c '
+    (if type == "object" then .codes else null end) as $all
+    | if $all == null then {codes: [], more: 0, unreadable: false}
+      elif ($all | type) != "array" then {codes: [], more: 0, unreadable: true}
+      else [$all[] | select(type == "string" and test("\\A[A-Z][A-Z0-9_]{1,47}\\z"))] as $ok
+        | {codes: $ok[:5], more: ([($ok | length) - 5, 0] | max), unreadable: (($ok | length) < ($all | length))}
+      end' <<<"$1" 2>/dev/null
+}
+# codes_kept <a line of the night's mark>: the same document, or a failure when the line is not exactly one.
+codes_kept() {
+  # shellcheck disable=SC2016
+  jq -ce 'if type == "object" and keys == ["codes", "more", "unreadable"] and (.codes | type) == "array"
+        and (.codes | length) <= 5
+        and all(.codes[]; type == "string" and test("\\A[A-Z][A-Z0-9_]{1,47}\\z"))
+        and (.more | type) == "number" and .more >= 0 and .more == (.more | floor) and (.unreadable | type) == "boolean"
+      then . else empty end' <<<"$1" 2>/dev/null
+}
+# codes_told: prints " (A, B, 2 more, unreadable reason)", or nothing when no code is known.
+codes_told() {
+  jq -r '(.codes + (if .more > 0 then ["\(.more) more"] else [] end)
+          + (if .unreadable then ["unreadable reason"] else [] end))
+         | if length == 0 then "" else " (" + join(", ") + ")" end' <<<"$codes" 2>/dev/null || true
 }
 
 # tell <reasons...>: sets message to accepted or not_accepted. The mark is made first (never overwritten: a mark that
@@ -193,7 +226,10 @@ tell() {
   fi
   sync "$mark" "$QD_ARM_STATE" 2>/dev/null || sync 2>/dev/null || true
   body="$day: "
-  for r in "$@"; do body+="$sep$(words "$r")"; sep="; "; done
+  for r in "$@"; do
+    body+="$sep$(words "$r")"; sep="; "
+    case "$r" in request_refused|not_requested) body+="$(codes_told)" ;; esac
+  done
   [[ -n "$sep" ]] || body+="$(words none)"
   body+=". Details: the day's decision and outcome files on the server."
   qd_page "automatic arming: did not arm" "$body" 3 telegram
@@ -232,9 +268,10 @@ finish() {
   f="$QD_ARM_STATE/$day.outcome"; tmp="$QD_ARM_STATE/.$day.outcome.tmp"
   # shellcheck disable=SC2016
   if jq -nc --arg d "$day" --arg o "$outcome" --arg r "$*" --arg q "$word" --argjson c "$conf" --arg m "$message" \
-      --arg p "$ping" --argjson t "$stamp" '
+      --arg p "$ping" --argjson t "$stamp" --argjson k "$codes" '
       {schema: "quantdesk-infra/arm-outcome@1", ny_date: $d, outcome: $o,
        reasons: ($r | split(" ") | map(select(. != ""))), request: (if $q == "" then null else $q end),
+       request_codes: $k.codes, request_codes_more: $k.more, request_codes_unreadable: $k.unreadable,
        confirmed: $c, message: $m, ping: $p,
        ts: (if $t == null then null else ($t | strftime("%Y-%m-%dT%H:%M:%S+00:00")) end)}' > "$tmp" 2>/dev/null \
       && mv -f "$tmp" "$f" 2>/dev/null; then
@@ -305,7 +342,9 @@ elif [[ -f "$mark" ]]; then
   requested=yes
   case "$(sed -n 1p "$mark" 2>/dev/null)" in
     requested|refused|unclear|already_sent|outside_window|no_decision|mark_unreadable|mark_unwritable|unknown)
-      word=$(sed -n 1p "$mark") ;;
+      word=$(sed -n 1p "$mark")
+      codes=$(codes_kept "$(sed -n 2p "$mark")") || codes=""
+      [[ -n "$codes" ]] || codes="$NO_CODES" ;;
   esac
   qd_log "$day: the request was started by an earlier run; it is never started again"
 fi
@@ -381,9 +420,11 @@ if [[ "$requested" == no ]]; then
                                             "no_decision", "mark_unreadable", "mark_unwritable"))
       then .result else "unknown" end' 2>/dev/null) || word=unknown
     [[ -n "$word" ]] || word=unknown
+    codes=$(codes_of "$(printf '%s\n' "$answer" | sed -n '$p')") || codes=""
+    [[ -n "$codes" ]] || codes="$NO_CODES"
     tmp="$QD_ARM_STATE/.$day.request.tmp"
-    if printf '%s\n' "$word" > "$tmp" 2>/dev/null && mv -f "$tmp" "$mark" 2>/dev/null; then :; else rm -f "$tmp" 2>/dev/null || true; fi
-    qd_log "$day: the requester answered: $word (the outcome is read from the api after 09:59)"
+    if printf '%s\n%s\n' "$word" "$codes" > "$tmp" 2>/dev/null && mv -f "$tmp" "$mark" 2>/dev/null; then :; else rm -f "$tmp" 2>/dev/null || true; fi
+    qd_log "$day: the requester answered: $word$(codes_told) (the outcome is read from the api after 09:59)"
     fresh=yes
   fi
 fi
@@ -456,13 +497,16 @@ while :; do
             | if has("outcome") | not then $flags
               elif .outcome == "taken" and $flags == "armed" then $flags
               elif .outcome == "did_not_arm" and $flags != "armed" then $flags
+              # taken in time, and not in force any more: execution let it go, or a disarm or a kill came
+              elif .outcome == "taken" and .night.attempted == true and .night.refused == false
+                   and .night.taken == true and .night.armed == false then "let_go"
               else "wait" end
           end
       else "wait" end' <<<"$state" 2>/dev/null) || night="wait"
   else
     night="wait"
   fi
-  case "$night" in armed|request_refused|not_requested|not_taken) break ;; *) night="wait" ;; esac
+  case "$night" in armed|request_refused|not_requested|not_taken|let_go) break ;; *) night="wait" ;; esac
   now_today || break
   (( QD_NY_SOD < GIVE_UP )) || break
   left=$(( GIVE_UP - QD_NY_SOD )); (( left < OUTCOME_EVERY )) || left="$OUTCOME_EVERY"
@@ -474,6 +518,6 @@ case "$night" in
     if confirmed; then finish armed_confirmed; fi
     qd_log "$day: the api serves the arming as taken, and root did not confirm it"
     finish not_established ;;
-  request_refused|not_requested|not_taken) finish did_not_arm "$night" ;;
+  request_refused|not_requested|not_taken|let_go) finish did_not_arm "$night" ;;
   *) finish not_established ;;
 esac

@@ -826,7 +826,8 @@ qd_arm_folders() {
 #   {"schema":"quantdesk/auto-arm-state@1","ny_date":"YYYY-MM-DD","ts":"<when the api answered>",
 #    "granted":bool,"granted_at":"<when the standing yes was given>"|null,"grant_figures_sha256":"<64 hex>"|null,
 #    "night":{"attempted":bool,"refused":bool,"armed":bool,"taken":bool,"judged":bool},
-#    "outcome":"pending"|"taken"|"did_not_arm"}      (outcome may be left out; given, it must agree with night)
+#    "outcome":"pending"|"taken"|"did_not_arm"}      (outcome may be left out; given, it must agree with night,
+#    and only it tells an arming taken and let go again, armed false, from one never taken)
 # (granted_at left out ends no marker: qd_arm_marker_over.)
 qd_arm_state() {
   local out

@@ -1702,6 +1702,16 @@ def test_every_reason_is_one_message_at_normal_priority_in_plain_words_once_a_se
     assert len(again.telegram) == 1 and not again.pushover, "once a session, whatever is started again"
 
 
+def test_a_reconcile_run_before_the_close_is_told_like_any_other_red_item(w: World) -> None:
+    w.edit(EOD, ran_at=f"{PREV}T11:00:00-05:00")
+    r = w.night()
+    assert w.outcome()["outcome"] == "did_not_arm" and w.outcome()["reasons"] == ["previous_reconcile_ok"]
+    assert w.decision()["evidence"]["previous_reconcile_ok"]["value"] == "before_close"
+    (line,) = r.telegram
+    assert "previous session's reconcile not OK" in line and not r.pushover
+    assert w.calls("auto-arm-request") == 0
+
+
 def test_a_closed_day_is_an_outcome_with_no_decision_and_no_message(tmp_path: Path) -> None:
     w = World(tmp_path, day=CLOSED, prev="2026-12-31")
     r = w.night()

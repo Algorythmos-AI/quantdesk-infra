@@ -39,6 +39,10 @@ missing, empty, or named twice, the item `gateway_ready` is red and the log says
 label is not the request's. The file never holds a figure, a secret,
 an account number, a symbol or a price. The items and what each reads are listed at the top of `bin/qd-arm-decide`.
 
+`previous_reconcile_ok` counts only a reconcile that ran at or after 16:00 New York on the previous session's own date,
+or on a later date. The job runs at 16:45 on every weekday, half days too. A run by hand before that is red with the
+value `before_close`, also when it said OK: it knows nothing of the rest of the day.
+
 A red decision is final for the night: the unit does not measure again after it. That includes a red decision made by
 hand that morning with `sudo qd-arm-decide`, also before 09:40.
 
@@ -50,8 +54,13 @@ hand that morning with `sudo qd-arm-decide`, also before 09:40.
 |---|---|---|---|
 | `armed_confirmed` | the api serves the arming as taken after 09:59, and root confirmed it in time | none | success |
 | `closed_day` | no session today | none | success |
-| `did_not_arm` | with its reasons: the red items, or the window passed, the request refused, the arming not taken by 09:59 | ONE, `NOTICE: automatic arming: did not arm` (Telegram, with sound) | success when the pager accepted the message, otherwise `/fail` |
+| `did_not_arm` | with its reasons: the red items, or the window passed, the request refused, the arming not taken by 09:59, or taken and let go again before the check | ONE, `NOTICE: automatic arming: did not arm` (Telegram, with sound) | success when the pager accepted the message, otherwise `/fail` |
 | `not_established` | none of the three could be shown: the api was not readable after 09:59, or served as taken an arming root did not confirm | none | `/fail`, and the unit fails |
+
+When the request was refused, or turned away without using the night's one attempt, the message also gives the codes the
+requester was answered with, at most five and then how many more, for example `arm request refused (SETTINGS_CHANGED)`.
+They are in the log and in the outcome file (`request_codes`) too. Only words of a code's shape are copied; anything
+else is said as "unreadable reason". The codes decide nothing: armed or not is read from the api.
 
 The message names each reason in fixed words and carries no symbol, price, account or host name. A unit that fails is
 paged by `qd-alert@` as every failed unit is. A run that died without an outcome sends `/fail` from its `ExecStopPost`.
@@ -173,7 +182,8 @@ Nothing here invents the other side; each item is red, or the outcome not establ
   `refused`, `unclear`, `already_sent`, `outside_window`, `no_decision`, `mark_unreadable`, `mark_unwritable`); it
   decides nothing. `state` prints one JSON line, `quantdesk/auto-arm-state@1`: `ny_date`, `ts` (when the api
   answered), `granted`, `granted_at`, `grant_figures_sha256`, `night` {`attempted`, `refused`, `armed`, `taken`,
-  `judged`}, and optionally `outcome`. **`granted_at` is needed for the host's marker to end** (below): without it
+  `judged`}, and `outcome` as the api gives it (`taken`, `did_not_arm`, `pending`): without it an arming taken and let
+  go again before 09:59 is told as "arming not taken by 09:59". **`granted_at` is needed for the host's marker to end** (below): without it
   the marker stays, and every night stays red, until the owner removes the file.
 - **The api**: reads the day's decision itself; serves the state above, where `judged` is true only once it has applied
   its 09:59 rule to tonight's arming (kept because execution reported it taken, or withdrawn); hashes the grant's six
