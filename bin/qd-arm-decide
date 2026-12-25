@@ -30,14 +30,16 @@
 #                            time, and both channels accepted. (The 09:05 unit takes the check's exit 3 as success, so
 #                            that it does not ring at night in Sydney; here a failed check is red.)
 #   gateway_ready            the serving gateway's health document and the lease file beside it are at most 60 s old,
-#   reconcile_clean          the status is ok with every check ok, the lease is held; its reconcile check is ok.
+#   reconcile_clean          the status is ok with every check ok, the lease is held; its reconcile check is ok, under
+#                            a broker_view check that is ok (the gateway's own proof that its view of the broker is
+#                            seconds old: a gateway that cannot read the broker goes on serving its last view).
 #   bot_running              the options bot wrote today's `armed` line AND its session job runs now (the turn-up
 #                            check's two facts, read again here: that check pages and exits 0, so its exit says nothing).
 #   arm_window_check_passed  systemd's record of execution's 09:20 check: it ended today, with exit 0. A check that did
 #                            not run (a reboot, a skip, a timer that is off) is red.
 #   pipeline_check_passed    the bot's 08:55 pre-open check wrote today's report, with no failed check. Not run is red.
-#   account_flat             execution's flat view, at most 60 s old: no position, and
-#   no_working_order         no working order.
+#   account_flat             execution's flat view, written and read from the broker (its as_of) at most 60 s ago, and
+#   no_working_order         the same broker_view check ok: no position, and no working order.
 #   figures_match            the sha256 of the owner's six figures equals the one in the api's standing yes.
 #   images_approved          the api, execution, market-data and the bot's session job run the image their release
 #                            file names, by digest (release files are written by the owner's deploy alone).
@@ -49,7 +51,8 @@
 # Three of these are read through an interface the other side does not provide yet; until it does, the item is red
 # every night (docs/runbooks/auto-arm.md, "What the other services must provide"):
 #   * execution/auto-arm-suspended      execution's marker
-#   * execution/flat-view.json          {"schema":"quantdesk-execution/flat-view@1","ts":...,"positions":n,"working_orders":n}
+#   * execution/flat-view.json          {"schema":"quantdesk-execution/flat-view@1","ts":...,"as_of":<the last good
+#                                       broker read>,"positions":n,"working_orders":n}
 #   * the api's standing yes            qd_arm_state (qd-lib.sh): the requester's container prints it, with the
 #                                       time the yes was given (granted_at)
 #
@@ -331,7 +334,7 @@ esac
 
 # ---- the serving gateway: its health document, the lease beside it, its reconcile check
 gsrc="execution/health.json and health-lease.json"
-rsrc="execution/health.json (its reconcile check)"
+rsrc="execution/health.json (its reconcile and broker_view checks)"
 f="$EXEC/health.json"
 plain "$f"
 case $? in
@@ -352,7 +355,9 @@ case $? in
              else "unreadable" end) as $g
             | (if ([.checks[] | objects | select(.name == "reconcile")] | (length == 1 and .[0].status == "ok"))
                then "clean" else "unclean" end) as $r
-            | "\($g) \($r) \([$now - $t, 0] | max)"
+            | (if ([.checks[] | objects | select(.name == "broker_view")] | (length == 1 and .[0].status == "ok"))
+               then "view_ok" else "view_stale" end) as $b
+            | "\($g) \($r) \($b) \([$now - $t, 0] | max)"
           end
       else "unreadable" end' "$f") || health=unreadable ;;
 esac
@@ -372,7 +377,16 @@ case $? in
           else "not_held" end
       else "unreadable" end' "$f") || lease=unreadable ;;
 esac
-read -r g r age <<<"$health" || true
+read -r g r view age <<<"$health" || true
+# The gateway's view of the broker. A gateway that cannot read the broker keeps its last positions and orders and stamps
+# what it serves with the current time, so an old "flat" reads as flat. What it cannot fake is its readiness check
+# broker_view, kept on its own monotonic clock (ok only while its last good read is seconds old). So reconcile_clean,
+# account_flat and no_working_order hold only under a readiness document that is fresh and has exactly one broker_view
+# check that is ok: view is view_ok then, view_stale when the check is not ok, view_unproven with no such document.
+case "$g" in
+  ready|down|degraded|unreadable) [[ "${view:-}" == view_ok || "${view:-}" == view_stale ]] || view=view_unproven ;;
+  *) view=view_unproven ;;
+esac
 case "$g" in
   ready)
     case "$lease" in
@@ -386,9 +400,11 @@ case "$g" in
   *) put gateway_ready false unreadable "$gsrc" "" ;;
 esac
 case "$g:${r:-}" in
-  ready:clean|down:clean|degraded:clean|unreadable:clean) put reconcile_clean true clean "$rsrc" "$age" ;;
   missing:|stale:) put reconcile_clean false "$g" "$rsrc" "" ;;
   *:unclean) put reconcile_clean false unclean "$rsrc" "$age" ;;
+  ready:clean|down:clean|degraded:clean|unreadable:clean)
+    if [[ "$view" == view_ok ]]; then put reconcile_clean true clean "$rsrc" "$age"
+    else put reconcile_clean false "$view" "$rsrc" "$age"; fi ;;
   *) put reconcile_clean false unreadable "$rsrc" "" ;;
 esac
 
@@ -468,8 +484,9 @@ case $? in
     esac ;;
 esac
 
-# ---- flat, and no working order
-fsrc="execution/flat-view.json"
+# ---- flat, and no working order: execution's flat view, which carries the time of the broker read behind it (as_of,
+# the reconcile's own as_of: never the time the file was written), and the readiness check read above. Both must hold.
+fsrc="execution/flat-view.json and the gateway's broker_view check"
 f="$EXEC/flat-view.json"
 plain "$f"
 case $? in
@@ -480,18 +497,21 @@ case $? in
     flat=$(read_json -r "${T[@]}" "$QD_JQ_TIME"'
       def whole: type == "number" and . >= 0 and floor == .;
       if type == "object" and .schema == "quantdesk-execution/flat-view@1" then
-        (.ts | qd_epoch) as $t
-        | if $t == null then "unreadable"
-          elif ($now - $t) > $fresh or ($t - $now) > $ahead then "stale"
+        (.ts | qd_epoch) as $t | (.as_of | qd_epoch) as $v
+        | if $t == null or $v == null then "unreadable"
+          elif ($now - $t) > $fresh or ($t - $now) > $ahead or ($now - $v) > $fresh or ($v - $now) > $ahead then "stale"
           else
             (if (.positions | whole | not) then "unreadable" elif .positions == 0 then "flat" else "not_flat" end) as $p
             | (if (.working_orders | whole | not) then "unreadable" elif .working_orders == 0 then "none" else "working" end) as $o
-            | "read \($p) \($o) \([$now - $t, 0] | max)"
+            | "read \($p) \($o) \([$now - $v, 0] | max)"
           end
       else "unreadable" end' "$f") || flat=unreadable ;;
 esac
 read -r how p o age <<<"$flat" || true
-if [[ "$how" == read ]]; then
+if [[ "$how" == read && "$view" != view_ok ]]; then
+  put account_flat false "$view" "$fsrc" "$age"
+  put no_working_order false "$view" "$fsrc" "$age"
+elif [[ "$how" == read ]]; then
   case "$p" in
     flat) put account_flat true flat "$fsrc" "$age" ;;
     not_flat) put account_flat false not_flat "$fsrc" "$age" ;;

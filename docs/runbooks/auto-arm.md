@@ -109,6 +109,8 @@ Nothing here invents the other side; each item is red, or the outcome not establ
   figures by core's canonical JSON, as `qd-arm-decide` does; does not use the night's one attempt up on a request
   outside its window.
 - **Execution**: the marker above; `/srv/quantdesk/execution/flat-view.json`,
-  `quantdesk-execution/flat-view@1` with `ts`, `positions` and `working_orders` as whole numbers, rewritten at least
-  every minute; its report to the api that it took the arming; no entry until it reads the day's confirmation file.
+  `quantdesk-execution/flat-view@1` with `ts`, `as_of` (the last good read of the broker behind it, as its reconcile
+  gives it; never the time of writing), and `positions` and `working_orders` as whole numbers, rewritten at least
+  every minute. The decision believes it, and the reconcile check, only while the readiness document's `broker_view`
+  check is ok: a gateway that cannot read the broker goes on serving its last view; its report to the api that it took the arming; no entry until it reads the day's confirmation file.
   A dated result file of its 09:20 check would be better than systemd's record of the unit, which a reboot forgets.
