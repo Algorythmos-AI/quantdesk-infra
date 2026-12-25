@@ -106,7 +106,7 @@
     ]
   },
   "quantdesk-execution": {
-    "commit": "1153827",
+    "commit": "549c019",
     "codes": [
       "ACCOUNT_UNREADABLE",
       "ALREADY_ARMED",
