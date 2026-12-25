@@ -38,11 +38,11 @@ def _time(s):
     t = dt.datetime.fromisoformat(s)
     if t.tzinfo is None:
         raise ValueError("a time with no offset")
-    return (t - dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)) // dt.timedelta(microseconds=1)
+    return (t - dt.datetime(1970, 1, 1, tzinfo=dt.UTC)) // dt.timedelta(microseconds=1)
 
 
 def _object(*args):
-    vals = [json.loads(v[len(RAW):]) if isinstance(v, str) and v.startswith(RAW) else v for v in args[1::2]]
+    vals = [json.loads(v[len(RAW) :]) if isinstance(v, str) and v.startswith(RAW) else v for v in args[1::2]]
     return json.dumps(dict(zip(args[::2], vals, strict=True)))
 
 
@@ -58,13 +58,20 @@ FORMS = [
 
 def main(rows, sql):
     db = sqlite3.connect(":memory:")
-    for name, n, f in (("j_text", 2, _text), ("j_raw", 2, _raw), ("at_us", 1, _time), ("json_build_object", -1, _object)):
+    for name, n, f in (
+        ("j_text", 2, _text),
+        ("j_raw", 2, _raw),
+        ("at_us", 1, _time),
+        ("json_build_object", -1, _object),
+    ):
         db.create_function(name, n, f, deterministic=True)
-    db.execute("CREATE TABLE audit (seq INTEGER PRIMARY KEY, ts TEXT, actor TEXT, action TEXT, account_ref TEXT, payload TEXT)")
+    db.execute(
+        "CREATE TABLE audit (seq INTEGER PRIMARY KEY, ts TEXT, actor TEXT, action TEXT, account_ref TEXT, payload TEXT)"
+    )
     with open(rows, encoding="utf-8") as fh:
         for r in map(json.loads, fh):
-            db.execute("INSERT INTO audit VALUES (?,?,?,?,?,?)",
-                       (r["seq"], r["ts"], r["actor"], r["action"], r.get("account_ref"), json.dumps(r["payload"])))  # fmt: skip
+            row = (r["seq"], r["ts"], r["actor"], r["action"], r.get("account_ref"), json.dumps(r["payload"]))
+            db.execute("INSERT INTO audit VALUES (?,?,?,?,?,?)", row)
     for a, b in FORMS:
         sql = re.sub(a, b, sql)
     for (doc,) in db.execute(sql):
