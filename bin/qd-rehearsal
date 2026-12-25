@@ -716,10 +716,13 @@ auto_kid="${QD_AUTO_ARM_KEY_ID:-auto-arm}"
 # A night the api armed by itself (an arm by its actor auto.standing in the span, D-035's automatic paper arming) also
 # needs: the owner's standing grant that the arm names, even from days before; every later row that could have ended
 # it (a newer grant, a revoke, a disarm, a kill, a kill cleared); the attempt; execution's word that it took the arm;
-# and a withdrawal. Each row of such a night then also carries its number in the chain (seq), the grant an arm names
-# (grant_seq), the arm a take or a withdrawal names (arm_seq) and whether it was taken. `auto` is a row of the api's own
-# automatic actor, sent by the requester's key ($QD_AUTO_ARM_KEY_ID, default auto-arm, as compose/qd-execution.yaml
-# names it) or, for a withdrawal, by nobody. On every other night the rows and their six fields are as they always were.
+# and a withdrawal. A take or a withdrawal of the span can name an arm made before it (the api writes a withdrawal when
+# it next looks): that automatic arm is then staged too, with its grant and whatever ended that grant since, so that
+# research can tell whose it was. An owner's own arm of before the span never is. Each row of such a night then also
+# carries its number in the chain (seq), the grant an arm names (grant_seq), the arm a take or a withdrawal names
+# (arm_seq) and whether it was taken. `auto` is a row of the api's own automatic actor, sent by the requester's key
+# ($QD_AUTO_ARM_KEY_ID, default auto-arm, as compose/qd-execution.yaml names it) or, for a withdrawal, by nobody. On
+# every other night the rows and their six fields are as they always were.
 # A kill made on the host with qd-kill writes no audit row, so it is not among them.
 in_span="ts::timestamptz > '$prev_close'::timestamptz AND ts::timestamptz <= '$day_close'::timestamptz"
 six="'action', action, 'ts', ts,
@@ -736,8 +739,10 @@ six="'action', action, 'ts', ts,
   'issued_at', CASE WHEN action = 'arm' THEN payload::json #>> '{record,issued_at}'
                     WHEN action = 'disarm' THEN payload::json #>> '{record,ts}' END,
   'env', CASE WHEN action IN ('arm', 'standing_grant') THEN payload::json #>> '{record,env}' END"
-audit_sql="WITH auto AS (SELECT count(*) AS arms, min((payload::json #>> '{auto,grant_seq}')::bigint) AS grant_seq
-    FROM audit WHERE action = 'arm' AND actor = 'auto.standing' AND $in_span)
+audit_sql="WITH named AS (SELECT payload::json #>> '{arm_seq}' AS arm
+    FROM audit WHERE action IN ('arm_taken', 'auto_withdrawn') AND $in_span),
+  auto AS (SELECT count(CASE WHEN $in_span THEN 1 END) AS arms, min((payload::json #>> '{auto,grant_seq}')::bigint) AS grant_seq
+    FROM audit WHERE action = 'arm' AND actor = 'auto.standing' AND ($in_span OR seq::text IN (SELECT arm FROM named)))
 SELECT CASE WHEN auto.arms = 0 THEN json_build_object($six) ELSE json_build_object($six,
   'seq', seq,
   'grant_seq', CASE WHEN action = 'arm' THEN payload::json #> '{auto,grant_seq}' END,
@@ -747,6 +752,7 @@ SELECT CASE WHEN auto.arms = 0 THEN json_build_object($six) ELSE json_build_obje
     OR (auto.arms > 0 AND $in_span
         AND action IN ('kill', 'kill_clear', 'standing_grant', 'standing_revoke', 'auto_attempt', 'auto_refused',
                        'auto_withdrawn', 'arm_taken'))
+    OR (auto.arms > 0 AND action = 'arm' AND actor = 'auto.standing' AND seq::text IN (SELECT arm FROM named))
     OR (auto.arms > 0 AND seq >= auto.grant_seq AND ts::timestamptz <= '$prev_close'::timestamptz
         AND action IN ('standing_grant', 'standing_revoke', 'disarm', 'kill', 'kill_clear')) ORDER BY seq"
 if ! [[ "$prev_close" =~ $iso_re && "$day_close" =~ $iso_re ]]; then
