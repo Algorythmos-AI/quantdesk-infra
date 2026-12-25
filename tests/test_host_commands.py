@@ -28,10 +28,11 @@ DOCKER_DOUBLE = """#!/usr/bin/env bash
 # console=running/unhealthy"); `compose ... up ... <service>` fails for a service in STUB_UP_FAIL; `exec ... pg_restore`
 # reads the head of the dump on stdin only (as pg_restore --list does: it stops once it has the table of contents) and
 # prints STUB_PG_LIST ("\\n" separated), or fails with STUB_PG_FAIL=1. `network inspect` prints STUB_NET_IPS
-# ("a.b.c.d/24 ..."); `run` prints STUB_RUN_OUT; `restart` fails with STUB_RESTART_FAIL=1.
+# ("a.b.c.d/24 ..."); STUB_CONFIG_FAIL="<project> <text>": compose cannot read that project; `run` prints STUB_RUN_OUT; `restart` fails with STUB_RESTART_FAIL=1.
 echo "docker $*" >> "${STUB_DOCKER_LOG:-/dev/null}"
 svc="${@: -1}"
 case " $* " in
+  *" config -q "*) [[ -n "${STUB_CONFIG_FAIL:-}" && " $* " == *" -p ${STUB_CONFIG_FAIL%% *} "* ]] && { echo "${STUB_CONFIG_FAIL#* }" >&2; exit 1; } ;;
   *" pg_restore "*) head -c 100 >/dev/null; [[ "${STUB_PG_FAIL:-}" == 1 ]] && exit 1; printf '%b' "${STUB_PG_LIST:-}" ;;
   *" network inspect "*) printf '%s' "${STUB_NET_IPS:-}" ;;
   *" run "*) printf '%s' "${STUB_RUN_OUT:-}" ;;
@@ -713,6 +714,29 @@ def test_up_skips_an_app_without_a_release_and_reports_one_that_stays_down(tmp_p
     assert rc == 1
     assert [ln.split()[-1] for ln in ups] == ["console"], "execution has no release: nothing to start"
     assert '"result":"failed"' in (tmp_path / "srv" / "deploy" / "deploys.jsonl").read_text()
+
+
+def test_up_names_the_file_compose_cannot_read_and_starts_the_other_projects(tmp_path: Path) -> None:
+    """After a reboot a line of the owner's quiet hours that compose cannot read holds back every service of the
+    projects that are handed it. What the start said was only "did not become healthy"."""
+    f = tmp_path / "srv" / "owner" / "quiet-hours.env"
+    f.parent.mkdir(parents=True)
+    f.write_text("QD_QUIET_HOURS=x")
+    rc, ups = up(tmp_path, STUB_ABSENT="api market-data", STUB_CONFIG_FAIL=f"qd-platform failed to read {f}: x")
+    said = (tmp_path / "out").read_text()
+    assert rc == 1 and [ln.split()[-1] for ln in ups] == ["market-data"]
+    assert f"compose cannot read {f}" in said and f"sudo rm -r {f}" in said and "did not become healthy" not in said
+    record = (tmp_path / "srv" / "deploy" / "deploys.jsonl").read_text()
+    assert record.count('"result":"failed"') == 1 and record.count('"result":"ok"') == 1
+
+
+def test_up_starts_a_service_with_a_line_only_the_host_cannot_use(tmp_path: Path) -> None:
+    """A service that is down is worse than one that keeps other quiet hours than the host."""
+    f = tmp_path / "srv" / "owner" / "quiet-hours.env"
+    f.parent.mkdir(parents=True)
+    f.write_text('QD_QUIET_HOURS="22:00-07:00 Europe/London"\n')
+    rc, ups = up(tmp_path, STUB_ABSENT="api")
+    assert rc == 0 and [ln.split()[-1] for ln in ups] == ["api"]
 
 
 def test_up_refuses_while_armed_and_while_a_deploy_runs(tmp_path: Path) -> None:

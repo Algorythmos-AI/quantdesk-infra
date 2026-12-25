@@ -276,6 +276,13 @@ check "api rollback with a schema step-down: refused before the dump and the sto
 setup; export STUB_CONFIG_FAIL="failed to read $QD_ROOT/owner/execution/account.env: line 1: x"; rc=$(run dep execution "$A")
 check "another file compose cannot read: it is named, and the quiet hours are not blamed" \
   bash -c "test $rc = 2 && grep -q 'compose cannot read $QD_ROOT/owner/execution/account.env' '$T/out' && ! grep -q 'quiet' '$T/out'"
+setup; run dep api "$A" >/dev/null; export STUB_CONFIG_FAIL="failed to read $QD_ROOT/releases/api.env: line 1: SECRET-TEXT"
+for cmd in "dep console $A" "dep api $B" "$BIN/qd-deploy base"; do
+  # shellcheck disable=SC2086
+  rc=$(run $cmd)
+  check "a damaged release file (${cmd##*/}): refused (2), and it says what the file holds and how to write it again" \
+    bash -c "test $rc = 2 && grep -q 'compose cannot read $QD_ROOT/releases/api.env.*docker ps --no-trunc.*QD_IMAGE_API=.*tee $QD_ROOT/releases/api.env' '$T/out' && ! grep -q SECRET-TEXT '$T/out'"
+done
 setup; export STUB_CONFIG_FAIL="some other words"; rc=$(run dep execution "$A")
 check "no file named: refused, with the command that says why" bash -c "test $rc = 2 && grep -q 'docker compose -p qd-execution .*config -q' '$T/out'"
 setup; export STUB_CONFIG_SLOW=1; rc=$(run dep execution "$A")
@@ -290,6 +297,9 @@ for line in 'QD_QUIET_HOURS=\"22:00-07:00 Europe/London\"\n' 'QD_QUIET_HOURS=22:
   check "...and it says so" grep -q "the host cannot use the line in $QD_ROOT/$Q" "$T/out"
   rc=$(run dep console "$A")
   check "...the console, which is not handed the file, is deployed (0)" test "$rc" = 0
+  setup; two_releases execution; quiet_line "$line"; rc=$(run "$BIN/qd-rollback" execution)
+  check "...a rollback is the way back, so it goes on (0) and says it once" \
+    test "$rc" = 0 -a "$(rel execution)" = "$REG/quantdesk-execution@$A" -a "$(grep -c "the host cannot use the line in $QD_ROOT/$Q" "$T/out")" = 1
 done
 setup; quiet_line 'QD_QUIET_HOURS=22:00-07:00 Europe/London\n'; rc=$(run dep execution "$A"); rc2=$(run dep api "$A"); rc3=$(run dep market-data "$A")
 check "a good line: execution, api and market-data are deployed (0)" test "$rc$rc2$rc3" = 000

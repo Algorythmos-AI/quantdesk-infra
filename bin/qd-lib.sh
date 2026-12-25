@@ -120,15 +120,17 @@ qd_compose() {   # qd_compose <project> <compose args...>
   docker "${args[@]}" "$@"
 }
 
-# qd_config_ok <project> [<app>]: can the project's services be created as its files stand now? Asked before anything is
-# stopped or changed: compose reads the owner's env files when it creates a service, and one line it cannot read makes it
-# refuse the whole project, when the old container may be gone already. It starts nothing and asks no daemon. For an app
-# that is handed the quiet hours, the host reads that line too: compose cleans quotes, a comment or a second line away,
-# so the app would hold hours that the host does not. Prints what is wrong and fails; the text of a file is never
-# printed. An answer that does not come in time is no refusal: the change then goes on as it did without this check.
+# qd_config_ok <project> [<app> [going-back]]: can the project's services be created as its files stand now? Asked
+# before anything is stopped or changed: compose reads the owner's env files when it creates a service, and one line it
+# cannot read makes it refuse the whole project, when the old container may be gone already. It starts nothing and asks
+# no daemon. For an app that is handed the quiet hours, the host reads that line too: compose cleans quotes, a comment
+# or a second line away, so the app would hold hours that the host does not. That alone never holds back a rollback
+# (going-back): it is the way out of a bad release, and other quiet hours are the smaller harm. Prints what is wrong and
+# fails; the text of a file is never printed. An answer that does not come in time is no refusal: the change then goes
+# on as it did without this check.
 QD_QUIET_APPS="api execution market-data"     # the apps whose containers are handed QD_QUIET_FILE
 qd_config_ok() {
-  local project="$1" app="${2:-}" err rc=0 f bad=""
+  local project="$1" app="${2:-}" back="${3:-}" err rc=0 f bad="" var
   err=$(qd_compose_quick "$project" config -q 2>&1 >/dev/null) || rc=$?
   if (( rc == 124 || rc == 137 )); then
     qd_log "compose did not say in time whether it can read the configuration of $project; going on"
@@ -138,6 +140,9 @@ qd_config_ok() {
     done
     if [[ "$bad" == "$QD_QUIET_FILE" ]]; then
       qd_log "refused: compose cannot read $bad (the owner's quiet hours), so no service of $project could be created. What runs is left alone. Take the setting away with sudo rm -r $bad, then write it again (docs/runbooks/quiet-hours.md, B)."
+    elif [[ "$bad" == "$QD_RELEASES"/*.env ]]; then
+      var=$(qd_image_var "$(basename "$bad" .env)")
+      qd_log "refused: compose cannot read $bad, so no service of $project could be created. What runs is left alone. The file holds one line, $var=<image>@sha256:<digest>. The image that runs is in: sudo docker ps --no-trunc --format '{{.Names}} {{.Image}}'; or take the last one with \"result\":\"ok\" for this app from $QD_DEPLOY_LOG/deploys.jsonl. Write the line again: printf '%s\\n' '$var=<that image>' | sudo tee $bad"
     elif [[ -n "$bad" ]]; then
       qd_log "refused: compose cannot read $bad, so no service of $project could be created. What runs is left alone."
     else
@@ -146,6 +151,10 @@ qd_config_ok() {
     return 1
   fi
   if [[ -n "$app" && " $QD_QUIET_APPS " == *" $app "* && "$(qd_quiet_state)" == unusable ]]; then
+    if [[ "$back" == going-back ]]; then
+      qd_log "the host cannot use the line in $QD_QUIET_FILE, and $app is handed what compose makes of it, so the two may keep different quiet hours; going on. Afterwards write it again (docs/runbooks/quiet-hours.md, B)."
+      return 0
+    fi
     qd_log "refused: the host cannot use the line in $QD_QUIET_FILE, but $app would be handed what compose makes of it, so the two could keep different quiet hours. What runs is left alone. Take the setting away with sudo rm -r $QD_QUIET_FILE, then write it again (docs/runbooks/quiet-hours.md, B)."
     return 1
   fi

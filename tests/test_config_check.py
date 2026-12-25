@@ -126,6 +126,31 @@ def test_a_line_that_compose_cleans_reaches_the_container_and_is_refused_for_the
     assert h.ok("qd-platform") == (0, ""), "the base services are not handed it"
 
 
+@real
+@pytest.mark.parametrize("what", CLEANED)
+def test_a_rollback_goes_on_with_a_line_that_only_the_host_cannot_use(h: Host, what: str) -> None:
+    f = h.setting(CLEANED[what])
+    rc, out = h.ok("qd-execution", "execution going-back")
+    assert rc == 0 and f"the host cannot use the line in {f}" in out and "going on" in out and "22:00" not in out
+
+
+@real
+def test_a_rollback_is_still_refused_for_a_line_compose_cannot_read(h: Host) -> None:
+    f = h.setting(BROKEN["an open quote"])
+    rc, out = h.ok("qd-execution", "execution going-back")
+    assert rc == 1 and f"compose cannot read {f} " in out
+
+
+@real
+def test_a_damaged_release_file_is_named_with_its_cure(h: Host) -> None:
+    f = h.srv / "releases" / "market-data.env"
+    f.parent.mkdir()
+    f.write_text('QD_IMAGE_MARKET_DATA="ghcr.io/x/y@sha256:12\n')
+    rc, out = h.ok("qd-market-data", "market-data")
+    assert rc == 1 and f"compose cannot read {f}" in out and "sha256:12" not in out
+    assert "docker ps --no-trunc" in out and f"'QD_IMAGE_MARKET_DATA=<that image>' | sudo tee {f}" in out
+
+
 def test_the_apps_that_are_handed_the_file_are_the_ones_the_host_checks_it_for() -> None:
     lib = (ROOT / "bin" / "qd-lib.sh").read_text()
     said = re.search(r'^QD_QUIET_APPS="([a-z -]+)"', lib, re.M)
