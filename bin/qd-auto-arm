@@ -198,11 +198,11 @@ item_words() {
     "pager_passed_today stale "*) echo "pager check result not of today" ;;
     "pager_passed_today unreadable "*) echo "pager check result not readable" ;;
     "gateway_ready down "*) echo "gateway not ready" ;;
-    "gateway_ready degraded "*) echo "gateway not ready" ;;
     "gateway_ready missing health"*) echo "gateway health file missing" ;;
     "gateway_ready stale health"*) echo "gateway health file old" ;;
     "gateway_ready unreadable health"*) echo "gateway health file not readable" ;;
     "gateway_ready degraded lease"*) echo "gateway lease not held" ;;
+    "gateway_ready degraded "*) echo "gateway not ready" ;;
     "gateway_ready missing lease"*) echo "gateway lease file missing" ;;
     "gateway_ready stale lease"*) echo "gateway lease file old" ;;
     "gateway_ready unreadable lease"*) echo "gateway lease file not readable" ;;

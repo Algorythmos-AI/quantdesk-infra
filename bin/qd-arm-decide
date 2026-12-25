@@ -457,7 +457,7 @@ else
     on=$(TZ=America/New_York jq -nr --argjson t "$ended" "$QD_JQ_TIME"'$t | qd_nyday + strflocaltime(" %H%M%S")' 2>/dev/null) || on=""
     age=$(( now - ended )); (( age >= 0 )) || age=0
     if [[ "${on% *}" != "$day" ]]; then put arm_window_check_passed false not_run "$csrc" ""
-    elif [[ "${on#* }" < "$CHECK_FROM" ]]; then put arm_window_check_passed false too_early "$csrc" "$age"
+    elif (( 10#${on#* } < 10#$CHECK_FROM )); then put arm_window_check_passed false too_early "$csrc" "$age"
     elif [[ "$result" == success && "$status" == 0 ]]; then put arm_window_check_passed true passed "$csrc" "$age"
     else put arm_window_check_passed false failed "$csrc" "$age"; fi
   fi
