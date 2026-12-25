@@ -87,11 +87,40 @@ class Host:
 
     def journal(self, *rows: tuple[str, int]) -> None:
         """Rows of (schema, seconds ago), each with the time field of its contract: an intent has `created_at`, the
-        others `ts`. The first line of every journal is an old control record."""
-        lines = [{"schema": "quantdesk/control@1", "ts": iso(self.now - 90_000)}]
+        others `ts`. The first line of every journal is an old control record: older than any view here."""
+        lines = [{"schema": "quantdesk/control@1", "ts": iso(self.now - 900_000)}]
         for s, ago in rows:
             lines.append({"schema": f"quantdesk/{s}@1", "created_at" if s == "intent" else "ts": iso(self.now - ago)})
         (self.exec / "journal" / "execution.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+
+    def life(self, holder: str) -> None:
+        """The lease file beside health.json: a new process writes a new holder (jobs.py, `write_health`)."""
+        (self.exec / "health-lease.json").write_text(
+            json.dumps({"ts": iso(self.now), "status": "ok", "holder": holder, "token": 1})
+        )
+
+    def health(self, broker: str = "ok", pager: str = "ok", age: int = 0, code: str = "PAGE_LOST") -> None:
+        """health.json as the order service writes it (gateway.py, health_doc), three of its checks."""
+        t = iso(self.now - age)
+        codes = {"broker_view": "BROKER_VIEW_STALE", "pager": code}
+        now = {"journal": "ok", "broker_view": broker, "pager": pager}
+        checks = [
+            {"name": n, "status": s, "code": None if s == "ok" else codes[n], "observed_at": t} for n, s in now.items()
+        ]
+        doc = {"schema": "quantdesk/health@1", "service": "execution", "status": "degraded", "checks": checks, "ts": t}
+        (self.exec / "health.json").write_text(json.dumps(doc))
+
+    def lost(self, ago: int) -> None:
+        """The order service noted that a page of priority 5 went out on no channel (gateway.py, `_page_lost`)."""
+        t = dt.datetime.fromtimestamp(self.now - ago, dt.UTC)
+        doc = {"code": "PAGE_LOST", "ny_date": "2026-12-28", "lost_at": t.strftime("%Y-%m-%dT%H:%M:%S.254101+00:00")}
+        (self.exec / "page-lost.json").write_text(json.dumps(doc))
+
+    def sent(self, ago: int, via: str = "sent") -> None:
+        """The pager's own memory of a page a channel took, or only spooled (core, alerts.py, `_latch`)."""
+        (self.exec / "alerts").mkdir(exist_ok=True)
+        latch = {"firing": True, "since": iso(self.now - ago), "via": via}
+        (self.exec / "alerts" / "state.json").write_text(json.dumps({"telegram|broker_view_stale:d@1": latch}))
 
     def flat(self) -> None:
         self.view()
@@ -272,7 +301,7 @@ def test_a_setting_the_apps_do_not_take_rings_here_too_and_the_status_says_it(h:
     h.env["LC_ALL"] = lang
     h.quiet(value)
     assert h.lib("qd_quiet_text; qd_page t b 5") == 0 and h.rang(), h.out
-    assert h.out.splitlines()[0] == "NOT USABLE: every page rings"
+    assert h.out.splitlines()[0] == "NOT USABLE: every page of the host rings"
 
 
 def test_a_setting_that_is_a_link_or_a_clock_that_cannot_be_read_rings(h: Host, tmp_path: Path) -> None:
@@ -309,7 +338,7 @@ def test_a_page_with_retries_and_the_notice_of_a_failed_channel_are_quiet_too(h:
     ("text", "local", "want"),
     [
         (None, "2026-12-28T23:30:00", "none: every page rings"),
-        ("QD_QUIET_HOURS=nonsense\n", "2026-12-28T23:30:00", "NOT USABLE: every page rings"),
+        ("QD_QUIET_HOURS=nonsense\n", "2026-12-28T23:30:00", "NOT USABLE: every page of the host rings"),
         (f"QD_QUIET_HOURS={NIGHT}\n", "2026-12-28T23:30:00", "set; now: quiet"),
         (f"QD_QUIET_HOURS={NIGHT}\n", "2026-12-28T12:00:00", "set; now: with sound"),
     ],
@@ -444,6 +473,20 @@ def _only_new_lines(h: Host) -> None:
     h.journal(("order_event", 3990), *[("control", 3000)] * 200)
 
 
+def _new_journal(h: Host) -> None:
+    """A journal made new after the view: what was sent since the view stood in the old one."""
+    h.view(age=4000)
+    rows = [{"schema": "quantdesk/control@1", "ts": iso(h.now - 3000)}] * 3
+    (h.exec / "journal" / "execution.jsonl").write_text("".join(json.dumps(x) + "\n" for x in rows))
+
+
+def _cut_journal(h: Host) -> None:
+    """One line, later than the view: 199 others are not needed to know nothing about before."""
+    h.view(age=4000)
+    line = {"schema": "quantdesk/control@1", "ts": iso(h.now - 3969)}
+    (h.exec / "journal" / "execution.jsonl").write_text(json.dumps(line) + "\n")
+
+
 UNSAFE: tuple[Callable[[Host], None], ...] = (
     _position,
     _order,
@@ -463,13 +506,20 @@ UNSAFE += (
     _order_just_before,
     _only_new_lines,
 )
-UNSAFE += (_order_without_a_time,)
+UNSAFE += (_order_without_a_time, _new_journal, _cut_journal)
 
 
 def _flat_for_days(h: Host) -> None:
     """The order service wrote nothing for two days, and its journal shows no order since: still flat."""
     h.view(age=172_800)
     h.journal(("order_event", 180_000), ("control", 100), ("intent", 90))
+
+
+def _journal_from_the_views_own_time(h: Host) -> None:
+    """The first line read is as old as the limit: nothing before it can have been missed."""
+    h.view(age=4000)
+    line = {"schema": "quantdesk/control@1", "ts": iso(h.now - 4030)}
+    (h.exec / "journal" / "execution.jsonl").write_text(json.dumps(line) + "\n")
 
 
 def _order_long_before(h: Host) -> None:
@@ -485,7 +535,7 @@ def test_the_order_service_down_with_a_trade_open_or_not_known_rings(h: Host, ch
     assert h.lib("QD_PAGE_DANGER=order-service-down qd_page_sure t b 5") == 0 and h.rang(), h.out
 
 
-@pytest.mark.parametrize("change", [_nothing, _flat_for_days, _order_long_before])
+@pytest.mark.parametrize("change", [_nothing, _flat_for_days, _order_long_before, _journal_from_the_views_own_time])
 def test_the_order_service_down_while_flat_does_not_ring(h: Host, change: Callable[[Host], None]) -> None:
     h.quiet()
     h.flat()
@@ -671,6 +721,224 @@ def test_a_missing_health_file_with_a_trade_open_rings_and_one_while_flat_does_n
     _position(h)
     h.watch(30)
     assert h.rang()
+
+
+# ---- an order service that lives and cannot speak: it sees no broker, and its alarms do not leave. Measured on the
+# real order service with a trade open and its proxy dead (gone, or answering 503): `broker_view` turns after 9 to 10 s,
+# the page about it is raised after 30 s, and `pager` turns when that page was lost, after 90 s. `pager` then stays
+# turned for the day, whatever comes back, and it does not turn when the proxy dies after the broker's page was sent
+
+
+def _speechless(h: Host, minutes: float, **kw: Any) -> list[tuple[int, list[str]]]:
+    """The watch twice a minute with the order service alive; per look, its words when there were any."""
+    out = []
+    for i in range(int(minutes * 2)):
+        h.now += 30
+        h.health("degraded", **kw)
+        if w := h.watch():
+            out.append(((i + 1) * 30, w))
+    return out
+
+
+def _started(h: Host) -> None:
+    h.quiet()
+    h.flat()
+    _position(h)
+    h.health()
+    assert h.watch() == ["done", "start"]
+
+
+def test_a_dead_proxy_with_a_trade_open_rings_from_the_host_after_five_minutes_and_starts_no_more(h: Host) -> None:
+    _started(h)
+    h.env["STUB_PROXY"] = "000"
+    assert _speechless(h, 5) == [] and not h.telegram, "no 'started' from the first look on"
+    assert _speechless(h, 0.5) == [] and h.rang() and "cannot be heard" in h.telegram[0]
+    _speechless(h, 3)
+    assert len(h.pushover) == 1, "once an hour: Pushover repeats it by itself"
+
+
+def test_a_proxy_that_answers_and_lets_nothing_out_is_heard_from_the_lost_page(h: Host) -> None:
+    """The proxy still answers the host. The page of second 30 is lost at second 90: five minutes from when it was
+    raised, not from when the loss was seen."""
+    _started(h)
+    assert _speechless(h, 1) == [(30, ["start"]), (60, ["start"])]
+    h.now += 30
+    h.lost(0)
+    h.health("degraded", "degraded")
+    assert h.watch() == []
+    for t in range(120, 301, 30):
+        h.now += 30
+        h.lost(0 if t % 60 else 30)  # each later page that is lost moves the time in the file
+        h.health("degraded", "degraded")
+        assert h.watch() == [] and not h.telegram, t
+    assert _speechless(h, 0.5, pager="degraded") == [] and h.rang()
+
+
+def test_a_broker_outage_alone_never_rings_from_the_host(h: Host) -> None:
+    _started(h)
+    assert [w for _, w in _speechless(h, 10)] == [["start"]] * 20
+    assert not h.telegram and not h.pushover
+
+
+@pytest.mark.parametrize("after", ["the loss was yesterday's pages", "a page went out since"])
+def test_a_broker_outage_with_the_pager_still_marked_from_an_earlier_loss_does_not_ring(h: Host, after: str) -> None:
+    """`pager` stays turned for the rest of the day, though the alarms leave again."""
+    _started(h)
+    h.lost(600)
+    if after == "a page went out since":
+        h.health("degraded")
+        h.watch(30)
+        h.lost(0)
+        h.now += 30
+        h.sent(10)
+    assert [w for _, w in _speechless(h, 10, pager="degraded")] == [["start"]] * 20 and not h.telegram
+
+
+def test_a_page_that_only_waits_in_the_spool_did_not_go_out(h: Host) -> None:
+    _started(h)
+    _speechless(h, 1)
+    h.lost(0)
+    h.sent(-1, via="spooled")
+    assert _speechless(h, 6, pager="degraded") == [] and h.rang()
+
+
+def test_the_pager_alone_never_rings_from_the_host(h: Host) -> None:
+    _started(h)
+    h.lost(0)
+    h.env["STUB_PROXY"] = "000"
+    for _ in range(14):
+        h.now += 30
+        h.health("ok", "degraded")
+        assert h.watch() == ["start"]
+    assert not h.telegram and not Path(f"{h.pages}.proxy").exists(), "the way out is not even looked at"
+
+
+def test_no_pager_at_all_and_no_broker_cannot_speak(h: Host) -> None:
+    _started(h)
+    for _ in range(11):
+        h.now += 30
+        h.health("degraded", "degraded", code="PAGER_UNAVAILABLE")
+        assert h.watch() == []
+    assert h.rang()
+
+
+def test_both_back_again_and_the_check_is_fed_again(h: Host) -> None:
+    _started(h)
+    h.env["STUB_PROXY"] = "000"
+    assert _speechless(h, 5) == []
+    h.env.clear()
+    h.now += 30
+    h.health("ok", "degraded")
+    assert h.watch() == ["done", "start"], "the check may be down by now: brought back first"
+    h.env["STUB_PROXY"] = "000"
+    assert _speechless(h, 5) == [] and not h.telegram, "a new five minutes"
+    _speechless(h, 0.5)
+    assert h.rang()
+    h.env.clear()
+    h.now += 30
+    h.health()
+    h.watch()
+    h.env["STUB_PROXY"] = "000"
+    _speechless(h, 5.5)
+    assert len(h.pushover) == 2, "it came back and went again: a new page"
+
+
+def test_an_order_service_that_cannot_speak_while_flat_rings_nobody(h: Host) -> None:
+    h.flat()
+    h.env["STUB_PROXY"] = "000"
+    h.lost(0)
+    for _ in range(14):
+        h.now += 30
+        h.view()
+        h.health("degraded", "degraded")
+        assert "start" not in h.watch()
+    assert not h.telegram and not h.pushover
+
+
+def test_five_minutes_without_a_word_count_through_a_missing_life_sign(h: Host) -> None:
+    _started(h)
+    h.env["STUB_PROXY"] = "000"
+    _speechless(h, 2)
+    for _ in range(6):
+        assert h.watch(30) == [] and not h.telegram
+    h.watch(30)
+    assert h.rang(), "silent for 210 s, without a word for 300 s"
+
+
+def test_after_a_gap_in_the_watch_the_five_minutes_start_again(h: Host) -> None:
+    _started(h)
+    h.env["STUB_PROXY"] = "000"
+    _speechless(h, 1)
+    h.now += 7200
+    assert _speechless(h, 5) == [] and not h.telegram
+    _speechless(h, 1)
+    assert h.rang()
+
+
+def test_the_look_at_the_way_out_is_one_short_request_of_the_hosts_own(h: Host) -> None:
+    _started(h)
+    _speechless(h, 0.5)
+    (look,) = Path(f"{h.pages}.proxy").read_text().splitlines()
+    assert "--max-time 5 " in look and "hc-ping.com" in look and KEY not in look
+
+
+# ---- an order service that starts again and again: each life long enough for one life sign
+
+
+@pytest.mark.parametrize(("every", "rings"), [(60, 180), (90, 270), (180, 540), (270, 810)])
+def test_a_restart_loop_with_a_life_sign_in_each_life_rings_at_the_third_start(h: Host, every: int, rings: int) -> None:
+    _started(h)
+    h.life("execution.c0.1.aaaaaa")
+    h.watch()
+    first = None
+    for t in range(30, rings + 61, 30):
+        h.now += 30
+        k = t // every
+        h.health(age=t - k * every)
+        h.life(f"execution.c0.1.{k:06x}" if k else "execution.c0.1.aaaaaa")
+        words = h.watch()
+        if h.telegram and first is None:
+            first = t
+        assert first is None or words == [], "no 'started' for a loop"
+    assert first == rings and h.rang() and "again and again" in h.telegram[0]
+
+
+def test_a_deploy_that_failed_and_came_back_is_no_loop(h: Host) -> None:
+    _started(h)
+    for k in ("a", "b", "c"):  # the old one, the new one that failed, the old image again
+        h.life(f"execution.{k}")
+        for _ in range(4):
+            h.now += 30
+            h.health()
+            assert "start" in h.watch()
+    assert not h.telegram
+
+
+def test_three_starts_over_a_longer_time_are_no_loop(h: Host) -> None:
+    _started(h)
+    for k in range(6):
+        h.life(f"execution.{k}")
+        for _ in range(12):
+            h.now += 30
+            h.health()
+            h.watch()
+    assert not h.telegram
+
+
+def test_a_loop_that_ended_is_fed_again(h: Host) -> None:
+    _started(h)
+    for k in range(5):
+        h.life(f"execution.{k}")
+        h.now += 60
+        h.health()
+        h.watch()
+    assert h.rang()
+    seen = []
+    for _ in range(24):
+        h.now += 30
+        h.health()
+        seen.append(h.watch())
+    assert seen[-1] == ["start"] and ["done", "start"] in seen
 
 
 def test_the_page_is_tried_again_until_a_channel_takes_it(h: Host) -> None:

@@ -201,7 +201,8 @@ qd_quiet_text() {
 #             30 s before the view's read of the broker (as_of). Every order is journalled before it is sent, and nothing
 #             else sends orders, so flat has no age limit: a service that has been down for two days was flat and still is
 #   unknown   everything else: a file missing, a link, torn or of another form, a time ahead of the clock, an order step
-#             since the view, or a journal whose last 200 lines do not reach back to the view
+#             since the view, or a journal of which the first line read (of its last 200) is later than that limit: what
+#             stood before it was not seen, whether the journal is long or was made new
 qd_trade_state() {
   local view="$QD_ROOT/execution/flat-view.json" journal="$QD_ROOT/execution/journal/execution.jsonl" now got=""
   now=$(date +%s 2>/dev/null) || now=""
@@ -224,7 +225,7 @@ qd_trade_state() {
         then {step: (.schema != "quantdesk/control@1" and .schema != "quantdesk/intent@1"), t: ((.ts // .created_at) | qd_epoch)}
         else {step: true, t: null} end] as $r
     | if ($r | length) == 0 or $l[-1] != "" or any($r[]; .step and (.t == null or .t > $since)) then "unknown"
-      elif ($r | length) >= 200 and all($r[]; .t == null or .t > $since) then "unknown"
+      elif ([$r[].t | values] | length == 0 or .[0] > $since) then "unknown"
       else "flat" end' 2>/dev/null) || got=""
   if [[ "$got" == flat ]]; then echo flat; else echo unknown; fi
   return 0
@@ -239,6 +240,55 @@ qd_life_age() {
   # shellcheck disable=SC2016
   timeout 5 head -c 1048576 "$f" 2>/dev/null | timeout 5 jq -rs --argjson now "$now" "$QD_JQ_TIME"'
     (if length == 1 then .[0] else error("not one document") end) | (.ts | qd_epoch) as $t | if $t == null or $t - $now > 5 then empty else [$now - $t, 0] | max end' 2>/dev/null || true
+}
+# qd_life_checks: two words from the same document: does the order service see the broker (ok, bad), and does it say that
+# its pages go out (ok; bad: one was lost, a word that then stays for the day; off: it has no pager). "none" for what the
+# document does not hold.
+qd_life_checks() {
+  local f="$QD_ROOT/execution/health.json" got=""
+  if [[ -f "$f" && ! -L "$f" ]]; then
+    # shellcheck disable=SC2016
+    got=$(timeout 5 head -c 1048576 "$f" 2>/dev/null | timeout 5 jq -rs '
+      (if length == 1 then .[0] else error("not one document") end) | (.checks | arrays) as $c
+      | def word($n): [$c[] | objects | select(.name == $n)]
+          | if length != 1 then "none" elif .[0].status == "ok" then "ok"
+            elif .[0].code == "PAGER_UNAVAILABLE" then "off" else "bad" end;
+      word("broker_view") + " " + word("pager")' 2>/dev/null) || got=""
+  fi
+  [[ "$got" =~ ^[a-z]+\ [a-z]+$ ]] || got="none none"
+  echo "$got"
+}
+# qd_life_name: the name of the process that writes that document (its own lease's holder: a new one at each start).
+qd_life_name() {
+  local f="$QD_ROOT/execution/health-lease.json" got=""
+  [[ -f "$f" && ! -L "$f" ]] || return 0
+  got=$(timeout 5 head -c 65536 "$f" 2>/dev/null | timeout 5 jq -r '.holder | strings' 2>/dev/null) || got=""
+  if [[ "$got" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then echo "$got"; fi
+  return 0
+}
+# qd_life_lost: when the order service last lost an urgent page (none of its channels took it within a minute), as
+# seconds, while no channel took one since: from its own note (page-lost.json) and its pager's memory of what went out
+# (alerts/state.json). Prints nothing when one went out since; "unknown" when the note cannot be read.
+qd_life_lost() {
+  local lost="" note="$QD_ROOT/execution/page-lost.json" memory="$QD_ROOT/execution/alerts/state.json" out=no
+  if [[ -f "$note" && ! -L "$note" ]]; then
+    lost=$(timeout 5 head -c 65536 "$note" 2>/dev/null | timeout 5 jq -r "$QD_JQ_TIME"'.lost_at | qd_epoch | values' 2>/dev/null) || lost=""
+  fi
+  if [[ ! "$lost" =~ ^[0-9]{9,11}$ ]]; then echo unknown; return 0; fi
+  if [[ -f "$memory" && ! -L "$memory" ]]; then
+    # shellcheck disable=SC2016
+    out=$(timeout 5 head -c 1048576 "$memory" 2>/dev/null | timeout 5 jq -r --argjson lost "$lost" "$QD_JQ_TIME"'
+      if any(.[] | objects | select(.via == "sent") | .since | qd_epoch | values; . > $lost) then "yes" else "no" end' 2>/dev/null) || out=no
+  fi
+  if [[ "$out" != yes ]]; then echo "$lost"; fi
+  return 0
+}
+# qd_proxy_answers: does the egress proxy answer at all? One short request of the host's own, without a key. The host is
+# none of the proxy's clients, so a refusal (403) is an answer: it shows a proxy that lives, not that it lets anyone out.
+qd_proxy_answers() {
+  local code
+  code=$(curl -s -o /dev/null --max-time 5 -x http://172.30.0.2:3128 -w '%{http_connect}' https://hc-ping.com/ 2>/dev/null </dev/null) || true
+  [[ "$code" =~ ^[1-5][0-9][0-9]$ ]]
 }
 
 # qd_down_word <app>: what a page saying that <app> is down puts in QD_PAGE_DANGER. Only the order service's can be danger.

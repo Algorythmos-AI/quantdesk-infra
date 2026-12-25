@@ -12,5 +12,5 @@ Type=oneshot
 Environment=TZ=UTC
 Nice=10
 ExecStart=/usr/local/sbin/qd-trade-watch
-# Two pings (10 s), the reads (20 s) and one page with its retries (48 s) at worst.
-TimeoutStartSec=90
+# Two pings (10 s), the reads (50 s), one look at the proxy (5 s) and one page with its retries (48 s) at worst.
+TimeoutStartSec=130
