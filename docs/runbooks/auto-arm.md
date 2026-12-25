@@ -99,8 +99,8 @@ tests hold the list to `tests/fixtures/arm-codes.json`, and to the services' own
 checkout; this repository's CI has no such source. So whoever changes a code runs, in this repository,
 `pytest tests/test_auto_arm.py -k every_code` with `QD_TEST_SRC_API`, `QD_TEST_SRC_CORE` and `QD_TEST_SRC_EXECUTION`
 naming the three checkouts. The words the api only says at the owner's own Stop are left out by name, each with its
-reason (`OWNERS_STOP` in that test), and so are its answers to the owner's own arm, yes and Clear
-(`OWNERS_ASK`); a test says when the api uses one of them anywhere else.
+reason (`OWNERS_STOP` in that test). Its answers to the owner's own arm, yes and Clear (`OWNERS_ASK`) are in the list
+although the night's request is never answered with them; a test says when the api uses any of these anywhere else.
 
 The message names each reason in fixed words, by what was measured: a file that is missing, old or not readable is said
 as that, never as "in force", "not flat" or "do not match". It carries no symbol, price, account or host name. A unit that fails is

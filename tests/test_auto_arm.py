@@ -2505,6 +2505,7 @@ OWNERS_STOP = {
 }
 # The same for a word the api only answers to what the owner asks for: the arm, the standing yes and the kill's Clear,
 # when a stop came in between. Each of them has the owner at hand; the nightly request (`auto_arm`) has a machine's key.
+# They are listed all the same: the list holds every code the api can refuse the owner's or the night's arming with.
 OWNERS_ASK = {
     "STOP_SINCE_REQUEST": "the owner's own arm, yes or Clear was overtaken by a stop",
     "KILL_CLEAR_REFUSED": "the owner's own Clear was refused",
@@ -2526,7 +2527,7 @@ def codes_in(root: Path, patterns: tuple[str, ...]) -> set[str]:
 
 def codes_of(service: str, root: Path) -> set[str]:
     """The codes of `service` the host has to know."""
-    left_out = {*OWNERS_STOP, *OWNERS_ASK} if service == "quantdesk-api" else set()
+    left_out = set(OWNERS_STOP) if service == "quantdesk-api" else set()
     return codes_in(root, CODE_SOURCES[service]) - left_out
 
 
@@ -2580,10 +2581,10 @@ def test_the_words_of_the_owners_own_stop_are_made_nowhere_else_in_the_api() -> 
     assert makes == OWNERS_STOP_MADE_IN and uses == OWNERS_STOP_USED_IN
 
 
-def test_the_words_for_the_owners_own_requests_are_not_listed_and_never_answer_the_nightly_one() -> None:
+def test_the_words_for_the_owners_own_requests_are_listed_and_never_answer_the_nightly_one() -> None:
     """In the api's source: every function that says it is given the owner, and nothing but the owner's own routes and
     these functions themselves call it. An api that does not have the word yet passes."""
-    assert set(OWNERS_ASK) & known_codes() == set()
+    assert set(OWNERS_ASK) <= known_codes()
     src = source_of("quantdesk-api") / "src" / "quantdesk_api"
     trees = {f.stem: ast.parse(f.read_text()).body for f in sorted(src.rglob("*.py"))}
     named = {
