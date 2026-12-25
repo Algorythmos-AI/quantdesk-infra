@@ -166,7 +166,6 @@ says so, and it stays URGENT until the owner decides (the last section).
 | `TRADE_SYNC_FAILED` (or the cause's own code, below) | one trade could not be brought up to date this poll | watch for a repeat; execution's log for the trade and the cause | WARN |
 | `LEASE_LOST` | armed, and execution does not hold the one-writer lease (kept in Postgres) | `sudo qd-status`: Postgres healthy? A second execution running? Never two writers | |
 | `BROKER_UNREACHABLE`, `BROKER_VIEW_STALE` | no fresh broker view for over a minute; stops already at the broker stand | Alpaca app: positions and their stops; then the egress proxy's log | |
-| `CANNOT_CLOSE` (from the release that knows the quiet hours; in them the two codes above make no sound, and this one rings) | for 5 minutes a trade was held and no sale could have been sent: no lease, or no view of the broker | Alpaca app: the position and its stop; [kill-and-flatten.md](kill-and-flatten.md), section 3, if it must be closed now | |
 | `BROKER_RATE_LIMITED` | the broker answered 429 | [shared-login.md](shared-login.md), "429s" | |
 | `BROKER_ACK_TERMS_DIFFER`, `DUPLICATE_TERMS_DIFFER` | the broker answered an order with terms other than those sent; the leg is unknown | Alpaca app: the open orders; [incident.md](incident.md) section 1 | |
 | `BROKER_REJECTED_ENTRY_<class>` | the broker refused an entry (buying power, a 422, ...) | nothing now; entries go on; read the class in the log before the next session | WARN |

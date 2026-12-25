@@ -176,12 +176,14 @@ it is not there, has no network, no key and no folder, and is gone afterwards. `
 will be given. **Untried.**
 
 ```
-sudo docker run --rm --network none --entrypoint python ghcr.io/algorythmos-ai/quantdesk-execution@sha256:<digest> -I -c 'from quantdesk_execution import quiet; from quantdesk_execution.risk import trade_watch; print("yes" if trade_watch.CANNOT_CLOSE in quiet.RINGS else "no")'
+sudo docker run --rm --network none --entrypoint python ghcr.io/algorythmos-ai/quantdesk-execution@sha256:<digest> -I -c 'import importlib.util as u, sys; u.find_spec("quantdesk_execution.quiet") or sys.exit("old"); from quantdesk_execution import quiet; from quantdesk_execution.risk import trade_watch as t; print("yes" if getattr(t, "CANNOT_CLOSE", "") in quiet.RINGS else "NO")'
 ```
 
-*Pass:* `yes`. `ImportError`: that release knows no quiet hours and rings at every page, or it knows them and not this
-code; `AttributeError` or `no`: it knows them and not this code. In each of these cases stop: do not write the setting. If it is
-there already, take it away before that image is deployed: `sudo rm -r /srv/quantdesk/owner/quiet-hours.env`.
+*Pass:* `yes`. Anything else: stop, and do not write the setting.
+
+- `NO`, or an error: it may know the quiet hours and not this code, which is the dangerous case. If the setting is there
+  already, take it away before that image is deployed: `sudo rm -r /srv/quantdesk/owner/quiet-hours.env`.
+- `old`: it knows no quiet hours and rings at every page, whatever the setting says. Wait for the release that says `yes`.
 
 The same look belongs before **every** later deploy or rollback of execution to another image, as long as the setting stands.
 

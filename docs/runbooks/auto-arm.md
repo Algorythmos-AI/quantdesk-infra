@@ -170,10 +170,12 @@ before this release does not know `auto_arm`, `arm_taken` and `auto_suspended`.
    again by itself. Then look at once. **Untried.**
 
    ```
-   sleep 60; sudo docker compose -p qd-platform logs --since 1m api | grep -c -i scopes_unavailable
+   sleep 90; sudo docker compose -p qd-platform logs --no-log-prefix --since 80s api | grep -E 'scopes_unavailable|KEY_SCOPE|auto_suspended'
    ```
 
-   *Pass:* `0`. Any other number: put the old file back at once.
+   *Pass:* one or two lines with `auto_suspended` and the outcome `stored` (the order service sends that report every
+   minute), and none with `scopes_unavailable` or `KEY_SCOPE`. `scopes_unavailable`: put the old file back at once.
+   `KEY_SCOPE`: a word is missing at the key it names. **Nothing printed proves nothing:** no machine asked in that time; look again.
 6. `/etc/quantdesk/auto-arm` with the outside check's name. The standing yes last.
 
 **Going back to an older api:** take the entry `auto-arm` and the two `ingest` words out of the scopes first
