@@ -217,6 +217,49 @@ check "before QD-EXP-0003 closes, a day with no paper arming: close-only refuses
   bash -c "test $rc = 0 && grep -q 'close-only' '$STUB_LOG' && grep -qE ' rehearsal --date $D$' '$STUB_LOG' && ! grep -q 'armed --date' '$STUB_LOG'"
 rm -rf "$T"
 
+# The record a day is scored under is named by the day: up to Sunday 27 December QD-EXP-0004, from Monday 28 December
+# QD-EXP-0005 (research refuses, exit 2, while that one is not accepted: no line may promise a score). And no PASS says
+# that a held exit was judged.
+WAS_D="$D"
+for pair in 2026-12-23:QD-EXP-0004:QD-EXP-0005 2026-12-28:QD-EXP-0005:QD-EXP-0004; do
+  IFS=: read -r D record other <<<"$pair"
+  on() {   # a session of $D: its calendar, and with "armed" its paper arming, else QD-EXP-0003's closing report
+    setup
+    CAL=$(jq -c --arg d "$D" '.sessions |= (map(select(.date != $d)) + [{date: $d, open: ($d + "T09:30:00-05:00"),
+      close: ($d + "T16:00:00-05:00"), half_day: false}] | sort_by(.date)) | .start = $d' <<<"$CAL")
+    export STUB_CURL_ANSWER="$CAL"$'\n'200 STUB_RUN_RC="$2"
+    DAY_RESULT="srv/research/research/reports/armed/options_clone/$D.json"
+    if [[ "$1" == armed ]]; then echo "${PAPER_ARM//2026-12-21/$D}" >> "$QD_ROOT/execution/journal/execution.jsonl"; fi
+    printf '%s\n' "{\"ts\":\"${D}T14:25:00+00:00\",\"event\":\"armed\"}" \
+      "{\"ts\":\"${D}T21:05:00+00:00\",\"event\":\"session_end\"}" > "$QD_ROOT/options-clone/journal/options_clone.jsonl"
+    mkdir -p "$T/$REH_DIR"
+    [[ "$1" == armed ]] || echo '{"verdict":"closed","experiment_state":"closed"}' > "$T/$REH_DIR/2026-12-18.json"
+    [[ -z "$3" ]] || export STUB_RUN_WRITES="$T/$DAY_RESULT={\"verdict\":\"$3\"}"
+    run "$LAB" "$D"
+  }
+  for how in armed closed; do
+    on "$how" 0 pass
+    check "$D ($how): the day's record is $record, and PASS says what was not judged" \
+      bash -c "test $rc = 0 && grep -q '$D belongs to $record' '$T/out' && ! grep -q '$other' '$T/out' \
+        && grep -q '$D: PASS.*not judged: how long an exit was held' '$T/out'"
+    rm -rf "$T"
+    on "$how" 2 ""
+    check "$D ($how): research refuses the day (2): $record is named, no score is promised, no verdict" \
+      bash -c "test $rc = 2 && grep -q '$D belongs to $record.*refuses it while that record is not accepted' '$T/out' \
+        && grep -q 'ERROR: exit 2, no verdict' '$T/out' && ! grep -qE 'scores (it|$D)|PASS' '$T/out'"
+    rm -rf "$T"
+  done
+  on armed 7 closed
+  check "$D: a closing report names $record" \
+    bash -c "test $rc = 7 && grep -q '$D: CLOSED. $record is superseded' '$T/out' && ! grep -q '$other' '$T/out'"
+  rm -rf "$T"
+done
+D="$WAS_D"
+setup; export STUB_RUN_RC=0 STUB_RUN_WRITES="$T/$RESULT={\"verdict\":\"pass\"}"; run "$LAB" "$D"
+check "a disarmed day's PASS says what was not judged too" \
+  bash -c "test $rc = 0 && grep -q '$D: PASS.*not judged: how long an exit was held' '$T/out'"
+rm -rf "$T"
+
 setup; echo "$PAPER_ARM" >> "$QD_ROOT/execution/journal/execution.jsonl"; mkdir -p "$(dirname "$T/$ARMED_RESULT")"; echo '{}' > "$T/$ARMED_RESULT"
 run "$LAB" "$D"
 check "a paper-armed day already scored: exit 2, nothing run" bash -c "test $rc = 2 && ! grep -q 'armed --date' '$STUB_LOG'"

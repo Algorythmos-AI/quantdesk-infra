@@ -35,7 +35,7 @@ while the record is `ACCEPTED`, with the figures in its front matter.
 
 Sessions are scored in order, once each. A later evening is refused while an earlier full session has no result.
 The command prints PASS, FAIL, INSUFFICIENT or CLOSED only when research's result file holds that verdict; anything
-else prints `ERROR: exit <n>, no verdict`.
+else prints `ERROR: exit <n>, no verdict`. A PASS says beside it what the scorer does not judge: how long an exit was held.
 
 ### Run every evening: the calendar cannot be had later
 
@@ -116,9 +116,14 @@ read. It stages that evening's fresh calendar alone, and research then:
 
 It is refused when nothing conflicts. Results already written are never changed.
 
-## The armed paper sessions (QD-EXP-0004): your figures stay private
+## The armed paper sessions (QD-EXP-0004, from 28 December 2026 QD-EXP-0005): your figures stay private
 
-The arming figures and the paper balance are yours, so no repository holds them. Before you accept QD-EXP-0004:
+A session up to 27 December belongs to QD-EXP-0004, one from Monday 28 December on to QD-EXP-0005; the command names the
+record by the day. While QD-EXP-0005 is not accepted, research refuses such a session: `ERROR: exit 2, no verdict`, no
+result written, and it is never scored under QD-EXP-0004 instead. Once the record is accepted and the research release that
+holds it runs, run the command for that day again.
+
+The arming figures and the paper balance are yours, so no repository holds them. Before you accept the record:
 
 1. Write them into `/srv/quantdesk/policy/paper-figures.json`, owned by root with mode 0600. Infra
    `docs/design/paper-account.md` section 11 lists the fields.
