@@ -435,6 +435,8 @@ if [[ "$mode" == normal ]]; then
 #                            `deliveries` (core's per-channel delivery latches in alerts/ and alerts-jobs/ state.json,
 #                            the day's only: code, channel, accepted (sent by that channel) and ts; R5).
 #                            `journal_chain_ok`: execution's journal hash chain verified on the snapshot (R1-R5).
+#                            `auto_first_night`: the order service's mark of the first automatic night, its state and ts;
+#                            null when there is no mark yet, "unreadable" when there is one that cannot be read.
 #                            A file that is absent is null; one of any other shape is "unreadable"; a link refuses.
 #   execution-intents.jsonl  intent@1 rows of the New York day: intent_id, engine, kind, side, target_intent_id, reason_code,
 #                            created_at
@@ -621,13 +623,32 @@ deliv() {
 }
 ev_dserve=$(deliv alerts)
 ev_djob=$(deliv alerts-jobs)
+# The order service's mark of the first automatic night (its data folder's auto-arm-first-night, at most 4096 bytes as
+# the order service reads it): `state` and `ts` only. null says one thing, that there is no mark yet, which research
+# reads as "this is the first night"; so a mark that is there and cannot be read as one (a link, another shape, a
+# night later than its own time), or a data folder that cannot be looked into, is "unreadable". It never refuses.
+first_night() {
+  local p="$xd/auto-arm-first-night" c="$snap/evidence.first-night" out
+  if [[ ! -L "$xd" ]] && ls -A "$xd" >/dev/null 2>&1 && [[ ! -e "$p" && ! -L "$p" ]]; then echo null; return 0; fi
+  if [[ ! -L "$xd" && ! -L "$p" && -f "$p" ]] && cp -P -- "$p" "$c" 2>/dev/null && [[ -f "$c" && ! -L "$c" ]] \
+    && (( $(wc -c < "$c") <= 4096 )) && out=$(jq -R -n -c "[inputs] | join(\"\n\") | fromjson
+      | if type == \"object\" and (.state == \"pending\" or .state == \"passed\") and (.ts | $ts_ok)
+           and (.ny_date | type == \"string\" and test(\"^20[0-9]{2}-[01][0-9]-[0-3][0-9]$\")) and .ny_date <= .ts[0:10]
+        then {state, ts} else error(\"odd\") end" "$c" 2>/dev/null) && [[ -n "$out" ]]; then
+    printf '%s\n' "$out"
+  else
+    qd_log "the first automatic night's mark is there and cannot be read, or its folder cannot: staged as unreadable"
+    echo '"unreadable"'
+  fi
+}
+ev_first=$(first_night)
 block=false
 [[ ! -e "$xd/reconcile_block.json" && ! -L "$xd/reconcile_block.json" ]] || block=true
 jq -nc --argjson e "$ev_eod" --argjson b "$block" --argjson l "$ev_latch" --argjson g "$ev_pager" --argjson p "$ev_pages" \
   --argjson ds "$ev_dserve" --argjson dj "$ev_djob" \
-  --argjson c "$journal_chain_ok" \
+  --argjson c "$journal_chain_ok" --argjson f "$ev_first" \
   '{eod: $e, reconcile_block: $b, latch_unprotected: $l, pager_check: $g, pages: $p, deliveries: {serve: $ds, job: $dj},
-    journal_chain_ok: $c}' > "$new/execution-evidence.json" \
+    journal_chain_ok: $c, auto_first_night: $f}' > "$new/execution-evidence.json" \
   || qd_die "execution's evidence could not be put together: nothing staged"
 src execution-evidence.json "execution evidence"
 if [[ -f "$new/clone-decisions.jsonl" ]]; then src clone-decisions.jsonl "$decisions"; fi
