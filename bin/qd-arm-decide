@@ -1,0 +1,698 @@
+#!/usr/bin/env bash
+# The night's arming decision (the second step of qd-auto-arm.service, 09:40 New York on a weekday). Run as root, it
+# measures the host now and writes ONE dated file, $QD_ROOT/auto-arm/decisions/<New York date>.json, in a folder that is
+# root's: other accounts (the requester's container, execution) read it and none can write it. The arm request is only
+# ever made on a file that says green.
+#
+# Green is every item of QD_ARM_ITEMS (qd-lib.sh) true, exactly. Each is measured here, now, from a file dated today or
+# a live read; never from the clock alone, never from a line remembered from an earlier run. An item that is false,
+# stale, missing or unreadable is red, and so is one this step did not get to: the file is built from a fixed list and
+# every item starts red. The file also gives the session's kind (full or half) and its close, from the calendar: the
+# api ends the arming at that close. Each item is written with its value (one of this step's own words), its source and its age in
+# seconds, so a red night names its reason. Nothing read from another service's file is copied into it: no secret, no
+# account number, no symbol and no price can reach it. The owner's figures stay in the owner's file; only their sha256
+# is written.
+#
+#   session_today            market-data's calendar has exactly one row for today, with its kind and its close, and
+#                            rows before it. A calendar that cannot be read is red, never "closed" and never "open"
+#                            (qd-session-today fails open: it is right for a check and is never asked here).
+#   previous_reconcile_ok    the reconcile file of the PREVIOUS SESSION, which the calendar names (the reconcile job
+#                            writes a file on holidays too, so the newest file is not it), says OK. Missing is red.
+#   no_reconcile_block, no_latch, no_kill, no_off_file
+#                            execution's block file, its loss and standing latches (its own rule: a dated latch ends
+#                            with its day or week, a standing one never, an unreadable one is in force), the kill folder
+#                            (anything in it but its lock file is a kill; no folder is a kill) and the bot's off-file.
+#   not_suspended            execution's "automatic arming suspended" marker and the host's own (written here when
+#                            the previous session has no reconcile result at all): either present is red, and a marker
+#                            that cannot be read is red too, never taken for absent. No command clears one; the host's
+#                            is over when the api's state shows a standing yes given later than it (qd_arm_marker_over).
+#   pager_passed_today       execution's 09:05 pager check: its result file is dated today, by its date and by its
+#                            time, and both channels accepted. (The 09:05 unit takes the check's exit 3 as success, so
+#                            that it does not ring at night in Sydney; here a failed check is red.)
+#   gateway_ready            the serving gateway's health document and the lease file beside it are at most 60 s old,
+#   reconcile_clean          the status is ok with every check ok, the lease is held; its reconcile check is ok.
+#   bot_running              the options bot wrote today's `armed` line AND its session job runs now (the turn-up
+#                            check's two facts, read again here: that check pages and exits 0, so its exit says nothing).
+#   arm_window_check_passed  systemd's record of execution's 09:20 check: it ended today, with exit 0. A check that did
+#                            not run (a reboot, a skip, a timer that is off) is red.
+#   pipeline_check_passed    the bot's 08:55 pre-open check wrote today's report, with no failed check. Not run is red.
+#   account_flat             execution's flat view, at most 60 s old: no position, and
+#   no_working_order         no working order.
+#   figures_match            the sha256 of the owner's six figures equals the one in the api's standing yes.
+#   images_approved          the api, execution, market-data and the bot's session job run the image their release
+#                            file names, by digest (release files are written by the owner's deploy alone).
+#   deploy_lock_free         no deploy holds the deploy lock: asked with flock -n and let go at once. The lock FILE is
+#                            there for ever after the first deploy, so its existence says nothing.
+#   disk_ok, clock_ok        free space on the data disk and chrony's offset and state, measured here: the two checks
+#                            that page about them do not gate anything.
+#
+# Three of these are read through an interface the other side does not provide yet; until it does, the item is red
+# every night (docs/runbooks/auto-arm.md, "What the other services must provide"):
+#   * execution/auto-arm-suspended      execution's marker
+#   * execution/flat-view.json          {"schema":"quantdesk-execution/flat-view@1","ts":...,"positions":n,"working_orders":n}
+#   * the api's standing yes            qd_arm_state (qd-lib.sh): the requester's container prints it, with the
+#                                       time the yes was given (granted_at)
+#
+# Prints one word and exits: green 0, red 3, closed 4 (a day without a session: NO decision is written, and one of
+# today from an earlier run is removed). Anything else (5: the time cannot be read, or the file cannot be written; 2:
+# usage) is not a decision; there is then no file for today, which the requester reads as red.
+# Every run measures again and replaces the day's file whole. No argument, no switch.
+set -uo pipefail
+QD_PROG=qd-arm-decide
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+umask 022
+[[ $# -eq 0 ]] || qd_die "usage: qd-arm-decide"
+[[ "$(id -u)" -eq 0 ]] || qd_die "run as root"
+
+CALENDAR_URL=http://172.30.0.21:8081/calendar     # market-data's fixed address (compose/qd-market-data.yaml)
+EXEC="$QD_ROOT/execution"
+CLONE="$QD_ROOT/options-clone"
+SESSION_UNIT=qd-options-clone-session.service
+CHECK_UNIT=qd-execution-arm-window-check.service
+FIGURES="$QD_ROOT/policy/paper-figures.json"      # the owner's private figures: read here, never copied
+CLOCK_LIMIT_S=0.100                               # qd-clock-check's limit
+DAY_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+
+undecided() { qd_log "$1: no decision"; exit 5; }
+
+# ---- the evidence: one line an item, in $buf. An item with no line is red.
+buf=""
+# put <item> <true|false> <value> <source> <age in seconds, or nothing> [<a JSON object of this step's own words,
+# whole numbers and dates>]
+put() {
+  local value="$3" age="${5:-}" more="${6:-}" line
+  [[ "$value" =~ ^[a-z_]{2,24}$ ]] || value=invalid
+  [[ "$age" =~ ^[0-9]{1,9}$ ]] || age=null
+  [[ -n "$more" ]] || more="{}"
+  line=$(jq -nc --arg i "$1" --argjson ok "$2" --arg v "$value" --arg s "$4" --argjson a "$age" --argjson x "$more" \
+    '{item: $i, ok: ($ok == true), value: $v, source: $s, age_s: $a, extra: $x}' 2>/dev/null) || return 0
+  buf+="$line"$'\n'
+}
+
+# plain <file>: 0 a regular file in a real folder; 1 not there; 2 anything else (a link, a folder, a folder that is a
+# link). The folders belong to other services' accounts, so a link is refused, never followed.
+plain() {
+  local f="$1" d
+  d=$(dirname "$f")
+  [[ -L "$d" || -L "$f" ]] && return 2
+  [[ -e "$d" ]] || return 1
+  [[ -d "$d" && -r "$d" && -x "$d" ]] || return 2
+  [[ -e "$f" ]] || return 1
+  [[ -f "$f" && -r "$f" ]] || return 2
+  return 0
+}
+
+# seen <path>: prints present, absent, or unreadable when its folder cannot be looked into. A link counts as present.
+seen() {
+  local d
+  d=$(dirname "$1")
+  if [[ -L "$d" || ! -d "$d" || ! -r "$d" || ! -x "$d" ]]; then echo unreadable
+  elif [[ -e "$1" || -L "$1" ]]; then echo present
+  else echo absent; fi
+}
+
+# read_json <jq arguments...>: jq, bounded, in New York's zone (qd_nyday), its errors dropped. Its input is a file named
+# in the arguments, or the text handed to it; with -n, nothing.
+read_json() { TZ=America/New_York timeout -k 2 10 jq "$@" 2>/dev/null; }
+
+# calendar <day>: prints {"word": closed|half|full|unknown|silent, "close": ..., "prev": ...}. closed, half and full
+# only from a whole, valid answer: the asked range echoed, covers reaching today, every row dated, rows BEFORE today
+# (and after it, for closed: a calendar whose rows stop short of today shows no row today as well). half and full
+# need exactly one row today, with a boolean half_day and a close on today's date. 12 s: market-data asks execution
+# for the broker's time first, and gives it 10 s.
+calendar() {
+  local day="$1" range from to out
+  range=$(jq -nr --arg d "$day" '$d | strptime("%Y-%m-%d") | mktime | (. - 604800, . + 604800)
+                                 | strftime("%Y-%m-%d")' 2>/dev/null) || { echo '{"word":"unknown"}'; return; }
+  from=$(sed -n 1p <<<"$range"); to=$(sed -n 2p <<<"$range")
+  [[ "$from" =~ $DAY_RE && "$to" =~ $DAY_RE ]] || { echo '{"word":"unknown"}'; return; }
+  out=$(curl -s --max-time 12 -w '\n%{http_code}' "$CALENDAR_URL?start=$from&end=$to" 2>/dev/null </dev/null) \
+    || { echo '{"word":"silent"}'; return; }
+  [[ "${out##*$'\n'}" == 200 ]] || { echo '{"word":"silent"}'; return; }
+  # shellcheck disable=SC2016  # jq's own variables
+  printf '%s' "${out%$'\n'*}" | jq -c --arg d "$day" --arg s "$from" --arg e "$to" '
+    def isdate: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+    if type == "object" and .start == $s and .end == $e
+       and (.covers | type) == "object" and (.covers.start | isdate) and (.covers.end | isdate)
+       and .covers.start <= $d and $d <= .covers.end
+       and (.sessions | type) == "array" and all(.sessions[]; type == "object" and (.date | isdate))
+    then [.sessions[] | select(.date == $d)] as $today
+      | ([.sessions[] | select(.date < $d) | .date] | max) as $prev
+      | if $prev == null then {word: "unknown"}
+        elif ($today | length) == 0 then
+          (if any(.sessions[]; .date > $d) then {word: "closed"} else {word: "unknown"} end)
+        elif ($today | length) == 1 and ($today[0].half_day | type) == "boolean"
+             and ($today[0].close | type) == "string"
+             and ($today[0].close | test("^" + $d + "T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$"))
+        then {word: (if $today[0].half_day then "half" else "full" end), close: $today[0].close, prev: $prev}
+        else {word: "unknown"} end
+    else {word: "unknown"} end' 2>/dev/null || echo '{"word":"unknown"}'
+}
+
+# compose_ps <project> <service>: the id of the service's running container, or nothing.
+compose_ps() {
+  local -a args=()
+  local a
+  while IFS= read -r a; do args+=("$a"); done < <(qd_compose_args "$1")
+  timeout -k 2 10 docker "${args[@]}" ps -q "$2" 2>/dev/null </dev/null | sed -n 1p
+}
+
+# ---- the day, and whether it has a session
+qd_ny_now || undecided "the New York time cannot be read"
+day="$QD_NY_DAY"
+out_file="$QD_ARM_DECISIONS/$day.json"
+rm -f "$out_file" 2>/dev/null || true       # nothing of an earlier run stands while this one measures
+
+cal=$(calendar "$day")
+word=$(jq -r '.word // "unknown"' <<<"$cal" 2>/dev/null) || word=unknown
+kind=""; close=""; prev=""
+case "$word" in
+  closed)
+    qd_log "$day: the calendar has no session today: no decision is written"
+    echo closed
+    exit 4 ;;
+  full|half)
+    prev=$(jq -r '.prev // ""' <<<"$cal" 2>/dev/null) || prev=""
+    close=$(jq -r '.close // ""' <<<"$cal" 2>/dev/null) || close=""
+    if [[ "$prev" =~ $DAY_RE && "$prev" < "$day" && "$close" == "$day"T* ]]; then
+      kind="$word"
+      put session_today true "$word" "market-data calendar" 0
+    else
+      close=""; prev=""
+      put session_today false unreadable "market-data calendar" ""
+    fi ;;
+  *) put session_today false unreadable "market-data calendar" "" ;;
+esac
+
+# The time again: the calendar may have taken its 12 seconds, and every age below is counted from here.
+qd_ny_now || undecided "the New York time cannot be read"
+[[ "$QD_NY_DAY" == "$day" ]] || undecided "the day changed while the calendar was read"
+now="$QD_NY_EPOCH"
+ts=$(jq -nr --argjson t "$now" '$t | strftime("%Y-%m-%dT%H:%M:%S+00:00")' 2>/dev/null) || undecided "the time cannot be written"
+T=(--argjson now "$now" --argjson fresh "$QD_ARM_FRESH_S" --argjson ahead "$QD_ARM_AHEAD_S" --arg d "$day")
+
+# ---- the previous session's reconcile
+src="execution/eod (the previous session by the calendar)"
+eod=unreadable
+if [[ -z "$prev" ]]; then
+  put previous_reconcile_ok false unreadable "$src" ""
+else
+  of=$(jq -nc --arg p "$prev" '{of: $p}')
+  f="$EXEC/eod/$prev.json"
+  plain "$f"
+  case $? in
+    1) eod=missing; put previous_reconcile_ok false missing "$src" "" "$of" ;;
+    2) put previous_reconcile_ok false unreadable "$src" "" "$of" ;;
+    *)
+      # shellcheck disable=SC2016
+      got=$(read_json -r "${T[@]}" --arg p "$prev" "$QD_JQ_TIME"'
+        if type == "object" and .date == $p and (.code | type) == "string" then
+          (.ran_at | qd_epoch) as $t
+          | if $t == null or ($t | qd_nyday) < $p or ($t - $now) > $ahead then "unreadable"
+            elif .code == "OK" then "ok \($now - $t)"
+            else "not_ok \($now - $t)" end
+        else "unreadable" end' "$f") || got=unreadable
+      case "${got%% *}" in
+        ok) put previous_reconcile_ok true ok "$src" "${got#* }" "$of" ;;
+        not_ok) put previous_reconcile_ok false not_ok "$src" "${got#* }" "$of" ;;
+        *) put previous_reconcile_ok false unreadable "$src" "" "$of" ;;
+      esac ;;
+  esac
+fi
+
+# ---- block, latch, kill, off-file, suspended
+case "$(seen "$EXEC/reconcile_block.json")" in
+  absent) put no_reconcile_block true absent "execution/reconcile_block.json" 0 ;;
+  present) put no_reconcile_block false present "execution/reconcile_block.json" 0 ;;
+  *) put no_reconcile_block false unreadable "execution/reconcile_block.json" "" ;;
+esac
+
+latches="$EXEC/latches"
+latch=none
+if [[ -L "$latches" ]]; then latch=unreadable
+elif [[ ! -e "$latches" ]]; then
+  # execution makes the folder with its first latch, and reads no folder as no latch (risk/latches.py)
+  [[ "$(seen "$latches")" == absent ]] || latch=unreadable
+elif [[ ! -d "$latches" || ! -r "$latches" || ! -x "$latches" ]]; then latch=unreadable
+else
+  week=$(jq -nr --arg d "$day" '$d | strptime("%Y-%m-%d") | mktime | strftime("%G-W%V")' 2>/dev/null) || week=""
+  [[ "$week" =~ ^[0-9]{4}-W[0-9]{2}$ ]] || latch=unreadable
+  for f in "$latches/week" "$latches/day" "$latches/correlated" "$latches/unprotected" "$latches/stop_slippage" "$latches"/engine_*; do
+    [[ -e "$f" || -L "$f" ]] || continue
+    case "${f##*/}" in week) kind=week ;; unprotected|stop_slippage) kind=standing ;; *) kind=day ;; esac
+    if [[ -L "$f" || ! -f "$f" ]]; then one=unreadable
+    else
+      # shellcheck disable=SC2016
+      one=$(read_json -r --arg k "$kind" --arg d "$day" --arg w "$week" '
+        if type == "object" and has("key") then
+          (.key | tostring) as $key
+          | if $k == "standing" or ($k == "week" and $key == $w) or ($k == "day" and $key == $d) then "in_force"
+            else "over" end
+        else "unreadable" end' "$f") || one=unreadable
+    fi
+    case "$one" in
+      over) ;;
+      in_force) latch=in_force ;;
+      *) [[ "$latch" == in_force ]] || latch=unreadable ;;
+    esac
+  done
+fi
+case "$latch" in
+  none) put no_latch true none "execution/latches" 0 ;;
+  in_force) put no_latch false in_force "execution/latches" 0 ;;
+  *) put no_latch false unreadable "execution/latches" "" ;;
+esac
+
+kill_dir="$QD_ROOT/control"
+if [[ -L "$kill_dir" || ! -d "$kill_dir" || ! -r "$kill_dir" || ! -x "$kill_dir" ]]; then
+  put no_kill false unreadable "the kill folder" ""
+elif ! stray=$(find "$kill_dir" -mindepth 1 -maxdepth 1 ! -name .lock -print -quit 2>/dev/null); then
+  put no_kill false unreadable "the kill folder" ""
+elif [[ -n "$stray" ]]; then
+  put no_kill false in_force "the kill folder" 0
+else
+  put no_kill true none "the kill folder" 0
+fi
+
+case "$(seen "$CLONE/state/entries_off")" in
+  absent) put no_off_file true absent "options-clone/state/entries_off" 0 ;;
+  present) put no_off_file false present "options-clone/state/entries_off" 0 ;;
+  *) put no_off_file false unreadable "options-clone/state/entries_off" "" ;;
+esac
+
+# Execution's marker is execution's: read here, never ended, moved or rewritten here. Present, even empty, is red, and
+# so is one that cannot be read. The item is written further down, with the host's own marker beside it.
+marker="$EXEC/auto-arm-suspended"
+if [[ "$(seen "$marker")" == unreadable || -L "$marker" ]]; then theirs=unreadable
+elif [[ -f "$marker" ]]; then theirs=present
+elif [[ -e "$marker" ]]; then theirs=unreadable
+else theirs=absent; fi
+
+# ---- the pager check of today
+f="$EXEC/pager-check.json"
+plain "$f"
+case $? in
+  1) put pager_passed_today false missing "execution/pager-check.json" "" ;;
+  2) put pager_passed_today false unreadable "execution/pager-check.json" "" ;;
+  *)
+    # shellcheck disable=SC2016
+    got=$(read_json -r "${T[@]}" "$QD_JQ_TIME"'
+      if type == "object" and .schema == "quantdesk-execution/pager-check@1" and (.ny_date | type) == "string"
+         and (.channels | type) == "object" then
+        (.ts | qd_epoch) as $t
+        | if $t == null then "unreadable"
+          elif .ny_date != $d or ($t | qd_nyday) != $d or ($t - $now) > $ahead then "stale"
+          elif (.channels | keys) == ["pushover", "telegram"]
+               and .channels.pushover == "accepted" and .channels.telegram == "accepted"
+          then "passed \([$now - $t, 0] | max)"
+          else "failed \([$now - $t, 0] | max)" end
+      else "unreadable" end' "$f") || got=unreadable
+    case "${got%% *}" in
+      passed) put pager_passed_today true passed "execution/pager-check.json" "${got#* }" ;;
+      failed) put pager_passed_today false failed "execution/pager-check.json" "${got#* }" ;;
+      stale) put pager_passed_today false stale "execution/pager-check.json" "" ;;
+      *) put pager_passed_today false unreadable "execution/pager-check.json" "" ;;
+    esac ;;
+esac
+
+# ---- the serving gateway: its health document, the lease beside it, its reconcile check
+gsrc="execution/health.json and health-lease.json"
+rsrc="execution/health.json (its reconcile check)"
+f="$EXEC/health.json"
+plain "$f"
+case $? in
+  1) health=missing ;;
+  2) health=unreadable ;;
+  *)
+    # shellcheck disable=SC2016
+    health=$(read_json -r "${T[@]}" "$QD_JQ_TIME"'
+      if type == "object" and .schema == "quantdesk/health@1" and (.checks | type) == "array" then
+        (.ts | qd_epoch) as $t
+        | if $t == null then "unreadable"
+          elif ($now - $t) > $fresh or ($t - $now) > $ahead then "stale"
+          else
+            (if .status == "down" then "down"
+             elif .status == "ok" and (.checks | length) > 0 and all(.checks[]; type == "object" and .status == "ok")
+             then "ready"
+             elif .status == "ok" or .status == "degraded" then "degraded"
+             else "unreadable" end) as $g
+            | (if ([.checks[] | objects | select(.name == "reconcile")] | (length == 1 and .[0].status == "ok"))
+               then "clean" else "unclean" end) as $r
+            | "\($g) \($r) \([$now - $t, 0] | max)"
+          end
+      else "unreadable" end' "$f") || health=unreadable ;;
+esac
+f="$EXEC/health-lease.json"
+plain "$f"
+case $? in
+  1) lease=missing ;;
+  2) lease=unreadable ;;
+  *)
+    # shellcheck disable=SC2016
+    lease=$(read_json -r "${T[@]}" "$QD_JQ_TIME"'
+      if type == "object" then
+        (.ts | qd_epoch) as $t
+        | if $t == null then "unreadable"
+          elif ($now - $t) > $fresh or ($t - $now) > $ahead then "stale"
+          elif .status == "ok" and .token != null and (.holder | type) == "string" and (.holder | length) > 0 then "held"
+          else "not_held" end
+      else "unreadable" end' "$f") || lease=unreadable ;;
+esac
+read -r g r age <<<"$health" || true
+case "$g" in
+  ready)
+    case "$lease" in
+      held) put gateway_ready true ready "$gsrc" "$age" ;;
+      missing|stale) put gateway_ready false "$lease" "$gsrc" "" ;;
+      not_held) put gateway_ready false degraded "$gsrc" "$age" ;;
+      *) put gateway_ready false unreadable "$gsrc" "" ;;
+    esac ;;
+  down|degraded) put gateway_ready false "$g" "$gsrc" "$age" ;;
+  missing|stale) put gateway_ready false "$g" "$gsrc" "" ;;
+  *) put gateway_ready false unreadable "$gsrc" "" ;;
+esac
+case "$g:${r:-}" in
+  ready:clean|down:clean|degraded:clean|unreadable:clean) put reconcile_clean true clean "$rsrc" "$age" ;;
+  missing:|stale:) put reconcile_clean false "$g" "$rsrc" "" ;;
+  *:unclean) put reconcile_clean false unclean "$rsrc" "$age" ;;
+  *) put reconcile_clean false unreadable "$rsrc" "" ;;
+esac
+
+# ---- the bot: today's `armed` line, and its job running now (the turn-up check's two facts, read here)
+bsrc="options-clone journal and the session job"
+journal="$CLONE/journal/options_clone.jsonl"
+if [[ -L "$CLONE/journal" || -L "$journal" || ! -f "$journal" || ! -r "$journal" ]]; then
+  put bot_running false unreadable "$bsrc" ""
+else
+  # A torn line is skipped (the bot's last write, cut). $row never goes into the decision or the log.
+  # shellcheck disable=SC2016
+  row=$(read_json -Rnc --arg d "$day" '
+    reduce (inputs | fromjson? | objects | select(.event == "armed" and .session == $d)) as $x (null; $x)' "$journal") || row=unreadable
+  case "$row" in
+    null) put bot_running false not_reported "$bsrc" "" ;;
+    "{"*)
+      # shellcheck disable=SC2016
+      age=$(read_json -r "${T[@]}" "$QD_JQ_TIME"'(.ts | qd_epoch) as $t | if $t == null then "" else ([$now - $t, 0] | max) end' <<<"$row") || age=""
+      if timeout -k 2 10 systemctl is-active --quiet "$SESSION_UNIT" </dev/null; then
+        put bot_running true running "$bsrc" "$age"
+      else
+        put bot_running false stopped "$bsrc" "$age"
+      fi ;;
+    *) put bot_running false unreadable "$bsrc" "" ;;
+  esac
+fi
+
+# ---- the pre-open checks. Execution's 09:20 check writes no result file: systemd's record of its last run is read
+# (kept until the next run or a reboot; after a reboot there is none, and that is red).
+csrc="systemd: $CHECK_UNIT"
+if ! show=$(timeout -k 2 10 systemctl show --timestamp=unix --property=Result,ExecMainStatus,ExecMainExitTimestamp \
+    -- "$CHECK_UNIT" 2>/dev/null </dev/null); then
+  put arm_window_check_passed false unreadable "$csrc" ""
+elif ! grep -q '^Result=' <<<"$show" || ! grep -q '^ExecMainStatus=' <<<"$show" || ! grep -q '^ExecMainExitTimestamp=' <<<"$show"; then
+  put arm_window_check_passed false unreadable "$csrc" ""
+else
+  result=$(sed -n 's/^Result=//p' <<<"$show" | sed -n 1p)
+  status=$(sed -n 's/^ExecMainStatus=//p' <<<"$show" | sed -n 1p)
+  ended=$(sed -n 's/^ExecMainExitTimestamp=//p' <<<"$show" | sed -n 1p)
+  if [[ -z "$ended" ]]; then
+    put arm_window_check_passed false not_run "$csrc" ""
+  elif [[ ! "$ended" =~ ^@[0-9]{9,11}$ ]] || (( ${ended#@} - now > QD_ARM_AHEAD_S )); then
+    put arm_window_check_passed false unreadable "$csrc" ""
+  else
+    ended="${ended#@}"
+    # shellcheck disable=SC2016
+    on=$(read_json -nr --argjson t "$ended" "$QD_JQ_TIME"'$t | qd_nyday') || on=""
+    age=$(( now - ended )); (( age >= 0 )) || age=0
+    if [[ "$on" != "$day" ]]; then put arm_window_check_passed false not_run "$csrc" ""
+    elif [[ "$result" == success && "$status" == 0 ]]; then put arm_window_check_passed true passed "$csrc" "$age"
+    else put arm_window_check_passed false failed "$csrc" "$age"; fi
+  fi
+fi
+
+psrc="options-clone/var/pipeline-check (today's pre-open report)"
+f="$CLONE/var/pipeline-check/$day-pre-open.json"
+plain "$f"
+case $? in
+  1) put pipeline_check_passed false not_run "$psrc" "" ;;
+  2) put pipeline_check_passed false unreadable "$psrc" "" ;;
+  *)
+    # shellcheck disable=SC2016
+    got=$(read_json -r "${T[@]}" "$QD_JQ_TIME"'
+      if type == "object" and .slot == "pre-open" and .session == $d
+         and (.fails | type) == "number" and .fails >= 0 and (.fails | floor) == .fails then
+        (.checked_at | qd_epoch) as $t
+        | if $t == null or ($t - $now) > $ahead then "unreadable"
+          elif ($t | qd_nyday) != $d then "not_run"
+          elif .fails == 0 then "passed \([$now - $t, 0] | max)"
+          else "failed \([$now - $t, 0] | max)" end
+      else "unreadable" end' "$f") || got=unreadable
+    case "${got%% *}" in
+      passed) put pipeline_check_passed true passed "$psrc" "${got#* }" ;;
+      failed) put pipeline_check_passed false failed "$psrc" "${got#* }" ;;
+      not_run) put pipeline_check_passed false not_run "$psrc" "" ;;
+      *) put pipeline_check_passed false unreadable "$psrc" "" ;;
+    esac ;;
+esac
+
+# ---- flat, and no working order
+fsrc="execution/flat-view.json"
+f="$EXEC/flat-view.json"
+plain "$f"
+case $? in
+  1) flat=missing ;;
+  2) flat=unreadable ;;
+  *)
+    # shellcheck disable=SC2016
+    flat=$(read_json -r "${T[@]}" "$QD_JQ_TIME"'
+      def whole: type == "number" and . >= 0 and floor == .;
+      if type == "object" and .schema == "quantdesk-execution/flat-view@1" then
+        (.ts | qd_epoch) as $t
+        | if $t == null then "unreadable"
+          elif ($now - $t) > $fresh or ($t - $now) > $ahead then "stale"
+          else
+            (if (.positions | whole | not) then "unreadable" elif .positions == 0 then "flat" else "not_flat" end) as $p
+            | (if (.working_orders | whole | not) then "unreadable" elif .working_orders == 0 then "none" else "working" end) as $o
+            | "read \($p) \($o) \([$now - $t, 0] | max)"
+          end
+      else "unreadable" end' "$f") || flat=unreadable ;;
+esac
+read -r how p o age <<<"$flat" || true
+if [[ "$how" == read ]]; then
+  case "$p" in
+    flat) put account_flat true flat "$fsrc" "$age" ;;
+    not_flat) put account_flat false not_flat "$fsrc" "$age" ;;
+    *) put account_flat false unreadable "$fsrc" "" ;;
+  esac
+  case "$o" in
+    none) put no_working_order true none "$fsrc" "$age" ;;
+    working) put no_working_order false working "$fsrc" "$age" ;;
+    *) put no_working_order false unreadable "$fsrc" "" ;;
+  esac
+else
+  case "$how" in missing|stale) ;; *) how=unreadable ;; esac
+  put account_flat false "$how" "$fsrc" ""
+  put no_working_order false "$how" "$fsrc" ""
+fi
+
+# ---- the running images against the release files
+images=approved
+for app in api execution market-data options-clone; do
+  repo=$(qd_app_field "$app" 4) || repo=""
+  ref=$(qd_current_ref "$app")
+  if [[ -z "$repo" || "$ref" != "$QD_REGISTRY/$repo@sha256:"* ]] || ! qd_valid_digest "${ref##*@}"; then
+    images=unreadable; break
+  fi
+  service=$(qd_app_field "$app" 3)
+  if [[ "$service" == "-" ]]; then target="qd-$app-session"       # the bot's long job (qd-job names it so)
+  else target=$(compose_ps "$(qd_app_field "$app" 2)" "$service") || target=""; fi
+  [[ "$target" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$ ]] || { images=not_running; break; }
+  running=$(timeout -k 2 10 docker inspect --format '{{.Config.Image}}' "$target" 2>/dev/null </dev/null | sed -n 1p) \
+    || { images=not_running; break; }
+  [[ -n "$running" ]] || { images=not_running; break; }
+  [[ "$running" == "$ref" ]] || { images=differ; break; }
+done
+if [[ "$images" == approved ]]; then put images_approved true approved "docker and the release files" 0
+else put images_approved false "$images" "docker and the release files" 0; fi
+
+# ---- the deploy lock (the flock qd_lock takes), the disk, the clock
+install -d -m 0755 "$QD_RUN" 2>/dev/null || true
+lock="$QD_RUN/deploy.lock"
+if ! ( exec 8>>"$lock" ) 2>/dev/null; then put deploy_lock_free false unreadable "flock on the deploy lock" ""
+elif ( exec 8>>"$lock" && flock -n 8 ) 2>/dev/null; then put deploy_lock_free true free "flock on the deploy lock" 0
+else put deploy_lock_free false held "flock on the deploy lock" 0; fi
+
+if kb=$(qd_disk_kb); then
+  free="${kb% *}"
+  gib=$(jq -nc --argjson k "$free" '{free_gib: ($k / 1048576 | floor)}')
+  if (( free >= QD_DISK_MIN_GB * 1048576 )); then put disk_ok true ok "df on the data disk" 0 "$gib"
+  else put disk_ok false low "df on the data disk" 0 "$gib"; fi
+else
+  put disk_ok false unreadable "df on the data disk" ""
+fi
+
+if ! chrony=$(timeout -k 2 10 chronyc -n tracking 2>/dev/null </dev/null); then
+  put clock_ok false unreadable "chronyc tracking" ""
+else
+  leap=$(sed -n 's/^Leap status *: *//p' <<<"$chrony" | sed -n 1p)
+  offset=$(sed -n 's/^System time *: *\([0-9][0-9.]*\) seconds.*/\1/p' <<<"$chrony" | sed -n 1p)
+  if [[ ! "$offset" =~ ^[0-9]{1,6}(\.[0-9]{1,12})?$ ]]; then put clock_ok false unreadable "chronyc tracking" ""
+  else
+    ms=$(awk -v o="$offset" 'BEGIN {printf "{\"offset_ms\": %d}", o * 1000 + 0.5}')
+    if [[ "$leap" != Normal ]]; then put clock_ok false unsynchronised "chronyc tracking" 0 "$ms"
+    elif awk -v o="$offset" -v l="$CLOCK_LIMIT_S" 'BEGIN {exit !(o > l)}'; then put clock_ok false off "chronyc tracking" 0 "$ms"
+    else put clock_ok true ok "chronyc tracking" 0 "$ms"; fi
+  fi
+fi
+
+# ---- the figures against the standing yes. Last: it starts a container, and its answer is judged by the time read
+# after it came. The hash is of the six figures the api hashes, spelled by core's one rule (canonical_json: sorted keys,
+# no spaces, UTF-8, no NaN, integral floats as integers); both sides are Python's json.dumps under the same arguments.
+gsrc="the owner's figures file and the api's standing yes"
+sha=""
+plain "$FIGURES"
+if [[ $? -eq 0 && ! -L "$QD_ROOT/policy" ]]; then
+  sha=$(timeout -k 2 10 /usr/bin/python3 -I -c '
+import hashlib, json, math, sys
+KEYS = ("budgets", "per_trade_max_loss_usd", "per_day_max_loss_usd", "per_week_max_loss_usd", "max_positions", "max_gross_usd")
+def refuse(_):
+    raise ValueError
+def norm(x):
+    if x is None or isinstance(x, (bool, str, int)):
+        return x
+    if isinstance(x, float):
+        if not math.isfinite(x):
+            raise ValueError
+        return int(x) if x.is_integer() and abs(x) < 2**53 else x
+    if isinstance(x, dict):
+        return {k: norm(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [norm(v) for v in x]
+    raise ValueError
+with open(sys.argv[1], encoding="utf-8") as fh:
+    doc = json.load(fh, parse_constant=refuse)
+arm, nonce = doc["arm"], doc["nonce"]
+if not isinstance(arm, dict) or not isinstance(nonce, str) or len(nonce) != 64:
+    raise ValueError
+text = json.dumps({k: norm(arm[k]) for k in KEYS}, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+print(hashlib.sha256(text.encode("utf-8")).hexdigest())
+' "$FIGURES" 2>/dev/null </dev/null) || sha=""
+fi
+[[ "$sha" =~ ^[0-9a-f]{64}$ ]] || sha=""
+
+# One read of the api's state, for the figures and for the host's marker. It counts only when it is today's and at
+# most a minute old by the time read after it came.
+state=""
+if state=$(qd_arm_state "$BIN") && qd_ny_now && [[ "$QD_NY_DAY" == "$day" ]]; then
+  # shellcheck disable=SC2016
+  age=$(read_json -r --arg d "$day" --argjson now "$QD_NY_EPOCH" --argjson fresh "$QD_ARM_FRESH_S" \
+    --argjson ahead "$QD_ARM_AHEAD_S" "$QD_JQ_TIME"'
+    if type == "object" and .schema == "quantdesk/auto-arm-state@1" and .ny_date == $d then
+      (.ts | qd_epoch) as $t
+      | if $t == null or ($now - $t) > $fresh or ($t - $now) > $ahead then "" else ([$now - $t, 0] | max) end
+    else "" end' <<<"$state") || age=""
+  [[ "$age" =~ ^[0-9]{1,3}$ ]] || state=""
+else
+  state=""
+fi
+
+if [[ -z "$sha" || -z "$state" ]]; then
+  put figures_match false unreadable "$gsrc" ""
+else
+  # shellcheck disable=SC2016
+  got=$(read_json -r --arg h "$sha" '
+    if (.granted | type) != "boolean" then "unreadable"
+    elif .granted == false then "no_grant"
+    elif (.grant_figures_sha256 | type) != "string" or (.grant_figures_sha256 | test("^[0-9a-f]{64}$") | not) then "unreadable"
+    elif .grant_figures_sha256 == $h then "match"
+    else "differ" end' <<<"$state") || got=unreadable
+  case "$got" in
+    match) put figures_match true match "$gsrc" "$age" ;;
+    differ|no_grant) put figures_match false "$got" "$gsrc" "$age" ;;
+    *) put figures_match false unreadable "$gsrc" "" ;;
+  esac
+fi
+
+# ---- suspended: execution's marker (read above) and the host's own.
+# The one stop only the host can see is a previous session with NO reconcile result at all. Its red lasts one day (the
+# day after, "the previous session" is another day), so the decision leaves a marker of root's own that outlasts it:
+# $QD_ARM_SUSPENDED, {"code": "NO_RECONCILE_RESULT", "ts": now, "of": that session}. It is written once for a session:
+# a second look the same morning does not stamp it later. No command clears it. It is over when the owner switches on
+# again, which is a NEW standing yes: the api's state, read above, shows one given later than the marker's ts
+# (qd_arm_marker_over, the one rule). A marker that is over is removed once its session is no longer the previous one.
+# A marker that cannot be read is never over and never touched: it stays red until the owner removes it.
+ours=absent; ours_of=""; ours_text=""
+if [[ -L "$QD_ARM_DIR" || -L "$QD_ARM_SUSPENDED" ]]; then ours=unreadable
+elif [[ ! -e "$QD_ARM_SUSPENDED" ]]; then
+  [[ ! -e "$QD_ARM_DIR" || -d "$QD_ARM_DIR" ]] || ours=unreadable
+elif [[ ! -f "$QD_ARM_SUSPENDED" || ! -r "$QD_ARM_SUSPENDED" ]]; then ours=unreadable
+else
+  ours_text=$(head -c 4000 "$QD_ARM_SUSPENDED" 2>/dev/null) || ours_text=""
+  # shellcheck disable=SC2016
+  ours_of=$(printf '%s' "$ours_text" | read_json -sr "$QD_JQ_TIME"'
+    if length == 1 and (.[0] | type) == "object" and (.[0].ts | qd_epoch) != null
+    then "of " + (.[0].of | if type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") then . else "none" end)
+    else "unreadable" end') || ours_of=unreadable
+  if [[ "$ours_of" == "of "* ]]; then ours=present; ours_of="${ours_of#of }"; else ours=unreadable; ours_of=""; fi
+fi
+if [[ "$eod" == missing && ( "$ours" == absent || ( "$ours" == present && "$ours_of" != "$prev" ) ) ]]; then
+  ours=unreadable   # until it is written
+  if [[ ! -L "$QD_ARM_DIR" ]] && install -d -m 0755 "$QD_ARM_DIR" 2>/dev/null; then
+    tmp="$QD_ARM_DIR/.suspended.tmp"
+    if jq -nc --arg ts "$ts" --arg of "$prev" '{code: "NO_RECONCILE_RESULT", ts: $ts, of: $of}' > "$tmp" 2>/dev/null \
+        && chmod 0644 "$tmp" 2>/dev/null && mv -f "$tmp" "$QD_ARM_SUSPENDED" 2>/dev/null; then
+      sync "$QD_ARM_SUSPENDED" "$QD_ARM_DIR" 2>/dev/null || sync 2>/dev/null || true
+      ours=present; ours_of="$prev"; ours_text=""    # written now: no standing yes is later than it
+      qd_log "$day: no reconcile result for $prev: automatic arming is suspended until the owner switches it on again"
+    else
+      rm -f "$tmp" 2>/dev/null || true
+    fi
+  fi
+elif [[ "$ours" == present && -n "$state" ]] && qd_arm_marker_over "$ours_text" "$state"; then
+  ours=over
+  if [[ -n "$prev" && "$ours_of" != "$prev" ]]; then
+    rm -f "$QD_ARM_SUSPENDED" 2>/dev/null || true
+    qd_log "$day: the standing yes is newer than the host's suspended marker: the marker is removed"
+  fi
+fi
+ssrc="execution/auto-arm-suspended and auto-arm/suspended"
+both=$(jq -nc --arg e "$theirs" --arg h "$ours" '{execution: $e, host: $h}')
+if [[ "$theirs" == present || "$ours" == present ]]; then put not_suspended false present "$ssrc" 0 "$both"
+elif [[ "$theirs" == absent && ( "$ours" == absent || "$ours" == over ) ]]; then put not_suspended true absent "$ssrc" 0 "$both"
+else put not_suspended false unreadable "$ssrc" "" "$both"; fi
+
+# ---- the file: built from the fixed list; an item with no evidence is red
+# shellcheck disable=SC2016
+doc=$(printf '%s' "$buf" | jq -sc --arg d "$day" --arg ts "$ts" --arg names "$QD_ARM_ITEMS" --arg sha "$sha" \
+  --arg kind "$kind" --arg close "$close" '
+  (reduce .[] as $e ({}; .[$e.item] = $e)) as $got
+  | [$names | split(" ")[] | ($got[.] // {item: ., ok: false, value: "not_measured", source: "none", age_s: null, extra: {}})] as $rows
+  | {schema: "quantdesk-infra/arm-decision@1", ny_date: $d, ts: $ts,
+     green: (($rows | length) > 0 and all($rows[]; .ok == true)),
+     red: [$rows[] | select(.ok != true) | .item],
+     session_kind: (if ($got.session_today.ok // false) == true and $kind != "" then $kind else null end),
+     session_close: (if ($got.session_today.ok // false) == true and $close != "" then $close else null end),
+     figures_sha256: (if $sha == "" then null else $sha end),
+     items: (reduce $rows[] as $r ({}; .[$r.item] = ($r.ok == true))),
+     evidence: (reduce $rows[] as $r ({}; .[$r.item] = ($r.extra + {value: $r.value, source: $r.source, age_s: $r.age_s})))}' 2>/dev/null) \
+  || undecided "the decision could not be put together"
+[[ "$doc" == "{"*"}" ]] || undecided "the decision could not be put together"
+
+[[ ! -L "$QD_ARM_DIR" && ! -L "$QD_ARM_DECISIONS" ]] || undecided "the decision folder is a link"
+install -d -m 0755 "$QD_ARM_DIR" "$QD_ARM_DECISIONS" 2>/dev/null || undecided "the decision folder cannot be made"
+tmp="$QD_ARM_DECISIONS/.$day.json.tmp"
+if ! { printf '%s\n' "$doc" > "$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$out_file"; } 2>/dev/null; then
+  rm -f "$tmp" 2>/dev/null || true
+  undecided "the decision file cannot be written"
+fi
+sync "$out_file" "$QD_ARM_DECISIONS" 2>/dev/null || sync 2>/dev/null || true
+
+if jq -e '.green == true' "$out_file" >/dev/null 2>&1; then
+  qd_log "$day: green"
+  echo green
+  exit 0
+fi
+qd_log "$day: red: $(jq -r '.red | join(" ")' "$out_file" 2>/dev/null || true)"
+echo red
+exit 3
