@@ -364,12 +364,15 @@ codes_told() {
          | if length == 0 then "" else " (" + join(", ") + ")" end' <<<"$codes" 2>/dev/null || true
 }
 
-# codes_shut: prints what the owner has to know when the api shut the night for a request that is not tonight's own, or
-# cannot be told from it; nothing for any other code. A new yes given after that request opens it again.
-codes_shut() {
+# not_armed_words <request_refused|not_requested>: the reason with its codes, and what the owner has to know when the api
+# shut the night for a request that is not tonight's own, or cannot be told from it. A new yes given after that request
+# opens it again. One dated for a later day comes from a clock that was ahead: then that alone is said, without the
+# reason and the codes (they are in the outcome file), since "no arm request on record" beside it says the contrary.
+not_armed_words() {
   case "$(jq -r '.codes | join(" ")' <<<"$codes" 2>/dev/null)" in
-    *ATTEMPT_UNREADABLE*) echo "; an arm request on record cannot be read: the night is shut until a new yes is given" ;;
-    *ATTEMPT_AHEAD*) echo "; an arm request for a later day is on record: the night is shut until a new yes is given" ;;
+    *ATTEMPT_AHEAD*) echo "an arm request dated for a later day is on record, so tonight is not armed. See that the server's clock is right, then give a new yes in the app" ;;
+    *ATTEMPT_UNREADABLE*) echo "$(words "$1")$(codes_told); an arm request on record cannot be read: the night is shut until a new yes is given" ;;
+    *) echo "$(words "$1")$(codes_told)" ;;
   esac
 }
 
@@ -392,8 +395,11 @@ tell() {
   sync "$mark" "$QD_ARM_STATE" 2>/dev/null || sync 2>/dev/null || true
   body="$day: "
   for r in "$@"; do
-    body+="$sep$(words "$r")"; sep="; "
-    case "$r" in request_refused|not_requested) body+="$(codes_told)$(codes_shut)" ;; esac
+    case "$r" in
+      request_refused|not_requested) body+="$sep$(not_armed_words "$r")" ;;
+      *) body+="$sep$(words "$r")" ;;
+    esac
+    sep="; "
   done
   [[ -n "$sep" ]] || body+="$(words none)"
   body+=". Details: the day's decision and outcome files on the server."

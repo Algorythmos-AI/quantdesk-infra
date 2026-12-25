@@ -2431,7 +2431,8 @@ def test_the_codes_are_not_put_to_another_reason(w: World) -> None:
 # few that are no code of a refusal: rather one too many known here than one that is not.
 SHUT = {
     "ATTEMPT_UNREADABLE": "an arm request on record cannot be read: the night is shut until a new yes is given",
-    "ATTEMPT_AHEAD": "an arm request for a later day is on record: the night is shut until a new yes is given",
+    "ATTEMPT_AHEAD": "an arm request dated for a later day is on record, so tonight is not armed. "
+    "See that the server's clock is right, then give a new yes in the app",
 }
 
 
@@ -2447,7 +2448,8 @@ def test_a_night_shut_by_another_request_says_what_opens_it_again(w: World, code
     r = w.night()
     o = w.outcome()
     assert (o["outcome"], o["request_codes"]) == ("did_not_arm", ["ALREADY_ATTEMPTED", code])
-    assert len(r.telegram) == 1 and f" (ALREADY_ATTEMPTED, {code}); {SHUT[code]}. Details" in r.telegram[0]
+    before = "(ALREADY_ATTEMPTED, ATTEMPT_UNREADABLE); " if unreadable else f"{DAY}: "  # one dated ahead: that alone
+    assert len(r.telegram) == 1 and f"{before}{SHUT[code]}. Details" in r.telegram[0]
 
 
 @pytest.mark.parametrize("told", [None, "ATTEMPT_UNREADABLE", "ATTEMPT_AHEAD"])
