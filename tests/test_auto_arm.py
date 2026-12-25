@@ -911,6 +911,10 @@ def test_a_latch_whose_day_or_week_is_over_is_not_in_force(w: World) -> None:
     w.put(f"{LATCHES}/week", json.dumps({"key": "2026-W52"}))
     w.put(f"{LATCHES}/days.json", "{}")  # the latches' own bookkeeping, not a latch
     assert w.decide().rc == 0
+    assert w.decision()["session_kind"] == "full", "the session's kind, whatever latches are over"
+    green_night(w)
+    w.night()
+    assert w.outcome()["outcome"] == "armed_confirmed"
 
 
 def test_no_latch_folder_yet_is_no_latch(w: World) -> None:
@@ -1641,6 +1645,51 @@ def _mark_in_the_way(w: World) -> None:
     (w.marks / f"{DAY}.request").mkdir(parents=True)
 
 
+def _before_request(script: str) -> Change:
+    """One look at 09:46:10, then `script` on the host while the unit waits for 09:48:05."""
+
+    def change(w: World) -> None:
+        w.clock("09:46:10")
+        w.green()
+        green_night(w)
+        w.on_sleep(script.replace("SRV", str(w.srv)))
+
+    return change
+
+
+def _before_confirm(script: str, late: Night | None = None) -> Change:
+    """`script` on the host after the request and before the first look that would confirm. The order service lets an
+    arming nobody confirmed go at 09:59; the api then serves it as not armed."""
+
+    def change(w: World) -> None:
+        w.clock("09:48:10")
+        w.green()
+        green_night(w, late=late or WITHDRAWN, sent={**ARMED, "judged": False})
+        w.on_sleep(script.replace("SRV", str(w.srv)))
+
+    return change
+
+
+def _clock_moves_at(w: World, program: str, hms: str) -> None:
+    """The host stalls: the clock is at `hms` once `program` has worked on the confirmation file."""
+    double = w.bin / program
+    move = f"echo {epoch(DAY, hms)} > '{w.stub}/clock'"
+    double.write_text(
+        f'#!/usr/bin/env bash\n/bin/{program} "$@"; rc=$?\n[[ "$*" == *confirm.json* ]] && {move}\nexit $rc\n'
+    )
+    double.chmod(0o755)
+
+
+def _confirm_in_the_way(w: World) -> None:
+    green_night(w, late=WITHDRAWN, sent={**ARMED, "judged": False})
+    w.put(f"auto-arm/decisions/{DAY}.confirm.json/x", "")
+
+
+def _confirm_too_late(w: World) -> None:
+    green_night(w, late=WITHDRAWN, sent={**ARMED, "judged": False})
+    _clock_moves_at(w, "mv", "09:59:00")
+
+
 # Every reason a night can give for not arming, and the words the owner reads. The items, one case each, then the
 # reasons that are not items.
 ITEM_WORDS = {
@@ -1678,6 +1727,14 @@ OTHER_WORDS: dict[str, tuple[str, Change]] = {
         _then(green_night, lambda w: w.on_sleep(f"echo 330 > '{w.stub}/oversleep'")),
     ),
     "state_unwritable": ("the night's mark could not be written", _mark_in_the_way),
+    "stopped_before_request": ("stopped right before the request", _before_request("echo x > SRV/control/ROOT")),
+    "stopped_before_confirm": ("stopped before the confirmation", _before_confirm("echo x > SRV/control/ROOT")),
+    "confirm_unwritable": ("taken, but the confirmation could not be written", _confirm_in_the_way),
+    "confirm_too_late": ("taken, but too late to confirm", _confirm_too_late),
+    "decision_not_green": (
+        "taken, but the decision no longer reads green",
+        _before_confirm(f"echo x > SRV/auto-arm/decisions/{DAY}.json"),
+    ),
     "time_unreadable": ("time not readable", lambda w: w.on_sleep(f"echo UTC > '{w.stub}/zone'")),
 }
 
@@ -1792,6 +1849,113 @@ def test_no_confirmation_is_written_at_or_after_0959(w: World) -> None:
     r = w.night()
     assert w.calls("auto-arm-request") == 1 and not w.confirm_path.exists()
     assert w.outcome()["outcome"] == "not_established" and (r.rc, r.ok, r.fail) == (1, 0, 1)
+
+
+# ---- the off switches, read again right before the request and right before the confirmation
+
+# what somebody does on the host -> the item and what was measured
+SWITCHES: dict[str, tuple[str, str]] = {
+    "off-file": ("no_off_file", "touch SRV/options-clone/state/entries_off"),
+    "off-file-unreadable": ("no_off_file", "rm -r SRV/options-clone/state"),
+    "kill": ("no_kill", "echo '{\"state\":1}' > SRV/control/ROOT"),
+    "kill-unreadable": ("no_kill", "rm -r SRV/control"),
+    "latch": ("no_latch", 'echo \'{"key":"x"}\' > SRV/execution/latches/unprotected'),
+    "latch-unreadable": ("no_latch", "rm -r SRV/execution/latches; touch SRV/execution/latches"),
+    "block": ("no_reconcile_block", "echo '{}' > SRV/execution/reconcile_block.json"),
+    "execution-marker": ("not_suspended", "echo '{}' > SRV/execution/auto-arm-suspended"),
+    "host-marker": ("not_suspended", f'echo \'{{"ts":"{DAY}T14:47:00+00:00"}}\' > SRV/auto-arm/suspended'),
+    "host-marker-empty": ("not_suspended", ": > SRV/auto-arm/suspended"),
+}
+
+
+@pytest.mark.parametrize("case", SWITCHES)
+def test_a_switch_set_after_the_last_look_stops_the_request(w: World, case: str) -> None:
+    item, script = SWITCHES[case]
+    _before_request(script)(w)
+    r = w.night()
+    assert w.calls("auto-arm-request") == 0 and not (w.marks / f"{DAY}.request").exists()
+    assert w.outcome()["reasons"] == ["stopped_before_request", item] and len(r.telegram) == 1
+    assert "stopped right before the request; " in r.telegram[0] and (r.rc, r.ok, r.fail) == (0, 1, 0)
+
+
+@pytest.mark.parametrize("late", [WITHDRAWN, {**ARMED, "armed": False}], ids=["withdrawn", "let-go"])
+@pytest.mark.parametrize("case", SWITCHES)
+def test_a_switch_set_after_the_request_stops_the_confirmation(w: World, case: str, late: Night) -> None:
+    item, script = SWITCHES[case]
+    _before_confirm(script, late)(w)
+    if late is not WITHDRAWN:
+        w.state("late", night=late, outcome="taken")
+    r = w.night()
+    assert w.calls("auto-arm-request") == 1 and not w.confirm_path.exists()
+    assert w.outcome()["reasons"] == ["stopped_before_confirm", item] and len(r.telegram) == 1
+    assert "stopped before the confirmation; " in r.telegram[0] and "not taken" not in r.telegram[0]
+
+
+def test_a_switch_that_stopped_the_confirmation_stays_the_reason_after_a_restart(w: World) -> None:
+    """Taken away again a minute later, and the unit started again: the night was stopped, and says so."""
+    _before_confirm("echo x > SRV/control/ROOT")(w)
+    w.state("sent", 2, text="")
+    w.night()
+    for name in ("outcome", "message"):
+        (w.marks / f"{DAY}.{name}").unlink()
+    (w.srv / "control" / "ROOT").unlink()
+    w.clock("09:50:00")
+    w.green()
+    r = w.night()
+    assert not w.confirm_path.exists() and w.outcome()["reasons"] == ["stopped_before_confirm", "no_kill"]
+    assert len(r.telegram) == 2, "this test took the message's mark away"
+
+
+def test_an_arming_still_served_after_a_stop_is_never_called_confirmed(w: World) -> None:
+    _before_confirm("echo x > SRV/control/ROOT", ARMED)(w)
+    r = w.night()
+    assert w.outcome()["outcome"] == "not_established" and (r.rc, r.ok, r.fail) == (1, 0, 1) and not r.telegram
+
+
+def test_a_host_marker_that_is_over_does_not_stop_a_green_night(w: World) -> None:
+    """Of the previous session, ended by a newer standing yes: it is kept on the disk that day, and stops nothing."""
+    w.put(HOST_MARKER, json.dumps({"code": "NO_RECONCILE_RESULT", "ts": T_MARKED, "of": PREV}))
+    green_night(w)
+    for phase in ("", "sent", "late"):
+        night = {"": {}, "sent": {**ARMED, "judged": False}, "late": ARMED}[phase]
+        w.state(phase, granted_at=T_YES_AFTER, night=night)
+    w.night()
+    assert (w.srv / HOST_MARKER).exists() and w.decision()["evidence"]["not_suspended"]["host"] == "over"
+    assert w.outcome()["outcome"] == "armed_confirmed"
+
+
+# ---- the clock is read again once the confirmation is in place
+
+
+@pytest.mark.parametrize("program", ["chmod", "mv"])
+@pytest.mark.parametrize(("at", "kept"), [("09:58:59", True), ("09:59:00", False), ("09:59:40", False)])
+def test_a_confirmation_in_place_at_or_after_0959_is_taken_away(w: World, program: str, at: str, kept: bool) -> None:
+    green_night(w, late=ARMED if kept else WITHDRAWN, sent={**ARMED, "judged": False})
+    _clock_moves_at(w, program, at)
+    r = w.night()
+    assert w.confirm_path.exists() == kept == w.outcome()["confirmed"]
+    if kept:
+        assert w.outcome()["outcome"] == "armed_confirmed"
+    else:
+        assert w.outcome()["reasons"] == ["confirm_too_late"] and len(r.telegram) == 1
+    assert sorted(p.name for p in w.decisions.iterdir() if "confirm" in p.name) == [w.confirm_path.name] * kept
+
+
+def test_a_late_confirmation_is_not_confirmed_even_when_the_api_still_serves_the_arming(w: World) -> None:
+    green_night(w)
+    _clock_moves_at(w, "mv", "09:59:00")
+    r = w.night()
+    assert w.outcome()["outcome"] == "not_established" and w.outcome()["confirmed"] is False and r.fail == 1
+
+
+def test_the_time_lost_after_the_confirmation_takes_it_away(w: World) -> None:
+    green_night(w, late=WITHDRAWN, sent={**ARMED, "judged": False})
+    (w.bin / "mv").write_text(
+        f'#!/usr/bin/env bash\n/bin/mv "$@"; [[ "$*" == *confirm.json* ]] && echo UTC > \'{w.stub}/zone\'\nexit 0\n'
+    )
+    (w.bin / "mv").chmod(0o755)
+    r = w.night()
+    assert not w.confirm_path.exists() and w.outcome()["outcome"] == "not_established" and r.fail == 1
 
 
 # ---- the outcome is read from the api after its deadline, never taken from the request's answer
