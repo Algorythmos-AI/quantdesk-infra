@@ -1030,6 +1030,54 @@ run "$LAB" "$D"
 check "a row of a night armed by hand with an account: refused, as any other odd field, nothing staged" \
   bash -c "test $rc = 2 && test ! -e '$STAGE' && ! grep -q paper-main '$T/out'"
 rm -rf "$T"
+# An action the command does not know is staged, not left out: only then can research say that it cannot read the night.
+# The five it knows and does not stage stay out. A name of any other form than the api's own is staged as null.
+FIVE="$(api_row 16 2026-12-21T15:01:00Z owner arm_refused paper-main '{"via":"access"}')
+$(api_row 17 2026-12-21T15:02:00Z owner step_up_failed - '{"via":"access"}')
+$(api_row 18 2026-12-21T15:03:00Z owner step_up_used - '{"via":"access"}')
+$(api_row 19 2026-12-21T15:04:00Z owner close_delivery - '{"via":"access"}')
+$(api_row 20 2026-12-21T15:05:00Z owner grant_refused paper-main '{"via":"access"}')"
+staged_actions() { jq -rs 'map("\(.seq)=\(.action)") | join(" ")' "$STAGE/api-audit.jsonl" 2>/dev/null; }
+setup; audit_table "$EARLIER"$'\n'"$TONIGHT"$'\n'"$FIVE"; table_run
+check "the five actions the command knows and does not stage: left out, as before" test "$rc $(seqs)" = "0 11 13 14 15 "
+rm -rf "$T"
+before=$(api_row 12 2026-12-18T20:30:00Z owner grant_paused paper-main '{"via":"access"}')
+during=$(api_row 21 2026-12-21T15:06:00Z auto.standing auto_suspended paper-main '{"codes":["X"]}')
+after=$(api_row 22 2026-12-21T21:00:01Z owner grant_paused paper-main '{"via":"access"}')
+setup; audit_table "$(printf '%s\n' "$EARLIER" "$before" "$TONIGHT" "$FIVE" "$during" "$after")"; table_run
+check "an unknown action in the span, and one between the grant and the span's start: staged with its name; after the close: not" \
+  test "$rc $(staged_actions)" = "0 11=standing_grant 12=grant_paused 13=auto_attempt 14=arm 15=arm_taken 21=auto_suspended"
+# shellcheck disable=SC2016  # $a is jq's own variable
+check "such a row in the fields of any other row of that night: its account's token, its actor's kind, nothing of its payload" \
+  jq -se '(map(select(.seq == 14))[0].account_ref) as $a | map(select(.seq == 12 or .seq == 21)) | map(.actor_kind) == ["owner", "unknown"]
+          and all(.[]; .account_ref == $a and ([.reason, .issued_at, .env, .grant_seq, .arm_seq, .taken] | all(. == null)) and (keys | length) == 11)' \
+  "$STAGE/api-audit.jsonl"
+rm -rf "$T"
+before=$(api_row 0 2026-12-15T14:00:00Z owner grant_paused paper-main '{"via":"access"}')
+setup; audit_table "$(printf '%s\n' "$before" "$EARLIER" "$TONIGHT")"; table_run
+check "an unknown action before tonight's grant: nothing of tonight's, not staged" test "$rc $(seqs)" = "0 11 13 14 15 "
+rm -rf "$T"
+for odd in 'Grant-Paused' 'grant paused' 'grant_paused2' $'grant_paused\n' 'a_name_longer_than_the_api' ''; do
+  before=$(api_row 12 2026-12-18T20:30:00Z owner "$odd" paper-main '{"via":"access"}')
+  during=$(api_row 16 2026-12-21T15:06:00Z owner "$odd" paper-main '{"via":"access"}')
+  setup; audit_table "$(printf '%s\n' "$EARLIER" "$before" "$TONIGHT" "$during")"; table_run
+  check "an unknown action of another form ($(jq -nc --arg o "$odd" '$o')): both rows staged, the name null and nowhere printed" \
+    bash -c "test '$rc $(staged_actions)' = '0 11=standing_grant 12=null 13=auto_attempt 14=arm 15=arm_taken 16=null' \
+      && ! grep -rqiE 'grant.paused|a_name_longer' '$STAGE' '$T/out'"
+  rm -rf "$T"
+done
+setup; audit_table "$EARLIER"$'\n'"$(api_row 13 2026-12-21T14:50:00Z owner arm paper-main '{"record":{"env":"paper","issued_at":"2026-12-21T14:50:00Z"},"via":"access"}')
+$(api_row 14 2026-12-21T15:06:00Z owner grant_paused paper-main '{"via":"access"}')"; table_run
+check "an unknown action on a night armed by hand: its arm in six fields and nothing more, as before" \
+  bash -c "test $rc = 0 && jq -se 'length == 1 and .[0].action == \"arm\" and (.[0] | keys | length) == 6' '$STAGE/api-audit.jsonl'"
+rm -rf "$T"
+for bad in '.action = "arm_refused"' '.action = "step_up_failed"' '.action = "step_up_used"' '.action = "close_delivery"' '.action = "grant_refused"' \
+           '.action = "Kill"' '.action = "kill\n"' '.action = ""' '.action = "a_name_longer_than_the_api"' '.action = 3' '.action = ["kill"]' 'del(.action)'; do
+  setup; STUB_PSQL_ROWS=$(auto_row kill owner 13 "$bad"); export STUB_PSQL_ROWS; run "$LAB" "$D"
+  check "an audit row of an automatic night that the query never makes, with $bad: refused, nothing staged" \
+    bash -c "test $rc = 2 && test ! -e '$STAGE'"
+  rm -rf "$T"
+done
 # ---- end of the rules of the automatic nights ----
 
 setup; run

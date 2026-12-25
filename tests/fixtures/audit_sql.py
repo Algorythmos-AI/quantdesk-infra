@@ -46,12 +46,17 @@ def _object(*args):
     return json.dumps(dict(zip(args[::2], vals, strict=True)))
 
 
+def _matches(value, pattern):
+    return None if value is None else re.search(re.sub(r"\$$", r"\\Z", pattern), value) is not None
+
+
 FORMS = [
     (r"payload::json #>> ('\{[a-z_,]+\}')", r"j_text(payload, \1)"),
     (r"payload::json #> ('\{[a-z_,]+\}')", r"j_raw(payload, \1)"),
     (r"payload::json ->> '([a-z_]+)'", r"j_text(payload, '{\1}')"),
     (r"(\bts|'[^']*')::timestamptz", r"at_us(\1)"),
     (r"\bseq::text", "cast(seq AS text)"),
+    (r"\baction ~ ('[^']*')", r"matches(action, \1)"),  # `$` is the very end there, not also before a last line break
     (r"(j_text\([^()]*\))\)::bigint", r"cast(\1 AS integer))"),
 ]
 
@@ -62,6 +67,7 @@ def main(rows, sql):
         ("j_text", 2, _text),
         ("j_raw", 2, _raw),
         ("at_us", 1, _time),
+        ("matches", 2, _matches),
         ("json_build_object", -1, _object),
     ):
         db.create_function(name, n, f, deterministic=True)
