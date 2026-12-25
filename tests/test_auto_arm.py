@@ -192,6 +192,25 @@ CHRONYC = """#!/usr/bin/env bash
 [[ -f "$STUB_STATE/chrony" ]] || exit 1
 cat "$STUB_STATE/chrony"
 """
+CURL = """#!/usr/bin/env bash
+# Test double: market-data's /health. It prints $STUB_STATE/md.body (@NOW@ is the clock less md.age seconds), then the
+# code of md.code as curl's -w does. md.rc: curl's own failure, nothing printed. md.hangs: it never answers, so the
+# clock moves on by the limit the caller gave (an hour without one). Everything else is the shared double's.
+if [[ " $* " == *" http://172.30.0.21:8081/health "* ]]; then
+  S="$STUB_STATE"; now=$(cat "$S/clock"); echo "$now" >> "$S/at.md-health"
+  if [[ -e "$S/md.hangs" ]]; then
+    limit=3600; while (( $# )); do [[ "$1" == --max-time ]] && limit="$2"; shift; done
+    echo $(( now + limit )) > "$S/clock"; echo "$limit" > "$S/md.limit"; exit 28
+  fi
+  [[ -e "$S/md.rc" ]] && exit "$(cat "$S/md.rc")"
+  t=$(( now - $(cat "$S/md.age") ))
+  stamp=$(/bin/date -u -d "@$t" '+%Y-%m-%dT%H:%M:%S+00:00' 2>/dev/null) \\
+    || stamp=$(/bin/date -u -r "$t" '+%Y-%m-%dT%H:%M:%S+00:00')
+  sed "s/@NOW@/$stamp/g" "$S/md.body"; printf '\n%s' "$(cat "$S/md.code")"
+  exit 0
+fi
+exec "$STUB_SHARED/curl" "$@"
+"""
 FLOCK = """#!/usr/bin/env bash
 # Test double (macOS has no flock): `flock -n <descriptor>` takes a real lock. STUB_LOCKED=1: a deploy holds its lock,
 # which the decision asks for on descriptor 8.
@@ -271,7 +290,7 @@ class World:
         for d in (self.srv, self.run_dir, self.etc, self.stub, self.bin):
             d.mkdir()
         doubles = {"date": DATE, "sleep": SLEEP, "docker": DOCKER, "systemctl": SYSTEMCTL, "chronyc": CHRONYC}
-        doubles["flock"] = FLOCK
+        doubles.update(flock=FLOCK, curl=CURL)
         for name, text in {**doubles, "qd-session-today": SPY}.items():
             (self.bin / name).write_text(text)
             (self.bin / name).chmod(0o755)
@@ -317,6 +336,33 @@ class World:
         self.put("execution/health.json", doc)
         self.put("execution/health-lease.json", {"ts": ts, "status": "ok", "holder": "h-1", "token": 7})
 
+    def market_data(
+        self,
+        age: int = 0,
+        code: int | None = None,
+        text: str | None = None,
+        checks: list[Any] | None = None,
+        **over: str,
+    ) -> None:
+        """What market-data's /health answers (its service.py health()): the other checks do not count here."""
+        names = "entitlement stream_sip stream_opra halts budget calendar tape tape_encoders tape_headroom".split()
+        rows: list[Any] = [
+            {"name": n, "status": over.get(n, "ok"), "code": None, "observed_at": "@NOW@"} for n in names
+        ]
+        rows = rows if checks is None else checks
+        found = {r["status"] for r in rows if r["name"] != "calendar"}
+        status = "down" if "down" in found else "degraded" if "degraded" in found else "ok"
+        doc = {
+            "schema": "quantdesk/health@1",
+            "service": "market-data",
+            "status": status,
+            "checks": rows,
+            "ts": "@NOW@",
+        }
+        (self.stub / "md.body").write_text(json.dumps(doc) if text is None else text)
+        (self.stub / "md.code").write_text(str(code or (503 if status == "down" else 200)))
+        (self.stub / "md.age").write_text(str(age))
+
     def state(self, phase: str = "", k: int = 0, text: str | None = None, **over: Any) -> None:
         """What the requester's container prints of the api's state: the standing yes and tonight. With no phase it
         answers every read that has no answer of its own; `sent` answers from the request on, `late` from 09:59 on."""
@@ -360,6 +406,7 @@ class World:
         pager = {"schema": "quantdesk-execution/pager-check@1", "ny_date": d, "ts": iso(epoch(d, "09:05:07"))}
         self.put("execution/pager-check.json", {**pager, "channels": {"pushover": "accepted", "telegram": "accepted"}})
         self.health()
+        self.market_data()
         # ts: when the file was written; as_of: the last good read of the broker behind it (the reconcile's as_of)
         flat = {"schema": "quantdesk-execution/flat-view@1", "ts": iso(now - 3), "as_of": iso(now - 3)}
         self.put("execution/flat-view.json", {**flat, "positions": 0, "working_orders": 0})
@@ -674,6 +721,10 @@ def _no_figures_no_state(w: World) -> None:
     (w.stub / "out.auto-arm-state").write_text("")
 
 
+def _md(w: World, name: str, text: str) -> None:
+    (w.stub / f"md.{name}").write_text(text)
+
+
 EOD = f"execution/eod/{PREV}.json"
 PIPE = f"options-clone/var/pipeline-check/{DAY}-pre-open.json"
 T_1000 = f"{DAY}T10:00:00-05:00"  # twenty minutes ahead of the decision's clock
@@ -781,6 +832,12 @@ RED: dict[str, tuple[str, str, Change]] = {
     "health-lease-missing": ("gateway_ready", "missing", _rm(LEASE)),
     "health-lease-stale": ("gateway_ready", "stale", _edit(LEASE, ts=iso(epoch(DAY, "09:38:00")))),
     "health-lease-not-held": ("gateway_ready", "degraded", _edit(LEASE, token=None)),
+    "data-stream-down": ("gateway_ready", "down", lambda w: w.market_data(stream_sip="down")),
+    "data-calendar-old": ("gateway_ready", "degraded", lambda w: w.market_data(calendar="degraded")),
+    "data-no-answer": ("gateway_ready", "silent", lambda w: _md(w, "rc", "7")),
+    "data-check-missing": ("gateway_ready", "missing", lambda w: w.market_data(checks=[])),
+    "data-old": ("gateway_ready", "stale", lambda w: w.market_data(age=61)),
+    "data-not-json": ("gateway_ready", "unreadable", lambda w: w.market_data(text="ok")),
     # the bot, read again now
     "bot-no-line-today": ("bot_running", "not_reported", _journal({"event": "journal_created"})),
     "bot-yesterdays-line": ("bot_running", "not_reported", _journal({"event": "armed", "session": PREV})),
@@ -1742,6 +1799,12 @@ MEASURED: dict[str, dict[str, str]] = {
         "unreadable lease": "gateway lease file not readable",
         "account_missing": "account label missing",
         "account_unreadable": "account label not readable",
+        "down market_data": "live market data not ready",
+        "degraded market_data": "live market data not ready",
+        "silent market_data": "live market data not ready (no answer)",
+        "stale market_data": "live market data not ready (its report is old)",
+        "missing market_data": "live market data not ready (a check is missing)",
+        "unreadable market_data": "live market data not ready (its report is not readable)",
     },
     "reconcile_clean": {
         "unclean": "reconcile not clean",
@@ -3392,6 +3455,143 @@ def test_the_time_lost_while_waiting_starts_no_request(w: World) -> None:
     r = w.night()
     assert w.calls("auto-arm-request") == 0 and w.outcome()["reasons"] == ["time_unreadable"]
     assert len(r.telegram) == 1
+
+
+# ---- live market data: no data, or stale data, does not arm
+
+LIVE = ("entitlement", "stream_sip", "stream_opra", "halts", "calendar")
+
+
+def md_rows(**over: str) -> list[dict[str, Any]]:
+    names = (*LIVE, "budget", "tape", "tape_encoders", "tape_headroom")
+    return [{"name": n, "status": over.get(n, "ok"), "code": None, "observed_at": "@NOW@"} for n in names]
+
+
+def data_red(w: World, value: str) -> None:
+    r = w.decide()
+    doc = w.decision()
+    assert r.rc == 3 and reds(doc) == ["gateway_ready"] == doc["red"] and len(doc["items"]) == 20
+    e = doc["evidence"]["gateway_ready"]
+    assert (e["value"], e["from"]) == (value, "market_data")
+
+
+@pytest.mark.parametrize("name", LIVE)
+@pytest.mark.parametrize("status", ["down", "degraded", "fine", None])
+def test_each_live_check_must_be_ok(w: World, name: str, status: str | None) -> None:
+    rows = [{**x, "status": status if x["name"] == name else "ok"} for x in md_rows()]
+    w.market_data(checks=rows, code=503)
+    data_red(w, status if status in ("down", "degraded") else "unreadable")
+
+
+@pytest.mark.parametrize("name", LIVE)
+def test_each_live_check_must_be_there_exactly_once(w: World, name: str) -> None:
+    w.market_data(checks=[x for x in md_rows() if x["name"] != name])
+    data_red(w, "missing")
+    w.market_data(checks=[*md_rows(), {"name": name, "status": "ok"}])
+    data_red(w, "unreadable")
+
+
+OTHERS = {n: "down" for n in ("budget", "tape", "tape_encoders", "tape_headroom")}
+
+
+def test_the_other_checks_cost_no_night_and_a_503_is_read(w: World) -> None:
+    w.market_data(checks=[*md_rows(**OTHERS), {"name": "route_news", "status": "degraded"}])
+    assert (w.stub / "md.code").read_text() == "503"
+    assert w.decide().rc == 0 and w.decision()["evidence"]["gateway_ready"]["value"] == "ready"
+
+
+BAD_DATA: dict[str, tuple[str, Change]] = {
+    "503-with-no-body": ("unreadable", lambda w: w.market_data(text="", code=503)),
+    "503-of-something-else": ("unreadable", lambda w: w.market_data(text='{"error":{"codes":["X"]}}', code=503)),
+    "a-good-body-under-another-code": ("unreadable", lambda w: w.market_data(code=500)),
+    "no-answer": ("silent", lambda w: _md(w, "rc", "7")),
+    "61-seconds-old": ("stale", lambda w: w.market_data(age=61)),
+    "6-seconds-ahead": ("stale", lambda w: w.market_data(age=-6)),
+    "another-service": ("unreadable", lambda w: _md(w, "body", _body(w).replace("market-data", "execution"))),
+    "another-schema": ("unreadable", lambda w: _md(w, "body", _body(w).replace("health@1", "health@2"))),
+    "no-time": ("unreadable", lambda w: _md(w, "body", _body(w).replace('"ts": "@NOW@"', '"ts": null'))),
+    "two-documents": ("unreadable", lambda w: _md(w, "body", _body(w) * 2)),
+    "checks-not-a-list": (
+        "unreadable",
+        lambda w: w.market_data(text=json.dumps({**json.loads(_body(w)), "checks": 1})),
+    ),
+}
+
+
+def _body(w: World) -> str:
+    return (w.stub / "md.body").read_text()
+
+
+@pytest.mark.parametrize("case", BAD_DATA)
+def test_a_health_report_that_proves_nothing_is_red(w: World, case: str) -> None:
+    value, change = BAD_DATA[case]
+    change(w)
+    data_red(w, value)
+
+
+@pytest.mark.parametrize("age", [60, -5])
+def test_the_edges_of_a_fresh_report_are_green(w: World, age: int) -> None:
+    w.market_data(age=age)
+    assert w.decide().rc == 0
+
+
+def test_a_market_data_that_never_answers_costs_five_seconds_a_look(w: World) -> None:
+    _md(w, "hangs", "")
+    data_red(w, "silent")
+    assert (w.stub / "md.limit").read_text().strip() == "5" and w.now == epoch(DAY, "09:40:05")
+
+
+def test_the_gateways_own_reason_is_told_before_the_datas(w: World) -> None:
+    w.market_data(stream_sip="down")
+    w.health(status="down")
+    r = w.decide()
+    assert w.decision()["evidence"]["gateway_ready"]["from"] == "health" and "market-data: down (stream_sip)" in r.out
+
+
+def test_the_data_is_read_at_both_looks_and_right_before_the_request(w: World) -> None:
+    green_night(w)
+    w.night()
+    assert w.started_at("md-health") == ["09:40:00", "09:47:00", "09:48:05"]
+
+
+def _stream_dies(w: World) -> str:
+    dead = w.tmp / "dead"
+    dead.write_text(
+        _body(w).replace('"name": "stream_opra", "status": "ok"', '"name": "stream_opra", "status": "down"')
+    )
+    assert dead.read_text() != _body(w)
+    return f"cp '{dead}' '{w.stub}/md.body'; echo 503 > '{w.stub}/md.code'"
+
+
+def test_a_stream_that_dies_between_the_looks_stops_the_night_at_the_second(w: World) -> None:
+    green_night(w)
+    w.on_sleep(_stream_dies(w))
+    r = w.night()
+    assert w.outcome()["reasons"] == ["gateway_ready"] and w.calls("auto-arm-request") == 0
+    assert w.started_at("md-health") == ["09:40:00", "09:47:00"]
+    assert "did not arm" in r.telegram[0] and f"{DAY}: live market data not ready. Details" in r.telegram[0]
+
+
+def test_a_stream_that_dies_after_the_last_look_stops_the_night_right_before_the_request(w: World) -> None:
+    w.clock("09:46:10")
+    w.green()
+    green_night(w)
+    w.on_sleep(_stream_dies(w))
+    r = w.night()
+    assert w.outcome()["outcome"] == "did_not_arm" and w.calls("auto-arm-request") == 0
+    assert w.outcome()["reasons"] == ["stopped_before_request", "gateway_ready"]
+    assert "stopped right before the request; live market data not ready. Details" in r.telegram[0]
+
+
+def test_a_kill_switch_set_while_the_data_is_awaited_is_still_seen(w: World) -> None:
+    w.clock("09:46:10")
+    w.green()
+    green_night(w)
+    double = w.bin / "curl"
+    kill = f"""[[ " $* " == *":8081/health "* && -s '{w.stub}/slept' ]] && echo x > '{w.srv}/control/ROOT'\n"""
+    double.write_text(CURL.replace("#!/usr/bin/env bash\n", "#!/usr/bin/env bash\n" + kill, 1))
+    w.night()
+    assert w.outcome()["reasons"] == ["stopped_before_request", "no_kill"] and w.calls("auto-arm-request") == 0
 
 
 # ---- one run at a time: one lock over the whole run, taken before anything is read or removed

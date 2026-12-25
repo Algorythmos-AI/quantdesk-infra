@@ -205,6 +205,12 @@ item_words() {
     "pager_passed_today missing "*) echo "pager check result missing" ;;
     "pager_passed_today stale "*) echo "pager check result not of today" ;;
     "pager_passed_today unreadable "*) echo "pager check result not readable" ;;
+    # live market data: "<value> market_data" from the decision, "<value>_market_data" right before the request
+    "gateway_ready down"?market_data*|"gateway_ready degraded"?market_data*) echo "live market data not ready" ;;
+    "gateway_ready silent"?market_data*) echo "live market data not ready (no answer)" ;;
+    "gateway_ready stale"?market_data*) echo "live market data not ready (its report is old)" ;;
+    "gateway_ready missing"?market_data*) echo "live market data not ready (a check is missing)" ;;
+    "gateway_ready unreadable"?market_data*) echo "live market data not ready (its report is not readable)" ;;
     "gateway_ready down "*) echo "gateway not ready" ;;
     "gateway_ready missing health"*) echo "gateway health file missing" ;;
     "gateway_ready stale health"*) echo "gateway health file old" ;;
@@ -602,6 +608,7 @@ if [[ "$requested" == no ]]; then
   esac
   # a state read that was cut off may still hold the one address both runs have
   timeout -k 2 10 docker rm -f qd-execution-auto-arm-state qd-execution-auto-arm-request >/dev/null 2>&1 </dev/null 7>&- || true
+  data=$(qd_arm_market_data)          # read before the off switches: one set during its 5 s is still seen below
   now_today || finish did_not_arm time_unreadable
   # measured now: a wait that ended minutes late (a stalled host) leaves a decision too old to ride on
   # shellcheck disable=SC2016
@@ -610,8 +617,14 @@ if [[ "$requested" == no ]]; then
   [[ "$age" =~ ^-?[0-9]{1,6}$ ]] || finish did_not_arm decision_unreadable
   (( age <= DECISION_MAX_AGE_S && age >= -QD_ARM_AHEAD_S )) || finish did_not_arm decision_stale
   qd_arm_folders || finish did_not_arm state_unwritable      # the requester writes a mark of its own there
-  # The off switches once more: one set since the last look stops the night here, and the night's request is not used.
+  # The off switches once more, and live market data: one set, or a stream that died, since the last look stops the
+  # night here, and the night's request is not used.
   stops=$(qd_arm_stops "$day")
+  if [[ "${data%% *}" != ready ]]; then
+    qd_log "$day: market-data: $data"
+    [[ "$stops" != clear ]] || stops=""
+    stops+="${stops:+ }gateway_ready=${data%% *}_market_data"
+  fi
   if [[ "$stops" != clear ]]; then
     qd_log "$day: right before the request: ${stops:-not readable}"
     # shellcheck disable=SC2046,SC2086  # one word each

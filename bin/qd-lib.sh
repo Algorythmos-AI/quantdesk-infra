@@ -1175,6 +1175,40 @@ qd_arm_state() {
   printf '%s\n' "$out"
 }
 
+# qd_arm_market_data: is live market data served now? Asks market-data's /health and prints "<word> <age in seconds, or
+# -> <the checks that are not ok...>": "ready" only when the report is at most QD_ARM_FRESH_S old and has exactly one
+# each of QD_ARM_DATA_CHECKS, every one of them ok. Otherwise the word of the first that is not: down, degraded, missing,
+# unreadable (also one given twice, or a report that is not this one); or stale, or silent (no answer within 5 s).
+# The report's other checks (request budget, tape, single routes) cost no night, so neither its own status nor the
+# HTTP code is asked for: it answers 503 with the whole report in the body when any check is down.
+# What it cannot show: a stream that is connected and subscribed but sends nothing is "ok" in that report.
+QD_ARM_DATA_URL=http://172.30.0.21:8081/health     # market-data's fixed address (compose/qd-market-data.yaml)
+QD_ARM_DATA_CHECKS="entitlement stream_sip stream_opra halts calendar"     # halts: the halt feed is subscribed
+qd_arm_market_data() {
+  local out
+  out=$(curl -s --max-time 5 -w '\n%{http_code}' "$QD_ARM_DATA_URL" 2>/dev/null </dev/null 7>&-) \
+    || { echo "silent -"; return; }
+  case "${out##*$'\n'}" in 200|503) ;; *) echo "unreadable -"; return ;; esac
+  qd_ny_now || { echo "unreadable -"; return; }
+  # shellcheck disable=SC2016  # jq's own variables
+  out=$(printf '%s' "${out%$'\n'*}" | qd_json_one - "$QD_JQ_TIME"'
+    if type == "object" and .schema == "quantdesk/health@1" and .service == "market-data" and (.checks | type) == "array"
+    then
+      (.ts | qd_epoch) as $t | .checks as $all
+      | if $t == null then "unreadable -"
+        elif ($now - $t) > $fresh or ($t - $now) > $ahead then "stale -"
+        else
+          [$names | split(" ")[] as $n | [$all[] | objects | select(.name == $n) | .status]
+           | {n: $n, is: (if length == 0 then "missing" elif length > 1 then "unreadable"
+                          elif .[0] == "ok" or .[0] == "degraded" or .[0] == "down" then .[0] else "unreadable" end)}
+           | select(.is != "ok")] as $bad
+          | "\(if ($bad | length) == 0 then "ready" else $bad[0].is end) \([$now - $t, 0] | max) \([$bad[].n] | join(" "))"
+        end
+    else "unreadable -" end' --arg names "$QD_ARM_DATA_CHECKS" --argjson now "$QD_NY_EPOCH" \
+    --argjson fresh "$QD_ARM_FRESH_S" --argjson ahead "$QD_ARM_AHEAD_S") || out="unreadable -"
+  echo "${out:-unreadable -}"
+}
+
 # qd_arm_marker_over <a suspended marker's text> <the api's state, as text>: the ONE rule by which a marker ends
 # (execution ends its own marker by the same rule; qd-arm-decide ends the host's with this). True only when the state
 # shows a standing yes (granted exactly true) whose granted_at is LATER than the marker's ts: both times with an

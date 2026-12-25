@@ -34,7 +34,9 @@
 #                            that it does not ring at night in Sydney; here a failed check is red.)
 #   gateway_ready            the serving gateway's health document and the lease file beside it are at most 60 s old,
 #                            and the account label it is given (execution's owner file, one QD_ACCOUNT_REF line) can be
-#                            read: the decision carries it as account_ref, and the api refuses another account's;
+#                            read: the decision carries it as account_ref, and the api refuses another account's.
+#                            And live market data is served (qd_arm_market_data): no data, or stale data, does not arm.
+#                            The gateway's own reason is told first; market data's has "from":"market_data".
 #   reconcile_clean          the status is ok with every check ok, the lease is held; its reconcile check is ok, under
 #                            a broker_view check that is ok (the gateway's own proof that its view of the broker is
 #                            seconds old: a gateway that cannot read the broker goes on serving its last view).
@@ -204,7 +206,10 @@ case "$word" in
   *) put session_today false unreadable "market-data calendar" "" ;;
 esac
 
-# The time again: the calendar may have taken its 12 seconds, and every age below is counted from here.
+read -r data data_age data_bad <<<"$(qd_arm_market_data)" || true
+[[ "$data" == ready ]] || qd_log "$day: market-data: ${data:-unreadable}${data_bad:+ ($data_bad)}: no live market data, so not green"
+
+# The time again: the calendar may have taken its 12 seconds and market-data 5, and every age below is counted from here.
 qd_ny_now || undecided "the New York time cannot be read"
 [[ "$QD_NY_DAY" == "$day" ]] || undecided "the day changed while the calendar was read"
 now="$QD_NY_EPOCH"
@@ -384,8 +389,10 @@ case "$g" in
   ready)
     case "$lease" in
       held)
-        if [[ "$account_is" == given ]]; then put gateway_ready true ready "$gsrc" "$age"
-        else put gateway_ready false "account_$account_is" "execution's owner file account.env" "" '{"from":"account"}'; fi ;;
+        if [[ "$account_is" != given ]]; then
+          put gateway_ready false "account_$account_is" "execution's owner file account.env" "" '{"from":"account"}'
+        elif [[ "$data" == ready ]]; then put gateway_ready true ready "$gsrc, and market-data's /health" "$age"
+        else put gateway_ready false "${data:-unreadable}" "market-data's /health" "$data_age" '{"from":"market_data"}'; fi ;;
       missing|stale) put gateway_ready false "$lease" "$gsrc" "" '{"from":"lease"}' ;;
       not_held) put gateway_ready false degraded "$gsrc" "$age" '{"from":"lease"}' ;;
       *) put gateway_ready false unreadable "$gsrc" "" '{"from":"lease"}' ;;
