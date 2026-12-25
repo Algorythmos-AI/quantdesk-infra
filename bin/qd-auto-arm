@@ -358,6 +358,15 @@ codes_told() {
          | if length == 0 then "" else " (" + join(", ") + ")" end' <<<"$codes" 2>/dev/null || true
 }
 
+# codes_shut: prints what the owner has to know when the api shut the night for a request that is not tonight's own, or
+# cannot be told from it; nothing for any other code. A new yes given after that request opens it again.
+codes_shut() {
+  case "$(jq -r '.codes | join(" ")' <<<"$codes" 2>/dev/null)" in
+    *ATTEMPT_UNREADABLE*) echo "; an arm request on record cannot be read: the night is shut until a new yes is given" ;;
+    *ATTEMPT_AHEAD*) echo "; an arm request for a later day is on record: the night is shut until a new yes is given" ;;
+  esac
+}
+
 # tell <did not arm|not known> <reasons...>: sets message to accepted or not_accepted. The mark is made first (never overwritten: a mark that
 # is there means the message may have left, and it is not sent again), then the message goes out once.
 message=none
@@ -378,7 +387,7 @@ tell() {
   body="$day: "
   for r in "$@"; do
     body+="$sep$(words "$r")"; sep="; "
-    case "$r" in request_refused|not_requested) body+="$(codes_told)" ;; esac
+    case "$r" in request_refused|not_requested) body+="$(codes_told)$(codes_shut)" ;; esac
   done
   [[ -n "$sep" ]] || body+="$(words none)"
   body+=". Details: the day's decision and outcome files on the server."

@@ -79,7 +79,9 @@ be read. It is never read as "the owner withdrew".
 
 When the request was refused, or turned away without using the night's one attempt, the message also gives the codes the
 requester was answered with, at most five and then how many more, for example `arm request refused (SETTINGS_CHANGED)`.
-They are in the log and in the outcome file (`request_codes`) too. Only the codes of a fixed list are copied
+Two codes also get a sentence, because the owner has to act: `ATTEMPT_UNREADABLE` (an arm request on record cannot be
+read) and `ATTEMPT_AHEAD` (one for a later day is on record). The night is shut until a new yes is given in the app.
+The codes are in the log and in the outcome file (`request_codes`) too. Only the codes of a fixed list are copied
 (`QD_ARM_CODES` in `bin/qd-lib.sh`); anything else is said as "other reason". The codes decide nothing: armed or not is
 read from the api. **A new code in the api, core or execution is "other reason" here until it is in that list.** The
 tests hold the list to `tests/fixtures/arm-codes.json`, and to the services' own source where it lies beside this
