@@ -13,8 +13,8 @@
 # account number, no symbol and no price can reach it. The owner's figures stay in the owner's file; only their sha256
 # is written.
 #
-#   session_today            market-data's calendar has exactly one row for today, with its kind and its close, and
-#                            rows before it. A calendar that cannot be read is red, never "closed" and never "open"
+#   session_today            market-data's calendar has exactly one row for today, with its kind and a close that is
+#                            today's, still ahead and not later than 16:00 New York, and rows before it. A calendar that cannot be read is red, never "closed" and never "open"
 #                            (qd-session-today fails open: it is right for a check and is never asked here).
 #   previous_reconcile_ok    the reconcile file of the PREVIOUS SESSION, which the calendar names (the reconcile job
 #                            writes a file on holidays too, so the newest file is not it), says OK. Missing is red.
@@ -120,7 +120,9 @@ read_json() { TZ=America/New_York timeout -k 2 10 jq "$@" 2>/dev/null; }
 # calendar <day>: prints {"word": closed|half|full|unknown|silent, "close": ..., "prev": ...}. closed, half and full
 # only from a whole, valid answer: the asked range echoed, covers reaching today, every row dated, rows BEFORE today
 # (and after it, for closed: a calendar whose rows stop short of today shows no row today as well). half and full
-# need exactly one row today, with a boolean half_day and a close on today's date. 12 s: market-data asks execution
+# need exactly one row today, with a boolean half_day and a close that is a time with an offset, on today's New York
+# date and not later than 16:00 New York (the api ends the arming at that close and refuses any other); close_at is
+# that close in seconds. 12 s: market-data asks execution
 # for the broker's time first, and gives it 10 s.
 calendar() {
   local day="$1" range from to out
@@ -132,7 +134,7 @@ calendar() {
     || { echo '{"word":"silent"}'; return; }
   [[ "${out##*$'\n'}" == 200 ]] || { echo '{"word":"silent"}'; return; }
   # shellcheck disable=SC2016  # jq's own variables
-  printf '%s' "${out%$'\n'*}" | jq -c --arg d "$day" --arg s "$from" --arg e "$to" '
+  printf '%s' "${out%$'\n'*}" | TZ=America/New_York jq -c --arg d "$day" --arg s "$from" --arg e "$to" "$QD_JQ_TIME"'
     def isdate: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
     if type == "object" and .start == $s and .end == $e
        and (.covers | type) == "object" and (.covers.start | isdate) and (.covers.end | isdate)
@@ -143,10 +145,12 @@ calendar() {
       | if $prev == null then {word: "unknown"}
         elif ($today | length) == 0 then
           (if any(.sessions[]; .date > $d) then {word: "closed"} else {word: "unknown"} end)
-        elif ($today | length) == 1 and ($today[0].half_day | type) == "boolean"
-             and ($today[0].close | type) == "string"
-             and ($today[0].close | test("^" + $d + "T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$"))
-        then {word: (if $today[0].half_day then "half" else "full" end), close: $today[0].close, prev: $prev}
+        elif ($today | length) == 1 and ($today[0].half_day | type) == "boolean" then
+          ($today[0].close | qd_epoch) as $at
+          | if $at != null and ($at | qd_nyday) == $d and ($at | strflocaltime("%H%M%S")) <= "160000"
+            then {word: (if $today[0].half_day then "half" else "full" end), close: $today[0].close, close_at: $at,
+                  prev: $prev}
+            else {word: "unknown"} end
         else {word: "unknown"} end
     else {word: "unknown"} end' 2>/dev/null || echo '{"word":"unknown"}'
 }
@@ -167,7 +171,7 @@ rm -f "$out_file" 2>/dev/null || true       # nothing of an earlier run stands w
 
 cal=$(calendar "$day")
 word=$(jq -r '.word // "unknown"' <<<"$cal" 2>/dev/null) || word=unknown
-kind=""; close=""; prev=""
+kind=""; close=""; close_at=""; prev=""
 case "$word" in
   closed)
     qd_log "$day: the calendar has no session today: no decision is written"
@@ -176,11 +180,11 @@ case "$word" in
   full|half)
     prev=$(jq -r '.prev // ""' <<<"$cal" 2>/dev/null) || prev=""
     close=$(jq -r '.close // ""' <<<"$cal" 2>/dev/null) || close=""
-    if [[ "$prev" =~ $DAY_RE && "$prev" < "$day" && "$close" == "$day"T* ]]; then
-      kind="$word"
-      put session_today true "$word" "market-data calendar" 0
+    close_at=$(jq -r '.close_at // ""' <<<"$cal" 2>/dev/null) || close_at=""
+    if [[ "$prev" =~ $DAY_RE && "$prev" < "$day" && -n "$close" && "$close_at" =~ ^[0-9]{9,11}$ ]]; then
+      kind="$word"     # the item is written below, once the time is read again: a session that is over is red
     else
-      close=""; prev=""
+      kind=""; close=""; close_at=""; prev=""
       put session_today false unreadable "market-data calendar" ""
     fi ;;
   *) put session_today false unreadable "market-data calendar" "" ;;
@@ -190,6 +194,14 @@ esac
 qd_ny_now || undecided "the New York time cannot be read"
 [[ "$QD_NY_DAY" == "$day" ]] || undecided "the day changed while the calendar was read"
 now="$QD_NY_EPOCH"
+if [[ -n "$kind" ]]; then
+  if (( close_at > now )); then
+    put session_today true "$kind" "market-data calendar" 0
+  else
+    put session_today false over "market-data calendar" 0
+    kind=""; close=""
+  fi
+fi
 ts=$(jq -nr --argjson t "$now" '$t | strftime("%Y-%m-%dT%H:%M:%S+00:00")' 2>/dev/null) || undecided "the time cannot be written"
 T=(--argjson now "$now" --argjson fresh "$QD_ARM_FRESH_S" --argjson ahead "$QD_ARM_AHEAD_S" --arg d "$day")
 
