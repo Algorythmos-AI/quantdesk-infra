@@ -49,6 +49,9 @@
 #
 # One run at a time: the whole run holds one lock (qd_arm_alone), taken before anything is read or removed. A second run
 # does nothing, sends nothing, writes nothing and ends with exit 0, and `stopped` says nothing while a run holds the lock.
+# Another holder makes no outcome (qd-arm-decide started by hand, or what a killed run left behind): the night waits for
+# it, until 09:45:00 or, started later, for one minute, so that the second look and the request still fit. Is the lock
+# still held then, the night ends with an outcome and its message, not in silence.
 #
 # A red decision is final for the night: started again, the unit reads it and does not measure again. No argument but
 # `stopped`, no switch, and no setting from the environment.
@@ -67,6 +70,8 @@ esac
 
 # Seconds since New York's midnight.
 SLOT=$(( 9 * 3600 + 40 * 60 ))               # 09:40:00  the timer's time; before it the unit does nothing
+LOCK_LAST=$(( 9 * 3600 + 45 * 60 ))          # 09:45:00  no longer wait for the lock ...
+LOCK_WAIT=60                                 # ... but this long at least, for a run that starts later
 LOOK=$(( 9 * 3600 + 47 * 60 ))               # 09:47:00  the second look
 LOOK_ENOUGH=$(( 9 * 3600 + 46 * 60 ))        # 09:46:00  a first look from here on needs no second
 REQUEST_FROM=$(( 9 * 3600 + 48 * 60 + 5 ))   # 09:48:05  never earlier: the api's window opens at 09:48:00
@@ -320,6 +325,7 @@ words() {
     decision_stale) echo "decision too old" ;;
     state_unwritable) echo "the night's mark could not be written" ;;
     time_unreadable) echo "time not readable" ;;
+    lock_held) echo "another command on the server held the night's lock" ;;
     *) item_told "$1" ;;
   esac
 }
@@ -462,12 +468,27 @@ did_not_arm_as_decided() {
 }
 
 # ---- the start
+# lock_waited: waits for a holder that makes no outcome. Sets alone as qd_arm_alone does; 1 when it is still held.
+lock_waited() {
+  local until
+  qd_ny_now || return 0
+  (( QD_NY_SOD >= SLOT )) || return 0
+  until=$(( QD_NY_SOD + LOCK_WAIT )); (( until >= LOCK_LAST )) || until="$LOCK_LAST"
+  qd_log "the night's lock is held by a command that is not the night's run: waiting for it"
+  while (( alone == 1 && QD_NY_SOD < until )); do
+    pause 5 || return 0
+    qd_ny_now || return 0
+    qd_arm_alone; alone=$?
+    if (( alone == 1 )) && qd_arm_night_runs; then return 0; fi
+  done
+}
 qd_arm_alone; alone=$?
-if (( alone == 1 )); then
+if (( alone == 1 )) && ! qd_arm_night_runs && [[ "$mode" == night ]]; then lock_waited; fi
+if (( alone == 1 )) && qd_arm_night_runs; then
   qd_log "another run holds the night's lock: nothing is done here"
   exit 0
 fi
-if (( alone != 0 )) && [[ "$mode" == night ]]; then
+if (( alone == 2 )) && [[ "$mode" == night ]]; then
   qd_log "the night's lock cannot be made: nothing is measured, requested or recorded"
   if check_name; then qd_hc "$CHECK" fail; fi
   exit 1
@@ -521,6 +542,10 @@ elif [[ -f "$mark" ]]; then
       [[ -n "$codes" ]] || codes="$NO_CODES" ;;
   esac
   qd_log "$day: the request was started by an earlier run; it is never started again"
+fi
+if (( alone != 0 )); then          # still held: nothing was measured or requested by this run, and nothing will be
+  qd_log "$day: the night's lock is still held by another command"
+  if [[ "$requested" == yes ]]; then finish not_established lock_held; else finish did_not_arm lock_held; fi
 fi
 
 if [[ "$requested" == no ]]; then

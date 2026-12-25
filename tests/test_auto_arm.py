@@ -21,9 +21,10 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -3282,10 +3283,18 @@ def test_the_time_lost_while_waiting_starts_no_request(w: World) -> None:
 
 @contextlib.contextmanager
 def another_run(w: World) -> Iterator[None]:
-    """Another run holds the night's lock."""
-    with (w.run_dir / "auto-arm.lock").open("a") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    """Another run of the night holds its lock, with its process id and its name in it."""
+    with held(w, "qd-auto-arm"):
         yield
+
+
+@contextlib.contextmanager
+def held(w: World, prog: str, pid: int | None = None) -> Iterator[IO[str]]:
+    lock = w.run_dir / "auto-arm.lock"
+    lock.write_text(f"{pid or os.getpid()}\n{prog}\n")
+    with lock.open("a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield fh
 
 
 def everything(w: World) -> dict[str, bytes]:
@@ -3330,6 +3339,79 @@ def test_a_decision_made_by_hand_during_a_run_removes_and_writes_nothing(w: Worl
     with another_run(w):
         r = w.decide()
     assert r.rc not in (0, 3, 4) and r.stdout == "" and everything(w) == before
+
+
+DEAD = 2**22 + 7  # above any process id
+
+
+@pytest.mark.parametrize(("prog", "pid"), [("qd-arm-decide", None), ("qd-auto-arm", DEAD)])
+@pytest.mark.parametrize("until", ["09:40:05", "09:44:55"])
+def test_a_lock_held_at_the_start_by_a_command_that_is_not_the_night_is_waited_for(
+    w: World, prog: str, pid: int | None, until: str
+) -> None:
+    """A decision made by hand that is still measuring at 09:40, or what a killed run left behind."""
+    green_night(w)
+    gone = w.tmp / "gone"
+    w.on_sleep(f"(( $(cat '{w.stub}/clock') >= {epoch(DAY, until)} )) && touch '{gone}' && /bin/sleep 1")
+    with held(w, prog, pid) as fh:
+        stop = threading.Event()
+
+        def let_go() -> None:
+            while not gone.exists() and not stop.wait(0.05):
+                pass
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+        t = threading.Thread(target=let_go)
+        t.start()
+        try:
+            r = w.night()
+        finally:
+            stop.set()
+            t.join()
+    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0) and not r.telegram
+    looks = w.started_at("auto-arm-state")[:2]
+    assert looks[0] >= until and looks[1] == "09:47:00" and w.calls("auto-arm-request") == 1
+
+
+@pytest.mark.parametrize(
+    ("at", "ends"), [("09:40:00", "09:45"), ("09:44:30", "09:45"), ("09:50:00", "09:51"), ("10:20:00", "10:21")]
+)
+def test_a_lock_that_stays_held_gives_the_night_an_outcome_and_its_one_message(w: World, at: str, ends: str) -> None:
+    green_night(w)
+    w.clock(at)
+    with held(w, "qd-arm-decide"):
+        r = w.night()
+        assert w.outcome()["outcome"] == "did_not_arm" and w.outcome()["reasons"] == ["lock_held"]
+        assert len(r.telegram) == 1 and "held the night's lock" in r.telegram[0] and not r.pushover
+        assert (r.rc, r.ok, r.fail) == (0, 1, 0)
+        assert dt.datetime.fromisoformat(w.outcome()["ts"]).astimezone(NY).strftime("%H:%M") == ends
+        again = w.run("qd-auto-arm", "stopped")
+        assert (again.rc, again.ok, again.fail) == (0, 0, 0), "the outcome is there: nothing more to say"
+    assert w.calls("auto-arm-request") == 0 and w.calls("auto-arm-state") == 0
+
+
+def test_a_lock_held_after_the_request_was_made_is_not_known_never_did_not_arm(w: World) -> None:
+    green_night(w)
+    (w.stub / "kill.auto-arm-request").write_text("")
+    w.night()
+    w.clock("09:50:00")
+    with held(w, "qd-arm-decide"):
+        r = w.night()
+    assert (w.outcome()["outcome"], w.outcome()["reasons"]) == ("not_established", ["lock_held"])
+    assert (r.rc, r.fail, len(r.telegram)) == (1, 1, 1) and w.calls("auto-arm-request") == 1
+
+
+def test_a_run_before_the_nights_time_does_not_wait_for_a_lock(w: World) -> None:
+    w.clock("09:30:00")
+    with held(w, "qd-arm-decide"):
+        r = w.night()
+    assert r.rc == 0 and w.now < epoch(DAY, "09:31:00") and not (w.srv / "auto-arm").exists()
+
+
+def test_the_last_word_of_a_run_that_died_is_said_while_another_command_holds_the_lock(w: World) -> None:
+    with held(w, "qd-auto-arm", DEAD):
+        r = w.run("qd-auto-arm", "stopped")
+    assert (r.rc, r.fail) == (0, 1)
 
 
 def test_no_lock_no_night(w: World) -> None:

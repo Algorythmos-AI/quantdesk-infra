@@ -947,7 +947,14 @@ qd_arm_alone() {
   [[ ! -L "$lock" ]] && ( : >> "$lock" ) 2>/dev/null || return 2
   exec 7>>"$lock"
   flock -n 7 || return 1
-  printf '%s\n' "$$" > "$lock" 2>/dev/null || return 2
+  printf '%s\n%s\n' "$$" "$QD_PROG" > "$lock" 2>/dev/null || return 2
+}
+# qd_arm_night_runs: is the run that holds the lock the night's own (qd-auto-arm, and alive)? That one makes the night's
+# outcome. Any other holder (a decision made by hand, or what a killed run left behind) makes none.
+qd_arm_night_runs() {
+  local pid="" prog=""
+  { read -r pid; read -r prog; } 2>/dev/null < "$QD_RUN/auto-arm.lock" || true
+  [[ "$prog" == qd-auto-arm && "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null
 }
 
 # jq: qd_epoch reads an ISO-8601 time with an offset (Z or +hh:mm), fractions dropped, as seconds; null for anything
