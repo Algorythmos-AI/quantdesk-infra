@@ -1072,10 +1072,18 @@ qd_arm_kill() {
   else echo none; fi
 }
 
-# qd_arm_latch <day>: none, in_force or unreadable, by execution's own rule: a dated latch ends with its day or week, a
-# standing one never. Execution makes the folder with its first latch and reads no folder as no latch (risk/latches.py).
+# The names in execution's latch folder, and what each is there: a dated latch ends with its week or its day, a standing
+# one only when the owner takes the file away, a book is no latch. The one list; the tests hold it to execution's own
+# (risk/latches.py, pinned in tests/fixtures/latch-names.json). engine_<name> ends with its day: any name but
+# engine_silent, which is in the list. EVERY OTHER NAME STANDS: a latch this list does not know yet still stops arming.
+QD_ARM_LATCHES="week:week day:day correlated:day unprotected:standing stop_slippage:standing engine_silent:standing exit_not_flat:standing sell_refused:standing held_past_close:standing blind_exits:standing database_lost:standing days.json:book stop_slips.json:book"
+
+# qd_arm_latch <day>: prints "none", "unreadable", or "in_force" and then, for one that stands, its name, or "unknown"
+# and the file's name (cut to 40 characters, any but A-Za-z0-9.- as _). Several in force: a known standing one is named
+# first. Execution makes the folder with the first file it writes there (`durable_write`), so no folder is no latch, but
+# only while execution's own folder is there to read. Its half-written files begin with a dot: no latch to it, nor here.
 qd_arm_latch() {
-  local d="$QD_ROOT/execution/latches" day="$1" week f kind one latch=none
+  local d="$QD_ROOT/execution/latches" day="$1" week f n x kind one latch=none name=""
   if [[ -L "$d" ]]; then echo unreadable; return 0; fi
   if [[ ! -e "$d" ]]; then
     if [[ "$(qd_arm_seen "$d")" == absent ]]; then echo none; else echo unreadable; fi
@@ -1084,9 +1092,17 @@ qd_arm_latch() {
   if [[ ! -d "$d" || ! -r "$d" || ! -x "$d" ]]; then echo unreadable; return 0; fi
   week=$(jq -nr --arg d "$day" '$d | strptime("%Y-%m-%d") | mktime | strftime("%G-W%V")' 2>/dev/null) || week=""
   [[ "$week" =~ ^[0-9]{4}-W[0-9]{2}$ ]] || latch=unreadable
-  for f in "$d/week" "$d/day" "$d/correlated" "$d/unprotected" "$d/stop_slippage" "$d"/engine_*; do
+  for f in "$d"/*; do
     [[ -e "$f" || -L "$f" ]] || continue
-    case "${f##*/}" in week) kind=week ;; unprotected|stop_slippage) kind=standing ;; *) kind=day ;; esac
+    n="${f##*/}" kind=""
+    for x in $QD_ARM_LATCHES; do [[ "$n" != "${x%%:*}" ]] || kind="${x#*:}"; done
+    [[ -n "$kind" || "$n" != engine_* ]] || kind=day
+    [[ "$kind" != book ]] || continue
+    if [[ -z "$kind" ]]; then
+      latch=in_force
+      [[ -n "$name" ]] || name="unknown $(printf '%s' "$n" | LC_ALL=C tr -c 'A-Za-z0-9.-' '_' | cut -c1-40)"
+      continue
+    fi
     one=unreadable
     if [[ ! -L "$f" && -f "$f" ]]; then
       # shellcheck disable=SC2016  # jq's own variables
@@ -1098,11 +1114,13 @@ qd_arm_latch() {
     fi
     case "$one" in
       over) ;;
-      in_force) latch=in_force ;;
+      in_force)
+        latch=in_force
+        if [[ "$kind" == standing && ( -z "$name" || "$name" == unknown* ) ]]; then name="$n"; fi ;;
       *) [[ "$latch" == in_force ]] || latch=unreadable ;;
     esac
   done
-  echo "$latch"
+  echo "$latch${name:+ $name}"
 }
 
 # qd_arm_their_marker: execution's "automatic arming suspended": present (even empty), absent or unreadable.
@@ -1115,13 +1133,15 @@ qd_arm_their_marker() {
 }
 
 # qd_arm_stops <day>: every off switch, read now. Prints "clear", or each one that is in force or cannot be read as
-# <item>=<word>. The host's own marker needs the api's state to be over, which only the decision reads: a marker it
-# found over, written no later than that decision, is still over (a new one has a later time).
+# <item>=<word>, a standing latch as no_latch=in_force:<its name> ("unknown" for one not in the list). The host's own
+# marker needs the api's state to be over, which only the decision reads: a marker it found over, written no later than
+# that decision, is still over (a new one has a later time).
 qd_arm_stops() {
-  local day="$1" out="" got theirs host ours f="$QD_ARM_DECISIONS/$1.json"
+  local day="$1" out="" got x theirs host ours f="$QD_ARM_DECISIONS/$1.json"
   got=$(qd_arm_seen "$QD_ROOT/options-clone/state/entries_off"); [[ "$got" == absent ]] || out+=" no_off_file=$got"
   got=$(qd_arm_kill); [[ "$got" == none ]] || out+=" no_kill=$got"
-  got=$(qd_arm_latch "$day"); [[ "$got" == none ]] || out+=" no_latch=$got"
+  got=$(qd_arm_latch "$day"); read -r got x _ <<<"$got"
+  [[ "$got" == none ]] || out+=" no_latch=${got:-unreadable}${x:+:$x}"
   got=$(qd_arm_seen "$QD_ROOT/execution/reconcile_block.json"); [[ "$got" == absent ]] || out+=" no_reconcile_block=$got"
   theirs=$(qd_arm_their_marker)
   if [[ -L "$QD_ARM_DIR" ]]; then ours=unreadable

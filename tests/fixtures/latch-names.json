@@ -1,0 +1,16 @@
+{
+  "commit": "ac5cbd6",
+  "source": "quantdesk-execution src/quantdesk_execution/risk/latches.py",
+  "kinds": ["week", "day", "correlated"],
+  "standing": [
+    "unprotected",
+    "stop_slippage",
+    "engine_silent",
+    "exit_not_flat",
+    "sell_refused",
+    "held_past_close",
+    "blind_exits",
+    "database_lost"
+  ],
+  "books": ["days.json", "stop_slips.json"]
+}

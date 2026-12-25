@@ -730,6 +730,8 @@ PIPE = f"options-clone/var/pipeline-check/{DAY}-pre-open.json"
 T_1000 = f"{DAY}T10:00:00-05:00"  # twenty minutes ahead of the decision's clock
 HEALTH, LEASE, FLAT = "execution/health.json", "execution/health-lease.json", "execution/flat-view.json"
 BLOCK, LATCHES, MARKER = "execution/reconcile_block.json", "execution/latches", "execution/auto-arm-suspended"
+# execution's own list of its latches, pinned at the commit named in the file (the tests at "the latches' names" below)
+LATCH_NAMES = json.loads((ROOT / "tests" / "fixtures" / "latch-names.json").read_text())
 HOST_MARKER = "auto-arm/suspended"  # root's own marker: the one stop only the host can see
 T_MARKED = iso(epoch(PREV, "09:40:00"))  # written at the previous session's decision; the standing yes is older
 T_YES_AFTER = iso(epoch(PREV, "20:15:00"))  # the owner switching on again, after it
@@ -780,6 +782,21 @@ RED: dict[str, tuple[str, str, Change]] = {
     "latch-without-a-key": ("no_latch", "unreadable", _text(f"{LATCHES}/week", "{}")),
     "latch-a-link": ("no_latch", "unreadable", _link(f"{LATCHES}/unprotected")),
     "latch-folder-not-a-folder": ("no_latch", "unreadable", _not_a_folder(LATCHES)),
+    "latch-folder-no-one-may-read": ("no_latch", "unreadable", lambda w: (w.srv / LATCHES).chmod(0)),
+    # each standing latch of execution's list, of an earlier day: no day ends one
+    **{
+        f"latch-standing-{name}": ("no_latch", "in_force", _text(f"{LATCHES}/{name}", json.dumps({"key": PREV})))
+        for name in LATCH_NAMES["standing"]
+    },
+    "latch-standing-unreadable": ("no_latch", "unreadable", _text(f"{LATCHES}/exit_not_flat", "{")),
+    # a name the host does not know stands, whatever is in it
+    "latch-unknown": ("no_latch", "in_force", _text(f"{LATCHES}/something_new", json.dumps({"key": PREV}))),
+    "latch-unknown-empty": ("no_latch", "in_force", _text(f"{LATCHES}/something_new", "")),
+    "latch-unknown-json": ("no_latch", "in_force", _text(f"{LATCHES}/other.json", "{}")),
+    "latch-unknown-like-the-books": ("no_latch", "in_force", _text(f"{LATCHES}/days.json.old", "{}")),
+    "latch-unknown-two-known-names": ("no_latch", "in_force", _text(f"{LATCHES}/day correlated", "{}")),
+    "latch-unknown-folder": ("no_latch", "in_force", lambda w: (w.srv / LATCHES / "engines").mkdir()),
+    "latch-unknown-dangling-link": ("no_latch", "in_force", _link(f"{LATCHES}/something_new")),
     "kill-root": ("no_kill", "in_force", _text("control/ROOT", '{"type":"kill","state":1}')),
     "kill-engine": ("no_kill", "in_force", _text("control/options_clone", '{"type":"kill","state":2}')),
     "kill-stray-file": ("no_kill", "in_force", _text("control/stop", "")),
@@ -1062,7 +1079,12 @@ def test_readiness_up_to_a_minute_old_is_fresh(w: World, age: int) -> None:
 def test_a_latch_whose_day_or_week_is_over_is_not_in_force(w: World) -> None:
     w.put(f"{LATCHES}/day", json.dumps({"key": PREV, "code": "DAY"}))
     w.put(f"{LATCHES}/week", json.dumps({"key": "2026-W52"}))
-    w.put(f"{LATCHES}/days.json", "{}")  # the latches' own bookkeeping, not a latch
+    w.put(f"{LATCHES}/correlated", json.dumps({"key": PREV}))
+    w.put(f"{LATCHES}/engine_options_clone", json.dumps({"key": PREV}))
+    for book in LATCH_NAMES["books"]:  # the latches' own bookkeeping, not a latch
+        w.put(f"{LATCHES}/{book}", "[]")
+    # execution writes a file here as `.<name>.tmp` and renames it: one a crash left is no latch to execution either
+    w.put(f"{LATCHES}/.exit_not_flat.tmp", json.dumps({"key": DAY}))
     assert w.decide().rc == 0
     assert w.decision()["session_kind"] == "full", "the session's kind, whatever latches are over"
     green_night(w)
@@ -1074,6 +1096,68 @@ def test_no_latch_folder_yet_is_no_latch(w: World) -> None:
     """Execution makes the folder with its first latch, and reads a folder that is not there as no latch."""
     (w.srv / LATCHES).rmdir()
     assert w.decide().rc == 0 and w.decision()["evidence"]["no_latch"]["value"] == "none"
+
+
+@pytest.mark.parametrize("how", ["missing", "not-readable", "a-link"])
+def test_no_latch_folder_is_red_when_executions_own_folder_is_not_there_to_read(w: World, how: str) -> None:
+    data = w.srv / "execution"
+    (w.srv / LATCHES).rmdir()
+    if how == "not-readable":
+        data.chmod(0)
+    else:
+        data.rename(w.srv / "elsewhere")
+        if how == "a-link":
+            data.symlink_to(w.srv / "elsewhere")
+    try:
+        assert w.decide().rc == 3
+    finally:
+        if how == "not-readable":
+            data.chmod(0o755)
+    assert w.decision()["evidence"]["no_latch"]["value"] == "unreadable"
+
+
+@pytest.mark.parametrize("name", [*LATCH_NAMES["standing"], "something_new"])
+def test_the_decision_names_the_standing_latch_also_beside_a_dated_one(w: World, name: str) -> None:
+    w.put(f"{LATCHES}/day", json.dumps({"key": DAY}))
+    w.put(f"{LATCHES}/{name}", json.dumps({"key": PREV}))
+    assert w.decide().rc == 3
+    e = w.decision()["evidence"]["no_latch"]
+    assert (e["value"], e["from"]) == ("in_force", name if name in LATCH_NAMES["standing"] else "unknown")
+    assert e.get("name") == (None if name in LATCH_NAMES["standing"] else name)
+
+
+def test_the_name_of_an_unknown_latch_is_written_down_in_safe_characters_only(w: World) -> None:
+    w.put(f'{LATCHES}/a "b"\n$(c)' + "d" * 60, "")
+    assert w.decide().rc == 3
+    assert w.decision()["evidence"]["no_latch"]["name"] == "a__b____c_" + "d" * 30
+
+
+def test_the_hosts_latch_names_are_executions() -> None:
+    """The one list in bin/qd-lib.sh against the pinned one. To renew it when execution's risk/latches.py changes: run
+    the next test with QD_TEST_SRC_EXECUTION=<its checkout>, copy the names and the commit into
+    tests/fixtures/latch-names.json, the names into QD_ARM_LATCHES, and give a new one its words in bin/qd-auto-arm."""
+    lib = (ROOT / "bin" / "qd-lib.sh").read_text()
+    found = re.search(r'^QD_ARM_LATCHES="([^"]*)"$', lib, re.M)
+    assert found
+    want = [("week", "week"), ("day", "day"), ("correlated", "day")]
+    assert [k for k, _ in want] == LATCH_NAMES["kinds"]
+    want += [(n, "standing") for n in LATCH_NAMES["standing"]] + [(n, "book") for n in LATCH_NAMES["books"]]
+    assert [tuple(x.split(":")) for x in found[1].split()] == want
+    assert re.fullmatch(r"[0-9a-f]{7,40}", LATCH_NAMES["commit"])
+
+
+def test_the_pinned_latch_names_are_those_of_executions_source_beside_this_checkout() -> None:
+    text = (source_of("quantdesk-execution") / "src" / "quantdesk_execution" / "risk" / "latches.py").read_text()
+    found = {
+        n.target.id: ast.literal_eval(n.value)
+        for n in ast.parse(text).body
+        if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.target.id in ("KINDS", "STANDING")
+        if n.value is not None
+    }
+    assert (list(found["KINDS"]), list(found["STANDING"])) == (LATCH_NAMES["kinds"], LATCH_NAMES["standing"])
+    assert sorted(set(re.findall(r'self\.root / "([^"]+)"', text))) == LATCH_NAMES["books"]
+    assert 'path.with_name(f".{path.name}.tmp")' in text, "what is written there before a rename begins with a dot"
+    assert "path.parent.mkdir(parents=True, exist_ok=True)" in text, "the folder is made with its first file"
 
 
 def test_the_disk_limit_itself_is_enough(w: World) -> None:
@@ -1777,7 +1861,19 @@ MEASURED: dict[str, dict[str, str]] = {
         "unreadable": "previous session's reconcile result not readable",
     },
     "no_reconcile_block": {"present": "reconcile block present", "unreadable": "reconcile block not readable"},
-    "no_latch": {"in_force": "a loss latch in force", "unreadable": "loss latches not readable"},
+    "no_latch": {
+        "in_force": "a loss latch in force",
+        "in_force unprotected": "a latch in force: a position was not protected",
+        "in_force stop_slippage": "a latch in force: stops filled too far away",
+        "in_force engine_silent": "a latch in force: the bot was silent with a trade open",
+        "in_force exit_not_flat": "a latch in force: an exit did not close its trade",
+        "in_force sell_refused": "a latch in force: the broker refused a sell again and again",
+        "in_force held_past_close": "a latch in force: a position was held past the close",
+        "in_force blind_exits": "a latch in force: two trades sold without a price in one day",
+        "in_force database_lost": "a latch in force: the database was lost",
+        "in_force unknown": "a latch in force that this server has no name for",
+        "unreadable": "loss latches not readable",
+    },
     "no_kill": {"in_force": "kill switch in force", "unreadable": "kill folder not readable"},
     "no_off_file": {"present": "entries off-file present", "unreadable": "entries off-file not readable"},
     "not_suspended": {"present": "automatic arming suspended", "unreadable": "suspended marker not readable"},
@@ -1914,6 +2010,14 @@ def test_the_owner_is_told_what_was_measured(w: World, case: str) -> None:
     if value in ("missing", "stale", "unreadable", "not_run", "not_reported"):
         said = want[w.outcome()["reasons"].index(item)]
         assert not any(c in said for c in CLAIMS if c != "suspended" or said != "suspended marker not readable"), said
+
+
+@pytest.mark.parametrize("when", ["request", "confirmation"])
+def test_a_latch_set_after_the_last_look_is_named_in_the_message(w: World, when: str) -> None:
+    script = 'echo \'{"key":"x"}\' > SRV/execution/latches/exit_not_flat; : > SRV/execution/latches/zz'
+    (_before_request if when == "request" else _before_confirm)(script)(w)
+    r = w.night()
+    assert f"before the {when}; a latch in force: an exit did not close its trade. Details" in r.telegram[0]
 
 
 def test_a_switch_that_cannot_be_read_before_the_request_is_not_called_in_force(w: World) -> None:
@@ -2274,6 +2378,8 @@ SWITCHES: dict[str, tuple[str, str]] = {
     "kill-unreadable": ("no_kill", "rm -r SRV/control"),
     "latch": ("no_latch", 'echo \'{"key":"x"}\' > SRV/execution/latches/unprotected'),
     "latch-unreadable": ("no_latch", "rm -r SRV/execution/latches; touch SRV/execution/latches"),
+    "latch-exit-not-flat": ("no_latch", 'echo \'{"key":"x"}\' > SRV/execution/latches/exit_not_flat'),
+    "latch-unknown": ("no_latch", ": > SRV/execution/latches/something_new"),
     "block": ("no_reconcile_block", "echo '{}' > SRV/execution/reconcile_block.json"),
     "execution-marker": ("not_suspended", "echo '{}' > SRV/execution/auto-arm-suspended"),
     "host-marker": ("not_suspended", f'echo \'{{"ts":"{DAY}T14:47:00+00:00"}}\' > SRV/auto-arm/suspended'),

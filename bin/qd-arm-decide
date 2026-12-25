@@ -23,7 +23,8 @@
 #                            nothing about the day: red, `before_close`, whatever its result. Missing is red.
 #   no_reconcile_block, no_latch, no_kill, no_off_file
 #                            execution's block file, its loss and standing latches (its own rule: a dated latch ends
-#                            with its day or week, a standing one never, an unreadable one is in force), the kill folder
+#                            with its day or week, a standing one never, an unreadable one is in force; a file with a
+#                            name this host does not know stands too), the kill folder
 #                            (anything in it but its lock file is a kill; no folder is a kill) and the bot's off-file.
 #   not_suspended            execution's "automatic arming suspended" marker and the host's own (written here when
 #                            the previous session has no reconcile result at all): either present is red, and a marker
@@ -262,9 +263,12 @@ case "$(qd_arm_seen "$EXEC/reconcile_block.json")" in
 esac
 
 latch=$(qd_arm_latch "$day") || latch=unreadable
+read -r latch which file <<<"$latch"
 case "$latch" in
   none) put no_latch true none "execution/latches" 0 ;;
-  in_force) put no_latch false in_force "execution/latches" 0 ;;
+  in_force)  # which: a standing latch's name, or "unknown" and then the file's; safe characters only (qd_arm_latch)
+    put no_latch false in_force "execution/latches" 0 \
+      "{${which:+\"from\":\"$which\"}${file:+,\"name\":\"$file\"}}" ;;
   *) put no_latch false unreadable "execution/latches" "" ;;
 esac
 

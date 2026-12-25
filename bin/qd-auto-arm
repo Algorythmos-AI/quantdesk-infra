@@ -143,7 +143,7 @@ confirmed() {
 # for the night, and kept in a mark beside the night's others: the api later serves such an arming as let go, and only
 # this says why. The same words are read back after a restart (unconfirmed_kept).
 unconfirmed=""
-UNCONFIRMED_RE='^(stopped_before_confirm|confirm_unwritable|confirm_too_late|confirm_answer_old|decision_not_green)( [a-z_]+=[a-z_]+)*$'
+UNCONFIRMED_RE='^(stopped_before_confirm|confirm_unwritable|confirm_too_late|confirm_answer_old|decision_not_green)( [a-z_]+=[a-z_]+(:[a-z_]+)?)*$'
 not_confirmed() {
   local f="$QD_ARM_STATE/$day.unconfirmed"
   unconfirmed="$*"
@@ -193,6 +193,15 @@ item_words() {
     "previous_reconcile_ok unreadable "*) echo "previous session's reconcile result not readable" ;;
     "no_reconcile_block present "*) echo "reconcile block present" ;;
     "no_reconcile_block unreadable "*) echo "reconcile block not readable" ;;
+    "no_latch in_force unprotected") echo "a latch in force: a position was not protected" ;;
+    "no_latch in_force stop_slippage") echo "a latch in force: stops filled too far away" ;;
+    "no_latch in_force engine_silent") echo "a latch in force: the bot was silent with a trade open" ;;
+    "no_latch in_force exit_not_flat") echo "a latch in force: an exit did not close its trade" ;;
+    "no_latch in_force sell_refused") echo "a latch in force: the broker refused a sell again and again" ;;
+    "no_latch in_force held_past_close") echo "a latch in force: a position was held past the close" ;;
+    "no_latch in_force blind_exits") echo "a latch in force: two trades sold without a price in one day" ;;
+    "no_latch in_force database_lost") echo "a latch in force: the database was lost" ;;
+    "no_latch in_force unknown") echo "a latch in force that this server has no name for" ;;
     "no_latch in_force "*) echo "a loss latch in force" ;;
     "no_latch unreadable "*) echo "loss latches not readable" ;;
     "no_kill in_force "*) echo "kill switch in force" ;;
@@ -298,7 +307,7 @@ stops=""
 item_told() {
   local got="" x
   for x in $stops; do
-    if [[ "$x" == "$1="* ]]; then got="${x#*=}"; fi
+    if [[ "$x" == "$1="* ]]; then got="${x#*=}" got="${got/:/ }"; fi
   done
   # shellcheck disable=SC2016  # jq's own $i
   [[ -n "$got" ]] || got=$(qd_json_one "$QD_ARM_DECISIONS/$day.json" \

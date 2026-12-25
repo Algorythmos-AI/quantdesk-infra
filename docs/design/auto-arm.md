@@ -1,8 +1,8 @@
 # Automatic paper arming and unattended sessions: design and evidence
 
-Draft for the owner, Fri 25 Dec 2026. Nothing here is decided before its decision record, D-035, is accepted: that is
-when the final reviewer's merge of it reaches `main`. What is built already is said in the notes "Code, 26 Dec". Times are
-New York unless they say Sydney (New York + 16 hours until 13 March 2027). Findings come from code, simulations and
+Draft for the owner, Fri 25 Dec 2026. The owner accepted D-035: on 26 December 2026 he had it merged on
+his written instruction, after the design. It takes effect when it reaches `main`. What is built already is said in the
+notes "Code, 26 Dec". Times are New York unless they say Sydney (New York + 16 hours until 13 March 2027). Findings come from code, simulations and
 test rigs on private copies. **Nothing was checked on the host or at the broker.** No figures or account numbers belong on this page.
 
 **Updated 25 Dec 2026 after a review of this design** (the next section). Where a line changed, a "Changed 25 Dec" note
@@ -16,8 +16,9 @@ notes say "Changed 26 Dec".
 reconcile marker of section 5): the note
 "Code, 26 Dec" says what is built, and where. Built means written and tested on a branch. It does not mean reviewed,
 released, installed or proven.
-The decision record is D-035, `docs/decisions/D-035-automatic-paper-arming.md`, in its own pull request. It is accepted
-when the final reviewer's merge of it reaches `main`, and not before.
+The decision record is D-035, `docs/decisions/D-035-automatic-paper-arming.md`, in its own pull request. The owner
+accepted D-035: on 26 December 2026 he had it merged on his written instruction, after the design. It takes effect when
+it reaches `main`.
 
 Code references are repo-relative, at each repository's `integration` branch on 25 Dec 2026 (api `20a44ed`,
 execution `243488c`, core `db5e664`, clone `57f5c8d`, research `d4b54a5`, market-data `50e669b`, infra `6735283`),

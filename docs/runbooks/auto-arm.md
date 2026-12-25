@@ -1,7 +1,7 @@
 # The night's automatic paper arming: the host side
 
-**State: built, not installed, never run on the host.** The owner's decision record that permits automatic arming,
-D-035, is accepted when the final reviewer's merge of it reaches `main`, and not before. No released api or execution
+**State: built, not installed, never run on the host.** The owner accepted D-035: on 26 December 2026 he had it
+merged on his written instruction, after the design. It takes effect when it reaches `main`. No released api or execution
 provides its side yet ("What the other services must provide", below). Until both are there, every night this unit runs
 ends "did not arm", with its one message.
 
@@ -65,6 +65,14 @@ outcome is written and only the outside check's silence tells. Do not run it by 
 "suspended" markers. One that is set, or cannot be read, after the last look stops the night there: "stopped right
 before the request" or "stopped before the confirmation", with the switch named as it was found. Why a night was not
 confirmed is kept in `/srv/quantdesk/auto-arm/state/<day>.unconfirmed` and stays that night's answer after a restart.
+
+**The latches** are the files in `/srv/quantdesk/execution/latches`. `week` ends with its week; `day`, `correlated` and
+`engine_<name>` with their day. Every other name stands until the owner takes the file away, also one this server does
+not know (a newer execution's): the message says which it is, and the decision file has an unknown one's name. Execution's
+own books there, `days.json` and `stop_slips.json`, are no latches. The names are one list, `QD_ARM_LATCHES` in
+`bin/qd-lib.sh`; the tests hold it to `tests/fixtures/latch-names.json`. Whoever changes a latch in execution runs
+`pytest tests/test_auto_arm.py -k latch_names` with `QD_TEST_SRC_EXECUTION` naming its checkout, and adds the name there.
+The folder is made with the first file in it: none yet is no latch, as long as `/srv/quantdesk/execution` is there to read.
 
 ## The decision
 
