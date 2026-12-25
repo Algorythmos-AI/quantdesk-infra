@@ -425,7 +425,9 @@ if [[ "$mode" == normal ]]; then
 # QD-EXP-0004's inputs, field-filtered: no account_ref, no raw, no symbol or contract, no price, no figure.
 #   execution-orders.jsonl   order_event@1 rows of the New York day: event, seq, intent_id, engine, client_order_id, qty_filled,
 #                            reason_code, reason_codes, ts, broker_status (a status word), order_type (a `sent` row's
-#                            order type from `raw`, e.g. limit: R2), and broker_filled_at (the broker's own fill time,
+#                            order type from `raw`, e.g. limit: R2), qty (the contracts an entry's `sent` row was sent
+#                            for, a whole number from `raw`; null when it holds none, and on every other row), and
+#                            broker_filled_at (the broker's own fill time,
 #                            read from `raw` on a fill or partial_fill; null when raw does not parse or holds none)
 #   execution-evidence.json  R1-R5's inputs from execution #47 (design 19.0), one object: `eod` (eod/<day>.json:
 #                            date, ran_at, compared, mismatches, orphans, code), `reconcile_block` (whether
@@ -451,6 +453,9 @@ clean "$exec_journal" | jq -c --arg from "$ny_from" --arg to "$ny_to" "$inday"'
        broker_status: (.broker_status | if type == "string" and test("^[a-z_]{1,32}$") then . else null end),
        order_type: (if .event == "sent" then ((.raw // "") | try (fromjson | .type // null) catch null
                     | if type == "string" and test("^[a-z_]{1,16}$") then . else null end) else null end),
+       qty: (if .event == "sent" and ((.client_order_id // "") | tostring | test("-e[0-9]+$"))
+             then ((.raw // "") | try (fromjson | .qty) catch null
+                   | if type == "number" and . >= 0 and . == floor then floor else null end) else null end),
        broker_filled_at: (if (.event == "fill" or .event == "partial_fill")
                           then ((.raw // "") | try (fromjson | .filled_at // null) catch null) else null end)}
     | with_entries(if .value == "" then .value = null else . end)' \
