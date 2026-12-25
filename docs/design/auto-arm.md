@@ -11,6 +11,9 @@ comes from pull request 189, part 1): F5, section 5, the drill of section 9 and 
 second answer".
 **Changed 26 Dec 2026** by the owner's decisions on lines d, g and i (an extra outside alarm; a new scoring record). Those
 notes say "Changed 26 Dec".
+**Brought to the code's state the same day**, in sections 2 and 3 only (and P6's line in the first table): the note
+"Code, 26 Dec" says what is built, and where. Built means written and tested on a branch. It does not mean reviewed,
+released, installed or proven.
 The decision record is D-035, `docs/decisions/D-035-automatic-paper-arming.md`, in its own pull request.
 
 Code references are repo-relative, at each repository's `integration` branch on 25 Dec 2026 (api `20a44ed`,
@@ -30,7 +33,7 @@ without seeing them first. "One reading" below means nobody confirmed it a secon
 | P3 Decide | corrected | the api must read the decision file itself; in the prototype it takes the requester's word |
 | P4 Arm | corrected | the window is 09:48 to 09:55 New York; a request outside it must not use the night up |
 | P5 Take | kept | fails closed: a single failed read during the take ends that night's attempt |
-| P6 Confirm | kept as designed, one word corrected | not built anywhere yet; a missing confirmation drops the arming for the night and suspends nothing |
+| P6 Confirm | kept as designed, one word corrected | not built on 25 Dec, built since (section 2); a missing confirmation drops the arming for the night and suspends nothing |
 | P7 Run | corrected | the flatten starts at 15:10 New York, the flat check is 15:20; on its expiry day a contract is flat by 14:45 |
 | P8 Stop | corrected | one class only, until the owner; each side holds its own stops durably |
 | P9 After | corrected | scoring is the owner's own command, not a job; no night's green may depend on a score |
@@ -83,16 +86,17 @@ without seeing them first. "One reading" below means nobody confirmed it a secon
 |---|---|---|---|
 | P1 Grant | once, daytime | Owner route with one-time code. Stores account, `paper`, limits and their hash | no service key can reach it (root on the host is above it, and the host is trusted); one audit row |
 | P2 Evidence | 09:05 to 09:38 | pager check (09:05, **no retry**: a failed check is red), arming check (09:20), clone ready (09:25), turn-up | result files dated today, never the clock alone |
-| P3 Decide | 09:40 | root writes one dated decision to a root-owned file. Green only if every item in section 3 is true. **The api reads that file itself** and refuses a decision that is not today's, not fresh, not green on every item, or that does not match the figures hash | root-owned folder; the arming key cannot write it, and holding that key is not enough to arm |
-| P4 Arm | 09:48 to 09:55 | the unit waits until 09:48. A separate container with its own key and one route sends **one** request. The api reads the decision, checks its own state again and writes attempt and arming together | one attempt a night; a request outside the window is refused and does not use the night up |
-| P5 Take | within 60 s | execution takes it once. Paper only, no kill since issue, and only if its suspended marker can be read and written. A refusal is final, also when its cause was one failed read. Never restored after a restart | the day's mark is on disk before it is judged |
-| P6 Confirm | by 09:59 | a second check confirms the arming. **No entry before it.** No confirmation: execution drops the arming for the night. **Not built.** Also: with no take report from execution by 09:59 the api **withdraws** the arming | fails closed if the job or the api dies |
+| P3 Decide | 09:40, and again at 09:47 | root writes one dated decision to a root-owned file. Green only if every item in section 3 is true; the second look measures everything again and replaces the file, and red at either look ends the night. **The api reads that file itself** and refuses a decision that is not today's, not fresh, not green on every item, or that does not match the figures hash | root-owned folder; the arming key cannot write it, and holding that key is not enough to arm |
+| P4 Arm | 09:48 to 09:55 | the unit waits until 09:48:05 and starts no request at or after 09:54:00. Right before the request it reads the off switches and live market data once more. A separate container with its own key and one route sends **one** request. The api reads the decision, checks its own state again and writes attempt and arming together | one attempt a night; a request outside the window is refused and does not use the night up |
+| P5 Take | within 60 s | execution takes it once. Paper only, no kill since issue, and only if its suspended marker can be read and written. A refusal is final, also when its cause was one failed read; only a start that is not finished, and until 09:57 an account that cannot be read, are asked again at the next poll. Never restored after a restart | the day's mark is on disk before it is judged |
+| P6 Confirm | by 09:59 | a second check confirms the arming: root writes the confirmation until 09:58:30, and one that is not in place before 09:59:00 is taken away again. **No entry before it.** No confirmation: execution drops the arming for the night. Built, not released (Code, 26 Dec). Also: with no take report from execution by 09:59 the api **withdraws** the arming | fails closed if the job or the api dies |
 | P7 Run | 10:00 on | entries to 14:30; the flatten starts at 15:10 and the flat check is 15:20; execution's backstop 15:50. On its expiry day a contract is flat by 14:45, in the clone and in execution | section 4 |
 | P8 Stop | any time | one class: until the owner (section 5). A stop on execution's side (a disarm, kill or latch) leaves execution's durable "suspended" marker; the owner's own disarm is held by the api. No automatic arming while either stands; only the owner clears it | a file of execution's and the api's audit row, not one report between them |
 | P9 After | 16:45 on | reconcile (no retry job), facts file, audit agents from 19:00. Scoring stays the owner's own evening command | no night's green depends on a score |
 
-P2's turn-up check, P3, P4 and P6 are **one systemd unit** running its steps in order, not four timers. In a simulation
-of a slow night, separate timers overlapped and the confirmation came after entries had opened.
+P3, P4, P6 and the reading of the outcome are **one systemd unit** running its steps in order, not four timers. P2's
+turn-up check keeps its own unit; the decision reads its two facts again itself. In a simulation of a slow night,
+separate timers overlapped and the confirmation came after entries had opened.
 
 **A missing or late confirmation, by itself, writes no suspended marker.** Execution drops the arming for that night and
 the outcome is "did not arm", one message. No trade was possible before the confirmation, so the market saw no failure;
@@ -147,19 +151,38 @@ and 4 ("Open for the owner", line n).
   has no timer (infra `bin/qd-rehearsal:2-8`; `jobs/parked/README.md:11`), and a result is written once (research
   `src/quantdesk_research/rehearsal/armed_job.py:738-745`). Confirmed by a second reading.
 
+**Code, 26 Dec.** The host's side is infra pull request 190, execution's is `31fd836`, the api's `3d63f28`.
+
+- **P3 to P6.** The lines of the table above say what the code does. The host reads the outcome from the api from
+  09:59:30, until 10:02:00 at the latest. Before it confirms, the api's answer must be at most 60 s old, looked at again
+  right before the confirmation is written.
+- **P6 and P8, how a report reaches the api.** Execution now reports the take, a refused or dropped arming, and a
+  disarm, each until the api answers it: a take only until 09:59, the others at most until the session or the day is
+  over. No poll waits for a report. **The client gives a report up after 3 s, and it goes out again after 6 s:** 5 s
+  must have passed since the last send, and polls are 2 s apart. Later sends wait 10 s, 30 s and then 60 s each time. A
+  report that is not back after 10 s is left behind; that is only the second net, for a send that the 3 s did not end.
+  So the notes above that say "not built" (P6), "never a take", and "once, with a 3 s timeout and no retry", describe
+  execution as it was on 25 Dec.
+- **P8.** The host has a suspended marker of its own, beside execution's. It writes one when the previous session has no
+  reconcile result at all, and it ends only with a standing yes given later than it.
+
 ## 3. Green means all of these
 
 A session today, by the calendar. The **previous session**, named by the calendar and never by the newest file, has a
-reconcile file that says `OK` (a missing file is red: today only a mismatch blocks). No block, latch, kill, off-file or
-suspended marker, and a marker that cannot be read is red. Pager passed today. Fresh readiness from the serving
-gateway, reconcile clean. The clone is running, and its state is read again now, not from its 09:25 line. No failed
-pre-open check, and a check that did not run is red. Account flat, no working order. Figures hash equals the grant's.
-Running image digests are the approved ones. Deploy lock free, tested by trying the lock. Disk space and clock in
-tolerance, measured by the decision step itself. **Live market data is there** (the owner's rule of 26 Dec): market-data's access
-and both of its live streams are up at that moment; not up, stale or unreadable is red.
+reconcile file that says `OK`, from a run at or after 16:00 on that session's own date, or later (a missing file is red:
+today only a mismatch blocks). No block, latch, kill, off-file or suspended marker, and a marker that cannot be read is
+red. Pager passed today. Fresh readiness from the serving gateway, reconcile clean. The clone is running, and its state
+is read again now, not from its 09:25 line. No failed pre-open check, and a check that did not run is red. Account flat,
+no working order. Figures hash equals the grant's. Running image digests are the approved ones. Deploy lock free, tested
+by trying the lock. Disk space and clock in tolerance, measured by the decision step itself. **Live market data is
+there** (the owner's rule of 26 Dec): market-data's own health report, at most 60 s old, has its access, both of its
+live streams, the halt feed and the calendar, each exactly once and each `ok`; not `ok`, missing, stale, unreadable or
+no answer within 5 s is red. It is read at both looks and right before the request. Its other checks (request budget,
+tape, single routes) cost no night. This does not show a stream that is connected and subscribed and sends nothing: the
+report calls that `ok`.
 
-The decision file carries today's session kind and its close, from the calendar. On a closed day no decision is
-written.
+The decision file carries today's session kind and its close, from the calendar, and the account's label. On a closed
+day no decision is written.
 
 The broker stop test cannot run unattended: it needs the market open, the owner's typed yes, and another account's key.
 **The first automatic trade is the test:** one contract. No new closer is built for it. The closers that exist act
