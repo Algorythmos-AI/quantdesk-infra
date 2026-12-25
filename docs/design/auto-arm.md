@@ -579,8 +579,8 @@ h and k carry his answers of 25 Dec 2026.
   figure will come from the offline rig. Cost: for that time nothing protects the trade.
 - **b.** A failed read of the option chain loses that bar's signal. Cost: a trade the rules would have taken is not
   taken, and the night's score must explain it.
-- **c.** The bars rule stays: one failed read of the stock bars closes an open trade, as the lab does. Cost: a healthy
-  trade can be closed early.
+- **c. Answered by the owner, 25 Dec 2026: "Yes, keep the rule".** The bars rule stays: one failed read of the stock
+  bars closes an open trade, as the lab does. Cost: a healthy trade can be closed early.
 - **d.** One class of stop: until the owner. Cost: every disarm, a day-loss limit included, ends the automatic nights
   until he switches on again; some nights are lost for a small cause. (This is decision 3 of the record: striking it
   here means changing the record too.)
