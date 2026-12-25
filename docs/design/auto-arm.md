@@ -523,7 +523,7 @@ Each of steps 4, 5 and 6 waits until the one before it is on its branch.
 
 The decision record D-035 says that the owner accepts the limits listed here, as this section stands at the commit he
 merges. He may strike any line here first. Lines a to e, g, i, j, l and m are defaults, each with its cost. Lines f,
-h and k need his answer.
+h and k carry his answers of 25 Dec 2026.
 
 - **a.** After a restart of the order service a position can be without its stop for at least two minutes; the measured
   figure will come from the offline rig. Cost: for that time nothing protects the trade.
@@ -535,29 +535,30 @@ h and k need his answer.
   until he switches on again; some nights are lost for a small cause. (This is decision 3 of the record: striking it
   here means changing the record too.)
 - **e.** "Did not arm" is one message at normal priority. Cost: he is not woken; he learns of it in the morning.
-- **f. A choice: the database goes out in the middle of a trade.** After about 110 s the order service can send nothing:
-  no exit, no close before the end of the session, no Kill 3. The stop resting at the broker protects only until the
-  close. A contract can then run into its expiry, or stay open overnight without a stop. The phone is paged, again and
-  again, and the way out is closing by hand at the broker.
+- **f. Answered by the owner, 25 Dec 2026: f1, by hand for the first nights. The database goes out in the middle of
+  a trade.** After about 110 s the order service can send nothing: no exit, no close before the end of the session,
+  no Kill 3. The stop resting at the broker protects only until the close. A contract can then run into its expiry,
+  or stay open overnight without a stop. The phone is paged, again and again, and the way out is closing by hand at
+  the broker.
   - **f1.** Live with it for the first nights; the way out is by hand. Cost: the risk above, and he must act when woken.
   - **f2.** Build one narrow rule: with the database out of reach for 60 s and a trade open, the order service closes
     the trade at once, while it still may. Cost: new code on the order path, two reviews, no author yet.
-  - **Advice: f1 for the first nights.** Under f2 any pause of the database longer than a minute would close a healthy
-    trade, and f2 is no help when the order service restarts while the database is out. f1 is a fair choice only if two
-    things are in place first: the steps for closing by hand are in his hands before the first night, and the page has
-    been shown to wake his phone, in the database drill of section 9.
+  - **His answer: f1.** f2 is not built. Under f2 any pause of the database longer than a minute would close a healthy
+    trade, and f2 is no help when the order service restarts while the database is out. Two things must be in place
+    before the first night, and each is a must-hold item: the steps for closing by hand are in his hands, and the
+    page has been shown to wake his phone, in the database drill of section 9.
 - **g.** One of the 20 outside checks is freed for the outcome ping. Cost: the job that loses its check can fail to
   start without an alarm from outside.
-- **h. A question: what counts as a clean first night?** His rule: if the first night is clean, later nights use the
-  normal rules; if it is not, the system stays off until he switches it on again. Proposed meaning of clean: the night
+- **h. Answered by the owner, 25 Dec 2026: what counts as a clean first night.** His rule: if the first night is clean, later nights use the
+  normal rules; if it is not, the system stays off until he switches it on again. Clean means, as he confirmed: the night
   ended flat, the end-of-day reconcile is clean, a stop was resting at the broker before any exit, no disarm, no kill,
-  no lost page. A night with no trade is neither: the one-contract mode stays on for the next night, with no new
-  switch-on. The other way, that he clears the one-contract mode by hand once, adds a second switch-on.
+  no lost page. A night with no trade is neither, as he confirmed: the one-contract mode stays on for the next night,
+  with no new switch-on. The system applies this itself.
 - **i.** The scoring record QD-EXP-0004 is amended in place, by a change he merges that says what was already seen.
   Cost: a pre-registered record changes after data of its span was read; the other way, a new record, needs scorer work
   before Monday. The same amendment says how a held exit is judged (F1); that is his to set.
 - **j.** No retry job for the pager check on Monday. Cost: one failed 09:05 New York check costs that night.
-- **k. A question: if Monday's night takes no trade, what counts as success?** An armed night can stay green and pass
+- **k. Answered by the owner, 25 Dec 2026: a first night with no trade.** An armed night can stay green and pass
   without a trade (new item 8). The one-contract test is then made on the next night (item h).
 - **l.** The registered scoring rule is not changed: one slow broker read during an exit can make that night score
   `fail` (new item 9). Cost: a night can fail its score for a cause that harmed no trade.
