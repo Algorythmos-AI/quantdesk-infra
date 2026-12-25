@@ -38,9 +38,10 @@
 #   reconcile_clean          the status is ok with every check ok, the lease is held; its reconcile check is ok, under
 #                            a broker_view check that is ok (the gateway's own proof that its view of the broker is
 #                            seconds old: a gateway that cannot read the broker goes on serving its last view).
-#   bot_running              the options bot wrote today's `armed` line AND its session job runs now (the turn-up
+#   bot_running              the options bot wrote today's `armed` line, at a time that is today's, AND its session job runs now (the turn-up
 #                            check's two facts, read again here: that check pages and exits 0, so its exit says nothing).
-#   arm_window_check_passed  systemd's record of execution's 09:20 check: it ended today, with exit 0. A check that did
+#   arm_window_check_passed  systemd's record of execution's 09:20 check: it ended today at 09:15 or later, with
+#                            exit 0. A check that did
 #                            not run (a reboot, a skip, a timer that is off) is red.
 #   pipeline_check_passed    the bot's 08:55 pre-open check wrote today's report, with no failed check. Not run is red.
 #   account_flat             execution's flat view, written and read from the broker (its as_of) at most 60 s ago, and
@@ -50,7 +51,8 @@
 #                            file names, by digest (release files are written by the owner's deploy alone).
 #   deploy_lock_free         no deploy holds the deploy lock: asked with flock -n and let go at once. The lock FILE is
 #                            there for ever after the first deploy, so its existence says nothing.
-#   disk_ok, clock_ok        free space on the data disk and chrony's offset and state, measured here: the two checks
+#   disk_ok, clock_ok        free space on the data disk and chrony's offset, state and last update
+#                            (at most two hours ago), measured here: the two checks
 #                            that page about them do not gate anything.
 #
 # Three of these are read through an interface the other side does not provide yet; until it does, the item is red
@@ -83,6 +85,9 @@ CHECK_UNIT=qd-execution-arm-window-check.service
 ACCOUNT="$QD_ROOT/owner/execution/account.env"    # the owner's file execution's compose services take their ref from
 FIGURES="$QD_ROOT/policy/paper-figures.json"      # the owner's private figures: read here, never copied
 CLOCK_LIMIT_S=0.100                               # qd-clock-check's limit
+CLOCK_UPDATE_MAX_S=7200                           # chrony's last measurement of its source may be this old: it goes on
+                                                  # saying "Normal" long after its source stopped answering
+CHECK_FROM=091500                                 # an arm-window check of today that ended before this does not count
 DAY_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
 
 undecided() { qd_log "$1: no decision"; exit 5; }
@@ -150,6 +155,17 @@ calendar() {
             else {word: "unknown"} end
         else {word: "unknown"} end
     else {word: "unknown"} end' -c --arg d "$day" --arg s "$from" --arg e "$to" || echo '{"word":"unknown"}'
+}
+
+# chrony_ref <chronyc's reference time>: as seconds. chronyc prints it in UTC as "Sat Dec 26 00:52:31 2026" (its own
+# format, "%a %b %d %T %Y"). Fails for anything else.
+chrony_ref() {
+  local months=JanFebMarAprMayJunJulAugSepOctNovDec before iso
+  [[ "$1" =~ ^[A-Z][a-z][a-z]\ ([A-Z][a-z][a-z])\ +([0-9]{1,2})\ ([0-9]{2}:[0-9]{2}:[0-9]{2})\ ([0-9]{4})\ *$ ]] || return 1
+  [[ "$months" == *"${BASH_REMATCH[1]}"* ]] || return 1
+  before="${months%%"${BASH_REMATCH[1]}"*}"
+  printf -v iso '%s-%02d-%02dT%sZ' "${BASH_REMATCH[4]}" "$(( ${#before} / 3 + 1 ))" "$(( 10#${BASH_REMATCH[2]} ))" "${BASH_REMATCH[3]}"
+  jq -nre --arg t "$iso" '$t | fromdateiso8601' 2>/dev/null
 }
 
 # compose_ps <project> <service>: the id of the service's running container, or nothing.
@@ -402,7 +418,15 @@ else
     "{"*)
       # shellcheck disable=SC2016
       age=$(qd_json_one - "$QD_JQ_TIME"'(.ts | qd_epoch) as $t | if $t == null then "" else ([$now - $t, 0] | max) end' "${T[@]}" <<<"$row") || age=""
-      if timeout -k 2 10 systemctl is-active --quiet "$SESSION_UNIT" </dev/null; then
+      # the line's own time must be of today, not only the session it names
+      # shellcheck disable=SC2016
+      on=$(qd_json_one - "$QD_JQ_TIME"'(.ts | qd_epoch) as $t
+        | if $t == null then "unreadable" elif ($t | qd_nyday) == $d and ($t - $now) <= $ahead then "today" else "stale" end' \
+        "${T[@]}" <<<"$row") || on=unreadable
+      if [[ "$on" != today ]]; then
+        [[ "$on" == stale ]] || on=unreadable
+        put bot_running false "$on" "$bsrc" ""
+      elif timeout -k 2 10 systemctl is-active --quiet "$SESSION_UNIT" </dev/null; then
         put bot_running true running "$bsrc" "$age"
       else
         put bot_running false stopped "$bsrc" "$age"
@@ -430,9 +454,10 @@ else
   else
     ended="${ended#@}"
     # shellcheck disable=SC2016
-    on=$(TZ=America/New_York jq -nr --argjson t "$ended" "$QD_JQ_TIME"'$t | qd_nyday' 2>/dev/null) || on=""
+    on=$(TZ=America/New_York jq -nr --argjson t "$ended" "$QD_JQ_TIME"'$t | qd_nyday + strflocaltime(" %H%M%S")' 2>/dev/null) || on=""
     age=$(( now - ended )); (( age >= 0 )) || age=0
-    if [[ "$on" != "$day" ]]; then put arm_window_check_passed false not_run "$csrc" ""
+    if [[ "${on% *}" != "$day" ]]; then put arm_window_check_passed false not_run "$csrc" ""
+    elif [[ "${on#* }" < "$CHECK_FROM" ]]; then put arm_window_check_passed false too_early "$csrc" "$age"
     elif [[ "$result" == success && "$status" == 0 ]]; then put arm_window_check_passed true passed "$csrc" "$age"
     else put arm_window_check_passed false failed "$csrc" "$age"; fi
   fi
@@ -546,12 +571,17 @@ fi
 if ! chrony=$(timeout -k 2 10 chronyc -n tracking 2>/dev/null </dev/null); then
   put clock_ok false unreadable "chronyc tracking" ""
 else
+  heard=$(chrony_ref "$(sed -n 's/^Ref time (UTC) *: *//p' <<<"$chrony" | sed -n 1p)") || heard=""
+  if [[ -n "$heard" ]] && qd_ny_now; then heard=$(( QD_NY_EPOCH - heard )); else heard=""; fi
   leap=$(sed -n 's/^Leap status *: *//p' <<<"$chrony" | sed -n 1p)
   offset=$(sed -n 's/^System time *: *\([0-9][0-9.]*\) seconds.*/\1/p' <<<"$chrony" | sed -n 1p)
   if [[ ! "$offset" =~ ^[0-9]{1,6}(\.[0-9]{1,12})?$ ]]; then put clock_ok false unreadable "chronyc tracking" ""
   else
-    ms=$(awk -v o="$offset" 'BEGIN {printf "{\"offset_ms\": %d}", o * 1000 + 0.5}')
+    last="${heard:-null}"; [[ "$last" != -* ]] || last=0
+    ms=$(awk -v o="$offset" -v a="$last" 'BEGIN {printf "{\"offset_ms\": %d, \"last_update_age_s\": %s}", o * 1000 + 0.5, a}')
     if [[ "$leap" != Normal ]]; then put clock_ok false unsynchronised "chronyc tracking" 0 "$ms"
+    elif [[ -z "$heard" ]] || (( heard < -QD_ARM_AHEAD_S )); then put clock_ok false unreadable "chronyc tracking" ""
+    elif (( heard > CLOCK_UPDATE_MAX_S )); then put clock_ok false old "chronyc tracking" "$heard" "$ms"
     elif awk -v o="$offset" -v l="$CLOCK_LIMIT_S" 'BEGIN {exit !(o > l)}'; then put clock_ok false off "chronyc tracking" 0 "$ms"
     else put clock_ok true ok "chronyc tracking" 0 "$ms"; fi
   fi
