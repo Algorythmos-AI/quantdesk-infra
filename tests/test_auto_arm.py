@@ -2378,8 +2378,16 @@ def test_the_apis_answer_must_still_be_at_most_a_minute_old_when_the_confirmatio
     """The host stalls between the api's answer (09:48:35) and the write, or in it, and wakes well before 09:59."""
     green_night(w, late=ARMED if kept else WITHDRAWN, sent={**ARMED, "judged": False})
     _clock_moves_at(w, program, at)
+    if program == "chmod":  # too old before the move: the file is never in place, not even for a moment
+        (w.bin / "mv").write_text(
+            f"#!/usr/bin/env bash\n[[ \"$*\" == *confirm.json* ]] && touch '{w.stub}/confirm.moved'\n"
+            'exec /bin/mv "$@"\n'
+        )
+        (w.bin / "mv").chmod(0o755)
     r = w.night()
     assert w.started_at("auto-arm-state")[2] == "09:48:35"
+    if program == "chmod":
+        assert (w.stub / "confirm.moved").exists() == kept
     assert w.confirm_path.exists() == kept == w.outcome()["confirmed"]
     if not kept:
         assert w.outcome()["reasons"] == ["confirm_answer_old"] and len(r.telegram) == 1

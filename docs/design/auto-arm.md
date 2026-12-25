@@ -691,8 +691,8 @@ standing yes.
   and not stops: they end that day's entries and leave the next night alone. Cost: after such a day the next night
   still arms by itself.
 - **o. A stream that is connected and silent arms the night. Not answered by him yet.** Merging this page does not
-  accept it. Market-data calls a stream `ok` that is connected and subscribed and sends nothing, so the night can arm on
-  it. Cost: such a night is armed without live data and may pass without a trade. Execution still refuses every
+  accept it: he answers it before the standing yes, as in line n. Market-data calls a stream `ok` that is connected and
+  subscribed and sends nothing, so the night can arm on it. Cost: such a night is armed without live data and may pass without a trade. Execution still refuses every
   entry on an option quote older than 5 s (`QUOTE_STALE`).
 
 ## Not checked by anyone
