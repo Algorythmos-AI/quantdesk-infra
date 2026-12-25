@@ -638,20 +638,31 @@ ev_pages=$(evid "$xd/pages.jsonl" "$xd" pages "[inputs | select(test(\"[^[:space
     then . else error(\"odd\") end | select(.ts | inspan)]")
 # core's per-channel delivery latches (`<channel>|<code lower>:<day>@<bucket>` -> {via, since}) in execution's two pager
 # folders: per page code whose key's New York date is in the session's span (the previous close's date to the day),
-# the channel, whether it sent the page, when, and that date. Never a page's text.
+# the channel, whether it sent the page, when, and that date. Never a page's text. A key with the mark `@quiet` before
+# its bucket (execution's quiet hours) is the same page sent without sound, and is staged alike (`q` only until both
+# folders are read, below).
 deliv() {
   evid "$xd/$1/state.json" "$xd/$1" "$1.state" "[inputs] | join(\"\n\") | fromjson
     | if type == \"object\" then . else error(\"odd\") end | to_entries
     | if \$dfrom == \"\" then error(\"no span\") else . end
-    | map((.key | capture(\"^(?<ch>pushover|telegram|relay)[|](?<code>[a-z0-9_]{1,64}):(?<date>20[0-9]{2}-[01][0-9]-[0-3][0-9])@[0-9]{1,12}$\")) as \$k
+    | map((.key | capture(\"^(?<ch>pushover|telegram|relay)[|](?<code>[a-z0-9_]{1,64}):(?<date>20[0-9]{2}-[01][0-9]-[0-3][0-9])(?<q>@quiet)?@[0-9]{1,12}$\")) as \$k
           | select(\$k != null and \$k.date >= \$dfrom and \$k.date <= \$d) | .value
           | if type == \"object\" and (.via | type == \"string\") and (.since | $ts_ok)
-            then {code: (\$k.code | ascii_upcase), channel: \$k.ch, accepted: (.via == \"sent\"), ts: .since, date: \$k.date}
+            then {code: (\$k.code | ascii_upcase), channel: \$k.ch, accepted: (.via == \"sent\"), ts: .since, date: \$k.date, q: (\$k.q != null)}
             else error(\"odd\") end)
     | sort_by(.channel, .code, .date, .ts)"
 }
 ev_dserve=$(deliv alerts)
 ev_djob=$(deliv alerts-jobs)
+# research reads a page of a code and a day as delivered when any row of it, of either folder, says accepted. The plain
+# page and the one without sound are two pages: where both were written for one code and day and one of them reached no
+# channel at all, every row of that code and day is staged as not accepted, so that neither hides the other's loss.
+ev_deliv=$(jq -nc --argjson s "$ev_dserve" --argjson j "$ev_djob" '
+  [([$s, $j] | map(arrays) | add // []) | group_by([.code, .date])[] | group_by(.q)
+   | select(length == 2 and any(.[]; any(.[]; .accepted) | not)) | .[0][0] | [.code, .date]] as $lost
+  | {serve: $s, job: $j}
+  | map_values(if type == "array" then map(if ([.code, .date] | IN($lost[])) then .accepted = false else . end | del(.q)) else . end)') \
+  || qd_die "execution's delivery latches could not be put together: nothing staged"
 # The order service's mark of the first automatic night (its data folder's auto-arm-first-night, at most 4096 bytes as
 # the order service reads it): `state` and `ts` only. null says one thing, that there is no mark yet, which research
 # reads as "this is the first night"; so a mark that is there and cannot be read as one (a link, another shape, a
@@ -674,9 +685,9 @@ ev_first=$(first_night)
 block=false
 [[ ! -e "$xd/reconcile_block.json" && ! -L "$xd/reconcile_block.json" ]] || block=true
 jq -nc --argjson e "$ev_eod" --argjson b "$block" --argjson l "$ev_latch" --argjson g "$ev_pager" --argjson p "$ev_pages" \
-  --argjson ds "$ev_dserve" --argjson dj "$ev_djob" \
+  --argjson dl "$ev_deliv" \
   --argjson c "$journal_chain_ok" --argjson f "$ev_first" \
-  '{eod: $e, reconcile_block: $b, latch_unprotected: $l, pager_check: $g, pages: $p, deliveries: {serve: $ds, job: $dj},
+  '{eod: $e, reconcile_block: $b, latch_unprotected: $l, pager_check: $g, pages: $p, deliveries: $dl,
     journal_chain_ok: $c, auto_first_night: $f}' > "$new/execution-evidence.json" \
   || qd_die "execution's evidence could not be put together: nothing staged"
 src execution-evidence.json "execution evidence"
