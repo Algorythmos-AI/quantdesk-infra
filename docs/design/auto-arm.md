@@ -155,7 +155,8 @@ suspended marker, and a marker that cannot be read is red. Pager passed today. F
 gateway, reconcile clean. The clone is running, and its state is read again now, not from its 09:25 line. No failed
 pre-open check, and a check that did not run is red. Account flat, no working order. Figures hash equals the grant's.
 Running image digests are the approved ones. Deploy lock free, tested by trying the lock. Disk space and clock in
-tolerance, measured by the decision step itself.
+tolerance, measured by the decision step itself. **Live market data is there** (the owner's rule of 26 Dec): market-data's access
+and both of its live streams are up at that moment; not up, stale or unreadable is red.
 
 The decision file carries today's session kind and its close, from the calendar. On a closed day no decision is
 written.
@@ -215,7 +216,8 @@ read in the code.
 By the owner's rule (the decision record, item 9), he gives the standing yes only when every must-hold item is
 proven. **The must-hold items are:** F1 to F12; B1, R1, M2 and the three broker refusals (below); everything section 6
 lists under "Not in it, and needed"; the clock check that disarms on one slow read ("New items", 1); the first night's
-one trade; no arming and no trade without live market data; and the new scoring record with the scorer's part, accepted
+one trade; no arming and no trade without live market data; the ring of his phone for a trade that can be
+neither protected nor closed, proven by test (proposed: also by one real ring); and the new scoring record with the scorer's part, accepted
 by the owner. (Changed 26 Dec: said "every item of this table", which left the others out.) The first automatic night is planned for Mon 28 Dec 2026: an item not proven by 17:30 Sydney that day (01:30
 New York) means no standing yes, and with no standing yes the system does not arm. That is its own rule and needs no
 new code. No item is called proven to meet a date.
@@ -603,8 +605,7 @@ standing yes.
 - **e. Answered by the owner, 25 Dec 2026: "Only for danger".** At night his phone rings only when a trade is open and
   the system cannot protect or close it. Every other message, "did not arm" among them, is still sent, without sound, and
   he reads it in the morning. A page of the highest priority that cannot be delivered still stops new entries. Where this
-  page says that a message has the waking priority (F6, F10), this answer decides whether it rings. The ring itself, for
-  a trade that can be neither protected nor closed, is proven by test and by one real ring on his phone. Cost: he learns of a
+  page says that a message has the waking priority (F6, F10), this answer decides whether it rings. Cost: he learns of a
   night that did not arm only in the morning.
 - **f. Answered by the owner, 25 Dec 2026, his second answer: execution closes the trade itself. The database goes out in the
   middle of a trade.** After about 110 s the order service can send nothing: no exit, no close before the end of the
@@ -623,7 +624,7 @@ standing yes.
     stop cannot be kept overnight. This needs a second way to trade before real money.
   - **Changed 25 Dec, second answer.** Said "f1, by hand for the first nights", with the closing rule (f2, after 60 s) not
     built. This answer replaces it. Two must-hold items that rested on him waking are struck: the steps for closing by
-    hand in his hands, and the page shown to wake his phone. The plain f2 is not what is built: without a cut-off it can
+    hand in his hands, and the page shown to wake his phone (for this rule only: the ring of line e stays). The plain f2 is not what is built: without a cut-off it can
     end with no stop (F5).
 - **g. Decided by the owner, 26 Dec 2026: struck.** Said "one of the 20 outside checks is freed for the outcome ping".
   No outside alarm is taken from an existing job. The night's result gets its own, additional alarm. This is must-hold
@@ -651,11 +652,15 @@ standing yes.
   broker's price is old and low while the real bid is fine, a healthy trade can be sold at its stop. How the broker
   sets that price, and how often it moves, is not checked (see "Not checked by anyone"). The other way, using the
   broker's price only when a poll has no bid at all, is a change of a registered rule and needs its own record.
-- **n. Three readings of his rules,** used as written unless he strikes one. (1) A night whose confirmation is late or
-  missing only did not arm; it does not switch the system off for later nights (his answer in D-035, item 3). (2) A
-  database outage of 45 s while armed, with no trade open, is a fault: the system stays off until he switches it on
-  again. (3) The bot's own daily entry rules, such as the pause after losses in a row, are trading rules and not stops:
-  they end that day's entries and leave the next night alone.
+- **n. Four readings of his rules, not answered by him yet.** They are put to him in the list of later limits and used
+  as written unless he strikes one. (1) A night whose confirmation is late or missing only did not arm, by analogy with
+  a red check (D-035, item 3); the next night is checked afresh. Cost: a fault that shows only as a late confirmation
+  costs one night after another, each with its message. (2) A real fault or a kill switches the system off also when
+  nothing is armed. Cost: a fault at the weekend or after the close ends the automatic nights until he switches on
+  again. (3) A database outage of 45 s while armed, with no trade open, is such a fault. Cost: the same, for an outage
+  that harmed no trade. (4) The bot's own daily entry rules, such as the pause after losses in a row, are trading rules
+  and not stops: they end that day's entries and leave the next night alone. Cost: after such a day the next night
+  still arms by itself.
 
 ## Not checked by anyone
 
