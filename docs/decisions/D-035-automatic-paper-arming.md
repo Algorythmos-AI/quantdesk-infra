@@ -29,7 +29,8 @@ The design is [../design/auto-arm.md](../design/auto-arm.md) (pull request 185; 
 3. **One class of stop.** After any fault, kill, disarm or loss limit it stays off until the cause is fixed and the
    owner switches it on again. There is no "off for today only". A night that only failed to arm under item 2 is not
    such a stop: he gets one message, and the next night is checked afresh. A red check that comes from a real fault
-   still stops, because the fault itself does (the owner's answer of 25 Dec 2026).
+   still stops, because the fault itself does (the owner's answer of 25 Dec 2026). The daily loss limit is such a stop
+   too (his decision of 26 Dec 2026).
 4. **Paper account only.** Real money is a separate decision. It is not covered by this record.
 5. **Trading rules and limits are unchanged.** No value of a rule changes.
 6. **The first automatic night is the one-contract test.** One contract. One trade at most. After that trade, no new
@@ -60,23 +61,12 @@ The design is [../design/auto-arm.md](../design/auto-arm.md) (pull request 185; 
 
 The owner accepts the limits listed in the section "Open for the owner" of the design, as that section stands in the
 commit of the design that he merges. He may strike any of them there before he merges. They are not written out here:
-a record holds no detail of a defect that is not yet fixed.
+a record holds no detail of a defect that is not yet fixed. A limit found after that commit is not accepted by this
+record: it is cured, or he answers it in that section, before he gives the standing yes.
 
-## To confirm with the owner before this record is merged
-
-**This section is removed before the merge.** A merged record is not rewritten, so each point below is settled first
-and its answer is written into the Decision above. Each is the drafter's reading of the owner's words, not his words.
-
-1. *Settled 25 Dec 2026: what counts as a clean first night. The owner's answer is in item 7.*
-2. *Settled 25 Dec 2026: a first night with no trade. The owner's answer is in item 7.*
-3. *Settled 25 Dec 2026: a night that only failed to arm. The owner's answer is in item 3.*
-4. *Settled 25 Dec 2026: "ready" and the date, and a missed Monday. The owner's answer is in item 9.*
-5. **The limits of the design's section "Open for the owner".** Its lines a, b, c, e, f, h, j, k, l and m carry his
-   answers of 25 Dec 2026. His answer to line f was replaced the same day by his second answer, "Yes, build the
-   rule": when the database fails while a trade is open, the order service closes the trade itself, by a rule that
-   is a must-hold item of the design; he is not woken and closes nothing by hand at night. The other lines, d, g and
-   i, are defaults he may strike. The design (pull request 185) is merged **before** this record, with those answers
-   in it, so that "as that section stands in the commit he merges" names one text.
+Two of those lines are his decisions of 26 Dec 2026. The night's result gets its own, additional alarm outside the host,
+and no existing job loses its alarm. The scoring record QD-EXP-0004 is not edited: a new record, linked to it, says what
+data had already been seen and how an automatic night is scored.
 
 ## Rules this record changes
 
@@ -122,9 +112,9 @@ are at each repository's `integration` branch on 25 Dec 2026. Repository names a
 | options-clone | `AGENTS.md:39` | "and arms sessions" | as infra `AGENTS.md` |
 | options-clone | `docs/differences.md:228` | "The owner arms with" (his limit for one contract) | words that also hold for the standing yes; the limit itself is unchanged |
 | research | `AGENTS.md:11, 35` | "Keys and arming are the owner's."; "and arms sessions" | as infra `AGENTS.md` |
-| research | `registry/records/experiments/QD-EXP-0004.md:74` | "A session counts only when execution was armed by the owner for it" | amended in place, by a change the owner merges that says what was already seen (the design's limit i): an automatic arming under the standing yes counts |
-| research | `registry/records/experiments/QD-EXP-0004.md:83-100` | "An arming counts only when it is the owner's." | the same amendment |
-| research | `registry/records/experiments/QD-EXP-0004.md:358-362, 371-373` | the verdict words "took no arm that was not the owner's", "took an arm not from the owner"; the stop rule "the owner disarms before the next session" | the same amendment; it also says how the one-contract night is scored |
+| research | `registry/records/experiments/QD-EXP-0004.md:74` | "A session counts only when execution was armed by the owner for it" | the text is not rewritten: a new record linked to this one (the design's line i) says that an automatic arming under the standing yes counts |
+| research | `registry/records/experiments/QD-EXP-0004.md:83-100` | "An arming counts only when it is the owner's." | the same new record |
+| research | `registry/records/experiments/QD-EXP-0004.md:358-362, 371-373` | the verdict words "took no arm that was not the owner's", "took an arm not from the owner"; the stop rule "the owner disarms before the next session" | the same new record; it also says how the one-contract night is scored |
 
 **These lines stand** and are listed so that nobody changes them: every "Agents never ... arm trading" line (infra
 `AGENTS.md:12-14`, api `AGENTS.md:14`, core `README.md:71`, infra `docs/runbooks/kill-and-flatten.md:3`, `docs/runbooks/p5-record.md:3`,
@@ -148,7 +138,7 @@ On the live account every one of these stands as written.
 - **To build first,** each in its own reviewed pull request: the owner's route for the standing yes; the nightly
   decision on the host; the one arming request with its own key; the take, the confirmation, the durable stop and the
   one-trade limit in the order service; the order service's rule for a database that fails while a trade is open; the
-  "did not arm" message and one alarm from outside the host; the scoring record's amendment and the scorer's part.
+  "did not arm" message and one alarm from outside the host; the new scoring record and the scorer's part.
 - **To prove first:** the must-hold items of the design (its section 4), by the proof plan of its section 9. Item 9
   of this record holds the system off until they are proven.
 - **The owner's own steps:** accept this record; merge each pull request; create the new arming key and its scope;
