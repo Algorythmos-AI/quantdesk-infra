@@ -408,6 +408,19 @@ echo '{"trade_id":"2026-12-21-O-1","root":"R1","symbol":"SYMX","side":"call","se
   > "$T/plans/plan_2026-12-21-O-1.json"
 echo '{"bar":"10:02","root":"R1","action":"entered","word":"R1 above","event":"earnings R1","signals":[{"setup":"s","side":"call","gates":{"g":{"value":1,"note":"R1"},"spy_vs_vwap":{"value":"R1 above"},"name_vs_vwap":{"value":1},"remaining_move":{"value":2},"shock":{"value":{"paused_until":"10:30","move":"R1 3%"}},"event":{"value":"earnings R1"}},"contract_miss":{"age_s":3,"reason":"stale-quote","occ":"SYMX261221C00001000"},"reason":"g","failed":["g"],"why":{"codes":["X"],"text":"R1"},"strike":101}]}' >> "$LAB"
 echo '{"bar":"10:02","root":"R1","action":"entered"}' >> "$QD_ROOT/options-clone/state/decisions/$D.jsonl"
+# The clone's quote-not-usable refusals, as it logs them: the nearest contract at the chain (its age and count also in
+# `why`, its codes in the miss only), the chosen contract at the last look (with `halted`), and values no scorer may be
+# handed in clear.
+QNU='"reason":"quote-not-usable","failed":["contract"]'
+{ printf '{"bar":"11:10","root":"R1","action":"signal-refused","word":"R1 above","signals":['
+  printf '{"setup":"s","side":"call","contract_miss":{"reason":"quote-not-usable","expiry":"2026-12-21","modelled":true,"delta":0.5,"codes":["QUOTE_STALE"],"age_s":7.25,"candidates":3,"occ":"SYMX261221C00001000"},%s,"why":{"age_s":7.25,"candidates":3}},' "$QNU"
+  printf '{"setup":"s","side":"put","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE","QUOTE_LOCKED","QUOTE_STALE"],"age_s":45,"halted":true,"occ":"SYMX261221P00001000"},%s,"why":{}},' "$QNU"
+  printf '{"setup":"t","side":"call","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE"],"age_s":5.5,"halted":false},%s,"why":{}},' "$QNU"
+  printf '{"setup":"t","side":"put","contract_miss":{"reason":"quote-not-usable","codes":null,"age_s":null,"halted":null},%s,"why":{}},' "$QNU"
+  printf '{"setup":"u","side":"call","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE","R1","SYMX261221C00001000",101,null,"quote_stale","X",["QUOTE_STALE"],"R1\\nQUOTE_STALE"],"age_s":2,"halted":"R1"},%s,"why":{}},' "$QNU"
+  printf '{"setup":"u","side":"put","contract_miss":{"reason":"quote-not-usable","codes":"R1","age_s":2,"halted":1},%s,"why":{}},' "$QNU"
+  printf '{"setup":"v","side":"call","contract_miss":{"reason":"quote-not-usable","codes":{"R1":["QUOTE_STALE"]},"age_s":2,"halted":["R1"]},%s,"why":{}}' "$QNU"
+  printf ']}\n'; } >> "$QD_ROOT/options-clone/state/decisions/$D.jsonl"
 # health@1's version is execution's package version, the same on every build: never the build's identity
 echo '{"schema":"quantdesk/health@1","service":"execution","version":"0.1.0","status":"ok"}' > "$QD_ROOT/execution/health.json"
 EXEC_DIGEST="sha256:$(printf '%064d' 48)"
@@ -437,6 +450,27 @@ check "the decision lines: only the fields the scorers read, so no ticker in cle
   bash -c "jq -se '.[-1] == {bar: \"10:02\", root: \"$tok\", action: \"entered\", signals: [{setup: \"s\", side: \"call\",
              gates: {shock: {value: {paused_until: \"10:30\"}}, event: {value: \"other\"}}, contract_miss: {age_s: 3, reason: \"stale-quote\"}, reason: \"g\", failed: [\"g\"], why: {codes: [\"X\"]}}]}' \
        '$STAGE/lab.jsonl' >/dev/null && ! sed 's/$tok//g' '$STAGE/lab.jsonl' '$STAGE/clone-decisions.jsonl' | grep -qE 'R1|SYMX|101'"
+staged_miss() {   # staged_miss <n>...: the staged contract_miss of those signals of the 11:10 line, keys sorted, one a line
+  local n
+  for n in "$@"; do
+    jq -scS --argjson n "$n" '.[-1] | select(.bar == "11:10" and .action == "signal-refused" and (.signals | length) == 7)
+      | .signals[$n] | select(.reason == "quote-not-usable" and .failed == ["contract"]) | .contract_miss' \
+      "$STAGE/clone-decisions.jsonl" 2>/dev/null
+  done
+}
+check "a quote-not-usable refusal at the chain: the staged line keeps market-data's codes and the quote's age" \
+  test "$(staged_miss 0; jq -sc '.[-1].signals[0].why' "$STAGE/clone-decisions.jsonl" 2>/dev/null)" \
+    = '{"age_s":7.25,"codes":["QUOTE_STALE"],"reason":"quote-not-usable"}'$'\n''{}'
+check "a quote-not-usable refusal at the last look: every code in its order, the age, and halted as written (true, false, null)" \
+  test "$(staged_miss 1 2 3)" = '{"age_s":45,"codes":["QUOTE_STALE","QUOTE_LOCKED","QUOTE_STALE"],"halted":true,"reason":"quote-not-usable"}
+{"age_s":5.5,"codes":["QUOTE_STALE"],"halted":false,"reason":"quote-not-usable"}
+{"age_s":null,"codes":null,"halted":null,"reason":"quote-not-usable"}'
+check "a code that is not an upper-case code with an underscore is staged as other in its place, never dropped; so is a code list or a halted that is not one; no ticker in clear" \
+  test "$(staged_miss 4 5 6; sed "s/$tok//g" "$STAGE/clone-decisions.jsonl" | grep -cE 'R1|SYMX|101')" \
+    = '{"age_s":2,"codes":["QUOTE_STALE","other","other","other","other","other","other","other","other"],"halted":"other","reason":"quote-not-usable"}
+{"age_s":2,"codes":"other","halted":"other","reason":"quote-not-usable"}
+{"age_s":2,"codes":"other","halted":"other","reason":"quote-not-usable"}
+0'
 check "the clone's journal: only the rows and fields the scorers read, its roots as this run's tokens" \
   bash -c "jq -se 'map(.event) == [\"armed\",\"names\",\"premarket\",\"session_end\"]
              and .[1] == {ts: \"2026-12-21T14:26:00+00:00\", event: \"names\", names: [\"$tok\"], dropped: {\"$tok\": \"levels_bars_quality\"}}
