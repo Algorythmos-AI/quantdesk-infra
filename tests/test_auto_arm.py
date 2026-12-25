@@ -231,6 +231,7 @@ class World:
 
     def __init__(self, tmp: Path, day: str = DAY, at: str = "09:40:00", prev: str = PREV) -> None:
         self.tmp, self.day, self.prev = tmp, day, prev
+        tmp.mkdir(exist_ok=True)
         self.srv, self.run_dir, self.etc = tmp / "srv", tmp / "run", tmp / "etc"
         self.stub, self.bin, self.pages = tmp / "stub", tmp / "bin", tmp / "pages"
         for d in (self.srv, self.run_dir, self.etc, self.stub, self.bin):
@@ -290,6 +291,7 @@ class World:
             "ny_date": self.day,
             "ts": "@NOW@",
             "granted": True,
+            "granted_at": iso(epoch("2026-12-21", "18:00:00")),  # the standing yes, given a week ago
             "grant_figures_sha256": FIGURES_SHA,
             **over,
             "night": {**night, **over.get("night", {})},
@@ -442,7 +444,8 @@ def test_every_item_true_is_green_and_the_file_says_so(w: World) -> None:
     assert doc["schema"] == "quantdesk-infra/arm-decision@1"
     assert doc["ny_date"] == DAY and doc["green"] is True and doc["red"] == []
     assert tuple(doc["items"]) == ITEMS and all(v is True for v in doc["items"].values())
-    assert doc["session"] == {"kind": "full", "close": f"{DAY}T16:00:00-05:00"}
+    assert (doc["session_kind"], doc["session_close"]) == ("full", f"{DAY}T16:00:00-05:00"), "from the calendar"
+    assert "session" not in doc
     assert doc["figures_sha256"] == FIGURES_SHA
     assert doc["ts"] == iso(w.now), "an aware time, now"
 
@@ -539,6 +542,9 @@ EOD = f"execution/eod/{PREV}.json"
 PIPE = f"options-clone/var/pipeline-check/{DAY}-pre-open.json"
 HEALTH, LEASE, FLAT = "execution/health.json", "execution/health-lease.json", "execution/flat-view.json"
 BLOCK, LATCHES, MARKER = "execution/reconcile_block.json", "execution/latches", "execution/auto-arm-suspended"
+HOST_MARKER = "auto-arm/suspended"  # root's own marker: the one stop only the host can see
+T_MARKED = iso(epoch(PREV, "09:40:00"))  # written at the previous session's decision; the standing yes is older
+T_YES_AFTER = iso(epoch(PREV, "20:15:00"))  # the owner switching on again, after it
 PAGER, FIG = "execution/pager-check.json", "policy/paper-figures.json"
 JOURNAL = "options-clone/journal/options_clone.jsonl"
 TAG_REF = "ghcr.io/algorythmos-ai/quantdesk-api:main"
@@ -585,6 +591,12 @@ RED: dict[str, tuple[str, str, Change]] = {
     "suspended-empty-marker": ("not_suspended", "present", _text(MARKER, "")),
     "suspended-a-dangling-link": ("not_suspended", "unreadable", _link(MARKER)),
     "suspended-is-a-folder": ("not_suspended", "unreadable", lambda w: (w.srv / MARKER).mkdir()),
+    "host-suspended": ("not_suspended", "present", _text(HOST_MARKER, json.dumps({"code": "X", "ts": T_MARKED}))),
+    "host-suspended-empty-marker": ("not_suspended", "unreadable", _text(HOST_MARKER, "")),
+    "host-suspended-not-json": ("not_suspended", "unreadable", _text(HOST_MARKER, "suspended")),
+    "host-suspended-without-a-time": ("not_suspended", "unreadable", _text(HOST_MARKER, '{"code":"X"}')),
+    "host-suspended-a-dangling-link": ("not_suspended", "unreadable", _link(HOST_MARKER)),
+    "host-suspended-is-a-folder": ("not_suspended", "unreadable", lambda w: (w.srv / HOST_MARKER).mkdir(parents=True)),
     # the pager check
     "pager-missing": ("pager_passed_today", "missing", _rm(PAGER)),
     "pager-yesterday": ("pager_passed_today", "stale", _pager(ny_date=PREV, ts=iso(epoch(PREV, "09:05:07")))),
@@ -676,6 +688,7 @@ RED: dict[str, tuple[str, str, Change]] = {
 }
 # two items read one fact
 ALSO = {
+    "eod-missing": "not_suspended",  # no reconcile result at all suspends: the host's own marker is written
     "health-missing": "reconcile_clean",
     "health-stale": "reconcile_clean",
     "health-from-the-future": "reconcile_clean",
@@ -745,6 +758,226 @@ def test_the_deploy_lock_is_asked_for_not_looked_for(w: World) -> None:
     assert w.decide(STUB_LOCKED="1").rc == 3
 
 
+# ---- the host's own marker: no reconcile result at all for the previous session
+
+
+def host_marker(w: World) -> dict[str, Any]:
+    doc = json.loads((w.srv / HOST_MARKER).read_text())
+    assert isinstance(doc, dict)
+    return doc
+
+
+def test_no_reconcile_result_at_all_writes_the_hosts_marker(w: World) -> None:
+    """Only the host can see this stop. Without a marker the night after next would arm again: by then "the previous
+    session" is another day, with a reconcile of its own."""
+    (w.srv / EOD).unlink()
+    assert w.decide().rc == 3
+    assert host_marker(w) == {"code": "NO_RECONCILE_RESULT", "ts": iso(w.now), "of": PREV}
+    assert stat.S_IMODE((w.srv / HOST_MARKER).stat().st_mode) == 0o644
+    assert sorted(p.name for p in (w.srv / "auto-arm").iterdir()) == ["decisions", "suspended"], "no temporary file"
+    ev = w.decision()["evidence"]["not_suspended"]
+    assert (ev["value"], ev["execution"], ev["host"]) == ("present", "absent", "present")
+
+
+@pytest.mark.parametrize("case", ["eod-mismatch", "eod-failed", "eod-not-json", "eod-of-another-day", "eod-a-link"])
+def test_a_reconcile_result_that_is_there_and_bad_writes_no_marker(w: World, case: str) -> None:
+    """A mismatch is execution's stop, with execution's marker. The host's marker is for the missing result alone."""
+    RED[case][2](w)
+    assert w.decide().rc == 3 and not (w.srv / HOST_MARKER).exists()
+    assert reds(w.decision()) == ["previous_reconcile_ok"]
+
+
+def test_a_green_night_and_a_closed_day_write_no_marker(tmp_path: Path) -> None:
+    w = World(tmp_path)
+    assert w.decide().rc == 0 and not (w.srv / HOST_MARKER).exists()
+    closed = World(tmp_path / "closed", day=CLOSED, prev="2026-12-31")
+    (closed.srv / "execution/eod/2026-12-31.json").unlink()
+    assert closed.decide().rc == 4 and not (closed.srv / "auto-arm").exists()
+
+
+def next_session(w: World) -> World:
+    """The world one session on: the marker of the day before is still there, and that day reconciled OK."""
+    nxt = World(w.tmp / "next", day="2026-12-29", prev=DAY)
+    shutil.copytree(w.srv / "auto-arm", nxt.srv / "auto-arm")
+    return nxt
+
+
+def test_the_marker_keeps_the_next_nights_red_until_the_owner_switches_on_again(w: World) -> None:
+    (w.srv / EOD).unlink()
+    w.decide()
+    nxt = next_session(w)
+    assert nxt.decide().rc == 3, "the standing yes is older than the marker"
+    assert reds(nxt.decision()) == ["not_suspended"] and host_marker(nxt)["of"] == PREV
+    ev = nxt.decision()["evidence"]["not_suspended"]
+    assert (ev["value"], ev["execution"], ev["host"]) == ("present", "absent", "present")
+    assert host_marker(nxt)["ts"] == iso(w.now), "and the marker is left as it was written"
+
+
+def test_a_new_standing_yes_later_than_the_marker_ends_it(w: World) -> None:
+    (w.srv / EOD).unlink()
+    w.decide()
+    nxt = next_session(w)
+    nxt.state(granted_at=iso(w.now + 1))
+    assert nxt.decide().rc == 0, nxt.decision()["red"]
+    assert not (nxt.srv / HOST_MARKER).exists(), "removed by that rule, in the decision step"
+    assert nxt.decision()["evidence"]["not_suspended"]["host"] == "over"
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"granted_at": T_MARKED},
+        {"granted_at": iso(epoch(PREV, "09:39:59"))},
+        {"granted_at": T_YES_AFTER, "granted": False},
+        {"granted_at": None},
+        {"granted_at": "2026-12-24T20:15:00"},
+        {"granted_at": T_YES_AFTER, "ny_date": PREV},
+        {"granted_at": T_YES_AFTER, "ts": iso(epoch(DAY, "09:38:00"))},
+    ],
+    ids=["the-same-second", "earlier", "not-granted", "no-time", "time-without-offset", "another-day", "a-stale-state"],
+)
+def test_nothing_but_a_later_standing_yes_read_now_ends_the_marker(w: World, over: Night) -> None:
+    w.put(HOST_MARKER, json.dumps({"code": "NO_RECONCILE_RESULT", "ts": T_MARKED, "of": "2026-12-23"}))
+    w.state(**over)
+    assert w.decide().rc == 3
+    assert w.decision()["items"]["not_suspended"] is False and (w.srv / HOST_MARKER).exists()
+
+
+def test_the_api_not_read_leaves_the_marker(w: World) -> None:
+    w.put(HOST_MARKER, json.dumps({"code": "NO_RECONCILE_RESULT", "ts": T_MARKED, "of": "2026-12-23"}))
+    (w.stub / "out.auto-arm-state").write_text("")
+    assert w.decide().rc == 3 and (w.srv / HOST_MARKER).exists()
+    assert reds(w.decision()) == ["not_suspended", "figures_match"]
+
+
+@pytest.mark.parametrize("text", ["", "suspended", "{", '{"code":"X"}', '{"ts":"2026-12-24T09:40:00"}', '{"ts":7}'])
+def test_a_marker_that_cannot_be_read_is_never_ended_by_a_new_yes(w: World, text: str) -> None:
+    """It stays, and it stays red: the owner removes it with his one command on the host."""
+    w.put(HOST_MARKER, text)
+    w.state(granted_at=iso(w.now - 60))
+    assert w.decide().rc == 3
+    assert w.decision()["evidence"]["not_suspended"]["value"] == "unreadable"
+    assert (w.srv / HOST_MARKER).read_text() == text
+
+
+def test_a_marker_that_is_over_ends_the_hosts_marker_alone(w: World) -> None:
+    """Execution's marker is execution's to remove, by the same rule. Here it is read: present is red."""
+    w.put(HOST_MARKER, json.dumps({"code": "NO_RECONCILE_RESULT", "ts": T_MARKED, "of": "2026-12-23"}))
+    w.put(MARKER, json.dumps({"code": "LATCH", "ts": T_MARKED}))
+    w.state(granted_at=T_YES_AFTER)
+    assert w.decide().rc == 3 and reds(w.decision()) == ["not_suspended"]
+    assert (w.srv / MARKER).exists() and not (w.srv / HOST_MARKER).exists()
+    ev = w.decision()["evidence"]["not_suspended"]
+    assert (ev["value"], ev["execution"], ev["host"]) == ("present", "present", "over")
+
+
+def test_a_second_look_the_same_morning_does_not_undo_a_new_yes(w: World) -> None:
+    """The result is still missing at a second look, after the owner switched on again: the marker is not written
+    anew with a later time. The night stays red on the missing result; tomorrow is the owner's."""
+    (w.srv / EOD).unlink()
+    w.decide()
+    first = host_marker(w)
+    w.clock("09:45:00")
+    w.green()
+    (w.srv / EOD).unlink()
+    w.state(granted_at=iso(epoch(DAY, "09:43:00")))
+    assert w.decide().rc == 3
+    assert reds(w.decision()) == ["previous_reconcile_ok"], "the marker is over; the missing result is not"
+    assert host_marker(w) == first
+
+
+def test_a_missing_result_of_a_later_session_is_a_new_marker(w: World) -> None:
+    w.put(HOST_MARKER, json.dumps({"code": "NO_RECONCILE_RESULT", "ts": T_MARKED, "of": "2026-12-23"}))
+    w.state(granted_at=T_YES_AFTER)
+    (w.srv / EOD).unlink()
+    assert w.decide().rc == 3
+    assert host_marker(w) == {"code": "NO_RECONCILE_RESULT", "ts": iso(w.now), "of": PREV}
+    assert w.decision()["items"]["not_suspended"] is False, "newer than the standing yes"
+
+
+def test_a_marker_that_cannot_be_written_is_red(w: World) -> None:
+    (w.srv / EOD).unlink()
+    (w.srv / HOST_MARKER).mkdir(parents=True)
+    assert w.decide().rc == 3
+    assert w.decision()["evidence"]["not_suspended"]["value"] == "unreadable"
+
+
+def marker_over(marker: str, state: str) -> bool:
+    """qd_arm_marker_over, the one comparison, asked alone."""
+    script = '. "$1"; qd_arm_marker_over "$2" "$3"'
+    lib = str(ROOT / "bin" / "qd-lib.sh")
+    r = subprocess.run(["bash", "-c", script, "_", lib, marker, state], capture_output=True, text=True, timeout=30)
+    assert r.returncode in (0, 1) and r.stdout == "", r.stderr
+    return r.returncode == 0
+
+
+def _yes(at: Any, granted: Any = True) -> str:
+    return json.dumps({"granted": granted, "granted_at": at})
+
+
+OVER = {
+    "a-second-later": ('{"ts":"2026-12-24T14:40:00+00:00"}', _yes("2026-12-24T14:40:01+00:00"), True),
+    "later-in-another-offset": ('{"ts":"2026-12-24T09:40:00-05:00"}', _yes("2026-12-24T14:40:01Z"), True),
+    "later-with-a-fraction": ('{"ts":"2026-12-24T14:40:00.900000+00:00"}', _yes("2026-12-24T14:40:01.100+00:00"), True),
+    "days-later": ('{"code":"X","ts":"2026-12-24T14:40:00+00:00"}', _yes("2026-12-27T23:00:00+00:00"), True),
+    "the-same-second": ('{"ts":"2026-12-24T14:40:00+00:00"}', _yes("2026-12-24T14:40:00+00:00"), False),
+    "the-same-second-by-fractions": (
+        '{"ts":"2026-12-24T14:40:00.1+00:00"}',
+        _yes("2026-12-24T14:40:00.9+00:00"),
+        False,
+    ),
+    "earlier": ('{"ts":"2026-12-24T14:40:00+00:00"}', _yes("2026-12-24T14:39:59+00:00"), False),
+    "earlier-by-its-offset": ('{"ts":"2026-12-24T14:40:00+00:00"}', _yes("2026-12-24T14:41:00+05:00"), False),
+    "not-granted": ('{"ts":"2026-12-24T14:40:00+00:00"}', _yes("2026-12-27T23:00:00+00:00", False), False),
+    "granted-as-text": ('{"ts":"2026-12-24T14:40:00+00:00"}', _yes("2026-12-27T23:00:00+00:00", "true"), False),
+    "granted-as-a-number": ('{"ts":"2026-12-24T14:40:00+00:00"}', _yes("2026-12-27T23:00:00+00:00", 1), False),
+    "no-granted-at": ('{"ts":"2026-12-24T14:40:00+00:00"}', '{"granted": true}', False),
+    "granted-at-null": ('{"ts":"2026-12-24T14:40:00+00:00"}', _yes(None), False),
+    "granted-at-a-number": ('{"ts":"2026-12-24T14:40:00+00:00"}', _yes(1798400000), False),
+    "granted-at-without-offset": ('{"ts":"2026-12-24T14:40:00+00:00"}', _yes("2026-12-27T23:00:00"), False),
+    "granted-at-a-date": ('{"ts":"2026-12-24T14:40:00+00:00"}', _yes("2026-12-27"), False),
+    "marker-empty": ("", _yes("2026-12-27T23:00:00+00:00"), False),
+    "marker-not-json": ("suspended", _yes("2026-12-27T23:00:00+00:00"), False),
+    "marker-a-list": ('["2026-12-24T14:40:00+00:00"]', _yes("2026-12-27T23:00:00+00:00"), False),
+    "marker-without-a-time": ('{"code":"X"}', _yes("2026-12-27T23:00:00+00:00"), False),
+    "marker-time-null": ('{"ts":null}', _yes("2026-12-27T23:00:00+00:00"), False),
+    "marker-time-a-number": ('{"ts":0}', _yes("2026-12-27T23:00:00+00:00"), False),
+    "marker-time-without-offset": ('{"ts":"2026-12-24T14:40:00"}', _yes("2026-12-27T23:00:00+00:00"), False),
+    "marker-two-documents": ('{"ts":"2026-12-24T14:40:00+00:00"} {}', _yes("2026-12-27T23:00:00+00:00"), False),
+    "state-empty": ('{"ts":"2026-12-24T14:40:00+00:00"}', "", False),
+    "state-not-json": ('{"ts":"2026-12-24T14:40:00+00:00"}', "granted", False),
+    "state-a-list": ('{"ts":"2026-12-24T14:40:00+00:00"}', "[true]", False),
+}
+
+
+@pytest.mark.parametrize("case", OVER)
+def test_a_marker_is_over_only_when_a_standing_yes_was_given_later_than_it(case: str) -> None:
+    marker, state, over = OVER[case]
+    assert marker_over(marker, state) is over
+
+
+def test_no_host_command_clears_a_marker() -> None:
+    """Not qd-kill clear, not any other helper: execution removes its own marker, and the decision step the host's,
+    each by the one rule. The owner's one command for a marker that cannot be read is in the runbook."""
+    for script in sorted((ROOT / "bin").glob("qd-*")):
+        text = script.read_text()
+        if script.name == "qd-arm-decide":
+            assert "QD_ARM_SUSPENDED" in text and "qd_arm_marker_over" in text
+            continue
+        assert "auto-arm-suspended" not in text and "QD_ARM_SUSPENDED" not in text, script.name
+        if script.name != "qd-lib.sh":
+            assert "auto-arm/suspended" not in text, script.name
+    kill = (ROOT / "bin" / "qd-kill").read_text()
+    assert "auto-arm" not in kill and "suspended" not in kill
+    decide = (ROOT / "bin" / "qd-arm-decide").read_text()
+    assert "auto-arm-suspended" in decide, "execution's marker is read there"
+    code = [x for x in decide.splitlines() if not x.lstrip().startswith("#")]
+    removals = [x for x in code if re.search(r"\brm\b|\bunlink\b|\bmv\b|>\s*\"", x) and "EXEC" in x]
+    assert removals == [], "and nothing there removes or rewrites a file of execution's"
+    runbook = (ROOT / "docs" / "runbooks" / "auto-arm.md").read_text()
+    assert "sudo rm /srv/quantdesk/auto-arm/suspended" in runbook
+
+
 # ---- the calendar: the session, its kind and close, and the previous session
 
 
@@ -764,7 +997,8 @@ def test_a_day_the_calendar_now_calls_closed_keeps_no_earlier_decision(tmp_path:
 def test_a_half_day_is_a_session_and_its_own_close_is_written(tmp_path: Path) -> None:
     w = World(tmp_path, day="2026-12-24", prev="2026-12-23")
     assert w.decide().rc == 0
-    assert w.decision()["session"] == {"kind": "half", "close": "2026-12-24T13:00:00-05:00"}
+    doc = w.decision()
+    assert (doc["session_kind"], doc["session_close"]) == ("half", "2026-12-24T13:00:00-05:00")
     assert w.decision()["evidence"]["session_today"]["value"] == "half"
 
 
@@ -797,7 +1031,7 @@ def test_a_calendar_that_cannot_be_read_is_red_never_closed_and_never_open(w: Wo
     assert (r.rc, r.stdout) == (3, "red"), r.out
     doc = w.decision()
     assert doc["items"]["session_today"] is False and doc["evidence"]["session_today"]["value"] == "unreadable"
-    assert doc["session"] is None, "no session kind or close is made up"
+    assert doc["session_kind"] is None and doc["session_close"] is None, "no session kind or close is made up"
     assert doc["items"]["previous_reconcile_ok"] is False, "nor a previous session"
 
 
@@ -818,7 +1052,8 @@ def test_the_previous_session_comes_from_the_calendar_not_from_the_newest_file(w
     (w.srv / EOD).unlink()
     assert w.decide().rc == 3
     doc = w.decision()
-    assert reds(doc) == ["previous_reconcile_ok"] and doc["evidence"]["previous_reconcile_ok"]["of"] == PREV
+    assert reds(doc) == ["previous_reconcile_ok", "not_suspended"]
+    assert doc["evidence"]["previous_reconcile_ok"]["of"] == PREV
 
 
 def test_a_bad_newest_file_of_a_day_without_a_session_does_not_matter(w: World) -> None:
@@ -841,6 +1076,7 @@ def test_the_time_or_the_zone_unreadable_writes_nothing_and_is_not_green(w: Worl
 
 def test_nothing_read_from_another_services_file_is_copied_into_the_decision(w: World) -> None:
     """No secret, account number, symbol or price: only this step's own words, whole numbers, dates and the hash."""
+    w.put(HOST_MARKER, json.dumps({"code": "ZZZQ", "ts": T_MARKED, "of": "PA3ZZZ000042", "note": "123.45"}))
     w.edit(EOD, code="ZZZQ", note="PA3ZZZ000042", compared="123.45")
     w.edit(PAGER, channels={"pushover": "ZZZQ", "telegram": "123.45"})
     w.health(status="ZZZQ261231C00500000", reconcile="PA3ZZZ000042")
@@ -849,7 +1085,7 @@ def test_nothing_read_from_another_services_file_is_copied_into_the_decision(w: 
     w.put(f"{LATCHES}/day", json.dumps({"key": "ZZZQ", "code": "PA3ZZZ000042"}))
     w.put("control/ROOT", json.dumps({"reason_code": "ZZZQ", "actor": "PA3ZZZ000042"}))
     w.put(MARKER, "ZZZQ 123.45 PA3ZZZ000042")
-    w.state(grant_figures_sha256="ZZZQ", night={"note": "123.45"})
+    w.state(grant_figures_sha256="ZZZQ", granted_at="PA3ZZZ000042", night={"note": "123.45"})
     show = "Result=ZZZQ\nExecMainStatus=PA3ZZZ000042\nExecMainExitTimestamp=123.45\n"
     (w.stub / f"show.{CHECK_UNIT}").write_text(show)
     (w.stub / "chrony").write_text("System time     : ZZZQ seconds\nLeap status     : PA3ZZZ000042\n")
@@ -1175,6 +1411,37 @@ def test_anything_but_served_and_taken_did_not_arm(w: World, late: Night, reason
     r = w.night()
     assert w.outcome()["outcome"] == "did_not_arm" and w.outcome()["reasons"] == [reason]
     assert len(r.telegram) == 1 and (r.rc, r.ok, r.fail) == (0, 1, 0)
+
+
+@pytest.mark.parametrize(
+    ("late", "word", "outcome", "reasons"),
+    [
+        (ARMED, "taken", "armed_confirmed", []),
+        (WITHDRAWN, "did_not_arm", "did_not_arm", ["not_taken"]),
+        (REFUSED, "did_not_arm", "did_not_arm", ["request_refused"]),
+    ],
+)
+def test_the_apis_own_word_for_the_night_agrees_with_its_flags(
+    w: World, late: Night, word: str, outcome: str, reasons: list[str]
+) -> None:
+    green_night(w, late=late)
+    w.state("late", night=late, outcome=word)
+    r = w.night()
+    assert (w.outcome()["outcome"], w.outcome()["reasons"]) == (outcome, reasons) and r.rc == 0
+
+
+@pytest.mark.parametrize(
+    ("late", "word"),
+    [(ARMED, "did_not_arm"), (ARMED, "pending"), (WITHDRAWN, "taken"), (WITHDRAWN, "pending"), (ARMED, "ZZZQ")],
+)
+def test_flags_and_word_that_disagree_establish_nothing(w: World, late: Night, word: str) -> None:
+    """The night's flags are what is read. Where the api also gives its one word and the two disagree, neither is
+    believed: not armed-and-confirmed, and not "did not arm"."""
+    green_night(w, late=late)
+    w.state("late", night=late, outcome=word)
+    r = w.night()
+    assert w.outcome()["outcome"] == "not_established" and (r.rc, r.ok, r.fail) == (1, 0, 1) and not r.telegram
+    assert "ZZZQ" not in json.dumps(w.outcome())
 
 
 def test_a_refused_request_is_not_asked_about_again_until_the_deadline(w: World) -> None:
