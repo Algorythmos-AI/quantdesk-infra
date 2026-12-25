@@ -764,3 +764,84 @@ qd_api_step_down() {
   fi
   qd_log "schema stepped down to $1"
 }
+
+# ---- the night's automatic arming (qd-arm-decide, qd-auto-arm) ----------------------------------------------------
+# The decision's items, in the order they are written. Green is every one of them true, exactly; an item that was not
+# measured is red. One list for the step that writes the decision and the unit that reads it back.
+QD_ARM_ITEMS="session_today previous_reconcile_ok no_reconcile_block no_latch no_kill no_off_file not_suspended pager_passed_today gateway_ready reconcile_clean bot_running arm_window_check_passed pipeline_check_passed account_flat no_working_order figures_match images_approved deploy_lock_free disk_ok clock_ok"
+QD_ARM_DIR="$QD_ROOT/auto-arm"
+QD_ARM_DECISIONS="$QD_ARM_DIR/decisions"     # root's; 0755 and files 0644: other accounts read it, none writes it
+QD_ARM_STATE="$QD_ARM_DIR/state"             # root's alone (0700): the once-a-night marks. On the data disk, not in
+                                             # QD_RUN: that is a tmpfs, and a reboot must not forget a request made
+QD_ARM_SUSPENDED="$QD_ARM_DIR/suspended"     # root's own marker: a session with no reconcile result at all (qd-arm-decide)
+QD_ARM_FRESH_S=60                            # a live document older than this is stale (the gateway's own rule)
+QD_ARM_AHEAD_S=5                             # ... and one stamped further ahead of the clock than this is not believed
+
+# jq: qd_epoch reads an ISO-8601 time with an offset (Z or +hh:mm), fractions dropped, as seconds; null for anything
+# else (a time without an offset is not a time). qd_nyday is the New York date of such seconds: run jq with
+# TZ=America/New_York for it.
+# shellcheck disable=SC2016  # jq's own $m and $b
+QD_JQ_TIME='
+def qd_epoch:
+  if type != "string" then null
+  else (capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})T(?<t>[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]{1,9})?(?<z>Z|[+-][0-9]{2}:[0-9]{2})$") // null) as $m
+    | if $m == null then null
+      else (try ($m.d + "T" + $m.t + "Z" | fromdateiso8601) catch null) as $b
+        | if $b == null then null
+          elif $m.z == "Z" then $b
+          else $b - ((if $m.z[0:1] == "-" then -1 else 1 end) * (($m.z[1:3] | tonumber) * 3600 + ($m.z[4:6] | tonumber) * 60))
+          end
+      end
+  end;
+def qd_nyday: strflocaltime("%Y-%m-%d");
+'
+
+# qd_ny_now: New York's date and time, read now, in one call. Sets QD_NY_DAY (YYYY-MM-DD), QD_NY_SOD (seconds since
+# New York's midnight) and QD_NY_EPOCH. Fails, and sets nothing usable, when the time cannot be read or is not New
+# York's (a host without the zone data answers in UTC).
+qd_ny_now() {
+  local now
+  QD_NY_DAY=""; QD_NY_SOD=""; QD_NY_EPOCH=""
+  now=$(TZ=America/New_York date '+%F %H%M%S %Z %s' 2>/dev/null) || return 1
+  [[ "$now" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})\ ([0-2][0-9])([0-5][0-9])([0-5][0-9])\ E[SD]T\ ([0-9]{9,11})$ ]] || return 1
+  QD_NY_DAY="${BASH_REMATCH[1]}"
+  QD_NY_SOD=$(( 10#${BASH_REMATCH[2]} * 3600 + 10#${BASH_REMATCH[3]} * 60 + 10#${BASH_REMATCH[4]} ))
+  QD_NY_EPOCH="${BASH_REMATCH[5]}"
+}
+
+# qd_arm_state <folder of the helpers>: one read of the api's view of the standing yes and of tonight, made by the
+# requester's container with its own key (root holds no api key). Prints the one JSON line it printed, or nothing and
+# fails. The line is judged by its reader (fresh, today's, the fields it needs); nothing of it is believed here.
+#   {"schema":"quantdesk/auto-arm-state@1","ny_date":"YYYY-MM-DD","ts":"<when the api answered>",
+#    "granted":bool,"granted_at":"<when the standing yes was given>"|null,"grant_figures_sha256":"<64 hex>"|null,
+#    "night":{"attempted":bool,"refused":bool,"armed":bool,"taken":bool,"judged":bool},
+#    "outcome":"pending"|"taken"|"did_not_arm"}      (outcome may be left out; given, it must agree with night)
+qd_arm_state() {
+  local out
+  timeout -k 2 10 docker rm -f qd-execution-auto-arm-state >/dev/null 2>&1 </dev/null || true
+  out=$(timeout -k 5 60 "$1/qd-job" execution auto-arm-state auto-arm auto-arm-state 2>/dev/null </dev/null) || return 1
+  out=$(printf '%s\n' "$out" | sed -n '$p')
+  [[ "$out" == "{"*"}" && ${#out} -le 2000 ]] || return 1
+  printf '%s\n' "$out"
+}
+
+# qd_arm_marker_over <a suspended marker's text> <the api's state, as text>: the ONE rule by which a marker ends
+# (execution ends its own marker by the same rule; qd-arm-decide ends the host's with this). True only when the state
+# shows a standing yes (granted exactly true) whose granted_at is LATER than the marker's ts: both times with an
+# offset, compared by the second, fractions dropped, so the same second is not later. Everything else is false, and a
+# marker that is empty, not one JSON object or without a readable ts therefore never ends this way: the owner removes
+# it by hand (docs/runbooks/auto-arm.md). It judges nothing else; that the state is today's and fresh is its caller's
+# to check first. Prints nothing; returns 0 (over) or 1.
+qd_arm_marker_over() {
+  local marker state
+  marker=$(printf '%s' "$1" | jq -sc 'if length == 1 and (.[0] | type) == "object" then .[0] else empty end' 2>/dev/null) || return 1
+  state=$(printf '%s' "$2" | jq -sc 'if length == 1 and (.[0] | type) == "object" then .[0] else empty end' 2>/dev/null) || return 1
+  [[ -n "$marker" && -n "$state" ]] || return 1
+  # shellcheck disable=SC2016  # jq's own variables
+  if jq -ne --argjson m "$marker" --argjson s "$state" "$QD_JQ_TIME"'
+      ($m.ts | qd_epoch) as $marked | ($s.granted_at | qd_epoch) as $granted
+      | $s.granted == true and $marked != null and $granted != null and $granted > $marked' >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
