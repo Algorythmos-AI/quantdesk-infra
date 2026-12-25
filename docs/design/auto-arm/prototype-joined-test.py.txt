@@ -1,0 +1,81 @@
+"""Both real programs joined: the api app (its own test world) and the real gateway + ApiClient, one shared clock and
+one shared kill folder. No socket: the client's transport calls the app in process."""
+import datetime as dt, json
+import httpx, pytest
+from pydantic import SecretStr
+from quantdesk_core.kill import KillFiles
+from quantdesk_core.safety import DisarmReason
+from quantdesk_execution import auto_arm
+from quantdesk_execution.api_client import ApiClient
+from tests.conftest import *  # noqa: F403
+from tests.unit import test_standing as A
+from unit import test_auto_arm as X
+
+REF = "live-main"  # the rig's label; the env is paper
+
+class Joined:
+    def __init__(self, world, tmp):
+        self.w = A.setup(world, "paper", REF)
+        r = A.grant(self.w, account_ref=REF); assert r.status_code == 200, r.text
+        self.sha = r.json()["record"]["figures_sha256"]; self.lose = False; self.cut = False
+        self.r = X.rig(tmp / "x")
+        self.r.control = self.w.runtime.control_dir   # one kill folder, as on the host
+        self.gate = self.client("gateway-1")
+        self.r._arm_source = lambda: self.gate.arm_record(REF)
+        self.r._report = lambda rec: self.gate.report_disarm(rec)
+        self.boot(); self.sync(); self.job = self.client("auto-arm"); self.tmp = tmp
+    def sync(self): self.w.clock.t = self.r.clock().astimezone(dt.UTC)
+    def client(self, kid):
+        def go(q):
+            if self.cut and q.url.path == "/ingest/disarm": raise httpx.ConnectError("down")
+            a = self.w.client.request(q.method, q.url.path, content=q.content, headers={k: v for k, v in q.headers.items() if k.startswith("x-qd") or k == "content-type"})
+            if self.lose and q.method == "POST": raise httpx.ReadTimeout("lost")
+            return httpx.Response(a.status_code, content=a.content)
+        return ApiClient("http://api", kid, SecretStr(self.w.keys[kid]), transport=httpx.MockTransport(go), clock=lambda: self.w.clock.t.timestamp())
+    def boot(self):
+        self.r.build(); self.r.beat(); self.w.clock.t = self.r.clock().astimezone(dt.UTC); self.r.gw.poll(); self.r.gw.poll()
+    def ask(self, name="d"):
+        now = self.r.clock(); d = self.tmp / f"{name}.json"
+        d.write_text(json.dumps({"ny_date": now.date().isoformat(), "ts": now.isoformat(), "figures_sha256": self.sha, "items": dict.fromkeys(auto_arm.ITEMS, True)}))
+        return auto_arm.request_once(self.job, REF, d, self.tmp / "sent.json", now)
+    def tick(self, s=2): X.later(self.r, s); self.sync(); self.r.beat(); self.r.gw.poll()
+
+@pytest.fixture
+def j(world, tmp_path): return Joined(world, tmp_path)
+
+def test_green_end_to_end(j):
+    assert j.ask() == "armed"; j.tick()
+    assert j.r.gw.armed() and j.r.gw.arming.actor == "auto.standing" and X.arms(j.r) == 1
+    j.r.entered()
+
+def test_lost_answer_end_to_end(j):
+    j.lose = True; assert j.ask() == "armed"; j.lose = False
+    assert j.ask() == "already_sent"; j.tick(); assert j.r.gw.armed() and X.arms(j.r) == 1
+
+def test_gateway_down_for_61_s_never_arms_and_the_api_still_says_armed(j):
+    assert j.ask() == "armed"; j.tick(61)
+    assert not j.r.gw.armed() and "AUTO_STALE" in j.r.gw.arm_refused
+    assert A.state(j.w)["arms"][0]["armed"] is True   # TRAP: the api's state is not proof (P6 must read execution)
+
+def test_kill_set_and_cleared_after_the_api_said_yes(j):
+    assert j.ask() == "armed"; X.later(j.r, 1); X._set_clear(j.r); j.tick()
+    assert not j.r.gw.armed() and "KILL_SINCE_ISSUE" in j.r.gw.arm_refused
+
+def test_a_kill_in_the_session_stops_the_next_night_too(j):
+    j.ask(); j.tick(); X._set_clear(j.r); j.tick(); assert not j.r.gw.armed()
+    j.r.clock.t += dt.timedelta(days=1); j.sync(); j.r.verify_pager(); (j.tmp / "sent.json").unlink(); j.tick(0)
+    assert j.ask("d2") == "refused"
+    assert "GRANT_STOPPED" in A.state(j.w)["auto"]["attempt"]["codes"]
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_a_fault_disarm_stops_the_next_night_only_if_the_api_heard_it(j, cut):
+    j.ask(); j.tick(); assert j.r.gw.armed()
+    j.cut = cut; j.r.gw.disarm(DisarmReason.CLOCK_SKEW); j.cut = False; j.tick()
+    j.r.clock.t = (j.r.clock() + dt.timedelta(days=1)).replace(hour=9, minute=48, second=0); j.sync(); j.r.verify_pager(); j.tick(0); j.tick(1)
+    got = j.ask("d2"); j.tick()
+    assert (got, j.r.gw.armed()) == (("armed", True) if cut else ("refused", False))   # cut=True is a GAP, proven
+
+def test_the_night_after_a_restart(j):
+    j.ask(); j.tick(); j.boot(); j.tick(); assert not j.r.gw.armed()
+    j.r.clock.t += dt.timedelta(days=1); j.sync(); j.r.verify_pager(); j.tick(0)
+    assert j.ask("d2") == "armed"; j.tick(); assert j.r.gw.armed()   # AMBIGUITY: a restart does not end the grant
