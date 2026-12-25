@@ -8,6 +8,7 @@ the files execution does not write yet, the api's state) is a double here; none 
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import datetime as dt
 import fcntl
@@ -216,6 +217,11 @@ def iso(t: float) -> str:
     return dt.datetime.fromtimestamp(t, dt.UTC).isoformat()
 
 
+def chrony_time(t: float) -> str:
+    """As chronyc prints a reference time: always UTC, a two-digit day."""
+    return dt.datetime.fromtimestamp(t, dt.UTC).strftime("%a %b %d %H:%M:%S %Y")
+
+
 def calendar_answer(day: str, sessions: list[str] | None = None, code: int = 200) -> str:
     d = dt.date.fromisoformat(day)
     start, end = (d - dt.timedelta(days=7)).isoformat(), (d + dt.timedelta(days=7)).isoformat()
@@ -307,7 +313,14 @@ class World:
     def state(self, phase: str = "", k: int = 0, text: str | None = None, **over: Any) -> None:
         """What the requester's container prints of the api's state: the standing yes and tonight. With no phase it
         answers every read that has no answer of its own; `sent` answers from the request on, `late` from 09:59 on."""
-        night = {"attempted": False, "refused": False, "armed": False, "taken": False, "judged": False}
+        night = {
+            "ny_date": self.day,
+            "attempted": False,
+            "refused": False,
+            "armed": False,
+            "taken": False,
+            "judged": False,
+        }
         doc = {
             "schema": "quantdesk/auto-arm-state@1",
             "ny_date": self.day,
@@ -361,7 +374,9 @@ class World:
         (self.stub / "active").write_text(SESSION_UNIT + "\n")
         self.check_unit()
         (self.stub / "chrony").write_text(
-            "Reference ID    : A9FEA97B (169.254.169.123)\nSystem time     : 0.000012345 seconds fast of NTP time\n"
+            "Reference ID    : A9FEA97B (169.254.169.123)\nStratum         : 4\n"
+            f"Ref time (UTC)  : {chrony_time(self.now - 600)}\n"
+            "System time     : 0.000012345 seconds fast of NTP time\nUpdate interval : 1030.2 seconds\n"
             "Leap status     : Normal\n"
         )
         self.state()
@@ -616,8 +631,39 @@ def _channels(**ch: str) -> dict[str, Any]:
     return {"channels": {"pushover": "accepted", "telegram": "accepted", **ch}}
 
 
-def _chrony(offset: str, leap: str = "Normal") -> Change:
-    return _stub("chrony", f"System time     : {offset} seconds slow of NTP time\nLeap status     : {leap}\n")
+def _chrony(offset: str = "0.000012345", leap: str = "Normal", ago: float = 600, ref: str | None = None) -> Change:
+    def change(w: World) -> None:
+        when = chrony_time(w.now - ago) if ref is None else ref
+        text = (
+            f"Ref time (UTC)  : {when}\nSystem time     : {offset} seconds slow of NTP time\nLeap status     : {leap}\n"
+        )
+        (w.stub / "chrony").write_text(text)
+
+    return change
+
+
+def _second_document(rel: str, **over: Any) -> Change:
+    """The good document, and another one after it."""
+
+    def change(w: World) -> None:
+        text = (w.srv / rel).read_text()
+        w.put(rel, text + "\n" + json.dumps({**json.loads(text), **over}))
+
+    return change
+
+
+def _armed_line(**over: Any) -> Change:
+    return _journal({"ts": iso(epoch(DAY, "09:25:09")), "event": "armed", "session": DAY, **over})
+
+
+def _two_states(w: World) -> None:
+    p = w.stub / "out.auto-arm-state"
+    p.write_text(p.read_text().strip() + p.read_text())
+
+
+def _no_figures_no_state(w: World) -> None:
+    (w.srv / FIG).unlink()
+    (w.stub / "out.auto-arm-state").write_text("")
 
 
 EOD = f"execution/eod/{PREV}.json"
@@ -655,7 +701,13 @@ RED: dict[str, tuple[str, str, Change]] = {
     "eod-no-run-time": ("previous_reconcile_ok", "unreadable", _edit(EOD, ran_at=None)),
     "eod-run-before-its-day": ("previous_reconcile_ok", "before_close", _edit(EOD, ran_at="2026-12-23T21:45:00+00:00")),
     "eod-run-by-hand-at-11": ("previous_reconcile_ok", "before_close", _edit(EOD, ran_at=f"{PREV}T11:00:00-05:00")),
+    "eod-a-second-document": ("previous_reconcile_ok", "unreadable", _second_document(EOD, code="RECONCILE_MISMATCH")),
     # block, latch, kill, off-file, suspended
+    "latch-a-second-document": (
+        "no_latch",
+        "unreadable",
+        _text(f"{LATCHES}/day", f'{{"key":"{PREV}"}}{{"key":"{DAY}"}}'),
+    ),
     "block": ("no_reconcile_block", "present", _text(BLOCK, '{"code":"X"}')),
     "block-a-dangling-link": ("no_reconcile_block", "present", _link(BLOCK)),
     "latch-unprotected": ("no_latch", "in_force", _text(f"{LATCHES}/unprotected", '{"key":"x","code":"U"}')),
@@ -698,7 +750,17 @@ RED: dict[str, tuple[str, str, Change]] = {
     "pager-another-schema": ("pager_passed_today", "unreadable", _pager(schema="x")),
     "pager-not-json": ("pager_passed_today", "unreadable", _text(PAGER, "accepted")),
     "pager-time-without-offset": ("pager_passed_today", "unreadable", _pager(ts=f"{DAY}T14:05:07")),
+    "pager-a-second-document": (
+        "pager_passed_today",
+        "unreadable",
+        _second_document(PAGER, **_channels(telegram="refused")),
+    ),
     # the serving gateway
+    "health-a-second-document": ("gateway_ready", "unreadable", _second_document(HEALTH, status="down")),
+    "health-lease-a-second-document": ("gateway_ready", "unreadable", _second_document(LEASE, token=None)),
+    "health-lease-not-json": ("gateway_ready", "unreadable", _text(LEASE, "{")),
+    "account-label-missing": ("gateway_ready", "account_missing", _rm(ACCOUNT)),
+    "account-label-named-twice": ("gateway_ready", "account_unreadable", _text(ACCOUNT, "QD_ACCOUNT_REF=a-b\n" * 2)),
     "health-missing": ("gateway_ready", "missing", _rm(HEALTH)),
     "health-stale": ("gateway_ready", "stale", lambda w: w.health(age=61)),
     "health-from-the-future": ("gateway_ready", "stale", lambda w: w.health(age=-6)),
@@ -712,6 +774,9 @@ RED: dict[str, tuple[str, str, Change]] = {
     # the bot, read again now
     "bot-no-line-today": ("bot_running", "not_reported", _journal({"event": "journal_created"})),
     "bot-yesterdays-line": ("bot_running", "not_reported", _journal({"event": "armed", "session": PREV})),
+    "bot-line-without-a-time": ("bot_running", "unreadable", _armed_line(ts=None)),
+    "bot-line-of-yesterdays-time": ("bot_running", "stale", _armed_line(ts=iso(epoch(PREV, "09:25:09")))),
+    "bot-line-from-the-future": ("bot_running", "stale", _armed_line(ts=iso(epoch(DAY, "09:40:06")))),
     "bot-journal-missing": ("bot_running", "unreadable", _rm(JOURNAL)),
     "bot-journal-a-link": ("bot_running", "unreadable", _link(JOURNAL)),
     "bot-reported-in-then-stopped": ("bot_running", "stopped", _stub("active", "")),
@@ -722,6 +787,7 @@ RED: dict[str, tuple[str, str, Change]] = {
     "window-check-timed-out": ("arm_window_check_passed", "failed", lambda w: w.check_unit("timeout", 0)),
     "window-check-never-ran": ("arm_window_check_passed", "not_run", lambda w: w.check_unit("success", 0, None)),
     "window-check-ran-yesterday": ("arm_window_check_passed", "not_run", lambda w: w.check_unit(day=PREV)),
+    "window-check-ran-before-0915": ("arm_window_check_passed", "too_early", lambda w: w.check_unit(at="09:14:59")),
     "window-check-skipped": ("arm_window_check_passed", "not_run", lambda w: w.check_unit("exec-condition", 0, None)),
     "window-check-no-answer": ("arm_window_check_passed", "unreadable", _stub(f"show.{CHECK_UNIT}", "")),
     "window-check-systemd-fails": ("arm_window_check_passed", "unreadable", _stub("show.fail", "")),
@@ -733,7 +799,13 @@ RED: dict[str, tuple[str, str, Change]] = {
     "pipeline-check-after-close-slot": ("pipeline_check_passed", "unreadable", _edit(PIPE, slot="after-close")),
     "pipeline-check-not-json": ("pipeline_check_passed", "unreadable", _text(PIPE, "{")),
     "pipeline-check-fails-not-a-number": ("pipeline_check_passed", "unreadable", _edit(PIPE, fails="0")),
+    "pipeline-check-a-second-document": ("pipeline_check_passed", "unreadable", _second_document(PIPE, fails=3)),
     # flat, and no working order
+    "flat-view-a-second-document": (
+        "account_flat",
+        "unreadable",
+        _second_document(FLAT, positions=1, working_orders=2),
+    ),
     "flat-view-missing": ("account_flat", "missing", _rm(FLAT)),
     "flat-view-stale": ("account_flat", "stale", _edit(FLAT, ts=iso(epoch(DAY, "09:38:59")))),
     "flat-view-not-json": ("account_flat", "unreadable", _text(FLAT, "0 0")),
@@ -760,6 +832,8 @@ RED: dict[str, tuple[str, str, Change]] = {
     "state-of-another-day": ("figures_match", "unreadable", lambda w: w.state(ny_date=PREV)),
     "state-stale": ("figures_match", "unreadable", lambda w: w.state(ts=iso(epoch(DAY, "09:38:00")))),
     "state-hash-malformed": ("figures_match", "unreadable", lambda w: w.state(grant_figures_sha256="abc")),
+    "state-two-documents-on-its-line": ("figures_match", "unreadable", _two_states),
+    "figures-and-state-not-read": ("figures_match", "unreadable", _no_figures_no_state),
     "state-granted-not-a-boolean": ("figures_match", "unreadable", lambda w: w.state(granted="yes")),
     # the images
     "image-differs": ("images_approved", "differ", _stub("image.cid-execution", OTHER_REF + "\n")),
@@ -775,6 +849,15 @@ RED: dict[str, tuple[str, str, Change]] = {
     "disk-garbage": ("disk_ok", "unreadable", _env(STUB_DF_GARBAGE="1")),
     "clock-off": ("clock_ok", "off", _chrony("0.100100000")),
     "clock-unsynchronised": ("clock_ok", "unsynchronised", _chrony("0.000000001", "Not synchronised")),
+    "clock-last-update-old": ("clock_ok", "old", _chrony(ago=7201)),
+    "clock-never-updated": ("clock_ok", "old", _chrony(ref="Thu Jan 01 00:00:00 1970")),
+    "clock-no-reference-time": (
+        "clock_ok",
+        "unreadable",
+        _stub("chrony", "System time     : 0.000012345 seconds slow of NTP time\nLeap status     : Normal\n"),
+    ),
+    "clock-reference-time-ahead": ("clock_ok", "unreadable", _chrony(ago=-6)),
+    "clock-reference-time-in-another-shape": ("clock_ok", "unreadable", _chrony(ref=f"{DAY} 14:30:00")),
     "clock-no-answer": ("clock_ok", "unreadable", _stub("chrony", None)),
     "clock-no-offset": ("clock_ok", "unreadable", _stub("chrony", "Leap status     : Normal\n")),
 }
@@ -790,6 +873,8 @@ ALSO: dict[str, tuple[str, ...]] = {
     "flat-view-missing": ("no_working_order",),
     "flat-view-stale": ("no_working_order",),
     "flat-view-not-json": ("no_working_order",),
+    "flat-view-a-second-document": ("no_working_order",),
+    "health-a-second-document": VIEW,
     "flat-view-of-an-old-broker-read": ("no_working_order",),
     "flat-view-of-a-read-in-the-future": ("no_working_order",),
     "flat-view-without-its-read-time": ("no_working_order",),
@@ -931,6 +1016,25 @@ def test_the_disk_limit_itself_is_enough(w: World) -> None:
 def test_the_clock_at_its_limit_is_in_tolerance(w: World) -> None:
     _chrony("0.100000000")(w)
     assert w.decide().rc == 0 and w.decision()["evidence"]["clock_ok"]["offset_ms"] == 100
+
+
+@pytest.mark.parametrize("ago", [0, 7200, -5])
+def test_chronys_last_update_up_to_two_hours_old_is_enough(w: World, ago: float) -> None:
+    _chrony(ago=ago)(w)
+    assert w.decide().rc == 0 and w.decision()["evidence"]["clock_ok"]["last_update_age_s"] == max(ago, 0)
+
+
+@pytest.mark.parametrize("day", ["01", " 1", "1"])
+def test_the_reference_time_is_read_with_the_day_in_two_digits_or_one(tmp_path: Path, day: str) -> None:
+    w = World(tmp_path, day="2026-12-01", prev="2026-11-30")
+    nights = [w.prev, w.day, "2026-12-02"]
+    _chrony(ref=f"Tue Dec {day} 14:30:00 2026")(w)
+    assert w.decide(STUB_CURL_ANSWER=calendar_answer(w.day, nights)).rc == 0
+
+
+def test_the_arm_window_check_counts_from_0915_on(w: World) -> None:
+    w.check_unit(at="09:15:00")
+    assert w.decide().rc == 0
 
 
 def test_the_deploy_lock_is_asked_for_not_looked_for(w: World) -> None:
@@ -1578,6 +1682,156 @@ def test_a_red_night_sends_no_request_and_one_message(w: World, case: str) -> No
     assert not (w.stub / "slept").exists(), "a red night is told at once, not at 09:59"
 
 
+# What the owner is told for an item: the words for what was MEASURED, by the value in the decision file (and, where one
+# value has two sources, by which of them it is). In force, not flat, a working order, do not match: only when read.
+MEASURED: dict[str, dict[str, str]] = {
+    "session_today": {"unreadable": "market calendar not readable", "over": "today's session is over"},
+    "previous_reconcile_ok": {
+        "not_ok": "previous session's reconcile not OK",
+        "before_close": "previous session's reconcile not OK (it ran before the close)",
+        "missing": "previous session's reconcile result missing",
+        "unreadable": "previous session's reconcile result not readable",
+    },
+    "no_reconcile_block": {"present": "reconcile block present", "unreadable": "reconcile block not readable"},
+    "no_latch": {"in_force": "a loss latch in force", "unreadable": "loss latches not readable"},
+    "no_kill": {"in_force": "kill switch in force", "unreadable": "kill folder not readable"},
+    "no_off_file": {"present": "entries off-file present", "unreadable": "entries off-file not readable"},
+    "not_suspended": {"present": "automatic arming suspended", "unreadable": "suspended marker not readable"},
+    "pager_passed_today": {
+        "failed": "pager check not passed today",
+        "missing": "pager check result missing",
+        "stale": "pager check result not of today",
+        "unreadable": "pager check result not readable",
+    },
+    "gateway_ready": {
+        "down": "gateway not ready",
+        "degraded": "gateway not ready",
+        "missing health": "gateway health file missing",
+        "stale health": "gateway health file old",
+        "unreadable health": "gateway health file not readable",
+        "degraded lease": "gateway lease not held",
+        "missing lease": "gateway lease file missing",
+        "stale lease": "gateway lease file old",
+        "unreadable lease": "gateway lease file not readable",
+        "account_missing": "account label missing",
+        "account_unreadable": "account label not readable",
+    },
+    "reconcile_clean": {
+        "unclean": "reconcile not clean",
+        "missing": "reconcile not known: health file missing",
+        "stale": "reconcile not known: health file old",
+        "unreadable": "reconcile not known: health file not readable",
+        "view_stale": "reconcile not known: broker view old",
+        "view_unproven": "reconcile not known: broker view not proven",
+    },
+    "bot_running": {
+        "stopped": "bot not running",
+        "not_reported": "bot has not reported today",
+        "stale": "bot report not of today",
+        "unreadable": "bot report not readable",
+    },
+    "arm_window_check_passed": {
+        "failed": "arm-window check not passed",
+        "not_run": "arm-window check not run today",
+        "too_early": "arm-window check run too early today",
+        "unreadable": "arm-window check not readable",
+    },
+    "pipeline_check_passed": {
+        "failed": "pre-open pipeline check not passed",
+        "not_run": "pre-open pipeline check not run today",
+        "unreadable": "pre-open pipeline check not readable",
+    },
+    "account_flat": {
+        "not_flat": "account not flat",
+        "missing": "flat view missing",
+        "stale": "flat view old",
+        "unreadable": "flat view not readable",
+        "view_stale": "flat not known: broker view old",
+        "view_unproven": "flat not known: broker view not proven",
+    },
+    "no_working_order": {
+        "working": "a working order",
+        "missing": "working orders not known: flat view missing",
+        "stale": "working orders not known: flat view old",
+        "unreadable": "working orders not known: flat view not readable",
+        "view_stale": "working orders not known: broker view old",
+        "view_unproven": "working orders not known: broker view not proven",
+    },
+    "figures_match": {
+        "differ": "figures and standing yes do not match",
+        "no_grant": "no standing yes",
+        "unreadable figures": "figures file not readable",
+        "unreadable state": "the control service could not be read",
+        "unreadable both": "figures file and control service not readable",
+        "unreadable yes": "standing yes not readable",
+    },
+    "images_approved": {
+        "differ": "running images not the approved ones",
+        "not_running": "a service not running",
+        "unreadable": "release files not readable",
+    },
+    "deploy_lock_free": {"held": "deploy lock held", "unreadable": "deploy lock not readable"},
+    "disk_ok": {"low": "disk space low", "unreadable": "disk space not readable"},
+    "clock_ok": {
+        "off": "clock out of tolerance",
+        "unsynchronised": "clock not synchronised",
+        "old": "clock not updated for over two hours",
+        "unreadable": "clock state not readable",
+    },
+}
+
+
+def item_words(*asked: str) -> list[str]:
+    """The shipped function alone, asked for `<item> <value> <from>`, one line each."""
+    text = (ROOT / "bin" / "qd-auto-arm").read_text()
+    body = text[text.index("item_words() {") :]
+    script = body[: body.index("\n}\n") + 3] + 'while read -r a b c; do item_words "$a" "$b" "$c"; done'
+    r = subprocess.run(
+        ["bash", "-c", script], input="\n".join(asked) + "\n", capture_output=True, text=True, check=True
+    )
+    return r.stdout.splitlines()
+
+
+def test_every_measured_value_has_its_own_words() -> None:
+    assert list(MEASURED) == list(ITEMS)
+    asked = [(f"{item} {value}", told) for item, values in MEASURED.items() for value, told in values.items()]
+    assert item_words(*(a for a, _ in asked)) == [told for _, told in asked]
+
+
+@pytest.mark.parametrize("value", ["not_measured", "invalid", "something_new", ""])
+def test_a_value_with_no_words_of_its_own_is_said_as_not_known(value: str) -> None:
+    told = item_words(*(f"{item} {value}" for item in ITEMS))
+    assert len(set(told)) == len(ITEMS) and all(t.endswith(" not known") for t in told), told
+
+
+CLAIMS = ("in force", "account not flat", "a working order", "do not match", "suspended", "present", "bot not running")
+
+
+@pytest.mark.parametrize("case", RED)
+def test_the_owner_is_told_what_was_measured(w: World, case: str) -> None:
+    """Every case of the table through the whole night: each red item in the words of the value the decision holds."""
+    item, value, change = RED[case]
+    change(w)
+    r = w.night()
+    evidence = w.decision()["evidence"]
+    want = []
+    for red in w.outcome()["reasons"]:
+        e = evidence[red]
+        words = MEASURED[red]
+        want.append(words.get(f"{e['value']} {e.get('from')}") or words[e["value"]])
+    body = r.telegram[0].split(" | ", 2)[1]
+    assert body == f"{DAY}: {'; '.join(want)}. Details: the day's decision and outcome files on the server."
+    if value in ("missing", "stale", "unreadable", "not_run", "not_reported"):
+        said = want[w.outcome()["reasons"].index(item)]
+        assert not any(c in said for c in CLAIMS if c != "suspended" or said != "suspended marker not readable"), said
+
+
+def test_a_switch_that_cannot_be_read_before_the_request_is_not_called_in_force(w: World) -> None:
+    _before_request("rm -r SRV/control")(w)
+    r = w.night()
+    assert "stopped right before the request; kill folder not readable. Details" in r.telegram[0]
+
+
 def test_the_message_names_the_red_items_in_fixed_words_and_nothing_else(w: World) -> None:
     w.put(BLOCK, json.dumps({"code": "ZZZQ", "n": 123.45}))
     w.edit(FLAT, positions=1, note="PA3ZZZ000042")
@@ -1703,12 +1957,12 @@ ITEM_WORDS = {
     "pager-telegram-unreachable": ("pager_passed_today", "pager check not passed today"),
     "health-down": ("gateway_ready", "gateway not ready"),
     "reconcile": ("reconcile_clean", "reconcile not clean"),
-    "bot-no-line-today": ("bot_running", "bot not running"),
+    "bot-reported-in-then-stopped": ("bot_running", "bot not running"),
     "window-check-failed": ("arm_window_check_passed", "arm-window check not passed"),
     "pipeline-check-failed": ("pipeline_check_passed", "pre-open pipeline check not passed"),
     "a-position": ("account_flat", "account not flat"),
     "a-working-order": ("no_working_order", "a working order"),
-    "no-standing-yes": ("figures_match", "figures and standing yes do not match"),
+    "grant-hash-differs": ("figures_match", "figures and standing yes do not match"),
     "image-differs": ("images_approved", "running images not the approved ones"),
     "deploy-running": ("deploy_lock_free", "deploy lock held"),
     "disk-low": ("disk_ok", "disk space low"),
@@ -1741,9 +1995,9 @@ OTHER_WORDS: dict[str, tuple[str, Change]] = {
 
 def test_the_table_of_reasons_is_whole() -> None:
     text = (ROOT / "bin" / "qd-auto-arm").read_text()
-    body = text[text.index("words() {") : text.index("# tell <reasons...>")]
+    body = text[text.index("\nwords() {") : text.index("# tell <reasons...>")]
     named = dict(re.findall(r'^ {4}([a-z_]+)\) echo "([^"]+)" ;;$', body, re.M))
-    assert named == {**{i: t for i, t in ITEM_WORDS.values()}, **{r: t for r, (t, _) in OTHER_WORDS.items()}}
+    assert named == {r: t for r, (t, _) in OTHER_WORDS.items()}, "the items' words are by what was measured (MEASURED)"
     assert [i for i, _ in ITEM_WORDS.values()] == list(ITEMS)
 
 
@@ -1826,6 +2080,11 @@ NOT_CONFIRMED: dict[str, Night] = {
     "other-figures": {"night": ARMED, "grant_figures_sha256": "f" * 64},
     "another-day": {"night": ARMED, "ny_date": PREV},
     "a-stale-answer": {"night": ARMED, "ts": iso(epoch(DAY, "09:40:00"))},
+    "the-night-of-another-day": {"night": {**ARMED, "ny_date": PREV}},
+    "a-night-without-a-day": {"night": {**ARMED, "ny_date": None}},
+    "its-own-word-says-pending": {"night": ARMED, "outcome": "pending"},
+    "its-own-word-says-did-not-arm": {"night": ARMED, "outcome": "did_not_arm"},
+    "its-own-word-is-no-word": {"night": ARMED, "outcome": 7},
 }
 
 
@@ -1958,6 +2217,55 @@ def test_the_time_lost_after_the_confirmation_takes_it_away(w: World) -> None:
     assert not w.confirm_path.exists() and w.outcome()["outcome"] == "not_established" and r.fail == 1
 
 
+@pytest.mark.parametrize("over", [{"outcome": "taken"}, {}], ids=["taken", "no-word"])
+def test_the_apis_own_word_taken_or_left_out_does_not_stop_the_confirmation(w: World, over: Night) -> None:
+    green_night(w)
+    w.state("sent", night={**ARMED, "judged": False}, **over)
+    w.night()
+    assert w.confirm_path.exists() and w.outcome()["outcome"] == "armed_confirmed"
+
+
+@pytest.mark.parametrize("night", [ARMED, WITHDRAWN, REFUSED], ids=["armed", "withdrawn", "refused"])
+@pytest.mark.parametrize("day", [PREV, None, "2026-12-29"])
+def test_a_night_of_another_day_establishes_nothing(w: World, night: Night, day: str | None) -> None:
+    green_night(w, late={**night, "ny_date": day}, sent={**ARMED, "judged": False})
+    w.night()
+    assert w.outcome()["outcome"] == "not_established"
+
+
+# ---- one document a file: a second one after the first makes it unreadable, wherever it is read back
+
+
+@pytest.mark.parametrize(
+    "what", ["decision", "state-at-the-confirmation", "state-at-the-outcome", "outcome", "confirmation"]
+)
+def test_a_second_document_makes_what_the_night_reads_back_unreadable(w: World, what: str) -> None:
+    green_night(w)
+    if what == "decision":
+        assert w.decide().rc == 0
+        w.decision_path.write_text(w.decision_path.read_text() * 2)
+        w.night()
+        assert w.outcome()["reasons"] == ["decision_unreadable"] and w.calls("auto-arm-request") == 0
+    elif what.startswith("state"):
+        p = w.stub / ("out.auto-arm-state.sent" if "confirmation" in what else "out.auto-arm-state.late")
+        p.write_text(p.read_text().strip() + p.read_text())
+        w.night()
+        assert w.outcome()["outcome"] == "not_established"
+        assert w.confirm_path.exists() == ("outcome" in what)
+    elif what == "outcome":
+        w.night()
+        p = w.marks / f"{DAY}.outcome"
+        p.write_text(p.read_text() * 2)
+        assert w.run("qd-auto-arm", "stopped").fail == 1, "no outcome that can be read"
+    else:
+        w.night()
+        (w.marks / f"{DAY}.outcome").unlink()
+        w.confirm_path.write_text(w.confirm_path.read_text() * 2)
+        w.clock("10:00:00")
+        w.night()
+        assert w.outcome()["outcome"] == "not_established"
+
+
 # ---- the outcome is read from the api after its deadline, never taken from the request's answer
 
 
@@ -1985,26 +2293,23 @@ def test_an_answer_that_is_not_the_requesters_is_unknown_and_decides_nothing(w: 
 
 
 NOT_ON_RECORD: Night = {"judged": True}
-MANY = [f"CODE_{c}" for c in "ABCDEFG"]
-LONGEST = "A" + "B" * 47
+MANY = "SETTINGS_CHANGED KILL_IN_FORCE DECISION_RED DECISION_STALE FIGURES_CHANGED NO_GRANT AUDIT_BROKEN".split()
 CODES: dict[str, tuple[Any, str, list[str], int, bool]] = {
     "one": (["SETTINGS_CHANGED"], " (SETTINGS_CHANGED)", ["SETTINGS_CHANGED"], 0, False),
-    "five": (MANY[:5], " (CODE_A, CODE_B, CODE_C, CODE_D, CODE_E)", MANY[:5], 0, False),
-    "seven": (MANY, " (CODE_A, CODE_B, CODE_C, CODE_D, CODE_E, 2 more)", MANY[:5], 2, False),
-    "longest": ([LONGEST], f" ({LONGEST})", [LONGEST], 0, False),
-    "too-long": ([LONGEST + "B"], " (unreadable reason)", [], 0, True),
-    "one-letter": (["A"], " (unreadable reason)", [], 0, True),
-    "good-and-bad": (
-        ["KILL_IN_FORCE", "zzzq 123.45"],
-        " (KILL_IN_FORCE, unreadable reason)",
-        ["KILL_IN_FORCE"],
-        0,
-        True,
-    ),
-    "two-lines": (["KILL\nZZZQ 123.45"], " (unreadable reason)", [], 0, True),
-    "a-line-end": (["KILL_IN_FORCE\n"], " (unreadable reason)", [], 0, True),
-    "not-words": ([7, None, {"a": "ZZZQ"}], " (unreadable reason)", [], 0, True),
-    "not-a-list": ("KILL_IN_FORCE", " (unreadable reason)", [], 0, True),
+    "five": (MANY[:5], f" ({', '.join(MANY[:5])})", MANY[:5], 0, False),
+    "seven": (MANY, f" ({', '.join(MANY[:5])}, 2 more)", MANY[:5], 2, False),
+    "a-code-nobody-lists": (["SOMETHING_NEW"], " (other reason)", [], 0, True),
+    "a-symbol": (["ZZZQ"], " (other reason)", [], 0, True),
+    "an-account-number": (["PA3ZZZ000042"], " (other reason)", [], 0, True),
+    "a-contract": (["ZZZQ261231C00500000"], " (other reason)", [], 0, True),
+    "a-part-of-a-listed-code": (["SETTINGS"], " (other reason)", [], 0, True),
+    "two-listed-codes-in-one": (["KILL_IN_FORCE SETTINGS_CHANGED"], " (other reason)", [], 0, True),
+    "good-and-bad": (["KILL_IN_FORCE", "zzzq 123.45"], " (KILL_IN_FORCE, other reason)", ["KILL_IN_FORCE"], 0, True),
+    "two-lines": (["KILL\nZZZQ 123.45"], " (other reason)", [], 0, True),
+    "a-line-end": (["KILL_IN_FORCE\n"], " (other reason)", [], 0, True),
+    "not-words": ([7, None, {"a": "ZZZQ"}], " (other reason)", [], 0, True),
+    "not-a-list": ("KILL_IN_FORCE", " (other reason)", [], 0, True),
+    "empty-text": ([""], " (other reason)", [], 0, True),
     "none": ([], "", [], 0, False),
     "null": (None, "", [], 0, False),
 }
@@ -2019,7 +2324,7 @@ def _answered(w: World, codes: Any) -> None:
 def test_the_refusals_codes_are_told_logged_and_recorded_and_nothing_else_of_them_is_copied(
     w: World, case: str
 ) -> None:
-    codes, told, kept, more, unreadable = CODES[case]
+    codes, told, kept, more, other = CODES[case]
     green_night(w, late=REFUSED)
     _answered(w, codes)
     r = w.night()
@@ -2028,7 +2333,7 @@ def test_the_refusals_codes_are_told_logged_and_recorded_and_nothing_else_of_the
     assert f"the requester answered: refused{told} (the outcome" in r.out
     doc = w.outcome()
     assert doc["reasons"] == ["request_refused"] and doc["request_codes"] == kept
-    assert (doc["request_codes_more"], doc["request_codes_unreadable"]) == (more, unreadable)
+    assert (doc["request_codes_more"], doc["request_codes_other"]) == (more, other)
     everything = r.out + line + "".join(p.read_text() for p in w.marks.iterdir())
     assert "ZZZQ" not in everything and "123.45" not in everything
     assert (r.rc, r.ok, r.fail) == (0, 1, 0) and len(w.night().telegram) == 1
@@ -2049,6 +2354,61 @@ def test_the_codes_are_not_put_to_another_reason(w: World) -> None:
     assert w.outcome()["reasons"] == ["not_taken"] and "SETTINGS_CHANGED" not in r.telegram[0]
 
 
+# Where each service names the codes it can refuse with. Every word of a code's shape in these files counts, less the
+# few that are no code of a refusal: rather one too many known here than one that is not.
+CODE_SOURCES: dict[str, tuple[str, ...]] = {
+    "quantdesk-api": tuple(
+        f"src/quantdesk_api/{m}.py"
+        for m in ("standing", "standing_yes", "control", "desk", "security", "app", "errors", "suspended")
+    ),
+    "quantdesk-core": ("src/quantdesk_core/safety.py",),
+    "quantdesk-execution": ("src/quantdesk_execution/auto_arm/*.py",),
+}
+NO_CODE = {
+    "GET",
+    "PA",
+    "REASON",
+    "EFFECT_APPLIED",
+    "DROP",
+    "KILLS",
+}  # an http verb, a prefix, a field, a record kind, a word
+PINNED = json.loads((ROOT / "tests" / "fixtures" / "arm-codes.json").read_text())
+
+
+def codes_in(root: Path, patterns: tuple[str, ...]) -> set[str]:
+    files = [f for p in patterns for f in sorted(root.glob(p))]
+    assert len(files) >= len(patterns), f"{root}: a source file is gone; look where its codes went"
+    found = {n.value for f in files for n in ast.walk(ast.parse(f.read_text())) if isinstance(n, ast.Constant)
+             if isinstance(n.value, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*[A-Z0-9]", n.value)}  # fmt: skip
+    return {c for c in found if not c.startswith("QD_")} - NO_CODE
+
+
+def known_codes() -> set[str]:
+    lib = (ROOT / "bin" / "qd-lib.sh").read_text()
+    return set(re.search(r'^QD_ARM_CODES="([^"]*)"$', lib, re.M)[1].split())  # type: ignore[index]
+
+
+@pytest.mark.parametrize("service", CODE_SOURCES)
+def test_the_host_knows_every_code_the_services_can_refuse_with(service: str) -> None:
+    """Against the list pinned here from the service's source at the commit named beside it."""
+    assert set(PINNED[service]["codes"]) - known_codes() == set()
+
+
+@pytest.mark.parametrize("service", CODE_SOURCES)
+def test_the_host_knows_every_code_in_the_services_source_beside_this_checkout(service: str) -> None:
+    """The source itself, when it is there: QD_TEST_SRC_<SERVICE>, or the folder of its name beside this repository.
+    This repository's CI has neither, so whoever changes a service's codes runs it (docs/runbooks/auto-arm.md)."""
+    root = Path(os.environ.get(f"QD_TEST_SRC_{service.split('-')[1].upper()}", ROOT.parent / service))
+    if not root.is_dir():
+        pytest.skip(f"no source of {service} beside this checkout: only the pinned list was checked")
+    assert codes_in(root, CODE_SOURCES[service]) - known_codes() == set()
+
+
+def test_no_listed_code_can_be_a_symbol_or_a_number_and_none_is_listed_without_a_source() -> None:
+    assert known_codes() == {c for s in PINNED.values() for c in s["codes"]}
+    assert all(not re.search(r"\d{5}", c) for c in known_codes())
+
+
 @pytest.mark.parametrize("second", ["kept", "spoiled"])
 def test_the_codes_outlive_a_restart_and_are_checked_again_when_read(w: World, second: str) -> None:
     """The unit dies after the answer and before the outcome: the next start tells the codes from the night's mark."""
@@ -2059,11 +2419,11 @@ def test_the_codes_outlive_a_restart_and_are_checked_again_when_read(w: World, s
         (w.marks / f"{DAY}.{name}").unlink()
     if second == "spoiled":
         mark = w.marks / f"{DAY}.request"
-        mark.write_text(mark.read_text().replace("SETTINGS_CHANGED", "zzzq 123.45"))
+        mark.write_text(mark.read_text().replace("SETTINGS_CHANGED", "ZZZQ_NEW"))
     r = w.night()
     assert w.calls("auto-arm-request") == 1 and len(r.telegram) == 2, "this test took the message's mark away"
     told = "(SETTINGS_CHANGED)" if second == "kept" else "arm request refused. Details"
-    assert told in r.telegram[1] and "zzzq" not in r.telegram[1] + json.dumps(w.outcome())
+    assert told in r.telegram[1] and "ZZZQ" not in r.telegram[1] + json.dumps(w.outcome())
 
 
 LET_GO = {**ARMED, "armed": False}
