@@ -9,6 +9,8 @@ under its table or paragraph says what it said before and why. The section numbe
 **Changed again the same day** by the owner's second answer on a database that fails while a trade is open (the rule
 comes from pull request 189, part 1): F5, section 5, the drill of section 9 and item f. Those notes say "Changed 25 Dec,
 second answer".
+**Changed 26 Dec 2026** by the owner's decisions on lines d, g and i (an extra outside alarm; a new scoring record). Those
+notes say "Changed 26 Dec".
 The decision record is D-035, `docs/decisions/D-035-automatic-paper-arming.md`, in its own pull request.
 
 Code references are repo-relative, at each repository's `integration` branch on 25 Dec 2026 (api `20a44ed`,
@@ -207,7 +209,7 @@ read in the code.
 | F8 | After a restart: open trade protected, exits run once the old lease has expired (F2), **loss limits still counted** from the day's journalled arming record, no new entry until the owner | rig: unarmed, a loss past the limits tripped nothing |
 | F9 | A flatten that does not fill puts the stop back between tries. It already does in the normal case. **No build** | read: stop back after 10 s. The earlier rig figure (299 s) was not run again |
 | F10 | A reboot never leaves a trade unmanaged without a waking page. Covered by F6, F11, the one-trade cap in execution, and a drill | read: the clone's session is not started again, and nothing installed notices |
-| F11 | One check outside the host, which receives one ping a night, the final outcome (armed, red or closed day); silence is then the only alarm | read: the pager check's own failure pages nobody. The outside project is full |
+| F11 | One check outside the host, which receives one ping a night, the final outcome (armed, red or closed day); silence is then the only alarm. **It is an extra alarm: no existing job loses its own** (changed 26 Dec) | read: the pager check's own failure pages nobody. The outside project is full, so it needs room first |
 | F12 | Job containers that share an address never start together: never start a group of timers together | seen on 24 Dec: `Address already in use` |
 
 By the owner's rule (the decision record, item 9), he gives the standing yes only when every item of this table is
@@ -230,7 +232,7 @@ new code. No item is called proven to meet a date.
   re-posted, and whether and when it sold; the night's report shows it. (c) Whether an exit is still open with nothing
   sent is read from the durable intent and the outbox's orders, never from results held in memory, which a restart
   rebuilds from `rejected` rows only (`gateway.py:445-462`). Test: hold an exit, restart, re-post it; it sells exactly
-  once. (d) The **judging** of a held exit is the owner's, in the amendment of QD-EXP-0004. Proposed: an exit that was
+  once. (d) The **judging** of a held exit is the owner's, in the new scoring record (section 7, trap 3; changed 26 Dec). Proposed: an exit that was
   held and then sold is listed in the report, and one held for longer than a limit of his choosing makes the night not
   clean. F6 must be proven before F1 counts as proven: with the clone as the only re-sender, a dead clone leaves a held
   exit unsent until F6 acts. Confirmed by a second reading and by a run.
@@ -294,7 +296,9 @@ new code. No item is called proven to meet a date.
   live in execution. Not proven: what a container does when the boot secrets render failed (see "Not checked by
   anyone"). Confirmed by a second reading.
 - **F11.** Kept. The outside project holds 20 checks and is full by the owner's decision of 20 Dec (infra
-  `monitoring/healthchecks.md:30-43`): one must be freed. **Pending owner.** The rule for the ping is under "New items".
+  `monitoring/healthchecks.md:30-43`). **Changed 26 Dec, the owner's decision:** said "one must be freed". No alarm is
+  taken from an existing job; the project gets room for an additional one first, which is the owner's step. Until the
+  new alarm exists and has been seen to ring, F11 is not proven. The rule for the ping is under "New items".
 - **F12.** Said "wait for each other". The cause is one fixed address per job service (infra
   `compose/qd-execution.yaml:125`) together with a stopped timer that fires at once when it is started. The installer
   enables every timer with an immediate start, and restarts Docker, the proxy and the tunnel
@@ -433,9 +437,10 @@ requester, not the api, judging green (P3).
    line** for it.
 3. **Scoring.** QD-EXP-0004 counts only the owner's own arming, so an automatic one scores `fail`
    (`arm_not_from_owner`). The scorer also knows a single execution digest, so the digest of a new build has to be
-   **added** to it before Monday's score. The record is amended in place, by a change the owner merges that says what
-   was already seen, and accepted **before** the first automatic arming, together with `qd-rehearsal`'s actor query and
-   the scorer. Failing tests are up (research pull request 40).
+   **added** to it before Monday's score. **QD-EXP-0004 is not edited.** A new record, linked to it, says what data had
+   already been seen and how an automatic night is scored. It is accepted **before** the first automatic arming,
+   together with `qd-rehearsal`'s actor query and the scorer's part, which has to know the new record. Failing tests are
+   up (research pull request 40). Changed 26 Dec.
 4. **Monday's span is open since Wed 23 Dec 16:00.** Any execution disarm, lost page or new journal this weekend counts
    in Monday's score. A weekend deploy must not cause one.
 5. **Rules that say the owner arms each session:** the full list, by repository, file and line, is the table "Rules this
@@ -465,6 +470,8 @@ requester, not the api, judging green (P3).
   `AGENTS.md:29-31`). So the amendment says what was already seen, and the owner merges it. A new record instead would
   need scorer work (the experiment id is fixed in research `src/quantdesk_research/rehearsal/armed.py:29`). The digest
   lists are `armed.py:277, 462`; the actor query is infra `bin/qd-rehearsal:652-655`. Confirmed by a second reading.
+  **Changed 26 Dec, the owner's decision:** the record is not amended in place. The new record and its scorer work are
+  made, and the old record stays as it was read.
 - **Trap 5.** Named only some places. The list is complete in the decision record.
 - **Trap 6.** Said "09:40 to 16:00 is more than 6.1 hours". The window opens at 09:48. The example config holds 8 hours
   (api `config/api.example.json:18`); the host's value is unknown.
@@ -572,8 +579,10 @@ Each of steps 4, 5 and 6 waits until the one before it is on its branch.
 ## Open for the owner
 
 The decision record D-035 says that the owner accepts the limits listed here, as this section stands at the commit he
-merges. He may strike any line here first. Lines d, g and i are defaults, each with its cost. Lines a, b, c, e, f, h, j,
-k, l and m carry his answers of 25 Dec 2026.
+merges. He may strike any line here first. Lines a, b, c, e, f, h, j, k, l and m carry his answers of 25 Dec 2026, lines d,
+g and i his decisions of 26 Dec 2026. **Limits found later,** in the test nights of 25 and 26 Dec, are put to him in one
+list of their own. None of them is accepted by this page: each is cured, or carries his answer here, before he gives the
+standing yes.
 
 - **a. Answered by the owner, 25 Dec 2026: "Yes, accept it".** After a restart of the order service in the middle of a
   sale a position can be without its stop for about two minutes. Measured offline: up to 118 s; longer, and paged, while
@@ -584,7 +593,8 @@ k, l and m carry his answers of 25 Dec 2026.
   must explain it.
 - **c. Answered by the owner, 25 Dec 2026: "Yes, keep the rule".** The bars rule stays: one failed read of the stock
   bars closes an open trade, as the lab does. Cost: a healthy trade can be closed early.
-- **d.** One class of stop: until the owner. Cost: every disarm, a day-loss limit included, ends the automatic nights
+- **d. Confirmed by the owner, 26 Dec 2026: keep it as designed.** One class of stop: until the owner. Any disarm, the
+  daily loss limit included, keeps the system off until he switches it on again. Cost: every disarm, a day-loss limit included, ends the automatic nights
   until he switches on again; some nights are lost for a small cause. (This is decision 3 of the record: striking it
   here means changing the record too.)
 - **e. Answered by the owner, 25 Dec 2026: "Only for danger".** At night his phone rings only when a trade is open and
@@ -611,16 +621,18 @@ k, l and m carry his answers of 25 Dec 2026.
     built. This answer replaces it. Two must-hold items that rested on him waking are struck: the steps for closing by
     hand in his hands, and the page shown to wake his phone. The plain f2 is not what is built: without a cut-off it can
     end with no stop (F5).
-- **g.** One of the 20 outside checks is freed for the outcome ping. Cost: the job that loses its check can fail to
-  start without an alarm from outside.
+- **g. Decided by the owner, 26 Dec 2026: struck.** Said "one of the 20 outside checks is freed for the outcome ping".
+  No outside alarm is taken from an existing job. The night's result gets its own, additional alarm. This is must-hold
+  item F11: without that alarm there is no standing yes.
 - **h. Answered by the owner, 25 Dec 2026: what counts as a clean first night.** His rule: if the first night is clean, later nights use the
   normal rules; if it is not, the system stays off until he switches it on again. Clean means, as he confirmed: the night
   ended flat, the end-of-day reconcile is clean, a stop was resting at the broker before any exit, no disarm, no kill,
   no lost page. A night with no trade is neither, as he confirmed: the one-contract mode stays on for the next night,
   with no new switch-on. The system applies this itself.
-- **i.** The scoring record QD-EXP-0004 is amended in place, by a change he merges that says what was already seen.
-  Cost: a pre-registered record changes after data of its span was read; the other way, a new record, needs scorer work
-  before Monday. The same amendment says how a held exit is judged (F1); that is his to set.
+- **i. Decided by the owner, 26 Dec 2026: a new record.** Said "QD-EXP-0004 is amended in place". It is not edited. A
+  new record, linked to it, says what data had already been seen, how an automatic night and the one-contract night are
+  scored, and how a held exit is judged (F1). It and the scorer's part are accepted before the first automatic arming.
+  If they are not ready by the deadline, that night stays off. Cost: scorer work before Monday.
 - **j. Answered by the owner, 25 Dec 2026: "Yes, all three", for the first nights.** No retry job for the pager check on
   Monday. Cost: one failed 09:05 New York check costs that night.
 - **k. Answered by the owner, 25 Dec 2026: a first night with no trade.** An armed night can stay green and pass
