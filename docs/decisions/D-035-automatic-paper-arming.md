@@ -26,7 +26,8 @@ The design is [../design/auto-arm.md](../design/auto-arm.md) (pull request 185; 
    yes from the owner. He gives that yes once, with his one-time code. Nobody arms by hand. There is no nightly or
    weekly renewal.
 2. **Only when every check is green and fresh.** If any check is red, stale or cannot be read, it does not arm that
-   night, and it tells the owner's phone.
+   night, and it tells the owner's phone. Missing or stale live market data is such a red check (his rule of
+   26 Dec 2026).
 3. **One class of stop.** After any fault, kill, disarm or loss limit it stays off until the cause is fixed and the
    owner switches it on again. There is no "off for today only". A night that only failed to arm under item 2 is not
    such a stop: he gets one message, and the next night is checked afresh. A red check that comes from a real fault
@@ -52,8 +53,8 @@ The design is [../design/auto-arm.md](../design/auto-arm.md) (pull request 185; 
    proven. They are the ones its section 4 names, the new scoring record and the scorer's part among them. The first automatic night is planned for the session of Monday 28 December 2026. If any item is not proven
    by 17:30 Sydney time that day (01:30 New York time), the system stays off that night, because he has not given the
    yes or has withdrawn it, and the
-   first automatic night moves to the next session for which every item is proven, with no new decision by the
-   owner. No item is called proven to meet a date.
+   first automatic night moves to the next session for which every item is proven, with no new decision
+   record: he gives the standing yes then. No item is called proven to meet a date.
 10. **At night his phone rings only for danger.** It rings only when a trade is open and the system cannot protect or
     close it. Every other message, "did not arm" among them, is still sent, without sound, and he reads it in the
     morning. A page of the highest priority that cannot be delivered still stops new entries (the owner's answer of
