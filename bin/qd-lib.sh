@@ -809,6 +809,17 @@ qd_ny_now() {
   QD_NY_EPOCH="${BASH_REMATCH[5]}"
 }
 
+# qd_arm_folders: the folders the requester's container mounts, made before it starts: a folder Docker has to make is
+# root's, and the requester (uid 10020) could not write its once-a-night mark in it. The parent is root's, so nobody
+# can put a link in the way. Fails when one cannot be made.
+qd_arm_folders() {
+  local own="$QD_ARM_DIR/requester"
+  [[ ! -L "$QD_ARM_DIR" && ! -L "$QD_ARM_DECISIONS" && ! -L "$own" ]] || return 1
+  install -d -m 0755 "$QD_ARM_DIR" "$QD_ARM_DECISIONS" 2>/dev/null || return 1
+  install -d -m 0700 "$own" 2>/dev/null || return 1
+  chown 10020:10020 "$own" 2>/dev/null
+}
+
 # qd_arm_state <folder of the helpers>: one read of the api's view of the standing yes and of tonight, made by the
 # requester's container with its own key (root holds no api key). Prints the one JSON line it printed, or nothing and
 # fails. The line is judged by its reader (fresh, today's, the fields it needs); nothing of it is believed here.
@@ -816,10 +827,12 @@ qd_ny_now() {
 #    "granted":bool,"granted_at":"<when the standing yes was given>"|null,"grant_figures_sha256":"<64 hex>"|null,
 #    "night":{"attempted":bool,"refused":bool,"armed":bool,"taken":bool,"judged":bool},
 #    "outcome":"pending"|"taken"|"did_not_arm"}      (outcome may be left out; given, it must agree with night)
+# (granted_at left out ends no marker: qd_arm_marker_over.)
 qd_arm_state() {
   local out
+  qd_arm_folders || return 1
   timeout -k 2 10 docker rm -f qd-execution-auto-arm-state >/dev/null 2>&1 </dev/null || true
-  out=$(timeout -k 5 60 "$1/qd-job" execution auto-arm-state auto-arm auto-arm-state 2>/dev/null </dev/null) || return 1
+  out=$(timeout -k 5 60 "$1/qd-job" execution auto-arm-state auto-arm state 2>/dev/null </dev/null) || return 1
   out=$(printf '%s\n' "$out" | sed -n '$p')
   [[ "$out" == "{"*"}" && ${#out} -le 2000 ]] || return 1
   printf '%s\n' "$out"

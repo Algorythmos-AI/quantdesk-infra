@@ -38,6 +38,7 @@ services:
       TZ: UTC
       QD_DATA: /data                           # the policy is read from <QD_DATA>/policy/accounts.json
       QD_CONTROL: /control
+      QD_AUTO_ARM_DECISIONS: /decisions        # root's confirmation of an automatic arming; unset, none is ever valid
       QD_DB_HOST: postgres
       QD_DB_NAME: quantdesk
       QD_DB_USER: qd_execution
@@ -64,6 +65,7 @@ services:
       - /srv/quantdesk/execution:/data          # outbox and journal (fsynced); /data/armed is the armed marker
       - /srv/quantdesk/policy:/data/policy:ro   # accounts.json, written by the owner (docs/architecture.md)
       - /srv/quantdesk/control:/control         # kill files (core's kill module); execution writes them too
+      - /srv/quantdesk/auto-arm/decisions:/decisions:ro   # root's nightly decision and confirmation (qd-auto-arm)
     stop_grace_period: 60s
     mem_limit: 512m
     cpus: 1.0
@@ -125,6 +127,38 @@ services:
       qd-internal: {ipv4_address: 172.30.0.32}
       qd-engines: {}
 
+  auto-arm:
+    # The requester of the night's automatic paper arming (docs/runbooks/auto-arm.md). Started by qd-auto-arm alone, as a
+    # one-shot `run` by name: never by `up` (the profile) and never again by Docker (restart "no"). `request` sends the
+    # night's one request, inside 09:48 to 09:55 New York and once (its own mark, in /state); `state` prints the api's
+    # view; with neither it prints its usage. One key of its own, one route to the api, and no way out: its address is
+    # in no proxy rule, and it has no database, no broker key, no kill folder and none of execution's files.
+    <<: *hardening
+    profiles: [jobs]
+    restart: "no"
+    image: ${QD_IMAGE_EXECUTION:-ghcr.io/algorythmos-ai/quantdesk-execution:not-deployed}
+    entrypoint: ["python", "-I", "-m", "quantdesk_execution.auto_arm"]
+    user: "10020:10020"
+    env_file:                                  # QD_ACCOUNT_REF, as for execution (D-032)
+      - {path: /srv/quantdesk/owner/execution/account.env, required: false}
+    environment:
+      TZ: UTC
+      QD_API_URL: http://api:8000
+      QD_AUTO_ARM_KEY_ID: auto-arm             # the id the api's ingest keys and scopes name this key by
+      QD_AUTO_ARM_DECISIONS: /decisions
+      QD_AUTO_ARM_STATE: /state
+    secrets:
+      - {source: qd_auto_arm_key, target: qd_auto_arm_key}
+    volumes:
+      - /srv/quantdesk/auto-arm/decisions:/decisions:ro
+      - /srv/quantdesk/auto-arm/requester:/state   # its own once-a-night mark; made by qd-lib.sh's qd_arm_folders
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 100
+    healthcheck: {disable: true}   # the image HEALTHCHECK reads the health document only `serve` writes
+    networks:
+      qd-internal: {ipv4_address: 172.30.0.33}
+
 networks:
   qd-internal: {external: true}
   qd-engines: {external: true}
@@ -142,3 +176,4 @@ secrets:
   qd_pushover_app_token: {file: /run/quantdesk/secrets/execution/qd_pushover_app_token}
   qd_pushover_user_key: {file: /run/quantdesk/secrets/execution/qd_pushover_user_key}
   qd_hc_ping_key: {file: /run/quantdesk/secrets/execution/qd_hc_ping_key}
+  qd_auto_arm_key: {file: /run/quantdesk/secrets/execution/qd_auto_arm_key}

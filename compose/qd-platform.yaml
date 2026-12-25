@@ -81,6 +81,7 @@ services:
       QD_API_SCOPES: /data/config/scopes.json
       QD_API_READINESS: /data/config/readiness.json      # owner-maintained; absent = GET /readiness 404 NO_READINESS
       QD_API_CALENDAR_URL: http://market-data:8081/calendar   # relayed for GET /calendar over qd-internal, no proxy
+      QD_API_ARM_DECISIONS: /auto-arm/decisions          # root's nightly arming decision, which the api judges itself
       QD_PROXY_URL: http://egress-proxy:3128   # core: a host name (it refuses numeric hosts)
       HTTPS_PROXY: http://172.30.0.2:3128      # other libraries
       NO_PROXY: localhost,127.0.0.1,postgres,console,execution,market-data,gap-hunter,options-clone,172.30.0.0/16
@@ -96,6 +97,7 @@ services:
     volumes:
       - /srv/quantdesk/api:/data                # /data/config holds api.json, scopes.json, readiness.json and the Access JWKS
       - /srv/quantdesk/control:/control         # kill files (core's kill module: /control/ROOT, /control/<engine>)
+      - /srv/quantdesk/auto-arm/decisions:/auto-arm/decisions:ro   # written by root (qd-arm-decide), read here
     depends_on:
       postgres: {condition: service_healthy}
     mem_limit: 512m

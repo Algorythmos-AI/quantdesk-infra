@@ -39,7 +39,9 @@
 # (`qd-auto-arm stopped`); a host that is down gives silence. The check's NAME is a setting, not a new check of this
 # repo: the line QD_AUTO_ARM_CHECK=<slug> in the root-owned file `auto-arm` beside the paging file. Without a valid
 # name there is no ping and the unit fails (qd-alert@ pages a failed unit). Exit 0 only when the success ping was due
-# and healthchecks.io took it.
+# and healthchecks.io took it, with one exception for a host that is not set up yet: with no `auto-arm` file at all, a closed
+# day, and a did_not_arm whose message was accepted, end with exit 0 too (ping "not_set_up"). Installed before the api,
+# the order service and the owner's yes are there, a night is one message and no page. An arming is never quiet that way.
 #
 # A red decision is final for the night: started again, the unit reads it and does not measure again. No argument but
 # `stopped`, no switch, and no setting from the environment.
@@ -72,10 +74,10 @@ OUTCOME_EVERY=15
 
 # ---- the outside check's name: a setting in a root-owned file, read when a ping is due
 CHECK=""
+setting="$(dirname "$QD_PAGING")/auto-arm"
 check_name() {
-  local f line
+  local f="$setting" line
   CHECK=""
-  f="$(dirname "$QD_PAGING")/auto-arm"
   [[ -f "$f" && ! -L "$f" && -r "$f" ]] || return 1
   line=$(sed -n 's/^QD_AUTO_ARM_CHECK=//p' "$f" 2>/dev/null | sed -n '$p') || return 1
   [[ "$line" =~ ^qd-[a-z0-9-]{1,60}$ ]] || return 1
@@ -206,7 +208,7 @@ tell() {
 }
 
 # ---- the end of the night: the message when it is due, the ping, the outcome file, the exit
-word=""          # the requester's answer, for the record; it decides nothing
+word=""          # the requester's own word for its answer, for the record; it decides nothing
 # finish <armed_confirmed|closed_day|did_not_arm|not_established> [reasons...]
 finish() {
   local outcome="$1" want=fail ping conf=false stamp tmp f
@@ -218,6 +220,7 @@ finish() {
   esac
   if ! check_name; then
     ping=not_set
+    [[ "$want" == ok && "$outcome" != armed_confirmed && ! -e "$setting" && ! -L "$setting" ]] && ping=not_set_up
     qd_log "no outside check is named (QD_AUTO_ARM_CHECK in the file auto-arm beside the paging file): no ping"
   else
     if [[ "$want" == ok ]]; then qd_hc "$CHECK"; else qd_hc "$CHECK" fail; fi
@@ -242,7 +245,7 @@ finish() {
     ping=unwritten
   fi
   qd_log "$day: $outcome${*:+ ($*)}; message $message; ping $ping"
-  [[ "$ping" == ok ]] && exit 0
+  [[ "$ping" == ok || "$ping" == not_set_up ]] && exit 0
   exit 1
 }
 
@@ -283,7 +286,7 @@ if (( QD_NY_SOD < SLOT )); then
 fi
 if told=$(outcome_ping); then
   qd_log "$day: the night already has its outcome; nothing more is done"
-  [[ "$told" == ok ]] && exit 0
+  [[ "$told" == ok || "$told" == not_set_up ]] && exit 0
   exit 1
 fi
 
@@ -301,7 +304,8 @@ if [[ -L "$mark" || ( -e "$mark" && ! -f "$mark" ) ]]; then
 elif [[ -f "$mark" ]]; then
   requested=yes
   case "$(sed -n 1p "$mark" 2>/dev/null)" in
-    armed|refused|unclear|window|already_sent|red|unknown) word=$(sed -n 1p "$mark") ;;
+    requested|refused|unclear|already_sent|outside_window|no_decision|mark_unreadable|mark_unwritable|unknown)
+      word=$(sed -n 1p "$mark") ;;
   esac
   qd_log "$day: the request was started by an earlier run; it is never started again"
 fi
@@ -358,6 +362,7 @@ if [[ "$requested" == no ]]; then
     (.ts | qd_epoch) as $t | if $t == null then "none" else ($now - $t) end' "$QD_ARM_DECISIONS/$day.json" 2>/dev/null) || age=none
   [[ "$age" =~ ^-?[0-9]{1,6}$ ]] || finish did_not_arm decision_unreadable
   (( age <= DECISION_MAX_AGE_S && age >= -QD_ARM_AHEAD_S )) || finish did_not_arm decision_stale
+  qd_arm_folders || finish did_not_arm state_unwritable      # the requester writes a mark of its own there
   if ! ( set -o noclobber; printf 'started\n' > "$mark" ) 2>/dev/null; then
     # made by another run in this very moment: that run's request is the night's one request
     [[ -f "$mark" && ! -L "$mark" ]] || finish did_not_arm state_unwritable
@@ -367,12 +372,15 @@ if [[ "$requested" == no ]]; then
       qd_log "$day: the mark could not be synced to the disk"
     fi
     qd_log "$day: green; starting the requester, once"
-    timeout -k 2 10 docker rm -f qd-execution-auto-arm-request >/dev/null 2>&1 </dev/null || true
-    answer=$(timeout -k 5 120 "$BIN/qd-job" execution auto-arm-request auto-arm auto-arm-request 2>/dev/null </dev/null) || true
-    case "$(printf '%s\n' "$answer" | sed -n '$p')" in
-      armed) word=armed ;; refused) word=refused ;; unclear) word=unclear ;; window) word=window ;;
-      already_sent) word=already_sent ;; red) word=red ;; *) word=unknown ;;
-    esac
+    # a state read that was cut off may still hold the one address both runs have
+    timeout -k 2 10 docker rm -f qd-execution-auto-arm-state qd-execution-auto-arm-request >/dev/null 2>&1 </dev/null || true
+    answer=$(timeout -k 5 120 "$BIN/qd-job" execution auto-arm-request auto-arm request 2>/dev/null </dev/null) || true
+    # shellcheck disable=SC2016
+    word=$(printf '%s\n' "$answer" | sed -n '$p' | jq -r '
+      if type == "object" and (.result | IN("requested", "refused", "unclear", "already_sent", "outside_window",
+                                            "no_decision", "mark_unreadable", "mark_unwritable"))
+      then .result else "unknown" end' 2>/dev/null) || word=unknown
+    [[ -n "$word" ]] || word=unknown
     tmp="$QD_ARM_STATE/.$day.request.tmp"
     if printf '%s\n' "$word" > "$tmp" 2>/dev/null && mv -f "$tmp" "$mark" 2>/dev/null; then :; else rm -f "$tmp" 2>/dev/null || true; fi
     qd_log "$day: the requester answered: $word (the outcome is read from the api after 09:59)"
