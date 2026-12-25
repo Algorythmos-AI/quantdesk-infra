@@ -165,23 +165,28 @@ Do the next step only when the last one passed. Flat, nothing armed, outside the
 
 ### A. Before the install: healthchecks.io (website)
 
-1. **Make the check.** The project holds 20 checks and is full, so one must go or be changed: that is the owner's
-   choice. Proposed: change `qd-drill`, since step C2 proves the same ring. Name and slug `qd-trade-open`, kind Simple,
-   period **365 days**, grace **5 minutes**, not paused.
-   *Pass:* the project shows `qd-trade-open` with "365 days" and "5 minutes".
-2. **Pushover on two checks only.** On `qd-trade-open` switch Pushover (emergency priority) on. On `qd-api-desk-watch`
+1. **Make room for two more checks.** The project holds 20 checks and is full. No check is taken from an existing job
+   (owner decision, 2026-12-26): `qd-trade-open` and the arming night's own check ([auto-arm.md](auto-arm.md), "The outside
+   check") come beside the 20, and `qd-drill` keeps its place. So raise the account's limit first (a bigger plan), in the
+   **same** project: the server has one ping key, and a check in another project would never hear it.
+   *Pass:* the account's page shows a limit of 22 checks or more, and the project still lists all 20.
+2. **Make the check.** A new one, name and slug `qd-trade-open`, kind Simple, period **365 days**, grace **5 minutes**, not
+   paused.
+   *Pass:* the project shows `qd-trade-open` with "365 days" and "5 minutes", and 21 checks in all (22 if the arming
+   night's is made already).
+3. **Pushover on two checks only.** On `qd-trade-open` switch Pushover (emergency priority) on. On `qd-api-desk-watch`
    leave it on ("Later" below): until the new check has been seen to ring, it is the one that says that a held position is
    not protected, or that the order service is silent. On every other check switch Pushover off, and leave Telegram and
    email on.
    *Pass:* in the list of checks the Pushover icon is lit on two rows, `qd-trade-open` and `qd-api-desk-watch`.
-3. **Its "up again" message without sound.** In Integrations, open the Pushover integration: the priority for "down"
+4. **Its "up again" message without sound.** In Integrations, open the Pushover integration: the priority for "down"
    is emergency; if there is one for "up", set the lowest.
    *Pass:* the integration's page shows both.
-4. **Silence healthchecks.io's own chat in Telegram.** It cannot send without sound. On the phone open the chat in which
+5. **Silence healthchecks.io's own chat in Telegram.** It cannot send without sound. On the phone open the chat in which
    healthchecks.io's bot writes (not the QuantDesk bot's chat) and mute it for ever. If that is one chat with other
    pages, stop and say so.
    *Pass:* the chat shows the crossed-out bell.
-5. **Email.** Check that the phone's sleep mode does not let the mail app through.
+6. **Email.** Check that the phone's sleep mode does not let the mail app through.
    *Pass:* the mail app is not in the list of allowed apps.
 
 ### Before part B: does the order service ring when it cannot close?

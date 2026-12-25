@@ -43,7 +43,7 @@ one program (`bin/qd-auto-arm`); no step has a timer of its own.
 |---|---|
 | 09:40:00 | **decide**: `qd-arm-decide` measures the host and writes `/srv/quantdesk/auto-arm/decisions/<day>.json`. A day without a session: no decision, outcome "closed day". Red: outcome "did not arm", told at once |
 | 09:47:00 | **look once more**: measured again, the file replaced; red now is "did not arm" |
-| 09:48:05 | **request, once**: the requester's container is started (09:48:05 to 09:54:00 only). A mark on the data disk is written first; with it no request is started again that day, after any restart or reboot. Right before the mark every off switch is read again |
+| 09:48:05 | **request, once**: the requester's container is started (09:48:05 to 09:54:00 only). A mark on the data disk is written first; with it no request is started again that day, after any restart or reboot. Right before the mark live market data and every off switch are read again |
 | to 09:58:30 | **confirm**: once the api serves tonight's arming as taken by execution, `<day>.confirm.json` is written beside the decision, after every off switch is read again. The clock is read again once the file is in place: at or after 09:59:00 it is taken away and the night is not confirmed |
 | 09:59:30 | **outcome**: read from the api after its 09:59 deadline (asked again every 15 s until 10:02:00), never taken from the requester's answer |
 
@@ -72,8 +72,17 @@ that is false, stale, missing or unreadable is red. The file gives every item it
 session's kind and close from the calendar, the account label (`account_ref`) and the sha256 of the owner's figures. The
 label is the one `QD_ACCOUNT_REF` line of `/srv/quantdesk/owner/execution/account.env`, the file execution takes it from;
 missing, empty, or named twice, the item `gateway_ready` is red and the log says why. The api refuses a decision whose
-label is not the request's. The file never holds a figure, a secret,
-an account number, a symbol or a price. The items and what each reads are listed at the top of `bin/qd-arm-decide`.
+label is not the request's. The file never holds a figure, a secret, an account number, a symbol or a price. The items
+and what each reads are listed at the top of `bin/qd-arm-decide`.
+
+`gateway_ready` is red also without **live market data**: no data, or stale data, does not arm (owner decision,
+2026-12-26). The decision asks market-data's `/health` at its fixed address, for at most 5 s, and wants a report at most
+60 s old that holds each of `entitlement`, `stream_sip`, `stream_opra`, `halts` and `calendar` exactly once, every one
+`ok`. Its other checks (request budget, tape, single routes) cost no night, also when `/health` answers 503 because of
+one. It is read at 09:40, at 09:47 and once more right before the request; the message then says "live market data not
+ready", with "(no answer)", "(its report is old)", "(a check is missing)" or "(its report is not readable)" when that is
+the cause. The log names the checks. **Not seen by it:** a stream that is connected and subscribed and sends nothing
+counts as `ok` there; and between the request and the confirmation it is not read again.
 
 `previous_reconcile_ok` counts only a reconcile that ran at or after 16:00 New York on the previous session's own date,
 or on a later date. The job runs at 16:45 on every weekday, half days too. A run by hand before that is red with the
@@ -96,7 +105,7 @@ hand that morning with `sudo qd-arm-decide`, also before 09:40.
 |---|---|---|---|
 | `armed_confirmed` | the api serves the arming as armed and taken after 09:59, its switch is on, execution left no "suspended" marker, and root confirmed it in time. Also when the owner withdrew the standing yes after the take: by rule tonight still runs and later nights do not (`note` in the file and the log says it) | none | success |
 | `closed_day` | no session today | none | success |
-| `did_not_arm` | with its reasons: the red items, or the window passed, the request refused, the arming not taken by 09:59, taken and let go again, taken and then suspended or stopped, or taken and not confirmed (stopped, too late, or the confirmation could not be written), or the night's lock held by another command | ONE, `NOTICE: automatic arming: did not arm` (Telegram: silent in the owner's quiet hours, with sound outside them, [quiet-hours.md](quiet-hours.md)) | success when the pager accepted the message, otherwise `/fail` |
+| `did_not_arm` | with its reasons: the red items, or the window passed, the request refused, the arming not taken by 09:59, taken and let go again, taken and then suspended or stopped, or taken and not confirmed (stopped, too late, the api's answer more than 60 s old when the confirmation was to be written, or the confirmation could not be written), or the night's lock held by another command | ONE, `NOTICE: automatic arming: did not arm` (Telegram: silent in the owner's quiet hours, with sound outside them, [quiet-hours.md](quiet-hours.md)) | success when the pager accepted the message, otherwise `/fail` |
 | `not_established` | none of the three could be shown: the api was not readable after 09:59, its switch was not known, or it served as armed an arming root did not confirm | ONE, `NOTICE: automatic arming: not known`, with why; it does not claim that the night armed or did not | `/fail`, and the unit fails |
 
 The night's own fields go first: no state of the switch makes up for an arming that is not served as armed and taken.
@@ -124,8 +133,9 @@ paged by `qd-alert@` as every failed unit is. A run that died without an outcome
 
 ## The outside check: its name is a setting
 
-The unit pings ONE healthchecks.io check. This repository does not create it and does not name it: the project holds
-no free check, and which one is freed for this is the owner's decision. The name is one line in the root-owned file
+The unit pings ONE healthchecks.io check. This repository does not create it and does not name it: it is an
+additional check, and no existing job loses its own (owner decision, 2026-12-26). The project is full with 20, so room
+is made first: [quiet-hours.md](quiet-hours.md), part A, step 1. The name is one line in the root-owned file
 `/etc/quantdesk/auto-arm`:
 
 ```

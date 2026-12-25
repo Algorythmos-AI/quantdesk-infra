@@ -29,9 +29,10 @@ see the `quantdesk` project is in the wrong account.
 
 ## The plan's limit: 20 checks
 
-The `quantdesk` project is on healthchecks.io's free plan, which holds **20 checks**; the table below names 23. The
-owner decided on 2026-12-20 to stay on the free plan and to leave these three out, because something else tells the
-owner when each job fails. Their jobs run as before: a ping to a check that does not exist is ignored.
+The `quantdesk` project is on healthchecks.io's free plan, which holds **20 checks**; the table below names 25: 23, and
+the two of 2026-12-26 that are not created yet (below). The owner decided on 2026-12-20 to stay on the free plan and to
+leave these three out, because something else tells the owner when each job fails. Their jobs run as before: a ping to a
+check that does not exist is ignored.
 
 | Left out | What still tells the owner |
 |---|---|
@@ -39,8 +40,11 @@ owner when each job fails. Their jobs run as before: a ping to a check that does
 | `qd-api-health-digest` | a digest that cannot be built fails its unit, and `qd-alert@` pages; the api and Postgres have their own live checks |
 | `qd-market-data-prune` | a failed or timed-out prune pages through `qd-alert@`; `qd-disk` pages when space runs low |
 
-**What is lost:** for these three, a job that never starts is silent. The project is then full: a new check needs one
-of the 20 to go, or a bigger plan.
+**What is lost:** for these three, a job that never starts is silent. The project is then full.
+
+**Two more come beside the 20** (owner decision, 2026-12-26): `qd-trade-open` and the automatic arming's. No existing job
+loses its check for them, `qd-drill` included, so the account's limit is raised first: the owner's step,
+[../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md), part A, step 1.
 
 ## The checks
 
@@ -74,8 +78,8 @@ final heads (2026-11-29; market-data's three from `ec1c2d2`, 2026-12-05; `qd-mar
 | `qd-backup` | `qd-backup` (host) | `30 19 * * *` | 2 h | the nightly backup did not finish |
 | `qd-restore-test` | `qd-restore-test` (host) | `0 12 * * 6` | 3 h | the backups could not be read back: fix before the next session |
 | `qd-disk` | `qd-disk-check` (host), every 15 min: the free space of the filesystem that holds `/srv/quantdesk`; 15 GiB (`QD_DISK_MIN_GB`, in GiB) or more pings, less (or a `df` that cannot be read) pings `/fail` and the unit fails, which pages through `qd-alert@` | period 15 min (Simple) | 20 min | **under 15 GiB free on the data disk, or the check cannot run.** `sudo qd-status` shows the free space and the size of the market-data tape; [../docs/runbooks/incident.md](../docs/runbooks/incident.md), "disk low" |
-| `qd-trade-open` (**not created yet**: the owner's step, [../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md) part A; the project is full, so one check must go or be changed, proposed `qd-drill`) | `qd-trade-watch` (host), twice a minute, all week: `/start` while a trade is open or it cannot be told and the order service is alive and can speak; a success ping once flat, then hourly; nothing when the order service is dead, cannot speak or is in a restart loop, and not flat | period 365 days (Simple): silence while flat never pages | 5 min, counted from the last `/start` | **a trade is open and the server or the order service went silent** |
-| the automatic arming's (**not created yet**: the owner chooses the name and writes it into `/etc/quantdesk/auto-arm`, [../docs/runbooks/auto-arm.md](../docs/runbooks/auto-arm.md); the project is full, so another check must go first) | `qd-auto-arm` (host), when the night ends: a success ping when it armed, when the day has no session, and when "did not arm" was told and accepted; `/fail` when it is not known whether it armed, when a message was not accepted, or when the run ended without an outcome | `40 9 * * 1-5` | 25 min | the night's automatic arming did not run, or its message did not go out |
+| `qd-trade-open` (**not created yet**: the owner's step, [../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md) part A: an additional check, once there is room) | `qd-trade-watch` (host), twice a minute, all week: `/start` while a trade is open or it cannot be told and the order service is alive and can speak; a success ping once flat, then hourly; nothing when the order service is dead, cannot speak or is in a restart loop, and not flat | period 365 days (Simple): silence while flat never pages | 5 min, counted from the last `/start` | **a trade is open and the server or the order service went silent** |
+| the automatic arming's (**not created yet**: the owner chooses the name and writes it into `/etc/quantdesk/auto-arm`, [../docs/runbooks/auto-arm.md](../docs/runbooks/auto-arm.md): an additional check, once there is room) | `qd-auto-arm` (host), when the night ends: a success ping when it armed, when the day has no session, and when "did not arm" was told and accepted; `/fail` when it is not known whether it armed, when a message was not accepted, or when the run ended without an outcome | `40 9 * * 1-5` | 25 min | the night's automatic arming did not run, or its message did not go out |
 | `qd-drill` | the owner, by hand | period 1 min (Simple) | 1 min | the P1 drill ("the dead-man page fires"); paused afterwards |
 
 ### `qd-execution`: the fit rule (once execution #41 is released)
