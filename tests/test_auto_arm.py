@@ -328,6 +328,7 @@ class World:
             "granted": True,
             "granted_at": iso(epoch("2026-12-21", "18:00:00")),  # the standing yes, given a week ago
             "grant_figures_sha256": FIGURES_SHA,
+            "switch": {"state": "on" if over.get("granted", True) is True else "off", "ended_by": None},
             **over,
             "night": {**night, **over.get("night", {})},
         }
@@ -1520,6 +1521,8 @@ ARMED = {"attempted": True, "armed": True, "taken": True, "judged": True}
 WITHDRAWN = {"attempted": True, "armed": False, "taken": False, "judged": True}
 REFUSED = {"attempted": True, "refused": True, "armed": False, "taken": False, "judged": True}
 DID_NOT_ARM = "QuantDesk NOTICE: automatic arming: did not arm |"
+NOT_KNOWN = "QuantDesk NOTICE: automatic arming: not known |"
+NOT_READ = "the control service could not be read after 09:59"
 Night = dict[str, Any]
 
 
@@ -2097,7 +2100,18 @@ def test_no_confirmation_unless_the_api_serves_this_nights_arming_as_taken(w: Wo
     assert not w.confirm_path.exists()
     assert w.started_at("auto-arm-state")[-2] <= "09:58:30", "the last look before the deadline"
     assert w.outcome()["outcome"] == "not_established" and w.outcome()["confirmed"] is False
-    assert (r.rc, r.ok, r.fail) == (1, 0, 1) and not r.telegram
+    assert (r.rc, r.ok, r.fail) == (1, 0, 1) and told_not_known(
+        r
+    ) == "served as armed without the server's confirmation"
+
+
+def told_not_known(r: Any) -> str:
+    """The one message of a night that could not be established: its words, without the date and the last sentence."""
+    assert len(r.telegram) == 1 and r.telegram[0].startswith(NOT_KNOWN) and "did not arm" not in r.telegram[0], (
+        r.telegram
+    )
+    assert not r.pushover
+    return str(r.telegram[0].split(f"{DAY}: ", 1)[1].split(". Details", 1)[0])
 
 
 def test_no_confirmation_is_written_at_or_after_0959(w: World) -> None:
@@ -2168,7 +2182,8 @@ def test_a_switch_that_stopped_the_confirmation_stays_the_reason_after_a_restart
 def test_an_arming_still_served_after_a_stop_is_never_called_confirmed(w: World) -> None:
     _before_confirm("echo x > SRV/control/ROOT", ARMED)(w)
     r = w.night()
-    assert w.outcome()["outcome"] == "not_established" and (r.rc, r.ok, r.fail) == (1, 0, 1) and not r.telegram
+    assert w.outcome()["outcome"] == "not_established" and (r.rc, r.ok, r.fail) == (1, 0, 1)
+    assert told_not_known(r) == "served as armed without the server's confirmation"
 
 
 def test_a_host_marker_that_is_over_does_not_stop_a_green_night(w: World) -> None:
@@ -2459,7 +2474,7 @@ def test_let_go_is_said_only_when_the_api_says_taken_and_every_flag_agrees(
     w.state("late", night=late, outcome=word)
     r = w.night()
     if reasons is None:
-        assert w.outcome()["outcome"] == "not_established" and not r.telegram and r.rc == 1
+        assert w.outcome()["outcome"] == "not_established" and told_not_known(r) == NOT_READ and r.rc == 1
     else:
         assert w.outcome()["reasons"] == reasons and len(r.telegram) == 1 and r.rc == 0
 
@@ -2527,8 +2542,8 @@ def test_flags_and_word_that_disagree_establish_nothing(w: World, late: Night, w
     green_night(w, late=late)
     w.state("late", night=late, outcome=word)
     r = w.night()
-    assert w.outcome()["outcome"] == "not_established" and (r.rc, r.ok, r.fail) == (1, 0, 1) and not r.telegram
-    assert "ZZZQ" not in json.dumps(w.outcome())
+    assert w.outcome()["outcome"] == "not_established" and (r.rc, r.ok, r.fail) == (1, 0, 1)
+    assert told_not_known(r) == NOT_READ and "ZZZQ" not in json.dumps(w.outcome()) + r.telegram[0]
 
 
 def test_a_refused_request_is_not_asked_about_again_until_the_deadline(w: World) -> None:
@@ -2554,8 +2569,8 @@ def test_an_outcome_that_cannot_be_read_is_not_claimed_either_way(w: World, case
     w.state("late", text=LATE_UNREADABLE[case])
     r = w.night()
     assert r.rc == 1 and (r.ok, r.fail) == (0, 1)
-    assert w.outcome()["outcome"] == "not_established" and w.outcome()["reasons"] == []
-    assert not r.telegram, "no message that claims the night did not arm"
+    assert w.outcome()["outcome"] == "not_established" and w.outcome()["reasons"] == ["state_not_read"]
+    assert told_not_known(r) == NOT_READ, "one message, and it does not claim that the night did not arm"
     assert w.calls("auto-arm-request") == 1
     assert w.started_at("auto-arm-state")[-1] == "10:02:00", "it asks again for a while, then gives up"
 
@@ -2586,6 +2601,235 @@ def test_an_api_that_judges_a_little_late_is_read_again(w: World) -> None:
     assert w.started_at("auto-arm-state")[-2:] == ["09:59:30", "09:59:45"]
     assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0)
     assert w.calls("auto-arm-request") == 1
+
+
+# ---- confirmed is said only when the switch agrees, at the outcome step, that the arming is in force
+
+STOP = {"action": "arm_auto_stop", "reason": "RESTART", "ts": iso(epoch(DAY, "09:55:00"))}
+ON = {"state": "on", "ended_by": None}
+OFF = {"state": "off", "ended_by": None}
+THEIR_MARKER = "execution/auto-arm-suspended"
+
+
+@pytest.mark.parametrize(
+    ("over", "reason", "words"),
+    [
+        (
+            {"switch": {"state": "suspended", "ended_by": None}},
+            "suspended_after_take",
+            "taken, then automatic arming was suspended",
+        ),
+        (
+            {"switch": {"state": "suspended", "ended_by": STOP}, "granted": False},
+            "suspended_after_take",
+            "taken, then automatic arming was suspended",
+        ),
+        (
+            {"switch": {"state": "off", "ended_by": STOP}, "granted": False},
+            "stopped_after_take",
+            "taken, then stopped by a safety stop",
+        ),
+        (
+            {"switch": {"state": "off", "ended_by": {**STOP, "reason": None}}, "granted": False},
+            "stopped_after_take",
+            "taken, then stopped by a safety stop",
+        ),
+    ],
+    ids=["suspended", "suspended-and-stopped", "stopped", "stopped-without-a-reason"],
+)
+def test_an_arming_the_switch_contradicts_is_not_called_confirmed(
+    w: World, over: Night, reason: str, words: str
+) -> None:
+    """The order service let it go and its report was lost: the api still serves the arming as armed and taken."""
+    green_night(w)
+    w.state("late", night=ARMED, outcome="taken", **over)
+    r = w.night()
+    assert w.confirm_path.exists(), "confirmed at 09:48, in good order"
+    assert (w.outcome()["outcome"], w.outcome()["reasons"]) == ("did_not_arm", [reason])
+    assert len(r.telegram) == 1 and r.telegram[0].startswith(DID_NOT_ARM) and words in r.telegram[0]
+    assert (r.rc, r.ok, r.fail) == (0, 1, 0) and "RESTART" not in r.telegram[0] + json.dumps(w.outcome())
+
+
+@pytest.mark.parametrize("text", ["", "{}"], ids=["empty", "filled"])
+@pytest.mark.parametrize("over", [{}, {"granted": False}], ids=["on", "withdrawn"])
+def test_the_order_services_own_marker_counts_whatever_the_api_says(w: World, over: Night, text: str) -> None:
+    green_night(w)
+    w.state("sent", 2, night=ARMED, **over)
+    w.state("late", night=ARMED, **over)
+    marker = w.srv / THEIR_MARKER
+    w.on_sleep(f'(( $(cat "{w.stub}/clock") >= {epoch(DAY, "09:55:00")} )) && printf %s \'{text}\' > "{marker}"; :')
+    r = w.night()
+    assert w.confirm_path.exists() and w.outcome()["reasons"] == ["suspended_after_take"] and len(r.telegram) == 1
+
+
+def test_a_marker_that_cannot_be_looked_for_is_not_known(w: World) -> None:
+    green_night(w)
+    w.on_sleep(
+        f'(( $(cat "{w.stub}/clock") >= {epoch(DAY, "09:55:00")} )) && ln -sfn /nowhere "{w.srv}/{THEIR_MARKER}"; :'
+    )
+    r = w.night()
+    assert w.outcome()["outcome"] == "not_established" and w.outcome()["reasons"] == ["switch_not_known"]
+    assert told_not_known(r) == "served as armed, but the switch is not known"
+
+
+def test_a_yes_the_owner_withdrew_after_the_take_lets_tonight_run(w: World) -> None:
+    green_night(w)
+    w.state("late", night=ARMED, outcome="taken", granted=False, granted_at=None, switch=OFF)
+    r = w.night()
+    assert (w.outcome()["outcome"], w.outcome()["reasons"]) == ("armed_confirmed", [])
+    assert w.outcome()["note"] == "the standing yes was withdrawn: tonight still runs, later nights do not"
+    assert w.outcome()["note"] in r.out + r.err
+    assert (r.rc, r.ok, r.fail) == (0, 1, 0) and not r.telegram
+
+
+def test_a_good_night_has_no_note(w: World) -> None:
+    green_night(w)
+    w.night()
+    assert w.outcome()["outcome"] == "armed_confirmed" and w.outcome()["note"] is None
+
+
+SWITCH_NOT_KNOWN: dict[str, Night] = {
+    "not-known": {"switch": {"state": "not_known", "ended_by": None}},
+    "null": {"switch": None},
+    "null-and-not-granted": {"switch": None, "granted": False},
+    "no-ended-by": {"switch": {"state": "off"}, "granted": False},
+    "on-without-ended-by": {"switch": {"state": "on"}},
+    "ended-by-is-text": {"switch": {"state": "off", "ended_by": "OWNER"}, "granted": False},
+    "ended-by-is-false": {"switch": {"state": "off", "ended_by": False}, "granted": False},
+    "on-and-ended": {"switch": {"state": "on", "ended_by": STOP}},
+    "on-and-not-granted": {"switch": ON, "granted": False},
+    "off-and-granted": {"switch": OFF},
+    "granted-is-no-boolean": {"switch": OFF, "granted": None},
+    "another-word": {"switch": {"state": "ON", "ended_by": None}},
+    "text": {"switch": "on"},
+    "list": {"switch": ["on"]},
+}
+
+
+@pytest.mark.parametrize("case", SWITCH_NOT_KNOWN)
+def test_a_switch_that_is_not_known_is_asked_again_and_then_nothing_is_claimed(w: World, case: str) -> None:
+    green_night(w)
+    w.state("late", night=ARMED, outcome="taken", **SWITCH_NOT_KNOWN[case])
+    r = w.night()
+    assert w.started_at("auto-arm-state")[-1] == "10:02:00"
+    assert w.outcome()["outcome"] == "not_established" and w.outcome()["reasons"] == ["switch_not_known"]
+    assert told_not_known(r) == "served as armed, but the switch is not known" and (r.rc, r.ok, r.fail) == (1, 0, 1)
+
+
+def test_an_older_requester_that_gives_no_switch_never_confirms(w: World) -> None:
+    green_night(w)
+    p = w.stub / "out.auto-arm-state.late"
+    doc = json.loads(p.read_text())
+    del doc["switch"]
+    p.write_text(json.dumps(doc) + "\n")
+    w.night()
+    assert w.outcome()["reasons"] == ["switch_not_known"]
+
+
+def test_a_switch_known_a_little_late_is_read_again(w: World) -> None:
+    green_night(w)
+    w.state("late", 1, night=ARMED, switch=None)
+    w.night()
+    assert w.outcome()["outcome"] == "armed_confirmed" and w.started_at("auto-arm-state")[-1] == "09:59:45"
+
+
+@pytest.mark.parametrize(
+    "switch", [ON, OFF, None, {"state": "suspended", "ended_by": None}, {"state": "off", "ended_by": STOP}]
+)
+@pytest.mark.parametrize(
+    "late", [WITHDRAWN, REFUSED, {**ARMED, "armed": False}, {}], ids=["withdrawn", "refused", "let-go", "none"]
+)
+def test_no_switch_makes_up_for_a_night_that_is_not_armed_and_taken(w: World, late: Night, switch: Any) -> None:
+    green_night(w)
+    w.state("late", night={"judged": True, **late}, switch=switch)
+    w.night()
+    assert w.outcome()["outcome"] == "did_not_arm"
+    assert w.outcome()["reasons"][0] in ("not_taken", "request_refused", "not_requested")
+
+
+def test_a_suspension_the_decision_did_not_see_is_told_even_without_a_confirmation(w: World) -> None:
+    green_night(w)
+    w.state("sent", night={**ARMED, "taken": False, "judged": False})
+    w.state("late", night=ARMED, switch={"state": "suspended", "ended_by": None})
+    w.night()
+    assert w.outcome()["reasons"] == ["suspended_after_take"] and not w.confirm_path.exists()
+
+
+# ---- the requester's real document (tests/fixtures/auto-arm-state.json: printed by the order service's own state()
+# at the commit named in it), with the longest codes and the longest stop it passes on
+
+REAL = json.loads((ROOT / "tests" / "fixtures" / "auto-arm-state.json").read_text())
+
+
+def real_state(w: World, which: str, **over: Any) -> None:
+    doc = {**REAL[which], "ts": "@NOW@", "ny_date": w.day, **over}
+    doc["night"] = {**REAL[which]["night"], "ny_date": w.day, **ARMED}
+    (w.stub / "out.auto-arm-state.late").write_text(json.dumps(doc, sort_keys=True) + "\n")
+
+
+@pytest.mark.parametrize(
+    ("which", "over", "outcome", "reasons"),
+    [
+        ("longest", {"outcome": "taken"}, "not_established", ["switch_not_known"]),
+        ("damaged_ended_by", {"outcome": "taken"}, "not_established", ["switch_not_known"]),
+        ("withdrawn_by_the_owner", {"outcome": "taken"}, "armed_confirmed", []),
+    ],
+)
+def test_the_real_document_is_read_whole(w: World, which: str, over: Night, outcome: str, reasons: list[str]) -> None:
+    assert len(json.dumps(REAL[which])) < 1000, "far from the 2,000 characters the host takes"
+    green_night(w)
+    if which == "withdrawn_by_the_owner":
+        over = {**over, "switch": {**REAL[which]["switch"], "state": "off"}}
+    real_state(w, which, **over)
+    r = w.night()
+    assert (w.outcome()["outcome"], w.outcome()["reasons"]) == (outcome, reasons) and "characters" not in r.err
+
+
+def test_the_longest_stop_of_the_real_document_is_a_stop_and_none_of_its_words_is_copied(w: World) -> None:
+    green_night(w)
+    real_state(w, "longest", outcome="taken", switch={**REAL["longest"]["switch"], "state": "off"})
+    r = w.night()
+    assert w.outcome()["reasons"] == ["stopped_after_take"]
+    assert not re.search("x{8}|Y{8}", r.telegram[0] + json.dumps(w.outcome()) + r.out + r.err)
+
+
+def test_keys_the_host_does_not_know_change_nothing(w: World) -> None:
+    green_night(w)
+    for phase, night in (("", {}), ("sent", {**ARMED, "judged": False}), ("late", ARMED)):
+        w.state(
+            phase,
+            night={**night, "new": [1]},
+            switch={**ON, "since": None, "new": {}},
+            outcome="taken" if night else "pending",
+            new="x",
+        )
+    w.night()
+    assert w.outcome()["outcome"] == "armed_confirmed"
+
+
+@pytest.mark.parametrize(("size", "read"), [(2000, True), (2001, False), (90000, False)])
+def test_a_line_too_long_to_take_is_said_and_never_lost_without_a_word(w: World, size: int, read: bool) -> None:
+    green_night(w)
+    p = w.stub / "out.auto-arm-state.late"
+    line = p.read_text().strip().replace("@NOW@", iso(epoch(DAY, "09:59:30")))
+    p.write_text(line[:-1] + ',"new":"' + "x" * (size - len(line) - 9) + '"}\n')
+    assert len(p.read_text().strip()) == size
+    r = w.night()
+    if read:
+        assert w.outcome()["outcome"] == "armed_confirmed"
+    else:
+        assert w.outcome()["reasons"] == ["state_not_read"] and told_not_known(r) == NOT_READ
+        assert f"{size} characters" in r.out + r.err
+
+
+def test_a_refusal_with_every_code_at_once_is_kept_and_told(w: World) -> None:
+    """The requester's answer has no limit of its own: the longest one there can be is read, five codes are shown."""
+    green_night(w, late=REFUSED)
+    every = sorted(known_codes())
+    w.answer("refused", 409, *every)
+    r = w.night()
+    assert w.outcome()["request_codes"] == every[:5] and w.outcome()["request_codes_more"] == len(every) - 5
+    assert f"{len(every) - 5} more" in r.telegram[0]
 
 
 # ---- the message and the ping

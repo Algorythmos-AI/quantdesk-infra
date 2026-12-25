@@ -1,0 +1,67 @@
+{
+  "commit": "31c2915",
+  "longest": {
+    "schema": "quantdesk/auto-arm-state@1",
+    "ny_date": "2026-12-28",
+    "ts": "2026-12-28T14:59:30+00:00",
+    "granted": false,
+    "granted_at": "2026-12-21T23:00:00.123456+00:00",
+    "grant_figures_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "night": {
+      "ny_date": "2026-12-28",
+      "attempted": false,
+      "refused": false,
+      "armed": false,
+      "taken": false,
+      "judged": false
+    },
+    "switch": {
+      "state": "not_known",
+      "ended_by": {
+        "action": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "reason": "YYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYY",
+        "ts": "2026-12-28T14:55:00.123456+00:00"
+      }
+    },
+    "outcome": "did_not_arm"
+  },
+  "damaged_ended_by": {
+    "schema": "quantdesk/auto-arm-state@1",
+    "ny_date": "2026-12-28",
+    "ts": "2026-12-28T14:59:30+00:00",
+    "granted": false,
+    "granted_at": "2026-12-21T23:00:00.123456+00:00",
+    "grant_figures_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "night": {
+      "ny_date": "2026-12-28",
+      "attempted": false,
+      "refused": false,
+      "armed": false,
+      "taken": false,
+      "judged": false
+    },
+    "switch": null,
+    "outcome": "did_not_arm"
+  },
+  "withdrawn_by_the_owner": {
+    "schema": "quantdesk/auto-arm-state@1",
+    "ny_date": "2026-12-28",
+    "ts": "2026-12-28T14:59:30+00:00",
+    "granted": false,
+    "granted_at": "2026-12-21T23:00:00.123456+00:00",
+    "grant_figures_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "night": {
+      "ny_date": "2026-12-28",
+      "attempted": false,
+      "refused": false,
+      "armed": false,
+      "taken": false,
+      "judged": false
+    },
+    "switch": {
+      "state": "not_known",
+      "ended_by": null
+    },
+    "outcome": "did_not_arm"
+  }
+}
