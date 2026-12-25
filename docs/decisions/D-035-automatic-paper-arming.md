@@ -49,8 +49,8 @@ The design is [../design/auto-arm.md](../design/auto-arm.md) (pull request 185; 
 9. **"Ready" means proven.** The owner gives the standing yes only when every must-hold item of the design is
    proven. The first automatic night is planned for the session of Monday 28 December 2026. If any item is not proven
    by 17:30 Sydney time that day (01:30 New York time), the system stays off that night, by its own rule, and the
-   first automatic night moves to the next session for which every item is proven. No item is called proven to meet
-   a date.
+   first automatic night moves to the next session for which every item is proven, with no new decision by the
+   owner. No item is called proven to meet a date.
 
 ## Accepted limits for the first nights
 
@@ -66,9 +66,7 @@ and its answer is written into the Decision above. Each is the drafter's reading
 1. *Settled 25 Dec 2026: what counts as a clean first night. The owner's answer is in item 7.*
 2. *Settled 25 Dec 2026: a first night with no trade. The owner's answer is in item 7.*
 3. *Settled 25 Dec 2026: a night that only failed to arm. The owner's answer is in item 3.*
-4. **"Ready" and the date** (item 9). Proposed: he gives the standing yes only when every must-hold item is proven;
-   Monday 28 December is the planned first night; if an item is not proven by 17:30 Sydney time that day, there is
-   no standing yes that night, and the first night moves to the next session for which every item is proven.
+4. *Settled 25 Dec 2026: "ready" and the date, and a missed Monday. The owner's answer is in item 9.*
 5. **The limits of the design's section "Open for the owner".** Its lines f, h and k need his answer; the others are
    defaults he may strike. The design (pull request 185) is merged **before** this record, with those answers in it,
    so that "as that section stands in the commit he merges" names one text.
