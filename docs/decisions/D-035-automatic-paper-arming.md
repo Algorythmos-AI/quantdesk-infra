@@ -5,7 +5,8 @@
   review of the design on 25 December.
 - **Status:** decided. The code does not follow it yet. This text is a draft until the owner merges it: he accepts
   it by merging, and until then nothing of it is built into a release and no code may follow it.
-- **Supersedes:** nothing. **Amends:** D-030, and D-032 items 9 and 3, for the paper account only (the table below).
+- **Supersedes:** nothing. **Amends:** D-030, D-032 items 9 and 3, and D-031 (which messages ring at night), for the
+  paper account only (the table below).
 
 The design is [../design/auto-arm.md](../design/auto-arm.md) (pull request 185; it is merged before this record). This record says what is decided. The design says how, and what is still open.
 
@@ -48,8 +49,9 @@ The design is [../design/auto-arm.md](../design/auto-arm.md) (pull request 185; 
 8. **Agents.** An agent never holds a key, never places an order and never arms. Keys, commands on the server, merges
    to main, accepting records, and kills remain the owner's alone.
 9. **"Ready" means proven.** The owner gives the standing yes only when every must-hold item of the design is
-   proven. The first automatic night is planned for the session of Monday 28 December 2026. If any item is not proven
-   by 17:30 Sydney time that day (01:30 New York time), the system stays off that night, by its own rule, and the
+   proven. They are the ones its section 4 names, the new scoring record and the scorer's part among them. The first automatic night is planned for the session of Monday 28 December 2026. If any item is not proven
+   by 17:30 Sydney time that day (01:30 New York time), the system stays off that night, because he has not given the
+   yes or has withdrawn it, and the
    first automatic night moves to the next session for which every item is proven, with no new decision by the
    owner. No item is called proven to meet a date.
 10. **At night his phone rings only for danger.** It rings only when a trade is open and the system cannot protect or
@@ -64,7 +66,8 @@ commit of the design that he merges. He may strike any of them there before he m
 a record holds no detail of a defect that is not yet fixed. A limit found after that commit is not accepted by this
 record: it is cured, or he answers it in that section, before he gives the standing yes.
 
-Two of those lines are his decisions of 26 Dec 2026. The night's result gets its own, additional alarm outside the host,
+Three of those lines are his decisions of 26 Dec 2026. Any disarm keeps the system off until he switches it on again.
+The night's result gets its own, additional alarm outside the host,
 and no existing job loses its alarm. The scoring record QD-EXP-0004 is not edited: a new record, linked to it, says what
 data had already been seen and how an automatic night is scored.
 
@@ -85,6 +88,7 @@ are at each repository's `integration` branch on 25 Dec 2026. Repository names a
 | infra | `README.md:133-134` | "`quantdesk-execution`, armed by the owner" | armed by the owner, or on the paper account by its own rules under D-035 |
 | infra | `docs/architecture.md:24-25` | "sets every dollar limit and arms every session" | as `AGENTS.md` |
 | infra | `docs/architecture.md:188` | "off unless the owner arms one session" | off unless the owner arms one session, or the paper account arms itself under D-035 |
+| infra | `docs/runbooks/alert-tiers.md:9-10` | URGENT and ALERT reach the owner "with sound" | on the paper account at night, with sound only as item 10 says; everything else is sent without sound. Outside the night, and on the live account, unchanged |
 | infra | `docs/runbooks/go-live-checklist.md:3-4` | "Only the owner ticks it, arms, and sets limits" | stands for the live account; one sentence added for the paper account under D-035 |
 | infra | `docs/runbooks/go-live-checklist.md:82-88` | "The one-contract canary (P5 pre-step, owner-attended)", "Its abort rule is kill 3 at any step that does not read as written" | stands for the live account; on the paper account the first automatic night of item 6 takes its place |
 | infra | `docs/runbooks/p5-record.md:24` | "with the owner attended, ending in kill 3" | the same |
@@ -123,10 +127,11 @@ and the same sentence in each other repository). Item 8 keeps them. The console'
 
 ## Supersedes
 
-Nothing. D-030 and D-032 stay in force. This record amends them for the paper account only:
+Nothing. D-030, D-031 and D-032 stay in force. This record amends them for the paper account only:
 
 - D-030, and D-032 item 9: "the owner arms each session" becomes, on the paper account, one standing yes.
 - D-032 item 3: one named exception, as the table says. No other order-path code may branch on the environment name.
+- D-031: which messages ring at night, by item 10. Its two channels and their routes stay.
 - The attended first-contract run and its abort rule: replaced on the paper account by item 6.
 
 On the live account every one of these stands as written.
@@ -148,5 +153,5 @@ On the live account every one of these stands as written.
 - **Costs.** The owner is not present for the first trade. A night can be lost to one failed check. After any stop
   the system waits for him, even when the cause is small. The limits he accepts for the first nights are those of the
   design's section "Open for the owner".
-- **Not changed:** every trading rule and limit; the live account and everything D-030 says of it; paging (D-031);
+- **Not changed:** every trading rule and limit; the live account and everything D-030 says of it; the two paging channels (D-031);
   the rule that agents never hold a key, place an order or arm.
