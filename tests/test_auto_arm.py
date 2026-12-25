@@ -2344,15 +2344,30 @@ def test_a_host_marker_that_is_over_does_not_stop_a_green_night(w: World) -> Non
 @pytest.mark.parametrize("program", ["chmod", "mv"])
 @pytest.mark.parametrize(("at", "kept"), [("09:58:59", True), ("09:59:00", False), ("09:59:40", False)])
 def test_a_confirmation_in_place_at_or_after_0959_is_taken_away(w: World, program: str, at: str, kept: bool) -> None:
+    """The api answers at 09:58:20, so that its answer is still fresh: only the clock decides here."""
+    w.clock("09:54:00")
+    w.green()
     green_night(w, late=ARMED if kept else WITHDRAWN, sent={**ARMED, "judged": False})
+    (w.stub / "takes.auto-arm-request").write_text("230")  # the requester's container answers at 09:57:50
     _clock_moves_at(w, program, at)
     r = w.night()
+    assert w.started_at("auto-arm-state")[1] == "09:58:20"
     assert w.confirm_path.exists() == kept == w.outcome()["confirmed"]
     if kept:
         assert w.outcome()["outcome"] == "armed_confirmed"
     else:
         assert w.outcome()["reasons"] == ["confirm_too_late"] and len(r.telegram) == 1
     assert sorted(p.name for p in w.decisions.iterdir() if "confirm" in p.name) == [w.confirm_path.name] * kept
+
+
+def test_a_stall_until_right_before_0959_on_an_old_answer_is_not_confirmed(w: World) -> None:
+    """The same stall until 09:58:59, before the deadline, on an answer of 09:48:35: too old to confirm on."""
+    green_night(w, late=WITHDRAWN, sent={**ARMED, "judged": False})
+    _clock_moves_at(w, "chmod", "09:58:59")
+    r = w.night()
+    assert w.started_at("auto-arm-state")[2] == "09:48:35"
+    assert w.outcome()["reasons"] == ["confirm_answer_old"] and len(r.telegram) == 1
+    assert not w.outcome()["confirmed"] and not [p for p in w.decisions.iterdir() if "confirm" in p.name]
 
 
 @pytest.mark.parametrize(("at", "kept"), [("09:49:35", True), ("09:49:36", False), ("09:55:00", False)])
