@@ -1,0 +1,114 @@
+# The night's automatic paper arming: the host side
+
+**State: built, not installed, never run on the host.** The owner's decision record that permits automatic
+arming is not accepted yet, and the api and execution do not provide their side yet ("What the other services must
+provide", below). Until both are there, every night this unit runs ends "did not arm", with its one message.
+
+Paper account only. The host never arms anything: it decides whether the night is green, starts the requester's own
+container once, confirms, and tells the outcome. The api and execution check the night again on their side.
+
+## The night, New York time
+
+One unit, `qd-auto-arm.service`, started by `qd-auto-arm.timer` Monday to Friday at 09:40. Its steps run in order, in
+one program (`bin/qd-auto-arm`); no step has a timer of its own.
+
+| Time | Step |
+|---|---|
+| 09:40:00 | **decide**: `qd-arm-decide` measures the host and writes `/srv/quantdesk/auto-arm/decisions/<day>.json`. A day without a session: no decision, outcome "closed day". Red: outcome "did not arm", told at once |
+| 09:47:00 | **look once more**: measured again, the file replaced; red now is "did not arm" |
+| 09:48:05 | **request, once**: the requester's container is started (09:48:05 to 09:54:00 only). A mark on the data disk is written first; with it no request is started again that day, after any restart or reboot |
+| to 09:58:30 | **confirm**: once the api serves tonight's arming as taken by execution, `<day>.confirm.json` is written beside the decision. Never at or after 09:59:00 |
+| 09:59:30 | **outcome**: read from the api after its 09:59 deadline (asked again every 15 s until 10:02:00), never taken from the requester's answer |
+
+After a reboot: the timer is `Persistent=false`, so a 09:40 missed while the host was down is not made up for; that
+night does not arm and the outside check alarms on the silence. Started by hand after 09:54:00 the unit requests
+nothing and tells "did not arm: arming window passed". Started again after the request was sent, it never sends a
+second one: it goes on to confirm (until 09:58:30) and to the outcome.
+
+## The decision
+
+Green is every one of twenty items true, each measured at that moment from a file dated today or a live read. An item
+that is false, stale, missing or unreadable is red. The file gives every item its value, its source and its age, the
+session's kind and close from the calendar, and the sha256 of the owner's figures. It never holds a figure, a secret,
+an account number, a symbol or a price. The items and what each reads are listed at the top of `bin/qd-arm-decide`.
+
+A red decision is final for the night: the unit does not measure again after it. That includes a red decision made by
+hand that morning with `sudo qd-arm-decide`, also before 09:40.
+
+## The outcome, exactly one
+
+`/srv/quantdesk/auto-arm/state/<day>.outcome` (root only):
+
+| Outcome | Means | Message | Outside check |
+|---|---|---|---|
+| `armed_confirmed` | the api serves the arming as taken after 09:59, and root confirmed it in time | none | success |
+| `closed_day` | no session today | none | success |
+| `did_not_arm` | with its reasons: the red items, or the window passed, the request refused, the arming not taken by 09:59 | ONE, `NOTICE: automatic arming: did not arm` (Telegram, with sound) | success when the pager accepted the message, otherwise `/fail` |
+| `not_established` | none of the three could be shown: the api was not readable after 09:59, or served as taken an arming root did not confirm | none | `/fail`, and the unit fails |
+
+The message names each reason in fixed words and carries no symbol, price, account or host name. A unit that fails is
+paged by `qd-alert@` as every failed unit is. A run that died without an outcome sends `/fail` from its `ExecStopPost`.
+
+## The outside check: its name is a setting
+
+The unit pings ONE healthchecks.io check. This repository does not create it and does not name it: the project holds
+no free check, and which one is freed for this is the owner's decision. The name is one line in the root-owned file
+`/etc/quantdesk/auto-arm`:
+
+```
+QD_AUTO_ARM_CHECK=<the check's slug>
+```
+
+Schedule `40 9 * * 1-5` in America/New_York, grace 25 minutes (the last ping of a night is at 10:03). Without the file,
+or with a name that is not a slug, the unit sends no ping and fails every night, which pages. The check must reach
+the owner by a channel that does not depend on the host's pager credentials: it is what speaks when the message could
+not be sent.
+
+## Suspended: two markers, one rule
+
+`not_suspended` is red while either marker is there, and red when either cannot be read.
+
+- **Execution's**, `/srv/quantdesk/execution/auto-arm-suspended`: execution writes it on its own stops and removes it
+  by the rule below. The host only reads it.
+- **The host's**, `/srv/quantdesk/auto-arm/suspended`: written by `qd-arm-decide` when the previous session has no
+  reconcile result at all. Without it that stop would be forgotten a day later.
+
+No host command clears a marker; `sudo qd-kill clear` does not. A marker is over when the owner switches automatic
+arming on again, which is a new standing yes: the api's state then shows `granted_at` later than the marker's time, and
+the marker's owner removes it (the host's at the next decision, once its session is no longer the previous one).
+
+A marker that is empty or cannot be read is never over by that rule: it has no time to compare. It stays, and the
+night stays red, until the owner removes it on the host, after reading why it is there:
+
+```
+sudo rm /srv/quantdesk/auto-arm/suspended
+```
+
+and for execution's marker in the same state, `sudo rm /srv/quantdesk/execution/auto-arm-suspended`.
+
+## The pager check's exit 3
+
+`qd-execution-pager-check.service` takes the 09:05 check's exit 3 as success, so that a refused test page does not ring
+in the night. Here the same result is red (`pager_passed_today`), and the night's message then goes out on the channel
+that may be the broken one: when the pager does not accept it, the outside check gets `/fail` and the unit fails. So a
+failed pager check is no longer silent on a session morning, provided the outside check above exists and reaches the
+owner on its own channel.
+
+## What the other services must provide
+
+Nothing here invents the other side; each item is red, or the outcome not established, until it exists.
+
+- **A compose service `auto-arm` in `qd-execution`**: the requester's container, with its own key, the decisions
+  folder mounted read-only. Two commands, run as `qd-job execution <name> auto-arm <name>`:
+  `auto-arm-request` sends the one request and prints one word on its last line (`armed`, `refused`, `unclear`,
+  `window`, `already_sent`, `red`); `auto-arm-state` prints one JSON line,
+  `quantdesk/auto-arm-state@1`: `ny_date`, `ts` (when the api answered), `granted`, `granted_at`,
+  `grant_figures_sha256`, `night` {`attempted`, `refused`, `armed`, `taken`, `judged`}, and optionally `outcome`.
+- **The api**: reads the day's decision itself; serves the state above, where `judged` is true only once it has applied
+  its 09:59 rule to tonight's arming (kept because execution reported it taken, or withdrawn); hashes the grant's six
+  figures by core's canonical JSON, as `qd-arm-decide` does; does not use the night's one attempt up on a request
+  outside its window.
+- **Execution**: the marker above; `/srv/quantdesk/execution/flat-view.json`,
+  `quantdesk-execution/flat-view@1` with `ts`, `positions` and `working_orders` as whole numbers, rewritten at least
+  every minute; its report to the api that it took the arming; no entry until it reads the day's confirmation file.
+  A dated result file of its 09:20 check would be better than systemd's record of the unit, which a reboot forgets.
