@@ -222,6 +222,59 @@ def test_a_setting_that_is_missing_or_cannot_be_read_rings(h: Host, text: str | 
     assert h.lib("qd_page t b 5") == 0 and h.rang(), h.out
 
 
+# The apps' own table of good and bad settings (quantdesk-api, tests/unit/test_quiet_pages.py at 1c4a928): one rule on
+# all sides, so a line that quietens the host quietens the apps, and one that does not, does not. Its two entries that
+# only an environment can hold (no value at all, and a value that ends with a line end) are the tests above.
+USABLE = [
+    "22:00-07:00 Europe/Berlin",
+    "21:00-09:00 Europe/Berlin",  # twelve hours, over midnight
+    "08:00-20:00 Europe/Berlin",  # and inside one day
+    "00:00-12:00 Europe/Berlin",
+    "22:00-07:00 America/New_York",
+    "22:00-07:00 America/Argentina/Buenos_Aires",
+    "22:00-07:00 America/Port-au-Prince",
+    "22:00-07:00 Etc/UTC",
+]
+NOT_USABLE = [
+    "",
+    "22-07 Europe/Berlin",
+    "22:00-07:00",
+    "22:00-07:00 ",
+    " 22:00-07:00 Europe/Berlin",
+    "22:00-07:00  Europe/Berlin",
+    "24:00-07:00 Europe/Berlin",
+    "22:60-07:00 Europe/Berlin",
+    "22:00-07:00 Europe/Nowhere",
+    "22:00-07:00 Europe",
+    "22:00-07:00 ../Berlin",
+    "22:00-22:00 Europe/Berlin",
+    "22:00-07:00 UTC",  # a zone that is no Area/City
+    "22:00-07:00 EST",
+    "22:00-07:00 Factory",
+    "22:00-07:00 Europe/",
+    "22:00-07:00 /Berlin",
+    "07:00-22:00 Europe/Berlin",  # start and end swapped: the day, not the night
+    "21:00-09:01 Europe/Berlin",  # longer than twelve hours
+    "08:00-20:01 Europe/Berlin",
+    "\u0662\u0662:00-07:00 Europe/Berlin",
+]
+
+
+@pytest.mark.parametrize("value", USABLE)
+def test_a_setting_the_apps_take_is_one_here_too(h: Host, value: str) -> None:
+    h.quiet(value)
+    assert h.lib("qd_quiet_text") == 0 and h.out.strip() in ("set; now: quiet", "set; now: with sound")
+
+
+@pytest.mark.parametrize("lang", ["C", "en_US.UTF-8"])
+@pytest.mark.parametrize("value", NOT_USABLE)
+def test_a_setting_the_apps_do_not_take_rings_here_too_and_the_status_says_it(h: Host, value: str, lang: str) -> None:
+    h.env["LC_ALL"] = lang
+    h.quiet(value)
+    assert h.lib("qd_quiet_text; qd_page t b 5") == 0 and h.rang(), h.out
+    assert h.out.splitlines()[0] == "NOT USABLE: every page rings"
+
+
 def test_a_setting_that_is_a_link_or_a_clock_that_cannot_be_read_rings(h: Host, tmp_path: Path) -> None:
     h.quiet()
     h.env["STUB_NO_TIME"] = "1"
@@ -256,7 +309,7 @@ def test_a_page_with_retries_and_the_notice_of_a_failed_channel_are_quiet_too(h:
     ("text", "local", "want"),
     [
         (None, "2026-12-28T23:30:00", "none: every page rings"),
-        ("QD_QUIET_HOURS=nonsense\n", "2026-12-28T23:30:00", "NOT READABLE: every page rings"),
+        ("QD_QUIET_HOURS=nonsense\n", "2026-12-28T23:30:00", "NOT USABLE: every page rings"),
         (f"QD_QUIET_HOURS={NIGHT}\n", "2026-12-28T23:30:00", "set; now: quiet"),
         (f"QD_QUIET_HOURS={NIGHT}\n", "2026-12-28T12:00:00", "set; now: with sound"),
     ],
@@ -273,6 +326,47 @@ def test_the_status_tells_a_setting_that_is_not_understood_from_a_loud_hour(
 
 
 # ---- danger
+
+
+def test_a_flat_view_with_a_second_document_in_it_is_not_known(h: Host) -> None:
+    h.flat()
+    assert h.lib("qd_trade_state") == 0 and h.out.strip() == "flat"
+    f = h.exec / "flat-view.json"
+    f.write_text(f.read_text() * 2)
+    assert h.lib("qd_trade_state") == 0 and h.out.strip() == "unknown"
+
+
+def test_a_life_sign_with_a_second_document_in_it_is_none(h: Host) -> None:
+    h.alive()
+    assert h.lib("qd_life_age") == 0 and h.out.strip() == "2"
+    f = h.exec / "health.json"
+    f.write_text(f.read_text() * 2)
+    assert h.lib("qd_life_age || true") == 0 and h.out.strip() == ""
+
+
+# the numbers the owner is told in monitoring/healthchecks.md: when each way of dying is heard
+def test_a_silent_order_service_is_paged_by_the_host_within_330_seconds_and_the_checks_clock_stops_being_fed(
+    h: Host,
+) -> None:
+    h.view(positions=1)
+    h.alive(0)
+    assert h.watch() == ["done", "start"]
+    fed, paged = 0, None
+    for t in range(30, 361, 30):
+        if h.watch(30) == ["start"]:
+            fed = t
+        if h.telegram and paged is None:
+            paged = t
+    assert fed == 60 and paged == 300, "the last 'started' 60 s after the last life sign: the check rings 300 s later"
+
+
+def test_an_order_service_that_dies_between_an_entry_and_the_next_look_starts_the_clock(h: Host) -> None:
+    h.flat()
+    h.alive(0)
+    assert h.watch() == ["done"]
+    h.journal(("order_event", 0))  # journalled, sent, dead before it wrote another life sign or view
+    assert h.watch(30) == ["start"]
+    assert h.watch(300) == [] and len(h.telegram) == 1
 
 
 def _nothing(h: Host) -> None:
