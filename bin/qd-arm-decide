@@ -30,6 +30,8 @@
 #                            time, and both channels accepted. (The 09:05 unit takes the check's exit 3 as success, so
 #                            that it does not ring at night in Sydney; here a failed check is red.)
 #   gateway_ready            the serving gateway's health document and the lease file beside it are at most 60 s old,
+#                            and the account label it is given (execution's owner file, one QD_ACCOUNT_REF line) can be
+#                            read: the decision carries it as account_ref, and the api refuses another account's;
 #   reconcile_clean          the status is ok with every check ok, the lease is held; its reconcile check is ok, under
 #                            a broker_view check that is ok (the gateway's own proof that its view of the broker is
 #                            seconds old: a gateway that cannot read the broker goes on serving its last view).
@@ -74,6 +76,7 @@ EXEC="$QD_ROOT/execution"
 CLONE="$QD_ROOT/options-clone"
 SESSION_UNIT=qd-options-clone-session.service
 CHECK_UNIT=qd-execution-arm-window-check.service
+ACCOUNT="$QD_ROOT/owner/execution/account.env"    # the owner's file execution's compose services take their ref from
 FIGURES="$QD_ROOT/policy/paper-figures.json"      # the owner's private figures: read here, never copied
 CLOCK_LIMIT_S=0.100                               # qd-clock-check's limit
 DAY_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
@@ -387,10 +390,31 @@ case "$g" in
   ready|down|degraded|unreadable) [[ "${view:-}" == view_ok || "${view:-}" == view_stale ]] || view=view_unproven ;;
   *) view=view_unproven ;;
 esac
+# The account label the order service and the requester are given, from the same line of the same file. Exactly one line
+# may name it, plainly: no quotes, no `export`. Core's shape of a label, which no account number fits (no run of four
+# digits). What stands there instead is not copied anywhere.
+account=""; account_is=unreadable
+plain "$ACCOUNT"
+case $? in
+  1) account_is=missing ;;
+  2) ;;
+  *)
+    if lines=$(grep -vE '^[[:space:]]*(#|$)' "$ACCOUNT" 2>/dev/null | grep -F QD_ACCOUNT_REF); then
+      if [[ "$lines" =~ ^QD_ACCOUNT_REF=[a-z][a-z0-9-]{1,31}$ && ! "$lines" =~ [0-9]{4} ]]; then
+        account="${lines#*=}"; account_is=given
+      fi
+    else
+      account_is=missing
+    fi ;;
+esac
+[[ "$account_is" == given ]] \
+  || qd_log "$day: owner/execution/account.env: the account label is $account_is (one line QD_ACCOUNT_REF=<label> is wanted): gateway_ready is red"
 case "$g" in
   ready)
     case "$lease" in
-      held) put gateway_ready true ready "$gsrc" "$age" ;;
+      held)
+        if [[ "$account_is" == given ]]; then put gateway_ready true ready "$gsrc" "$age"
+        else put gateway_ready false "account_$account_is" "execution's owner file account.env" ""; fi ;;
       missing|stale) put gateway_ready false "$lease" "$gsrc" "" ;;
       not_held) put gateway_ready false degraded "$gsrc" "$age" ;;
       *) put gateway_ready false unreadable "$gsrc" "" ;;
@@ -696,7 +720,7 @@ else put not_suspended false unreadable "$ssrc" "" "$both"; fi
 
 # ---- the file: built from the fixed list; an item with no evidence is red
 # shellcheck disable=SC2016
-doc=$(printf '%s' "$buf" | jq -sc --arg d "$day" --arg ts "$ts" --arg names "$QD_ARM_ITEMS" --arg sha "$sha" \
+doc=$(printf '%s' "$buf" | jq -sc --arg d "$day" --arg ts "$ts" --arg names "$QD_ARM_ITEMS" --arg sha "$sha" --arg account "$account" \
   --arg kind "$kind" --arg close "$close" '
   (reduce .[] as $e ({}; .[$e.item] = $e)) as $got
   | [$names | split(" ")[] | ($got[.] // {item: ., ok: false, value: "not_measured", source: "none", age_s: null, extra: {}})] as $rows
@@ -705,6 +729,7 @@ doc=$(printf '%s' "$buf" | jq -sc --arg d "$day" --arg ts "$ts" --arg names "$QD
      red: [$rows[] | select(.ok != true) | .item],
      session_kind: (if ($got.session_today.ok // false) == true and $kind != "" then $kind else null end),
      session_close: (if ($got.session_today.ok // false) == true and $close != "" then $close else null end),
+     account_ref: (if $account == "" then null else $account end),
      figures_sha256: (if $sha == "" then null else $sha end),
      items: (reduce $rows[] as $r ({}; .[$r.item] = ($r.ok == true))),
      evidence: (reduce $rows[] as $r ({}; .[$r.item] = ($r.extra + {value: $r.value, source: $r.source, age_s: $r.age_s})))}' 2>/dev/null) \

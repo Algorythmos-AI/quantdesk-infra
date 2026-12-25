@@ -33,7 +33,10 @@ second one: it goes on to confirm (until 09:58:30) and to the outcome.
 
 Green is every one of twenty items true, each measured at that moment from a file dated today or a live read. An item
 that is false, stale, missing or unreadable is red. The file gives every item its value, its source and its age, the
-session's kind and close from the calendar, and the sha256 of the owner's figures. It never holds a figure, a secret,
+session's kind and close from the calendar, the account label (`account_ref`) and the sha256 of the owner's figures. The
+label is the one `QD_ACCOUNT_REF` line of `/srv/quantdesk/owner/execution/account.env`, the file execution takes it from;
+missing, empty, or named twice, the item `gateway_ready` is red and the log says why. The api refuses a decision whose
+label is not the request's. The file never holds a figure, a secret,
 an account number, a symbol or a price. The items and what each reads are listed at the top of `bin/qd-arm-decide`.
 
 A red decision is final for the night: the unit does not measure again after it. That includes a red decision made by
@@ -71,13 +74,33 @@ given: until then nothing outside the host notices a night that never ran. The c
 the owner by a channel that does not depend on the host's pager credentials: it is what speaks when the message could
 not be sent.
 
-## Before the install, in this order
+## Before the checkout
 
-1. **The key's name in Secret Manager**: `qd-execution-auto-arm-key` created and bound to the host's account, even with
-   no value yet, BEFORE this checkout reaches the host. A name that does not exist answers 403, which refuses the whole
-   render: every render pages, and after a reboot `/run` holds no secret and no container starts
-   ([../secrets.md](../secrets.md), the binding). A name with no version is fine: no file is written, and only the
-   requester's container cannot start.
+The secret **`qd-execution-auto-arm-key`** must exist in Secret Manager, bound to the host's account, BEFORE this
+checkout reaches the host. The render reads the manifest from the checkout, so the new line counts from that moment, not
+from the install. Create and bind it as `gcp/project-bootstrap.md` section 4 does for the others.
+
+This command only looks (it prints who may read the secret, never its value; run it where `gcloud` is signed in):
+
+```
+gcloud secrets get-iam-policy qd-execution-auto-arm-key --project <PROJECT_ID> \
+  --flatten='bindings[].members' --filter='bindings.role=roles/secretmanager.secretAccessor' \
+  --format='value(bindings.members)'
+```
+
+- **Pass:** a line `serviceAccount:<the host's service account>`, the same account the other secrets are bound to.
+- **`NOT_FOUND`:** the secret does not exist. **Nothing printed, or another account:** it is not bound. In both cases
+  stop: do not update the checkout.
+- **Skipped:** Secret Manager answers 403 for the name, and one 403 refuses the whole render. Every 15-minute render
+  then refuses and pages; the running containers keep their files, but after a reboot `/run` holds no secret and no
+  container starts, until the binding exists or the checkout goes back.
+
+A secret that is bound but has no version yet does not refuse the render: no file is written, only the requester's
+container cannot start, and that night does not arm. The command does not show whether there is a version.
+
+## The install, in this order
+
+1. "Before the checkout" has passed.
 2. The checkout, `sudo qd-install-units`, then `sudo systemctl start qd-secrets.service` and a look at its result.
 3. The same key under the id `auto-arm` in `qd-api-ingest-keys`, and in the api's scopes `auto-arm` with control
    `auto_arm` and read `control`. Nothing else.
@@ -104,7 +127,9 @@ switch.
   after the install.
 - **Going back to an older checkout: disable the timer FIRST.** `qd-install-units` does not remove a unit of
   `systemd/` that the older checkout does not have: the timer would stay on with a program that no longer fits the
-  older `qd-lib.sh`, and fail, and page, every weekday. After the disable the files left behind start nothing.
+  older `qd-lib.sh`. If it was forgotten, the unit is skipped every weekday (`ConditionPathExists` on the program in
+  the checkout): nothing runs and nothing pages, but the outside check alarms on the silence. After the disable the
+  files left behind start nothing.
 
 ## Suspended: two markers, one rule
 

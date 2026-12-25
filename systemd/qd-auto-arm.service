@@ -4,6 +4,10 @@ Description=QuantDesk: the night's automatic paper arming (decide, request once,
 # Wants, not Requires: a missing piece must make the decision red and be told, not keep the unit from starting.
 Wants=docker.service network-online.target time-sync.target
 After=docker.service network-online.target time-sync.target qd-secrets.service qd-clone-turnup.service
+# The program in the CHECKOUT, not the installed copy: an older checkout installed over this one leaves this unit, its
+# timer and the copy in place, beside an older qd-lib.sh and without the requester's compose service. The unit is then
+# skipped, which is no failure and pages nothing; the outside check alarms on the silence.
+ConditionPathExists=/srv/quantdesk/infra/bin/qd-auto-arm
 OnFailure=qd-alert@%n.service
 
 [Service]
