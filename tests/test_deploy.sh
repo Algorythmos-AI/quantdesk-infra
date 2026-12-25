@@ -255,6 +255,13 @@ for app in execution market-data api console; do
 done
 setup; export STUB_CONFIG_FAIL="failed to read $QD_ROOT/$Q: is a directory"; rc=$(run "$BIN/qd-deploy" base)
 check "base, a line compose cannot read: refused (2), nothing pulled or started" test "$rc" = 2 -a "$(untouched; echo $?)" = 0
+setup; two_releases execution; export STUB_NOW="3 1000" STUB_CONFIG_FAIL="failed to read $QD_ROOT/$Q: x"
+for cmd in "$BIN/qd-deploy base" "dep execution $C" "$BIN/qd-rollback execution"; do
+  # shellcheck disable=SC2086
+  rc=$(run $cmd --override-window BROKER_API_CHANGE)
+  check "with the override, a line compose cannot read (${cmd##*/}): refused (2), no override recorded or paged" \
+    test "$rc" = 2 -a "$(recorded window-override)" = 0 -a ! -s "$STUB_PAGES" -a "$(untouched; echo $?)" = 0
+done
 setup; export STUB_CONFIG_FAIL="failed to read $QD_ROOT/$Q: x" STUB_CONFIG_OK_FIRST=1; rc=$(run "$BIN/qd-deploy" base)
 check "base, the line spoilt during the pull: refused (2), nothing started, recorded" \
   bash -c "test $rc = 2 && ! grep -q 'compose.* up' '$STUB_LOG' && test '$(last_result)' = refused-after-pull"

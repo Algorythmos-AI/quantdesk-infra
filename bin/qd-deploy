@@ -51,8 +51,10 @@ if [[ "$app" == base ]]; then
   if [[ -e "$QD_ARMED" ]]; then qd_log "refused: trading is armed"; exit 2; fi
   # The proxy carries execution's broker connection and market-data's streams: restarting it inside the window is a
   # deploy of both.
-  qd_window_gate base || exit 2
+  qd_window_check base || exit 2
+  if [[ -n "$QD_OVERRIDE" ]]; then qd_record_ready "the override for base" || exit 2; fi
   qd_config_ok qd-platform || exit 2
+  qd_window_gate base || exit 2
   # The pinned images first, under a time limit; then arming and the window again, so a slow registry cannot carry a
   # proxy restart into the window. `up` itself then pulls nothing.
   if ! qd_compose_pull qd-platform postgres egress-proxy cloudflared; then

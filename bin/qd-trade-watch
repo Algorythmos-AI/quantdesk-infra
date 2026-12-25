@@ -14,7 +14,8 @@
 #                       host: a broker outage it tells itself. That its alarms do not go out is seen in two ways: the
 #                       egress proxy does not answer the host, or the order service lost an urgent page since it last saw
 #                       the broker and none went out after it. (Its own check `pager` is not enough: once a page was
-#                       lost it stays turned for the day, and it never turns when the broker's page went out first.)
+#                       lost it stays turned for the day, and when the broker's page had gone out before, it turns only
+#                       at the next urgent page, minutes later.)
 #   it starts again and again   a new process for the LOOP_N-th time within LOOP_S: each life long enough for one life
 #                       sign, and none for a trade.
 #

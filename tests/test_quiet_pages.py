@@ -726,7 +726,8 @@ def test_a_missing_health_file_with_a_trade_open_rings_and_one_while_flat_does_n
 # ---- an order service that lives and cannot speak: it sees no broker, and its alarms do not leave. Measured on the
 # real order service with a trade open and its proxy dead (gone, or answering 503): `broker_view` turns after 9 to 10 s,
 # the page about it is raised after 30 s, and `pager` turns when that page was lost, after 90 s. `pager` then stays
-# turned for the day, whatever comes back, and it does not turn when the proxy dies after the broker's page was sent
+# turned for the day, whatever comes back. When the proxy dies after the broker's page was sent, `pager` turns only when
+# the next urgent page is lost: that one is raised when the trade stream was down for 5 minutes, and lost a minute later
 
 
 def _speechless(h: Host, minutes: float, **kw: Any) -> list[tuple[int, list[str]]]:
@@ -962,6 +963,12 @@ def test_the_watch_only_reads_the_order_services_folder(h: Host) -> None:
     assert {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in h.exec.rglob("*") if p.is_file()} == before
     text = "\n".join(x for x in (ROOT / "bin" / "qd-trade-watch").read_text().splitlines() if not x.startswith("#"))
     assert not re.search(r"\b(docker|qd_compose|qd-job|qd_lock|flock)\b", text), "nothing here can hold up an order"
+
+
+def test_the_look_at_the_way_out_asks_the_address_the_proxy_has() -> None:
+    said = re.search(r"-x http://([0-9.]+):3128 ", (ROOT / "bin" / "qd-lib.sh").read_text())
+    platform = yaml.safe_load((ROOT / "compose" / "qd-platform.yaml").read_text())
+    assert said and said.group(1) == platform["services"]["egress-proxy"]["networks"]["qd-internal"]["ipv4_address"]
 
 
 def test_the_unit_runs_twice_a_minute_all_week_and_is_harmless_without_its_program() -> None:

@@ -62,8 +62,8 @@ the database or a disk is not danger: the stop rests at the broker and the order
 A life sign is `execution/health.json`, written after every poll; older than 60 seconds is not alive.
 
 **Can it speak?** The same file says whether it sees the broker (`broker_view`). Its word on its own pages (`pager`) is not
-enough: once an urgent page was lost it stays turned for the day, also when the pages go out again, and it does not turn
-when the way out dies after the broker's page was sent. So while it does not see the broker, the host looks at two things.
+enough: once an urgent page was lost it stays turned for the day, also when the pages go out again; and when the way out
+dies after the broker's page was sent, it turns only at the order service's next urgent page, minutes later. So while it does not see the broker, the host looks at two things.
 Does the egress proxy answer at all? (One request of the host's own, 5 seconds at most.) Did the order service lose an
 urgent page since it last saw the broker (`page-lost.json`), with none sent after it (`alerts/state.json`)?
 
@@ -224,6 +224,16 @@ sudo jq -r .as_of /srv/quantdesk/execution/flat-view.json; date -u
 
 *Pass:* two times (UTC), at most a minute apart. `No such file`, or a time that stands still when you run it again: stop
 here, and do part C after the order service's deploy.
+
+**Then: the host can ask the egress proxy.** If it cannot, a broker outage with a trade open looks like a server that
+cannot speak, and rings after 5 minutes. This looks and changes nothing. **Untried.**
+
+```
+curl -s -o /dev/null --max-time 5 -x http://172.30.0.2:3128 -w '%{http_connect}\n' https://hc-ping.com/
+```
+
+*Pass:* `403`: the proxy lives, and refuses the host, which is none of its clients. `000`: stop, and do not go on with
+part C.
 
 1. See that the watch runs and the check hears it. **Untried.**
 

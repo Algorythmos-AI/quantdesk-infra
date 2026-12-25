@@ -51,6 +51,7 @@ if [[ "$(qd_app_field "$app" 3)" == "-" ]]; then
 fi
 # Can compose create the service at all, as the files stand? Asked here, and again before anything changes.
 project=$(qd_app_field "$app" 2)
+if [[ -n "$QD_OVERRIDE" ]]; then qd_record_ready "the override for $app" || exit 2; fi
 qd_config_ok "$project" "$app" || exit 2
 # The first change is next: an override of the window is recorded and paged here, not for a command refused above.
 if qd_window_app "$app"; then qd_window_gate "$app" || exit 2; fi
