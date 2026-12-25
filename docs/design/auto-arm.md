@@ -356,9 +356,9 @@ that is stopped, paused and restarted; then the offline night with the clone joi
 owner's drill (section 9, item 5). It is released together with the fixes of execution pull requests 57 and 62. What the
 rule does not cover is in "Open for the owner", item f.
 
-The turn-up check of P2 is on `main` (`dc6b8be`) and **not installed** on the host. **Changed 25 Dec, the owner's
-answer:** one infra install this weekend, on Sunday, that carries the turn-up check and the arming units together. It
-said "in its own slot first".
+The turn-up check of P2 is on `main` (`dc6b8be`) and **not installed** on the host: install it in its own slot
+first, on Saturday 26 Dec. The arming units follow in a second install on Sunday, after the owner's merges (his answer
+of 25 Dec).
 
 **The first automatic night is the canary:** one contract and one trade at most, then no new entry that night. No
 existing switch gives this (the arming holds no entry count, core `src/quantdesk_core/safety.py:235-248`; only the clone
