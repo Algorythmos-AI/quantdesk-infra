@@ -109,6 +109,8 @@ for line in pathlib.Path(sys.argv[2]).read_text().split():
         doc = json.loads(p.read_text())
         if isinstance(doc["ts"], str):
             doc["ts"] = stamp
+            if isinstance(doc.get("as_of"), str):
+                doc["as_of"] = stamp
             p.write_text(json.dumps(doc))
     except Exception:
         pass' "$t" "$S/live"
@@ -313,8 +315,9 @@ class World:
         pager = {"schema": "quantdesk-execution/pager-check@1", "ny_date": d, "ts": iso(epoch(d, "09:05:07"))}
         self.put("execution/pager-check.json", {**pager, "channels": {"pushover": "accepted", "telegram": "accepted"}})
         self.health()
-        flat = {"schema": "quantdesk-execution/flat-view@1", "ts": iso(now - 3), "positions": 0, "working_orders": 0}
-        self.put("execution/flat-view.json", flat)
+        # ts: when the file was written; as_of: the last good read of the broker behind it (the reconcile's as_of)
+        flat = {"schema": "quantdesk-execution/flat-view@1", "ts": iso(now - 3), "as_of": iso(now - 3)}
+        self.put("execution/flat-view.json", {**flat, "positions": 0, "working_orders": 0})
         (self.srv / "execution" / "latches").mkdir(exist_ok=True)
         self.put("control/.lock", "")
         armed = {"ts": iso(epoch(d, "09:25:09")), "event": "armed", "session": d, "armed": False, "names": ["ZZZQ"]}
@@ -651,6 +654,10 @@ RED: dict[str, tuple[str, str, Change]] = {
     "flat-view-missing": ("account_flat", "missing", _rm(FLAT)),
     "flat-view-stale": ("account_flat", "stale", _edit(FLAT, ts=iso(epoch(DAY, "09:38:59")))),
     "flat-view-not-json": ("account_flat", "unreadable", _text(FLAT, "0 0")),
+    "flat-view-of-an-old-broker-read": ("account_flat", "stale", lambda w: w.edit(FLAT, as_of=iso(w.now - 61))),
+    "flat-view-of-a-read-in-the-future": ("account_flat", "stale", lambda w: w.edit(FLAT, as_of=iso(w.now + 6))),
+    "flat-view-without-its-read-time": ("account_flat", "unreadable", _edit(FLAT, as_of=None)),
+    "flat-view-read-time-without-offset": ("account_flat", "unreadable", _edit(FLAT, as_of=f"{DAY}T14:39:57")),
     "a-position": ("account_flat", "not_flat", _edit(FLAT, positions=1)),
     "positions-unknown": ("account_flat", "unreadable", _edit(FLAT, positions=None)),
     "positions-as-text": ("account_flat", "unreadable", _edit(FLAT, positions="0")),
@@ -688,16 +695,22 @@ RED: dict[str, tuple[str, str, Change]] = {
     "clock-no-answer": ("clock_ok", "unreadable", _stub("chrony", None)),
     "clock-no-offset": ("clock_ok", "unreadable", _stub("chrony", "Leap status     : Normal\n")),
 }
-# two items read one fact
-ALSO = {
-    "eod-missing": "not_suspended",  # no reconcile result at all suspends: the host's own marker is written
-    "health-missing": "reconcile_clean",
-    "health-stale": "reconcile_clean",
-    "health-from-the-future": "reconcile_clean",
-    "health-not-json": "reconcile_clean",
-    "flat-view-missing": "no_working_order",
-    "flat-view-stale": "no_working_order",
-    "flat-view-not-json": "no_working_order",
+# several items read one fact. Flat, no working order and reconcile clean are the gateway's view of the broker: none
+# of them holds without a fresh readiness document whose broker_view check is ok.
+VIEW = ("reconcile_clean", "account_flat", "no_working_order")
+ALSO: dict[str, tuple[str, ...]] = {
+    "eod-missing": ("not_suspended",),  # no reconcile result at all suspends: the host's own marker is written
+    "health-missing": VIEW,
+    "health-stale": VIEW,
+    "health-from-the-future": VIEW,
+    "health-not-json": VIEW,
+    "flat-view-missing": ("no_working_order",),
+    "flat-view-stale": ("no_working_order",),
+    "flat-view-not-json": ("no_working_order",),
+    "flat-view-of-an-old-broker-read": ("no_working_order",),
+    "flat-view-of-a-read-in-the-future": ("no_working_order",),
+    "flat-view-without-its-read-time": ("no_working_order",),
+    "flat-view-read-time-without-offset": ("no_working_order",),
 }
 
 
@@ -709,7 +722,7 @@ def test_one_item_false_stale_missing_or_unreadable_is_red_and_named(w: World, c
     assert (r.rc, r.stdout) == (3, "red"), r.out
     doc = w.decision()
     assert doc["green"] is False and doc["items"][item] is False
-    assert set(reds(doc)) == {item, ALSO.get(case, item)}, "this item, and no other"
+    assert set(reds(doc)) == {item, *ALSO.get(case, ())}, "this item, and no other"
     assert doc["red"] == reds(doc)
     assert doc["evidence"][item]["value"] == value
     assert tuple(doc["items"]) == ITEMS, "a red file still names every item"
@@ -723,11 +736,74 @@ def test_reconcile_unclean_in_a_fresh_health_document_is_its_own_red(w: World) -
     assert doc["evidence"]["reconcile_clean"]["value"] == "unclean"
 
 
+@pytest.mark.parametrize("stamped", [1, 60, 600], ids=["stamped-now", "unread-for-60-s", "unread-for-10-minutes"])
+def test_an_old_flat_view_of_a_broker_that_cannot_be_read_is_never_green(w: World, stamped: int) -> None:
+    """A gateway that cannot read the broker keeps its last positions and orders and stamps what it serves with the
+    current time: an old "flat" reads as flat. Its readiness check broker_view is what it cannot fake. With that check
+    not ok, nothing the gateway says of the account counts, whatever time the flat view carries."""
+    w.health(status="degraded", broker_view="degraded")  # written now, as the serve loop writes it after every poll
+    w.edit(FLAT, ts=iso(w.now - 1), as_of=iso(w.now - stamped), positions=0, working_orders=0)
+    r = w.decide()
+    assert (r.rc, r.stdout) == (3, "red"), r.out
+    doc = w.decision()
+    assert reds(doc) == ["gateway_ready", "reconcile_clean", "account_flat", "no_working_order"]
+    assert doc["evidence"]["reconcile_clean"]["value"] == "view_stale"
+    flat = "stale" if stamped > 60 else "view_stale"
+    assert doc["evidence"]["account_flat"]["value"] == doc["evidence"]["no_working_order"]["value"] == flat
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda w: w.health(status="ok", broker_view="degraded"),
+        lambda w: w.health(broker_view="unknown"),
+        lambda w: w.edit(
+            HEALTH, checks=[c for c in json.loads((w.srv / HEALTH).read_text())["checks"] if c["name"] != "broker_view"]
+        ),
+        lambda w: w.edit(
+            HEALTH,
+            checks=[*json.loads((w.srv / HEALTH).read_text())["checks"], {"name": "broker_view", "status": "ok"}],
+        ),
+    ],
+    ids=["status-ok-all-the-same", "an-unknown-word", "no-such-check", "the-check-twice"],
+)
+def test_the_view_counts_only_on_exactly_one_broker_view_check_that_is_ok(w: World, change: Change) -> None:
+    change(w)
+    assert w.decide().rc == 3
+    doc = w.decision()
+    assert all(doc["items"][i] is False for i in VIEW), doc["red"]
+    assert all(doc["evidence"][i]["value"] == "view_stale" for i in VIEW)
+
+
+def test_a_flat_view_older_than_the_readiness_check_admits_is_not_believed_either(w: World) -> None:
+    """The two sources disagree: broker_view says fresh, the flat view's own broker read is ten minutes old."""
+    w.edit(FLAT, as_of=iso(w.now - 600))
+    assert w.decide().rc == 3 and reds(w.decision()) == ["account_flat", "no_working_order"]
+
+
+def test_a_gateway_that_loses_the_broker_before_the_second_look_is_not_requested_on(w: World) -> None:
+    """Green at 09:40; the broker stops answering; at 09:47 the view is old and still says flat."""
+    live = (w.stub / "live").read_text().replace(f"{w.srv / HEALTH}\n", "")
+    stale = json.loads((w.srv / HEALTH).read_text())
+    for check in stale["checks"]:
+        if check["name"] == "broker_view":
+            check.update(status="degraded", code="BROKER_VIEW_STALE")
+    stale.update(status="degraded", ts=iso(epoch(DAY, "09:46:58")))
+    (w.stub / "next-health").write_text(json.dumps(stale))
+    w.on_sleep(f"cp '{w.stub}/next-health' '{w.srv / HEALTH}'; printf %s '{live}' > '{w.stub}/live'")
+    green_night(w)
+    r = w.night()
+    assert w.calls("auto-arm-request") == 0 and w.outcome()["outcome"] == "did_not_arm"
+    assert w.outcome()["reasons"] == ["gateway_ready", "reconcile_clean", "account_flat", "no_working_order"]
+    assert len(r.telegram) == 1 and (r.rc, r.ok, r.fail) == (0, 1, 0)
+
+
 @pytest.mark.parametrize("age", [0, 59, 60, -5])
 def test_readiness_up_to_a_minute_old_is_fresh(w: World, age: int) -> None:
     w.health(age=age)
-    w.edit(FLAT, ts=iso(w.now - age))
+    w.edit(FLAT, ts=iso(w.now - age), as_of=iso(w.now - age))
     assert w.decide().rc == 0 and w.decision()["evidence"]["gateway_ready"]["age_s"] == max(age, 0)
+    assert w.decision()["evidence"]["account_flat"]["age_s"] == max(age, 0), "the age of the broker read"
 
 
 def test_a_latch_whose_day_or_week_is_over_is_not_in_force(w: World) -> None:
