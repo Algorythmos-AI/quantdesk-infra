@@ -143,7 +143,7 @@ confirmed() {
 # for the night, and kept in a mark beside the night's others: the api later serves such an arming as let go, and only
 # this says why. The same words are read back after a restart (unconfirmed_kept).
 unconfirmed=""
-UNCONFIRMED_RE='^(stopped_before_confirm|confirm_unwritable|confirm_too_late|decision_not_green)( [a-z_]+=[a-z_]+)*$'
+UNCONFIRMED_RE='^(stopped_before_confirm|confirm_unwritable|confirm_too_late|confirm_answer_old|decision_not_green)( [a-z_]+=[a-z_]+)*$'
 not_confirmed() {
   local f="$QD_ARM_STATE/$day.unconfirmed"
   unconfirmed="$*"
@@ -325,6 +325,7 @@ words() {
     stopped_before_confirm) echo "stopped before the confirmation" ;;
     confirm_unwritable) echo "taken, but the confirmation could not be written" ;;
     confirm_too_late) echo "taken, but too late to confirm" ;;
+    confirm_answer_old) echo "taken, but the control service's answer was too old to confirm on" ;;
     decision_not_green) echo "taken, but the decision no longer reads green" ;;
     decision_unreadable) echo "decision file not readable" ;;
     decision_failed) echo "decision could not be made" ;;
@@ -676,13 +677,14 @@ if [[ -z "$unconfirmed" ]] && ! confirmed; then
               elif .night.refused != true and has("outcome") and .outcome != "taken" then "wait"
               elif .night.refused == true then "refused"
               elif .granted == true and .grant_figures_sha256 == $h and .night.attempted == true
-                   and .night.refused == false and .night.armed == true and .night.taken == true then "taken"
+                   and .night.refused == false and .night.armed == true and .night.taken == true then "taken \($t)"
               else "wait" end
           else "wait" end' --arg d "$day" --arg h "$sha" --argjson now "$QD_NY_EPOCH" \
           --argjson fresh "$QD_ARM_FRESH_S" --argjson ahead "$QD_ARM_AHEAD_S" <<<"$state") || look="wait"
       fi
       if [[ "$look" == refused ]]; then break; fi
-      if [[ "$look" == taken ]]; then
+      if [[ "$look" =~ ^taken\ [0-9]{9,11}$ ]]; then
+        answered="${look#taken }"               # the time of the api's answer
         # The decision must still read green, every off switch must still be clear, and the clock must be before 09:59,
         # all read after the api answered; the clock once more when the file is in place, since the host may have
         # stalled in between. A confirmation that is in place at 09:59:00 or later is taken away again.
@@ -698,6 +700,8 @@ if [[ -z "$unconfirmed" ]] && ! confirmed; then
           # shellcheck disable=SC2086  # one word each
           not_confirmed stopped_before_confirm $stops
         elif ! now_today || (( QD_NY_SOD >= DEADLINE )); then not_confirmed confirm_too_late
+        # the host may have stalled since the api answered: its answer must still be fresh when the file is written
+        elif (( QD_NY_EPOCH - answered > QD_ARM_FRESH_S )); then not_confirmed confirm_answer_old
         elif ! mv -f "$tmp" "$f" 2>/dev/null || ! confirmed; then not_confirmed confirm_unwritable
         elif ! now_today || (( QD_NY_SOD >= DEADLINE )); then
           rm -f "$f" 2>/dev/null || true

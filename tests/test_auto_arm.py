@@ -2044,6 +2044,11 @@ def _confirm_too_late(w: World) -> None:
     _clock_moves_at(w, "mv", "09:59:00")
 
 
+def _confirm_answer_old(w: World) -> None:
+    green_night(w, late=WITHDRAWN, sent={**ARMED, "judged": False})
+    _clock_moves_at(w, "chmod", "09:49:36")
+
+
 # Every reason a night can give for not arming, and the words the owner reads. The items, one case each, then the
 # reasons that are not items.
 ITEM_WORDS = {
@@ -2103,6 +2108,7 @@ OTHER_WORDS: dict[str, tuple[str, Change]] = {
     "stopped_before_confirm": ("stopped before the confirmation", _before_confirm("echo x > SRV/control/ROOT")),
     "confirm_unwritable": ("taken, but the confirmation could not be written", _confirm_in_the_way),
     "confirm_too_late": ("taken, but too late to confirm", _confirm_too_late),
+    "confirm_answer_old": ("taken, but the control service's answer was too old to confirm on", _confirm_answer_old),
     "decision_not_green": (
         "taken, but the decision no longer reads green",
         _before_confirm(f"echo x > SRV/auto-arm/decisions/{DAY}.json"),
@@ -2347,6 +2353,31 @@ def test_a_confirmation_in_place_at_or_after_0959_is_taken_away(w: World, progra
     else:
         assert w.outcome()["reasons"] == ["confirm_too_late"] and len(r.telegram) == 1
     assert sorted(p.name for p in w.decisions.iterdir() if "confirm" in p.name) == [w.confirm_path.name] * kept
+
+
+@pytest.mark.parametrize(("at", "kept"), [("09:49:35", True), ("09:49:36", False), ("09:55:00", False)])
+def test_the_apis_answer_must_still_be_at_most_a_minute_old_when_the_confirmation_is_written(
+    w: World, at: str, kept: bool
+) -> None:
+    """The host stalls between the api's answer (09:48:35) and the write, and wakes well before 09:59."""
+    green_night(w, late=ARMED if kept else WITHDRAWN, sent={**ARMED, "judged": False})
+    _clock_moves_at(w, "chmod", at)
+    r = w.night()
+    assert w.started_at("auto-arm-state")[2] == "09:48:35"
+    assert w.confirm_path.exists() == kept == w.outcome()["confirmed"]
+    if not kept:
+        assert w.outcome()["reasons"] == ["confirm_answer_old"] and len(r.telegram) == 1
+    assert sorted(p.name for p in w.decisions.iterdir() if "confirm" in p.name) == [w.confirm_path.name] * kept
+
+
+def test_an_old_answer_is_remembered_by_a_run_that_starts_again(w: World) -> None:
+    _confirm_answer_old(w)
+    (w.bin / "sync").write_text("#!/usr/bin/env bash\nexit 0\n")
+    w.night()
+    (w.marks / f"{DAY}.outcome").unlink()
+    w.clock("09:52:00")
+    w.night()
+    assert not w.confirm_path.exists() and w.outcome()["reasons"] == ["confirm_answer_old"]
 
 
 def test_a_late_confirmation_is_not_confirmed_even_when_the_api_still_serves_the_arming(w: World) -> None:
