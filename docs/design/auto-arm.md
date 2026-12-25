@@ -572,8 +572,8 @@ Each of steps 4, 5 and 6 waits until the one before it is on its branch.
 ## Open for the owner
 
 The decision record D-035 says that the owner accepts the limits listed here, as this section stands at the commit he
-merges. He may strike any line here first. Lines a to e, g, i, j, l and m are defaults, each with its cost. Lines f,
-h and k carry his answers of 25 Dec 2026.
+merges. He may strike any line here first. Lines a, b, d, e, g, i, j and l are defaults, each with its cost. Lines c, f,
+h, k and m carry his answers of 25 Dec 2026.
 
 - **a.** After a restart of the order service a position can be without its stop for at least two minutes; the measured
   figure will come from the offline rig. Cost: for that time nothing protects the trade.
@@ -619,7 +619,8 @@ h and k carry his answers of 25 Dec 2026.
   without a trade (new item 8). The one-contract test is then made on the next night (item h).
 - **l.** The registered scoring rule is not changed: one slow broker read during an exit can make that night score
   `fail` (new item 9). Cost: a night can fail its score for a cause that harmed no trade.
-- **m.** The registered price rule is not changed: when the option quote is older than 5 s, a trade is priced on the
+- **m. Answered by the owner, 25 Dec 2026: "Yes, keep it".** The registered price rule is not changed for the first
+  automatic nights: when the option quote is older than 5 s, a trade is priced on the
   lower of that older bid and the broker's own price for the position. Until now the clone was never given the
   broker's price, so this rule has not yet run here; the lab applies it only to a quote older than 60 s. Cost: if the
   broker's price is old and low while the real bid is fine, a healthy trade can be sold at its stop. How the broker
