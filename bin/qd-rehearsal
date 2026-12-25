@@ -430,7 +430,10 @@ if [[ "$mode" == normal ]]; then
 #                            broker_filled_at (the broker's own fill time,
 #                            read from `raw` on a fill or partial_fill; null when raw does not parse or holds none)
 #   execution-evidence.json  R1-R5's inputs from execution #47 (design 19.0), one object: `eod` (eod/<day>.json:
-#                            date, ran_at, compared, mismatches, orphans, code), `reconcile_block` (whether
+#                            date, ran_at, compared, mismatches, orphans, code; `not_flat`: true when the run says the
+#                            night did not end flat, false when its code is OK, null when it does not say; and
+#                            `eod_previous_ran_at`: the time of the newest run of an earlier day, a half day's included,
+#                            null with none or when its file cannot be read), `reconcile_block` (whether
 #                            reconcile_block.json exists; never its content), `latch_unprotected` (latches/unprotected:
 #                            code and at), `pager_check` (pager-check.json: ny_date and the per-channel verdicts) and
 #                            `pages` (pages.jsonl lines of the New York day: ts, proc, event, code, priority, channel, outcome).
@@ -596,8 +599,29 @@ code_ok='type == "string" and test("^[A-Z0-9_]{1,40}$")'
 n_ok='. == null or (type == "number" and . >= 0 and . == floor)'
 ev_eod=$(evid "$xd/eod/$day.json" "$xd/eod" eod "[inputs] | join(\"\n\") | fromjson
   | if type == \"object\" and .date == \$d and (.ran_at | $ts_ok) and (.code | $code_ok)
-       and ([.compared, .mismatches, .orphans] | all($n_ok))
-    then {date, ran_at, compared, mismatches, orphans, code} else error(\"odd\") end")
+       and ([.compared, .mismatches, .orphans] | all($n_ok)) and (.not_flat | IN(null, true, false))
+    then {date, ran_at, compared, mismatches, orphans, code,
+          not_flat: (if .not_flat == true or .code == \"EOD_NOT_FLAT\" then true elif .code == \"OK\" then false else null end)}
+    else error(\"odd\") end")
+# The run before this session's own: the newest result file of an earlier day, and only that one. When it cannot be read
+# there is no previous time (null): an older run's is never put in its place. Only beside a result of this session.
+prev_eod=""
+for f in "$xd/eod"/20[0-9][0-9]-[0-9][0-9]-[0-9][0-9].json; do   # in order, the newest last
+  [[ -e "$f" || -L "$f" ]] || continue
+  if [[ "$(basename "$f" .json)" < "$day" ]]; then prev_eod=$(basename "$f" .json); fi
+done
+ev_prev=null
+if [[ -n "$prev_eod" ]]; then
+  ev_prev=$(evid "$xd/eod/$prev_eod.json" "$xd/eod" eod-previous "[inputs] | join(\"\n\") | fromjson
+    | if type == \"object\" and .date == \"$prev_eod\" and (.ran_at | $ts_ok) and (.ran_at | test(\"(Z|[+]00:00)$\"))
+         and .ran_at[0:10] >= .date and .ran_at[0:19] < \$from
+      then .ran_at else error(\"odd\") end")
+  if [[ "$ev_prev" == '"unreadable"' ]]; then
+    ev_prev=null
+    qd_log "the end-of-day result of $prev_eod, the run before this session's, cannot be read: no previous time staged"
+  fi
+fi
+ev_eod=$(jq -c --argjson p "$ev_prev" 'if type == "object" then . + {eod_previous_ran_at: $p} else . end' <<<"$ev_eod")
 ev_latch=$(evid "$xd/latches/unprotected" "$xd/latches" latch "[inputs] | join(\"\n\") | fromjson
   | if type == \"object\" and (.code | $code_ok) and (.at | $ts_ok) then {code, at} else error(\"odd\") end")
 ev_pager=$(evid "$xd/pager-check.json" "$xd" pager-check "[inputs] | join(\"\n\") | fromjson
