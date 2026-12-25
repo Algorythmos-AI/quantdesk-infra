@@ -172,7 +172,7 @@ You do nothing different on such a night. The command stages these as well, and 
 
 The first four are staged every evening. The audit rows of a night you armed by hand have the same six fields as before.
 
-Two more things to know when you read the staged files:
+More to know when you read the staged files:
 
 - **An earlier night's arm.** The api can record a withdrawal after the night it belongs to. When a withdrawal or a
   take report names an automatic arm made before this session's span, that arm is staged too, with its grant and
@@ -180,6 +180,18 @@ Two more things to know when you read the staged files:
 - **Pages sent without sound.** They are staged as the ordinary page of the same code. If both kinds were sent for one
   code and day, and one of them reached no channel, every row of that code and day says `accepted: false`. One page
   that arrived never hides one that was lost.
+- **An action the command does not know.** It is staged by its name, or as `null` when the name has an odd form, and
+  research then does not judge the night. Five known actions say nothing about the arming and are left out:
+  `arm_refused`, `grant_refused`, `step_up_used`, `step_up_failed` and `close_delivery`.
+- **The earlier arm's grant.** It is staged with that arm, although research judges only the arm of the session's own
+  day by its grant.
+- **A refusal for an account the api does not know.** Its row has no account, so research reads the night as one with
+  rows of another account and does not judge it.
+- **A second account.** Any staged row of another account since the grant, such as its own grant, disarm or arm, has the
+  same effect, on every such night.
+- **A night you armed by hand.** Withdrawals, take reports and unknown actions are not staged, so research's rules about
+  them do not apply to it.
+- **A withdrawal written after the close.** It belongs to the next session, and is staged with that one.
 
 A mark that cannot be read does not stop the evening, but research then does not judge the night. The command prints
 a line that says so. An account label of an unexpected shape does stop it, and nothing is staged.
