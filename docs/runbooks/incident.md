@@ -22,6 +22,9 @@ sudo docker compose -p qd-platform logs --since 1h egress-proxy | grep TCP_DENIE
 tail -n 20 /srv/quantdesk/deploy/deploys.jsonl
 chronyc tracking
 ```
+A denied `hc-ping.com:443` every 30 seconds is the host itself: `qd-trade-watch` asks whether the proxy still answers, while
+the order service does not see the broker and a trade may be open.
+
 Logs are JSON, one event per line, with no secrets. Pages carry no symbol or price: the detail is on the host.
 
 ## 3. Decide

@@ -120,6 +120,49 @@ qd_compose() {   # qd_compose <project> <compose args...>
   docker "${args[@]}" "$@"
 }
 
+# qd_config_ok <project> [<app> [going-back]]: can the project's services be created as its files stand now? Asked
+# before anything is stopped or changed: one line compose cannot read makes it refuse, when the old container may be gone
+# already. A release file holds back the whole project. The quiet hours hold back the apps that are handed them and, by
+# `depends_on` (which `up --no-deps` follows for these files), the console and cloudflared: so `console` and `base` are
+# refused too, or a failed switch would end with the running console stopped. It starts nothing and asks
+# no daemon. For an app that is handed the quiet hours, the host reads that line too: compose cleans quotes, a comment
+# or a second line away, so the app would hold hours that the host does not. That alone never holds back a rollback
+# (going-back): it is the way out of a bad release, and other quiet hours are the smaller harm. Prints what is wrong and
+# fails; the text of a file is never printed. An answer that does not come in time is no refusal: the change then goes
+# on as it did without this check.
+QD_QUIET_APPS="api execution market-data"     # the apps whose containers are handed QD_QUIET_FILE
+qd_config_ok() {
+  local project="$1" app="${2:-}" back="${3:-}" err rc=0 f bad="" var
+  err=$(qd_compose_quick "$project" config -q 2>&1 >/dev/null) || rc=$?
+  if (( rc == 124 || rc == 137 )); then
+    qd_log "compose did not say in time whether it can read the configuration of $project; going on"
+  elif (( rc != 0 )); then
+    for f in "$QD_QUIET_FILE" "$QD_ROOT/owner/execution/account.env" "$QD_RELEASES"/*.env "$(qd_compose_file "$project")"; do
+      if [[ "$err" == *"$f"* ]]; then bad="$f"; break; fi
+    done
+    if [[ "$bad" == "$QD_QUIET_FILE" ]]; then
+      qd_log "refused: compose cannot read $bad (the owner's quiet hours), so in $project no service that is handed it, or depends on one that is, can be created. What runs is left alone. Take the setting away with sudo rm -r $bad, then write it again (docs/runbooks/quiet-hours.md, B)."
+    elif [[ "$bad" == "$QD_RELEASES"/*.env ]]; then
+      var=$(qd_image_var "$(basename "$bad" .env)")
+      qd_log "refused: compose cannot read $bad, so no service of $project can be created. What runs is left alone. The file holds one line, $var=<image>@sha256:<digest>. The image that runs is in: sudo docker ps --no-trunc --format '{{.Names}} {{.Image}}'; or in the last line of the deploy record for this app with action deploy or rollback and result ok, its field to: sudo jq -r 'select(.app == \"$(basename "$bad" .env)\" and (.action == \"deploy\" or .action == \"rollback\") and .result == \"ok\") | .to' $QD_DEPLOY_LOG/deploys.jsonl | tail -n 1. Write the line again: printf '%s\\n' '$var=<that image>' | sudo tee $bad"
+    elif [[ -n "$bad" ]]; then
+      qd_log "refused: compose cannot read $bad, so no service of $project can be created. What runs is left alone."
+    else
+      qd_log "refused: compose cannot read the configuration of $project, and does not name a file. What runs is left alone. It says why with: sudo docker compose -p $project -f $(qd_compose_file "$project") config -q"
+    fi
+    return 1
+  fi
+  if [[ -n "$app" && " $QD_QUIET_APPS " == *" $app "* && "$(qd_quiet_state)" == unusable ]]; then
+    if [[ "$back" == going-back ]]; then
+      qd_log "the host cannot use the line in $QD_QUIET_FILE, and $app is handed what compose makes of it, so the two may keep different quiet hours; going on. Afterwards write it again (docs/runbooks/quiet-hours.md, B)."
+      return 0
+    fi
+    qd_log "refused: the host cannot use the line in $QD_QUIET_FILE, but $app would be handed what compose makes of it, so the two could keep different quiet hours. What runs is left alone. Take the setting away with sudo rm -r $QD_QUIET_FILE, then write it again (docs/runbooks/quiet-hours.md, B)."
+    return 1
+  fi
+  return 0
+}
+
 # Inside the deploy window, or in the QD_WINDOW_LEAD_MIN minutes before it opens? Holidays count as window days (the host does not hold the calendar; the cautious side).
 # Fails CLOSED: if the time cannot be read, or is not New York's (a host without the zone data answers in UTC), the
 # answer is "inside".
@@ -150,6 +193,153 @@ qd_disk_kb() {
 # KiB as GiB with one decimal (1 GiB = 1024 * 1024 KiB), for a screen.
 qd_kb_as_gb() { awk -v k="$1" 'BEGIN {printf "%.1f", k / 1048576}'; }
 
+# ---- the owner's quiet hours, and danger (docs/runbooks/quiet-hours.md) ---------------------------------------------
+# In the quiet hours every page still goes out, on the same channels and under the same word, but without sound. The one
+# exception is danger: the order service is down AND a trade is open, or it cannot be told whether one is.
+QD_QUIET_FILE="$QD_ROOT/owner/quiet-hours.env"      # one line, written by the owner; the apps get the same file
+QD_PAGE_DANGER=no                                   # set by the caller of a page, for that page; never from outside
+QD_LIFE_S=60                                        # an order service that wrote no health for longer is not alive (its own rule)
+
+# qd_quiet_state: prints quiet or sounds (inside or outside the owner's quiet hours), none (no file) or unusable. The
+# file's one line is QD_QUIET_HOURS=HH:MM-HH:MM Area/City: from the first time up to, not including, the second, on the
+# clock of that zone, over midnight when the first is the later. The apps take the same line by the same rule
+# (quantdesk-api quiet.py): a zone with a slash that the machine knows, more than 0 and at most 12 hours from start to
+# end (longer is the day: they were swapped). Anything else, a link, two lines or no time, is unusable. Never fails.
+qd_quiet_state() {
+  if [[ ! -e "$QD_QUIET_FILE" && ! -L "$QD_QUIET_FILE" ]]; then echo none; return 0; fi
+  if ! _qd_quiet_read; then echo unusable; fi
+  return 0
+}
+_qd_quiet_read() {
+  local line now from to span LC_ALL=C
+  [[ -f "$QD_QUIET_FILE" && ! -L "$QD_QUIET_FILE" ]] || return 1
+  line=$(grep '^QD_QUIET_HOURS=' "$QD_QUIET_FILE" 2>/dev/null) || return 1       # two lines never match below
+  [[ "$line" =~ ^QD_QUIET_HOURS=([01][0-9]|2[0-3]):([0-5][0-9])-([01][0-9]|2[0-3]):([0-5][0-9])\ ([A-Za-z_]+(/[A-Za-z0-9_+-]+)+)$ ]] || return 1
+  from=$(( 10#${BASH_REMATCH[1]}${BASH_REMATCH[2]} )); to=$(( 10#${BASH_REMATCH[3]}${BASH_REMATCH[4]} ))
+  span=$(( ((10#${BASH_REMATCH[3]} - 10#${BASH_REMATCH[1]}) * 60 + 10#${BASH_REMATCH[4]} - 10#${BASH_REMATCH[2]} + 1440) % 1440 ))
+  [[ -f "/usr/share/zoneinfo/${BASH_REMATCH[5]}" ]] || return 1                  # date takes an unknown zone for UTC
+  now=$(TZ="${BASH_REMATCH[5]}" date '+%H%M' 2>/dev/null) || return 1
+  [[ "$now" =~ ^[0-2][0-9][0-5][0-9]$ ]] || return 1
+  now=$(( 10#$now ))
+  (( span > 0 && span <= 720 )) || return 1
+  if (( (from < to && now >= from && now < to) || (from > to && (now >= from || now < to)) )); then echo quiet
+  else echo sounds; fi
+}
+# qd_quiet_now: only "quiet" quietens; every other word rings.
+qd_quiet_now() { [[ "$(qd_quiet_state)" == quiet ]]; }
+# qd_quiet_text: the same for qd-status, without the hours or the zone.
+qd_quiet_text() {
+  case "$(qd_quiet_state)" in
+    quiet) echo "set; now: quiet" ;;
+    sounds) echo "set; now: with sound" ;;
+    none) echo "none: every page rings" ;;
+    *) echo "NOT USABLE: every page of the host rings" ;;
+  esac
+}
+
+# qd_trade_state: prints open, flat or unknown, from what the order service last wrote on the data volume. Reads only.
+#   open      its flat view (execution/flat-view.json, counts of the broker's last good read) shows a position or a
+#             working order, however old the view is
+#   flat      the view shows neither, and the journal (execution/journal/execution.jsonl) shows no order step later than
+#             30 s before the view's read of the broker (as_of). Every order is journalled before it is sent, and nothing
+#             else sends orders, so flat has no age limit: a service that has been down for two days was flat and still is
+#   unknown   everything else: a file missing, a link, torn or of another form, a time ahead of the clock, an order step
+#             since the view, or a journal of which the first line read (of its last 200) is later than that limit: what
+#             stood before it was not seen, whether the journal is long or was made new
+qd_trade_state() {
+  local view="$QD_ROOT/execution/flat-view.json" journal="$QD_ROOT/execution/journal/execution.jsonl" now got=""
+  now=$(date +%s 2>/dev/null) || now=""
+  if [[ ! "$now" =~ ^[0-9]{9,11}$ || ! -f "$view" || -L "$view" ]]; then echo unknown; return 0; fi
+  # shellcheck disable=SC2016
+  got=$(timeout 5 head -c 65536 "$view" 2>/dev/null | timeout 5 jq -rs --argjson now "$now" "$QD_JQ_TIME"'
+    (if length == 1 then .[0] else error("not one document") end) |
+    def count: type == "number" and . >= 0 and . == floor;
+    if type == "object" and .schema == "quantdesk-execution/flat-view@1" and (.positions | count) and (.working_orders | count)
+    then (.as_of | qd_epoch) as $t
+      | if .positions > 0 or .working_orders > 0 then "open"
+        elif $t == null or $t - $now > 5 then "unknown" else "flat \($t)" end
+    else "unknown" end' 2>/dev/null) || got=""
+  if [[ "$got" == open ]]; then echo open; return 0; fi
+  if [[ ! "$got" =~ ^flat\ [0-9]{9,11}$ || ! -f "$journal" || -L "$journal" ]]; then echo unknown; return 0; fi
+  # shellcheck disable=SC2016
+  got=$(timeout 5 tail -n 200 "$journal" 2>/dev/null | timeout 5 jq -Rrs --argjson since "$(( ${got#flat } - 30 ))" "$QD_JQ_TIME"'
+    split("\n") as $l
+    | [$l[:-1][] | (try fromjson catch null) | if type == "object"
+        then {step: (.schema != "quantdesk/control@1" and .schema != "quantdesk/intent@1"), t: ((.ts // .created_at) | qd_epoch)}
+        else {step: true, t: null} end] as $r
+    | if ($r | length) == 0 or $l[-1] != "" or any($r[]; .step and (.t == null or .t > $since)) then "unknown"
+      elif ([$r[].t | values] | length == 0 or .[0] > $since) then "unknown"
+      else "flat" end' 2>/dev/null) || got=""
+  if [[ "$got" == flat ]]; then echo flat; else echo unknown; fi
+  return 0
+}
+
+# qd_life_age: prints how many seconds ago the order service last wrote its health (execution/health.json, after every
+# poll of the broker, every few seconds), or nothing when that cannot be read or is stamped ahead of the clock.
+qd_life_age() {
+  local f="$QD_ROOT/execution/health.json" now
+  now=$(date +%s 2>/dev/null) || return 0
+  [[ "$now" =~ ^[0-9]{9,11}$ && -f "$f" && ! -L "$f" ]] || return 0
+  # shellcheck disable=SC2016
+  timeout 5 head -c 1048576 "$f" 2>/dev/null | timeout 5 jq -rs --argjson now "$now" "$QD_JQ_TIME"'
+    (if length == 1 then .[0] else error("not one document") end) | (.ts | qd_epoch) as $t | if $t == null or $t - $now > 5 then empty else [$now - $t, 0] | max end' 2>/dev/null || true
+}
+# qd_life_checks: two words from the same document: does the order service see the broker (ok, bad), and does it say that
+# its pages go out (ok; bad: one was lost, a word that then stays for the day; off: it has no pager). "none" for what the
+# document does not hold.
+qd_life_checks() {
+  local f="$QD_ROOT/execution/health.json" got=""
+  if [[ -f "$f" && ! -L "$f" ]]; then
+    # shellcheck disable=SC2016
+    got=$(timeout 5 head -c 1048576 "$f" 2>/dev/null | timeout 5 jq -rs '
+      (if length == 1 then .[0] else error("not one document") end) | (.checks | arrays) as $c
+      | def word($n): [$c[] | objects | select(.name == $n)]
+          | if length != 1 then "none" elif .[0].status == "ok" then "ok"
+            elif .[0].code == "PAGER_UNAVAILABLE" then "off" else "bad" end;
+      word("broker_view") + " " + word("pager")' 2>/dev/null) || got=""
+  fi
+  [[ "$got" =~ ^[a-z]+\ [a-z]+$ ]] || got="none none"
+  echo "$got"
+}
+# qd_life_name: the name of the process that writes that document (its own lease's holder: a new one at each start).
+qd_life_name() {
+  local f="$QD_ROOT/execution/health-lease.json" got=""
+  [[ -f "$f" && ! -L "$f" ]] || return 0
+  got=$(timeout 5 head -c 65536 "$f" 2>/dev/null | timeout 5 jq -r '.holder | strings' 2>/dev/null) || got=""
+  if [[ "$got" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then echo "$got"; fi
+  return 0
+}
+# qd_life_lost: when the order service last lost an urgent page (none of its channels took it within a minute), as
+# seconds, while no channel took one since: from its own note (page-lost.json) and its pager's memory of what went out
+# (alerts/state.json). Prints nothing when one went out since; "unknown" when the note cannot be read.
+qd_life_lost() {
+  local lost="" note="$QD_ROOT/execution/page-lost.json" memory="$QD_ROOT/execution/alerts/state.json" out=no
+  if [[ -f "$note" && ! -L "$note" ]]; then
+    lost=$(timeout 5 head -c 65536 "$note" 2>/dev/null | timeout 5 jq -r "$QD_JQ_TIME"'.lost_at | qd_epoch | values' 2>/dev/null) || lost=""
+  fi
+  if [[ ! "$lost" =~ ^[0-9]{9,11}$ ]]; then echo unknown; return 0; fi
+  if [[ -f "$memory" && ! -L "$memory" ]]; then
+    # shellcheck disable=SC2016
+    out=$(timeout 5 head -c 1048576 "$memory" 2>/dev/null | timeout 5 jq -r --argjson lost "$lost" "$QD_JQ_TIME"'
+      if any(.[] | objects | select(.via == "sent") | .since | qd_epoch | values; . > $lost) then "yes" else "no" end' 2>/dev/null) || out=no
+  fi
+  if [[ "$out" != yes ]]; then echo "$lost"; fi
+  return 0
+}
+# qd_proxy_answers: does the egress proxy answer at all? One short request of the host's own, without a key. The host is
+# none of the proxy's clients, so a refusal (403) is an answer: it shows a proxy that lives, not that it lets anyone out.
+qd_proxy_answers() {
+  local code
+  code=$(curl -s -o /dev/null --max-time 5 -x http://172.30.0.2:3128 -w '%{http_connect}' https://hc-ping.com/ 2>/dev/null </dev/null) || true
+  [[ "$code" =~ ^[1-5][0-9][0-9]$ ]]
+}
+
+# qd_down_word <app>: what a page saying that <app> is down puts in QD_PAGE_DANGER. Only the order service's can be danger.
+qd_down_word() { if [[ "$1" == execution ]]; then echo order-service-down; else echo no; fi; }
+
+# qd_page_is_danger: may this page make a sound in the quiet hours?
+qd_page_is_danger() { [[ "$QD_PAGE_DANGER" == order-service-down && "$(qd_trade_state)" != flat ]]; }
+
 # qd_page <title> <body> [priority] [channels]. Pages the owner (docs/runbooks/telegram-paging.md): Telegram for every
 # priority, and Pushover too for 5 (emergency: it rings until acknowledged, every 60 s for 50 minutes) and 4 (high).
 # 3 and below go to Telegram only. [channels] is "telegram pushover" (the default) or one of the two: qd_page_sure sends a
@@ -157,6 +347,8 @@ qd_kb_as_gb() { awk -v k="$1" 'BEGIN {printf "%.1f", k / 1048576}'; }
 # Fixed words only: a page leaves the host (both services keep it and show it on a locked phone), so it never carries a
 # symbol, price, account number or host name. Credentials go to curl in a config on stdin (-K -), never on a command
 # line. Plain text; priority 5 URGENT, 4 ALERT, 3 NOTICE, 1-2 INFO and silent. At most 5 seconds a channel.
+# In the owner's quiet hours a page that is not danger is sent without sound: Pushover at its priority -1, Telegram with
+# disable_notification. Nothing else about it changes, and a setting that cannot be read never quietens a page.
 # Never fails its caller. It sets, for a caller that must know whether the page left:
 #   QD_PAGE_SENT_TELEGRAM, QD_PAGE_SENT_PUSHOVER   yes (accepted), no (tried and not accepted) or off (not configured,
 #                                                  not asked for, or not used at this priority)
@@ -165,12 +357,13 @@ qd_kb_as_gb() { awk -v k="$1" 'BEGIN {printf "%.1f", k / 1048576}'; }
 # value, the render's absent marker or a malformed one turns Pushover off and never stops the Telegram page.
 QD_ABSENT="__qd_absent__"
 qd_page() {
-  local title="$1" body="$2" prio="${3:-4}" channels="${4:-telegram pushover}" label silent=false
+  local title="$1" body="$2" prio="${3:-4}" channels="${4:-telegram pushover}" label silent=false quiet=no
   QD_PAGE_SENT=no; QD_PAGE_SENT_TELEGRAM=off; QD_PAGE_SENT_PUSHOVER=off
   case "$prio" in 5) label=URGENT ;; 4) label=ALERT ;; 3) label=NOTICE ;; *) label=INFO; silent=true ;; esac
+  if qd_quiet_now && ! qd_page_is_danger; then quiet=yes; silent=true; fi
   # Pushover first: on priority 5 it is the channel that rings through the phone's silent and focus modes.
   if [[ " $channels " == *" pushover "* && ( "$prio" == 5 || "$prio" == 4 ) ]]; then
-    _qd_page_pushover "$title" "$body" "$prio" "$label"
+    _qd_page_pushover "$title" "$body" "$prio" "$label" "$quiet"
   fi
   if [[ " $channels " == *" telegram "* ]]; then
     _qd_page_telegram "$title" "$body" "$label" "$silent"
@@ -203,11 +396,11 @@ _qd_page_telegram() {
   return 0
 }
 
-# _qd_page_pushover <title> <body> <priority 4|5> <label>: sets QD_PAGE_SENT_PUSHOVER. Never fails. The app token and
+# _qd_page_pushover <title> <body> <priority 4|5> <label> <quiet yes|no>: sets QD_PAGE_SENT_PUSHOVER. Never fails. The app token and
 # user key travel in the form body, from the config on stdin. Accepted only on Pushover's JSON "status":1. Pushover's
 # limits: a title of at most 250 characters and a message of at most 1024 (cut here; pages are plain ASCII words).
 _qd_page_pushover() {
-  local title="$1" body="$2" prio="$3" label="$4" app="" user="" out="" ptitle message
+  local title="$1" body="$2" prio="$3" label="$4" quiet="$5" app="" user="" out="" ptitle message
   local -a extra=()
   if [[ "$(qd_pushover_state)" != ok ]]; then
     qd_log "Pushover not configured; page not sent on Pushover: $title"
@@ -217,7 +410,8 @@ _qd_page_pushover() {
   app=$(_qd_paging_value QD_PUSHOVER_APP_TOKEN); user=$(_qd_paging_value QD_PUSHOVER_USER_KEY)
   ptitle="QuantDesk $label: $title"; ptitle="${ptitle:0:250}"
   message="$body"; [[ -n "$message" ]] || message="$title"; message="${message:0:1024}"
-  if [[ "$prio" == 5 ]]; then extra=(--data-urlencode "priority=2" --data-urlencode "retry=60" --data-urlencode "expire=3000")
+  if [[ "$quiet" == yes ]]; then extra=(--data-urlencode "priority=-1")
+  elif [[ "$prio" == 5 ]]; then extra=(--data-urlencode "priority=2" --data-urlencode "retry=60" --data-urlencode "expire=3000")
   else extra=(--data-urlencode "priority=1"); fi
   out=$(printf 'url = "https://api.pushover.net/1/messages.json"\ndata-urlencode = "token=%s"\ndata-urlencode = "user=%s"\n' "$app" "$user" \
     | curl -sS --max-time 5 --proto =https -K - --data-urlencode "title=$ptitle" --data-urlencode "message=$message" \
@@ -474,6 +668,14 @@ qd_record() {
   printf '%s\n' "$line" >> "$QD_DEPLOY_LOG/deploys.jsonl" || return 1
 }
 
+# qd_record_ready <what>: a command that must leave <what> in the deploy record is refused when the record has no folder,
+# before anything else is asked or done.
+qd_record_ready() {
+  install -d -m 0755 "$QD_DEPLOY_LOG" && return 0
+  qd_log "refused: $1 could not be written to the deploy record; nothing changed"
+  return 1
+}
+
 # The deploy window, in two steps, so nothing is recorded or paged for a command that is then refused for another
 # reason (already running, not the :main digest, no previous release, a bad jobs file).
 #   qd_window_check <subject>   early: 0 when <subject> (an app, base, units) may be changed now: outside the window,
@@ -720,7 +922,7 @@ _qd_on_exit() {
   local schema=""
   [[ "$_qd_app" == api ]] && schema=" The api schema may already be stepped down; a dump from just before is in /srv/quantdesk/backups/pre-step-down (rollback-drill.md, api section)."
   qd_record "$_qd_app" "$_qd_action" aborted "$_qd_from" "$_qd_to" "exit $rc"
-  qd_page "$_qd_app: $_qd_action stopped part-way" "qd-$_qd_action stopped on an unexpected failure (exit $rc) after its first change: $_qd_app may be stopped, and its release files may name either image. Run sudo qd-status and read /srv/quantdesk/deploy/switch.log (rollback-drill.md).$schema If anything is open at the broker, follow kill-and-flatten.md." 5
+  QD_PAGE_DANGER="$(qd_down_word "$_qd_app")" qd_page "$_qd_app: $_qd_action stopped part-way" "qd-$_qd_action stopped on an unexpected failure (exit $rc) after its first change: $_qd_app may be stopped, and its release files may name either image. Run sudo qd-status and read /srv/quantdesk/deploy/switch.log (rollback-drill.md).$schema If anything is open at the broker, follow kill-and-flatten.md." 5
   qd_say "the $_qd_action of $_qd_app stopped part-way: an unexpected failure (exit $rc; details in $QD_DEPLOY_LOG/switch.log)"
   return 0
 }
@@ -763,4 +965,291 @@ qd_api_step_down() {
     return 1
   fi
   qd_log "schema stepped down to $1"
+}
+
+# ---- the night's automatic arming (qd-arm-decide, qd-auto-arm) ----------------------------------------------------
+# The decision's items, in the order they are written. Green is every one of them true, exactly; an item that was not
+# measured is red. One list for the step that writes the decision and the unit that reads it back.
+QD_ARM_ITEMS="session_today previous_reconcile_ok no_reconcile_block no_latch no_kill no_off_file not_suspended pager_passed_today gateway_ready reconcile_clean bot_running arm_window_check_passed pipeline_check_passed account_flat no_working_order figures_match images_approved deploy_lock_free disk_ok clock_ok"
+# Every code the api, core and the order service can refuse an arming with; tests/fixtures/arm-codes.json says where each
+# comes from. Only these are ever shown or stored: a symbol or an account number has the shape of a code too.
+QD_ARM_CODES="ACCOUNT_DENYLISTED ACCOUNT_IS_PAPER ACCOUNT_MISMATCH ACCOUNT_NOT_PAPER ACCOUNT_POLICY_INVALID ACCOUNT_POLICY_UNREADABLE ACCOUNT_REF_NOT_ALLOWED ACCOUNT_UNREADABLE AHEAD_OF_CLOCK ALREADY_ARMED ALREADY_ATTEMPTED ARM_AFTER_1630_ET ARM_EXPIRED ARM_INVALID ARM_NOT_SAME_NY_DAY ARM_NOT_STARTED ARM_REFUSED ARM_TAKE_REPORT_FAILED ARM_TAKE_REPORT_REFUSED ARM_TOO_LONG ARM_ZERO_LIMIT ATTEMPT_AHEAD ATTEMPT_UNREADABLE AUDIT_BROKEN AUDIT_UNAVAILABLE AUTO_ACTOR_UNKNOWN AUTO_ENV_NOT_ALLOWED AUTO_FIGURES_DIFFER AUTO_FIRST_NIGHT_ONE_ENTRY AUTO_ISSUED_BEFORE_STOP AUTO_ISSUED_BEFORE_YES AUTO_MARK_UNREADABLE AUTO_MARK_UNWRITABLE AUTO_NIGHT_NOT_CLEAN AUTO_NIGHT_UNREADABLE AUTO_NIGHT_UNWRITABLE AUTO_NOT_GRANTED AUTO_NOT_PAPER AUTO_NOT_SERVING AUTO_NOT_TODAY AUTO_NOT_WIRED AUTO_PAST_DEADLINE AUTO_RESTART AUTO_SECOND_TODAY AUTO_STATE_UNREADABLE AUTO_SUSPENDED AUTO_SUSPEND_UNWRITTEN AUTO_TAKE_UNREPORTED AUTO_UNCONFIRMED AUTO_UNREADABLE AUTO_WINDOW BAD_DATE BAD_RANGE BUDGET_ABOVE_CEILING CALENDAR_NOT_COVERED CALENDAR_UNAVAILABLE CLOCK_NAIVE CLOCK_SKEW CONTRACT_MISMATCH DECISION_ACCOUNT_DIFFERS DECISION_FIGURES_DIFFER DECISION_NOT_TODAY DECISION_RED DECISION_SESSION_DIFFERS DECISION_STALE DISARMED DUPLICATE_ENGINE ENTITLEMENT_LOST ENV_MISMATCH EXPIRES_IN_PAST FALLBACK_JOURNAL_MISSING FIGURES_CHANGED GRANT_INVALID GRANT_REFUSED GRANT_STOPPED GROSS_ABOVE_CEILING INTERNAL INVALID JOURNAL_FAILURE JOURNAL_UNREADABLE KEYS_UNAVAILABLE KEY_SCOPE KILL KILL_CLEAR_FAILED KILL_CLEAR_REFUSED KILL_IN_FORCE KILL_NOT_LOWER KILL_SINCE_GRANT KILL_SINCE_ISSUE KILL_SINCE_LAST_POLL KILL_UNREADABLE KILL_WOULD_LOWER KILL_WRITE_FAILED LATCH LEASE_NOT_HELD LIVE_FLAG_INVALID MACHINE_KEY_REFUSED MARKET_DATA_UNREACHABLE NIGHT_NOT_ENDED NIGHT_UNREADABLE NOT_ARMED NOT_FLAT NOT_SEEN_TO_ITS_END NOT_TAKEN_BY_DEADLINE NO_DECISION NO_GRANT NO_READINESS NO_SESSION_TODAY NO_SNAPSHOT OWNER OWNER_DISARMED PAGE_LOSS_NOT_KNOWN PAGE_LOST PER_DAY_LOSS_ABOVE_CEILING PER_TRADE_LOSS_ABOVE_CEILING PER_WEEK_LOSS_ABOVE_CEILING POSITIONS_ABOVE_CEILING POSITIONS_UNREADABLE PROTECT_MISSING READINESS_INVALID RECONCILE_MISMATCH RECONCILE_NOT_CLEAN RECORD_INVALID SCOPES_UNAVAILABLE SETTINGS_CHANGED STEP_UP_INVALID STEP_UP_LOCKED STEP_UP_MISSING STEP_UP_REFUSED STEP_UP_REUSED STEP_UP_SPENT STEP_UP_UNAVAILABLE STOP_NOT_BEFORE_EXIT STOP_SINCE_REQUEST SUSPENDED TAKE_REFUSED TOO_LARGE TOTAL_BUDGET_ABOVE_CEILING UNAUTHORIZED UNKNOWN_ACCOUNT_REF UNKNOWN_ENGINE UPSTREAM_SHAPE"
+QD_ARM_DIR="$QD_ROOT/auto-arm"
+QD_ARM_DECISIONS="$QD_ARM_DIR/decisions"     # root's; 0755 and files 0644: other accounts read it, none writes it
+QD_ARM_STATE="$QD_ARM_DIR/state"             # root's alone (0700): the once-a-night marks. On the data disk, not in
+                                             # QD_RUN: that is a tmpfs, and a reboot must not forget a request made
+QD_ARM_SUSPENDED="$QD_ARM_DIR/suspended"     # root's own marker: a session with no reconcile result at all (qd-arm-decide)
+QD_ARM_FRESH_S=60                            # a live document older than this is stale (the gateway's own rule)
+QD_ARM_AHEAD_S=5                             # ... and one stamped further ahead of the clock than this is not believed
+
+# qd_arm_alone: one run at a time. Takes the night's one lock for this process, on descriptor 7, held until it ends;
+# taken before anything is read or removed. The holder writes its process id and its name into the lock file: qd-arm-decide, when
+# qd-auto-arm itself started it, finds its parent's id and that name there and shares the descriptor it inherited;
+# nothing else ever shares it, and qd-arm-decide started by hand during a night does not get the lock. Returns 1 when
+# another run holds the lock, 2 when the lock cannot be made (then there is no night either). What a run starts and may outlive it (a sleep, a container's client) is started with
+# 7>&-, so that a run that was killed leaves no lock behind.
+qd_arm_alone() {
+  local lock="$QD_RUN/auto-arm.lock"
+  if [[ "$QD_PROG" == qd-arm-decide && -f "$lock" && ! -L "$lock" \
+        && "$(sed -n 1,2p "$lock" 2>/dev/null)" == "$PPID"$'\n'qd-auto-arm ]] && { : >&7; } 2>/dev/null; then
+    flock -n 7 && return 0
+    return 1
+  fi
+  install -d -m 0755 "$QD_RUN" 2>/dev/null || return 2
+  [[ ! -L "$lock" ]] && ( : >> "$lock" ) 2>/dev/null || return 2
+  exec 7>>"$lock"
+  flock -n 7 || return 1
+  printf '%s\n%s\n' "$$" "$QD_PROG" > "$lock" 2>/dev/null || return 2
+}
+# qd_arm_night_runs: is the run that holds the lock the night's own (qd-auto-arm, and alive)? That one makes the night's
+# outcome. Any other holder (a decision made by hand, or what a killed run left behind) makes none.
+qd_arm_night_runs() {
+  local pid="" prog=""
+  { read -r pid; read -r prog; } 2>/dev/null < "$QD_RUN/auto-arm.lock" || true
+  [[ "$prog" == qd-auto-arm && "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null
+}
+
+# jq: qd_epoch reads an ISO-8601 time with an offset (Z or +hh:mm), fractions dropped, as seconds; null for anything
+# else (a time without an offset is not a time). qd_nyday is the New York date of such seconds: run jq with
+# TZ=America/New_York for it.
+# shellcheck disable=SC2016  # jq's own $m and $b
+QD_JQ_TIME='
+def qd_epoch:
+  if type != "string" then null
+  else (capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})T(?<t>[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]{1,9})?(?<z>Z|[+-][0-9]{2}:[0-9]{2})$") // null) as $m
+    | if $m == null then null
+      else (try ($m.d + "T" + $m.t + "Z" | fromdateiso8601) catch null) as $b
+        | if $b == null then null
+          elif $m.z == "Z" then $b
+          else $b - ((if $m.z[0:1] == "-" then -1 else 1 end) * (($m.z[1:3] | tonumber) * 3600 + ($m.z[4:6] | tonumber) * 60))
+          end
+      end
+  end;
+def qd_nyday: strflocaltime("%Y-%m-%d");
+'
+
+# qd_ny_now: New York's date and time, read now, in one call. Sets QD_NY_DAY (YYYY-MM-DD), QD_NY_SOD (seconds since
+# New York's midnight) and QD_NY_EPOCH. Fails, and sets nothing usable, when the time cannot be read or is not New
+# York's (a host without the zone data answers in UTC).
+qd_ny_now() {
+  local now
+  QD_NY_DAY=""; QD_NY_SOD=""; QD_NY_EPOCH=""
+  now=$(TZ=America/New_York date '+%F %H%M%S %Z %s' 2>/dev/null) || return 1
+  [[ "$now" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})\ ([0-2][0-9])([0-5][0-9])([0-5][0-9])\ E[SD]T\ ([0-9]{9,11})$ ]] || return 1
+  QD_NY_DAY="${BASH_REMATCH[1]}"
+  QD_NY_SOD=$(( 10#${BASH_REMATCH[2]} * 3600 + 10#${BASH_REMATCH[3]} * 60 + 10#${BASH_REMATCH[4]} ))
+  QD_NY_EPOCH="${BASH_REMATCH[5]}"
+}
+
+# qd_json_one <file, or - for the input> <jq program> [jq options...]: runs the program, raw, in New York's zone and
+# bounded, on the ONE JSON document of the file. A file with none, or with a second one after it, fails: no reader takes
+# the first of two. A key given twice in one object is not seen (jq keeps the last): our own services write these files.
+qd_json_one() {
+  local file="$1" program="$2"
+  shift 2
+  program='(if length == 1 then .[0] else error("not one document") end) | '"$program"
+  if [[ "$file" == - ]]; then TZ=America/New_York timeout -k 2 10 jq -rs "$@" "$program" 2>/dev/null
+  else TZ=America/New_York timeout -k 2 10 jq -rs "$@" "$program" "$file" 2>/dev/null; fi
+}
+
+# ---- the off switches: what stops automatic arming by being there. Read by the decision, and by qd-auto-arm again right
+# before the request and right before the confirmation. Each prints a word; unreadable is never taken for "not there".
+# qd_arm_seen <path>: prints present, absent, or unreadable when its folder cannot be looked into. A link is present.
+qd_arm_seen() {
+  local d
+  d=$(dirname "$1")
+  if [[ -L "$d" || ! -d "$d" || ! -r "$d" || ! -x "$d" ]]; then echo unreadable
+  elif [[ -e "$1" || -L "$1" ]]; then echo present
+  else echo absent; fi
+}
+
+# qd_arm_kill: none, in_force (anything in the kill folder but its lock file) or unreadable (no folder is no "none").
+qd_arm_kill() {
+  local d="$QD_ROOT/control" stray
+  if [[ -L "$d" || ! -d "$d" || ! -r "$d" || ! -x "$d" ]]; then echo unreadable
+  elif ! stray=$(find "$d" -mindepth 1 -maxdepth 1 ! -name .lock -print -quit 2>/dev/null); then echo unreadable
+  elif [[ -n "$stray" ]]; then echo in_force
+  else echo none; fi
+}
+
+# The names in execution's latch folder, and what each is there: a dated latch ends with its week or its day, a standing
+# one only when the owner takes the file away, a book is no latch. The one list; the tests hold it to execution's own
+# (risk/latches.py, pinned in tests/fixtures/latch-names.json). engine_<name> ends with its day: any name but
+# engine_silent, which is in the list. EVERY OTHER NAME STANDS: a latch this list does not know yet still stops arming.
+QD_ARM_LATCHES="week:week day:day correlated:day unprotected:standing stop_slippage:standing engine_silent:standing exit_not_flat:standing sell_refused:standing held_past_close:standing blind_exits:standing database_lost:standing days.json:book stop_slips.json:book"
+
+# qd_arm_latch <day>: prints "none", "unreadable", or "in_force" and then, for one that stands, its name, or "unknown"
+# and the file's name (cut to 40 characters, any but A-Za-z0-9.- as _). Several in force: a known standing one is named
+# first. Execution makes the folder with the first file it writes there (`durable_write`), so no folder is no latch, but
+# only while execution's own folder is there to read. Its half-written files begin with a dot: no latch to it, nor here.
+qd_arm_latch() {
+  local d="$QD_ROOT/execution/latches" day="$1" week f n x kind one latch=none name=""
+  if [[ -L "$d" ]]; then echo unreadable; return 0; fi
+  if [[ ! -e "$d" ]]; then
+    if [[ "$(qd_arm_seen "$d")" == absent ]]; then echo none; else echo unreadable; fi
+    return 0
+  fi
+  if [[ ! -d "$d" || ! -r "$d" || ! -x "$d" ]]; then echo unreadable; return 0; fi
+  week=$(jq -nr --arg d "$day" '$d | strptime("%Y-%m-%d") | mktime | strftime("%G-W%V")' 2>/dev/null) || week=""
+  [[ "$week" =~ ^[0-9]{4}-W[0-9]{2}$ ]] || latch=unreadable
+  for f in "$d"/*; do
+    [[ -e "$f" || -L "$f" ]] || continue
+    n="${f##*/}" kind=""
+    for x in $QD_ARM_LATCHES; do [[ "$n" != "${x%%:*}" ]] || kind="${x#*:}"; done
+    [[ -n "$kind" || "$n" != engine_* ]] || kind=day
+    [[ "$kind" != book ]] || continue
+    if [[ -z "$kind" ]]; then
+      latch=in_force
+      [[ -n "$name" ]] || name="unknown $(printf '%s' "$n" | LC_ALL=C tr -c 'A-Za-z0-9.-' '_' | cut -c1-40)"
+      continue
+    fi
+    one=unreadable
+    if [[ ! -L "$f" && -f "$f" ]]; then
+      # shellcheck disable=SC2016  # jq's own variables
+      one=$(qd_json_one "$f" 'if type == "object" and has("key") then
+          (.key | tostring) as $key
+          | if $k == "standing" or ($k == "week" and $key == $w) or ($k == "day" and $key == $d) then "in_force"
+            else "over" end
+        else "unreadable" end' --arg k "$kind" --arg d "$day" --arg w "$week") || one=unreadable
+    fi
+    case "$one" in
+      over) ;;
+      in_force)
+        latch=in_force
+        if [[ "$kind" == standing && ( -z "$name" || "$name" == unknown* ) ]]; then name="$n"; fi ;;
+      *) [[ "$latch" == in_force ]] || latch=unreadable ;;
+    esac
+  done
+  echo "$latch${name:+ $name}"
+}
+
+# qd_arm_their_marker: execution's "automatic arming suspended": present (even empty), absent or unreadable.
+qd_arm_their_marker() {
+  local f="$QD_ROOT/execution/auto-arm-suspended"
+  if [[ "$(qd_arm_seen "$f")" == unreadable || -L "$f" ]]; then echo unreadable
+  elif [[ -f "$f" ]]; then echo present
+  elif [[ -e "$f" ]]; then echo unreadable
+  else echo absent; fi
+}
+
+# qd_arm_stops <day>: every off switch, read now. Prints "clear", or each one that is in force or cannot be read as
+# <item>=<word>, a standing latch as no_latch=in_force:<its name> ("unknown" for one not in the list). The host's own
+# marker needs the api's state to be over, which only the decision reads: a marker it found over, written no later than
+# that decision, is still over (a new one has a later time).
+qd_arm_stops() {
+  local day="$1" out="" got x theirs host ours f="$QD_ARM_DECISIONS/$1.json"
+  got=$(qd_arm_seen "$QD_ROOT/options-clone/state/entries_off"); [[ "$got" == absent ]] || out+=" no_off_file=$got"
+  got=$(qd_arm_kill); [[ "$got" == none ]] || out+=" no_kill=$got"
+  got=$(qd_arm_latch "$day"); read -r got x _ <<<"$got"
+  [[ "$got" == none ]] || out+=" no_latch=${got:-unreadable}${x:+:$x}"
+  got=$(qd_arm_seen "$QD_ROOT/execution/reconcile_block.json"); [[ "$got" == absent ]] || out+=" no_reconcile_block=$got"
+  theirs=$(qd_arm_their_marker)
+  if [[ -L "$QD_ARM_DIR" ]]; then ours=unreadable
+  else ours=$(qd_arm_seen "$QD_ARM_SUSPENDED"); fi
+  if [[ "$ours" == present ]]; then
+    host=""
+    if [[ -f "$QD_ARM_SUSPENDED" && ! -L "$QD_ARM_SUSPENDED" ]]; then
+      host=$(qd_json_one "$QD_ARM_SUSPENDED" "$QD_JQ_TIME"'.ts | qd_epoch // "none"') || host=""
+    fi
+    # shellcheck disable=SC2016  # jq's own $t
+    if [[ ! "$host" =~ ^[0-9]{1,12}$ ]]; then ours=unreadable
+    elif [[ "$(qd_json_one "$f" "$QD_JQ_TIME"'.evidence.not_suspended.host == "over" and (.ts | qd_epoch) >= $t' \
+        --argjson t "$host")" == true ]]; then ours=absent; fi
+  fi
+  if [[ "$theirs" == present || "$ours" == present ]]; then out+=" not_suspended=present"
+  elif [[ "$theirs" != absent || "$ours" != absent ]]; then out+=" not_suspended=unreadable"; fi
+  if [[ -z "$out" ]]; then echo clear; else echo "${out# }"; fi
+}
+
+# qd_arm_folders: the folders the requester's container mounts, made before it starts: a folder Docker has to make is
+# root's, and the requester (uid 10020) could not write its once-a-night mark in it. The parent is root's, so nobody
+# can put a link in the way. Fails when one cannot be made.
+qd_arm_folders() {
+  local own="$QD_ARM_DIR/requester"
+  [[ ! -L "$QD_ARM_DIR" && ! -L "$QD_ARM_DECISIONS" && ! -L "$own" ]] || return 1
+  install -d -m 0755 "$QD_ARM_DIR" "$QD_ARM_DECISIONS" 2>/dev/null || return 1
+  install -d -m 0700 "$own" 2>/dev/null || return 1
+  chown 10020:10020 "$own" 2>/dev/null
+}
+
+# qd_arm_state <folder of the helpers>: one read of the api's view of the standing yes and of tonight, made by the
+# requester's container with its own key (root holds no api key). Prints the one JSON line it printed, or nothing and
+# fails. The line is judged by its reader (fresh, today's, the fields it needs); nothing of it is believed here.
+#   {"schema":"quantdesk/auto-arm-state@1","ny_date":"YYYY-MM-DD","ts":"<when the api answered>",
+#    "granted":bool,"granted_at":"<when the standing yes was given>"|null,"grant_figures_sha256":"<64 hex>"|null,
+#    "night":{"attempted":bool,"refused":bool,"armed":bool,"taken":bool,"judged":bool},
+#    "outcome":"pending"|"taken"|"did_not_arm"}      (outcome may be left out; given, it must agree with night,
+#    and only it tells an arming taken and let go again, armed false, from one never taken)
+# (granted_at left out ends no marker: qd_arm_marker_over.)
+qd_arm_state() {
+  local out
+  qd_arm_folders || return 1
+  timeout -k 2 10 docker rm -f qd-execution-auto-arm-state >/dev/null 2>&1 </dev/null 7>&- || true
+  out=$(timeout -k 5 60 "$1/qd-job" execution auto-arm-state auto-arm state 2>/dev/null </dev/null 7>&-) || return 1
+  out=$(printf '%s\n' "$out" | sed -n '$p')
+  if (( ${#out} > 2000 )); then
+    qd_log "the requester's state document has ${#out} characters, more than the 2000 taken: not read" >&2
+    return 1
+  fi
+  [[ "$out" == "{"*"}" ]] || return 1
+  printf '%s\n' "$out"
+}
+
+# qd_arm_market_data: is live market data served now? Asks market-data's /health and prints "<word> <age in seconds, or
+# -> <the checks that are not ok...>": "ready" only when the report is at most QD_ARM_FRESH_S old and has exactly one
+# each of QD_ARM_DATA_CHECKS, every one of them ok. Otherwise the word of the first that is not: down, degraded, missing,
+# unreadable (also one given twice, or a report that is not this one); or stale, or silent (no answer within 5 s).
+# The report's other checks (request budget, tape, single routes) cost no night, so its own status is not asked for and
+# HTTP 503 counts like 200: market-data answers 503, with the whole report in the body, when any check is down. Any other
+# HTTP code is unreadable.
+# What it cannot show: a stream that is connected and subscribed but sends nothing is "ok" in that report: a stream's ok
+# means that its socket has not been seen to fail. And market-data stamps `ts` when it is asked, so the age only catches a
+# wrong clock or a stored copy, never old facts: the entitlement is probed about every 10 minutes, the calendar may be up
+# to 24 hours old.
+QD_ARM_DATA_URL=http://172.30.0.21:8081/health     # market-data's fixed address (compose/qd-market-data.yaml)
+QD_ARM_DATA_CHECKS="entitlement stream_sip stream_opra halts calendar"     # halts: the halt feed is subscribed
+qd_arm_market_data() {
+  local out
+  out=$(curl -s --max-time 5 -w '\n%{http_code}' "$QD_ARM_DATA_URL" 2>/dev/null </dev/null 7>&-) \
+    || { echo "silent -"; return; }
+  case "${out##*$'\n'}" in 200|503) ;; *) echo "unreadable -"; return ;; esac
+  qd_ny_now || { echo "unreadable -"; return; }
+  # shellcheck disable=SC2016  # jq's own variables
+  out=$(printf '%s' "${out%$'\n'*}" | qd_json_one - "$QD_JQ_TIME"'
+    if type == "object" and .schema == "quantdesk/health@1" and .service == "market-data" and (.checks | type) == "array"
+    then
+      (.ts | qd_epoch) as $t | .checks as $all
+      | if $t == null then "unreadable -"
+        elif ($now - $t) > $fresh or ($t - $now) > $ahead then "stale -"
+        else
+          [$names | split(" ")[] as $n | [$all[] | objects | select(.name == $n) | .status]
+           | {n: $n, is: (if length == 0 then "missing" elif length > 1 then "unreadable"
+                          elif .[0] == "ok" or .[0] == "degraded" or .[0] == "down" then .[0] else "unreadable" end)}
+           | select(.is != "ok")] as $bad
+          | "\(if ($bad | length) == 0 then "ready" else $bad[0].is end) \([$now - $t, 0] | max) \([$bad[].n] | join(" "))"
+        end
+    else "unreadable -" end' --arg names "$QD_ARM_DATA_CHECKS" --argjson now "$QD_NY_EPOCH" \
+    --argjson fresh "$QD_ARM_FRESH_S" --argjson ahead "$QD_ARM_AHEAD_S") || out="unreadable -"
+  echo "${out:-unreadable -}"
+}
+
+# qd_arm_marker_over <a suspended marker's text> <the api's state, as text>: the ONE rule by which a marker ends
+# (execution ends its own marker by the same rule; qd-arm-decide ends the host's with this). True only when the state
+# shows a standing yes (granted exactly true) whose granted_at is LATER than the marker's ts: both times with an
+# offset, compared by the second, fractions dropped, so the same second is not later. Everything else is false, and a
+# marker that is empty, not one JSON object or without a readable ts therefore never ends this way: the owner removes
+# it by hand (docs/runbooks/auto-arm.md). It judges nothing else; that the state is today's and fresh is its caller's
+# to check first. Prints nothing; returns 0 (over) or 1.
+qd_arm_marker_over() {
+  local marker state
+  marker=$(printf '%s' "$1" | jq -sc 'if length == 1 and (.[0] | type) == "object" then .[0] else empty end' 2>/dev/null) || return 1
+  state=$(printf '%s' "$2" | jq -sc 'if length == 1 and (.[0] | type) == "object" then .[0] else empty end' 2>/dev/null) || return 1
+  [[ -n "$marker" && -n "$state" ]] || return 1
+  # shellcheck disable=SC2016  # jq's own variables
+  if jq -ne --argjson m "$marker" --argjson s "$state" "$QD_JQ_TIME"'
+      ($m.ts | qd_epoch) as $marked | ($s.granted_at | qd_epoch) as $granted
+      | $s.granted == true and $marked != null and $granted != null and $granted > $marked' >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
 }
