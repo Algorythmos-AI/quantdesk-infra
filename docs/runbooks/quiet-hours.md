@@ -48,8 +48,8 @@ and `qd-trade-watch`, in three cases:
 - a life sign, but **it cannot speak** for 5 minutes: it does not see the broker AND its own alarms do not leave the server;
 - it was started three times within 10 minutes (a restart loop).
 
-A broker outage alone does not ring from the host: the order service sees it and says it itself. A failed job, the bot, the database or a disk is not danger:
-the stop rests at the broker and the order service closes its trades.
+A broker outage alone does not ring from the host: the order service sees it and says it itself. A failed job, the bot,
+the database or a disk is not danger: the stop rests at the broker and the order service closes its trades.
 
 **Is a trade open?** is read from what the order service last wrote on the data volume (`qd_trade_state`):
 
@@ -182,6 +182,8 @@ Do the next step only when the last one passed. Flat, nothing armed, outside the
    *Pass:* three lines, `qd-execution ok`, `qd-platform ok` and `qd-market-data ok`, and nothing else. If one is missing,
    take the setting away at once, or that project's jobs fail and its services cannot be created: `sudo rm -r
    /srv/quantdesk/owner/quiet-hours.env`. Run the check again (three times `ok`), then go back to step 1.
+   An older release's compose files do not name the file, so there the answer is always `ok`: if the setting was written
+   before this release's files were on the server, run this check again right after the install, before step 3.
 3. After the install of this release, see that the host understands it. **Untried.**
 
    ```
@@ -267,8 +269,8 @@ is, it can wait until the morning.
 - **The quiet hours:** `sudo rm /srv/quantdesk/owner/quiet-hours.env`. **Untried.** The host rings again from the next page
   on; an app rings again once its container is created again.
 - **The check**, only while flat: `sudo systemctl disable --now qd-trade-watch.timer`, then pause `qd-trade-open` on the
-  website. **Untried.** In the other order the next ping wakes the paused check. With a trade open, leave both alone. Then nothing tells the owner
-  of a dead server at night: switch Pushover on `qd-execution` on again.
+  website. **Untried.** In the other order the next ping wakes the paused check. With a trade open, leave both alone.
+  Then nothing tells the owner of a dead server at night: switch Pushover on `qd-execution` on again.
 - **After an undo of the check, the next install switches it on again:** `sudo qd-install-units` enables every timer, and the
   first ping of the watch wakes the paused check. So right after each install, while the undo should stand, do both steps
   again, in this order: `sudo systemctl disable --now qd-trade-watch.timer`, then pause `qd-trade-open` on the website.
