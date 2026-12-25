@@ -100,10 +100,11 @@ exec "$STUB_SHARED/date" "$@"
 """
 SLEEP = """#!/usr/bin/env bash
 # Test double: no waiting. The clock moves on by the seconds asked for (and by $STUB_STATE/oversleep more), the files a
-# running service keeps writing ($STUB_STATE/live) are stamped again, and $STUB_STATE/on-sleep runs once if it is there.
+# running service keeps writing ($STUB_STATE/live) are stamped again, and $STUB_STATE/on-sleep runs (at
+# every wait until it succeeds).
 S="$STUB_STATE"; echo "$1" >> "$S/slept"
 t=$(( $(cat "$S/clock") + ${1%.*} + $(cat "$S/oversleep" 2>/dev/null || echo 0) )); echo "$t" > "$S/clock"
-if [[ -x "$S/on-sleep" ]]; then "$S/on-sleep"; rm -f "$S/on-sleep"; fi
+if [[ -x "$S/on-sleep" ]]; then if "$S/on-sleep"; then rm -f "$S/on-sleep"; fi; fi
 exec python3 -c 'import datetime as d, json, pathlib, sys
 stamp = d.datetime.fromtimestamp(int(sys.argv[1]) - 2, d.timezone.utc).isoformat()
 for line in pathlib.Path(sys.argv[2]).read_text().split():
@@ -457,7 +458,7 @@ class World:
         return [dt.datetime.fromtimestamp(int(t), NY).strftime("%H:%M:%S") for t in p.read_text().split()]
 
     def on_sleep(self, script: str) -> None:
-        """What happens on the host during the unit's first wait."""
+        """What happens on the host during the unit's first wait, or during the first one at which it succeeds."""
         hook = self.stub / "on-sleep"
         hook.write_text(f"#!/usr/bin/env bash\n{script}\n")
         hook.chmod(0o755)
@@ -1253,6 +1254,12 @@ def test_no_host_command_clears_a_marker() -> None:
         if script.name == "qd-arm-decide":
             assert "QD_ARM_SUSPENDED" in text and "qd_arm_marker_over" in text
             continue
+        if script.name == "qd-lib.sh":  # its one reader, for the decision and for the looks after it: it only looks
+            reader = text[text.index("qd_arm_their_marker() {") :]
+            reader = reader[: reader.index("\n}\n")]
+            assert reader.count("auto-arm-suspended") == 1
+            assert not re.search(r"\b(rm|mv|cp|touch|truncate|install|tee|ln)\b|>", reader)
+            text = text.replace(reader, "")
         assert "auto-arm-suspended" not in text and "auto-arm/suspended" not in text, script.name
         if script.name != "qd-lib.sh":  # the library gives the host's marker its name and holds the one rule
             assert "QD_ARM_SUSPENDED" not in text and "qd_arm_marker_over" not in text, script.name
@@ -2693,7 +2700,7 @@ def test_the_order_services_own_marker_counts_whatever_the_api_says(w: World, ov
     w.state("sent", 2, night=ARMED, **over)
     w.state("late", night=ARMED, **over)
     marker = w.srv / THEIR_MARKER
-    w.on_sleep(f'(( $(cat "{w.stub}/clock") >= {epoch(DAY, "09:55:00")} )) && printf %s \'{text}\' > "{marker}"; :')
+    w.on_sleep(f'(( $(cat "{w.stub}/clock") >= {epoch(DAY, "09:55:00")} )) && printf %s \'{text}\' > "{marker}"')
     r = w.night()
     assert w.confirm_path.exists() and w.outcome()["reasons"] == ["suspended_after_take"] and len(r.telegram) == 1
 
@@ -2701,7 +2708,7 @@ def test_the_order_services_own_marker_counts_whatever_the_api_says(w: World, ov
 def test_a_marker_that_cannot_be_looked_for_is_not_known(w: World) -> None:
     green_night(w)
     w.on_sleep(
-        f'(( $(cat "{w.stub}/clock") >= {epoch(DAY, "09:55:00")} )) && ln -sfn /nowhere "{w.srv}/{THEIR_MARKER}"; :'
+        f'(( $(cat "{w.stub}/clock") >= {epoch(DAY, "09:55:00")} )) && ln -sfn /nowhere "{w.srv}/{THEIR_MARKER}"'
     )
     r = w.night()
     assert w.outcome()["outcome"] == "not_established" and w.outcome()["reasons"] == ["switch_not_known"]
