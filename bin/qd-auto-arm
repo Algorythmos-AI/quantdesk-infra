@@ -316,34 +316,37 @@ words() {
   esac
 }
 
-# The codes the requester's answer gave, for the log, the outcome file and the message; they decide nothing. Only words
-# of a code's shape are ever copied: at most five, then how many more; anything else is said as "unreadable reason".
-NO_CODES='{"codes":[],"more":0,"unreadable":false}'
+# The codes the requester's answer gave, for the log, the outcome file and the message; they decide nothing. Only a code
+# of the fixed list (QD_ARM_CODES) is ever shown or stored: at most five, then how many more; anything else is said as
+# "other reason", never copied.
+NO_CODES='{"codes":[],"more":0,"other":false}'
 codes="$NO_CODES"
-# codes_of <the answer>: prints {"codes": [...], "more": n, "unreadable": bool}
+# codes_of <the answer>: prints {"codes": [...], "more": n, "other": bool}
 codes_of() {
   # shellcheck disable=SC2016
-  jq -c '
-    (if type == "object" then .codes else null end) as $all
-    | if $all == null then {codes: [], more: 0, unreadable: false}
-      elif ($all | type) != "array" then {codes: [], more: 0, unreadable: true}
-      else [$all[] | select(type == "string" and test("\\A[A-Z][A-Z0-9_]{1,47}\\z"))] as $ok
-        | {codes: $ok[:5], more: ([($ok | length) - 5, 0] | max), unreadable: (($ok | length) < ($all | length))}
-      end' <<<"$1" 2>/dev/null
+  qd_json_one - '
+    ($known | split(" ")) as $k
+    | (if type == "object" then .codes else null end) as $all
+    | if $all == null then {codes: [], more: 0, other: false}
+      elif ($all | type) != "array" then {codes: [], more: 0, other: true}
+      else [$all[] | select(IN($k[]))] as $ok
+        | {codes: $ok[:5], more: ([($ok | length) - 5, 0] | max), other: (($ok | length) < ($all | length))}
+      end' -c --arg known "$QD_ARM_CODES" <<<"$1"
 }
 # codes_kept <a line of the night's mark>: the same document, or a failure when the line is not exactly one.
 codes_kept() {
   # shellcheck disable=SC2016
-  jq -ce 'if type == "object" and keys == ["codes", "more", "unreadable"] and (.codes | type) == "array"
-        and (.codes | length) <= 5
-        and all(.codes[]; type == "string" and test("\\A[A-Z][A-Z0-9_]{1,47}\\z"))
-        and (.more | type) == "number" and .more >= 0 and .more == (.more | floor) and (.unreadable | type) == "boolean"
-      then . else empty end' <<<"$1" 2>/dev/null
+  qd_json_one - '
+    ($known | split(" ")) as $k
+    | if type == "object" and keys == ["codes", "more", "other"] and (.codes | type) == "array"
+        and (.codes | length) <= 5 and all(.codes[]; IN($k[]))
+        and (.more | type) == "number" and .more >= 0 and .more == (.more | floor) and (.other | type) == "boolean"
+      then . else error("not this document") end' -c --arg known "$QD_ARM_CODES" <<<"$1"
 }
 # codes_told: prints " (A, B, 2 more, unreadable reason)", or nothing when no code is known.
 codes_told() {
   jq -r '(.codes + (if .more > 0 then ["\(.more) more"] else [] end)
-          + (if .unreadable then ["unreadable reason"] else [] end))
+          + (if .other then ["other reason"] else [] end))
          | if length == 0 then "" else " (" + join(", ") + ")" end' <<<"$codes" 2>/dev/null || true
 }
 
@@ -409,7 +412,7 @@ finish() {
       --arg p "$ping" --argjson t "$stamp" --argjson k "$codes" '
       {schema: "quantdesk-infra/arm-outcome@1", ny_date: $d, outcome: $o,
        reasons: ($r | split(" ") | map(select(. != ""))), request: (if $q == "" then null else $q end),
-       request_codes: $k.codes, request_codes_more: $k.more, request_codes_unreadable: $k.unreadable,
+       request_codes: $k.codes, request_codes_more: $k.more, request_codes_other: $k.other,
        confirmed: $c, message: $m, ping: $p,
        ts: (if $t == null then null else ($t | strftime("%Y-%m-%dT%H:%M:%S+00:00")) end)}' > "$tmp" 2>/dev/null \
       && mv -f "$tmp" "$f" 2>/dev/null; then
