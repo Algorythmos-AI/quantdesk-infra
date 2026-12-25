@@ -776,7 +776,7 @@ rm -rf "$T"
 # The order service's mark of the first automatic night (its data folder's auto-arm-first-night: state, ny_date, ts),
 # staged as `auto_first_night` with its state and ts only. No file is null (no mark yet: the first night); a file that is
 # there and cannot be read as one, a link included, is "unreadable", never null and never a refused evening.
-# shellcheck disable=SC2329  # called by name, through check
+# shellcheck disable=SC2317,SC2329  # called by name, through check
 mark_is() {   # mark_is <json>: staged, the key there, and exactly that value
   [[ "$rc" == 0 ]] && jq -e --argjson w "$1" 'has("auto_first_night") and .auto_first_night == $w' "$STAGE/execution-evidence.json" >/dev/null
 }
@@ -852,7 +852,7 @@ eod_file() {   # eod_file <day> <ran_at> <code> [<jq change>]
   jq -nc --arg d "$1" --arg r "$2" --arg c "$3" '{code: $c, compared: 4, date: $d, mismatches: 0, orphans: 0, ran_at: $r}'" | ${4:-.}" \
     > "$QD_ROOT/execution/eod/$1.json"
 }
-# shellcheck disable=SC2329  # called by name, through check
+# shellcheck disable=SC2317,SC2329  # called by name, through check
 eod_is() {   # eod_is <jq test on the staged eod>
   [[ "$rc" == 0 ]] && jq -e ".eod | $1" "$STAGE/execution-evidence.json" >/dev/null
 }
@@ -898,7 +898,7 @@ latch_file() {   # latch_file <alerts|alerts-jobs> <key>=<via> ...: core's deliv
   done
   printf '%s\n' "$out" > "$dir/state.json"
 }
-# shellcheck disable=SC2329  # called by name, through check
+# shellcheck disable=SC2317,SC2329  # called by name, through check
 delivered_is() {   # delivered_is <serve as "channel code accepted;...">|<job alike>: every staged row, no other field
   [[ "$rc" == 0 ]] && [[ "$(jq -r '.deliveries | [.serve, .job] | map(if type == "array" then map(
       if keys == ["accepted", "channel", "code", "date", "ts"] and .date == "2026-12-21" and .ts == "2026-12-21T15:10:02+00:00"
