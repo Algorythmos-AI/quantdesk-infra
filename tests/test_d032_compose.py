@@ -1,6 +1,7 @@
 """D-032 (docs/design/paper-account.md sections 4 and 7.3): the account ref and the options-clone owner folder.
 
-* Execution's two services (serve and job) take QD_ACCOUNT_REF from one owner-written file outside the repository,
+* Execution's services (serve, job and the automatic arming's requester) take QD_ACCOUNT_REF from one owner-written
+  file outside the repository,
   /srv/quantdesk/owner/execution/account.env (one line, `QD_ACCOUNT_REF=paper-main` during the paper period,
   `QD_ACCOUNT_REF=live-main` after the swap): the swap is a configuration change, not a release, and the owner writes
   and restores the value (sections 11 step 5, 12a step 3, 13 step 6). No compose file names a ref, and none gives
@@ -31,9 +32,10 @@ def env_files(svc: dict[str, Any]) -> list[dict[str, Any]]:
     return [{"path": e, "required": True} if isinstance(e, str) else e for e in raw]
 
 
-def test_both_execution_services_read_the_account_ref_from_the_owner_file() -> None:
+def test_every_execution_service_reads_the_account_ref_from_the_owner_file() -> None:
     services = project("qd-execution")["services"]
-    for name in ("execution", "job"):
+    assert set(services) == {"execution", "job", "auto-arm"}
+    for name in services:
         assert env_files(services[name]) == [{"path": OWNER_ENV, "required": False}], name
 
 
@@ -50,7 +52,7 @@ def test_no_compose_file_bakes_an_account_ref() -> None:
 def test_only_execution_reads_an_owner_env_file() -> None:
     for f in sorted((ROOT / "compose").glob("qd-*.yaml")):
         for name, svc in yaml.safe_load(f.read_text())["services"].items():
-            if f.stem == "qd-execution" and name in ("execution", "job"):
+            if f.stem == "qd-execution" and name in ("execution", "job", "auto-arm"):
                 continue
             assert not svc.get("env_file"), f"{f.name}:{name}"
 
