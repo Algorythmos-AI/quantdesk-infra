@@ -710,7 +710,7 @@ echo '{"pushover|latch_unprotected:2026-12-21@987654":{"firing":true,"since":"20
 echo '{"schema":"quantdesk/order_event@1","event":"sent","seq":11,"intent_id":"i1","engine":"options_clone","account_ref":"acct-x","client_order_id":"i1-x1","broker_order_id":"b5","broker_status":"accepted","qty_filled":0,"avg_price":null,"reason_code":null,"raw":"{\"type\":\"limit\",\"limit_price\":\"1.55\",\"symbol\":\"SYMX\"}","ts":"2026-12-21T15:30:00Z"}' >> "$X/journal/execution.jsonl"
 run "$LAB" "$D"
 check "R1-R5: the evidence staged field-filtered, the reconcile block only as present, the span's pages only" \
-  bash -c "test $rc = 0 && jq -e '. == {eod: {date: \"2026-12-21\", ran_at: \"2026-12-21T21:45:02.1Z\", compared: 4, mismatches: 0, orphans: 0, code: \"OK\"},
+  bash -c "test $rc = 0 && jq -e '. == {eod: {date: \"2026-12-21\", ran_at: \"2026-12-21T21:45:02.1Z\", compared: 4, mismatches: 0, orphans: 0, code: \"OK\", eod_previous_ran_at: null, not_flat: false},
              reconcile_block: true, latch_unprotected: {code: \"UNPROTECTED\", at: \"2026-12-21T15:10:00+00:00\"},
              pager_check: {ny_date: \"2026-12-21\", channels: {telegram: \"accepted\", pushover: \"refused\"}},
              pages: [{channel: null, code: \"UNPROTECTED\", event: \"page\", outcome: \"queued\", priority: 5, proc: \"serve\", ts: \"2026-12-21T15:10:01+00:00\"},
@@ -841,6 +841,48 @@ check "the quantity is an entry's sent row's alone: null on a stop, an exit, a f
   bash -c "test $rc = 0 && jq -se 'length == 6 and all(.[]; has(\"qty\") and .qty == null)
              and all(.[]; keys == [\"broker_filled_at\",\"broker_status\",\"client_order_id\",\"engine\",\"event\",\"intent_id\",\"order_type\",\"qty\",\"qty_filled\",\"reason_code\",\"reason_codes\",\"seq\",\"ts\"])' \
     '$STAGE/execution-orders.jsonl' >/dev/null"
+rm -rf "$T"
+# The end-of-day run before this session's own (the newest result file of an earlier day) as `eod_previous_ran_at`, and
+# whether the night ended flat as `not_flat`: true when the run says it did not (its own key, or the code EOD_NOT_FLAT,
+# which it writes without the key), false on a clean run (code OK), null when the run does not say.
+eod_file() {   # eod_file <day> <ran_at> <code> [<jq change>]
+  mkdir -p "$QD_ROOT/execution/eod"
+  jq -nc --arg d "$1" --arg r "$2" --arg c "$3" '{code: $c, compared: 4, date: $d, mismatches: 0, orphans: 0, ran_at: $r}'" | ${4:-.}" \
+    > "$QD_ROOT/execution/eod/$1.json"
+}
+eod_is() {   # eod_is <jq test on the staged eod>
+  [[ "$rc" == 0 ]] && jq -e ".eod | $1" "$STAGE/execution-evidence.json" >/dev/null
+}
+TONIGHT_RAN=2026-12-21T21:45:02+00:00
+setup; eod_file 2026-12-17 2026-12-17T21:45:02+00:00 OK; eod_file 2026-12-18 2026-12-18T21:45:03.5+00:00 RECONCILE_MISMATCH
+eod_file "$D" "$TONIGHT_RAN" OK; eod_file 2026-12-22 2026-12-22T21:45:02+00:00 OK; run "$LAB" "$D"
+check "the end-of-day result: this run's time and the time of the newest run of an earlier day, never of a later one" \
+  eod_is '. == {date: "2026-12-21", ran_at: "'$TONIGHT_RAN'", compared: 4, mismatches: 0, orphans: 0, code: "OK",
+                eod_previous_ran_at: "2026-12-18T21:45:03.5+00:00", not_flat: false}'
+rm -rf "$T"
+for case in 'OK|.|false' 'RECONCILE_MISMATCH|.not_flat = true|true' 'EOD_NOT_FLAT|.|true' 'RECONCILE_MISMATCH|.|null' \
+            'EOD_POSITIONS_UNREADABLE|.|null' 'OK|.not_flat = true|true' 'OK|.block_unwritten = true|false'; do
+  IFS='|' read -r code change want <<<"$case"
+  setup; eod_file "$D" "$TONIGHT_RAN" "$code" "$change"; run "$LAB" "$D"
+  check "a run with the code $code ($change): not_flat $want, and with no run before it no previous time" \
+    eod_is "has(\"not_flat\") and .not_flat == $want and has(\"eod_previous_ran_at\") and .eod_previous_ran_at == null and (has(\"block_unwritten\") | not)"
+  rm -rf "$T"
+done
+setup; eod_file "$D" "$TONIGHT_RAN" OK '.not_flat = "no"'; run "$LAB" "$D"
+check "a not_flat that is no true or false: the whole result is unreadable, as any other odd field" eod_is '. == "unreadable"'
+rm -rf "$T"
+for change in '.ran_at = "x"' '.date = "2026-12-17"' '.ran_at = "'$TONIGHT_RAN'"' '.ran_at = "2026-12-17T21:45:02+00:00"' 'del(.ran_at)' '[.]'; do
+  setup; eod_file 2026-12-17 2026-12-17T21:45:02+00:00 OK; eod_file 2026-12-18 2026-12-18T21:45:02+00:00 OK "$change"
+  eod_file "$D" "$TONIGHT_RAN" OK; run "$LAB" "$D"
+  check "the run before is not readable ($change): no previous time, never an older run's, and tonight's result stays" \
+    eod_is '.code == "OK" and .ran_at == "'$TONIGHT_RAN'" and .eod_previous_ran_at == null'
+  rm -rf "$T"
+done
+setup; eod_file 2026-12-18 2026-12-18T21:45:02+00:00 OK; run "$LAB" "$D"
+check "no result of this session's own day: null as before, whatever ran before it" eod_is '. == null'
+rm -rf "$T"
+setup; eod_file "$D" "$TONIGHT_RAN" OK; ln -s "$QD_ROOT/execution/eod/$D.json" "$QD_ROOT/execution/eod/2026-12-18.json"; run "$LAB" "$D"
+check "the result of the run before is a symbolic link: refused as every evidence file, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
 rm -rf "$T"
 # ---- end of the rules of the automatic nights ----
 
