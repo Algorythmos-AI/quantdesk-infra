@@ -3405,11 +3405,17 @@ def another_run(w: World) -> Iterator[None]:
 
 @contextlib.contextmanager
 def held(w: World, prog: str, pid: int | None = None) -> Iterator[IO[str]]:
+    """The holder is a live process of its own. Never this test's: that is the parent of the night it starts, and a
+    parent's id in the lock means "share it" (qd_arm_alone), which no holder on the host is to the night."""
     lock = w.run_dir / "auto-arm.lock"
-    lock.write_text(f"{pid or os.getpid()}\n{prog}\n")
-    with lock.open("a") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield fh
+    with subprocess.Popen(["/bin/sleep", "600"]) as holder:
+        try:
+            lock.write_text(f"{pid or holder.pid}\n{prog}\n")
+            with lock.open("a") as fh:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                yield fh
+        finally:
+            holder.kill()
 
 
 def everything(w: World) -> dict[str, bytes]:
@@ -3486,6 +3492,9 @@ def test_a_lock_held_at_the_start_by_a_command_that_is_not_the_night_is_waited_f
     assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0) and not r.telegram
     looks = w.started_at("auto-arm-state")[:2]
     assert looks[0] >= until and looks[1] == "09:47:00" and w.calls("auto-arm-request") == 1
+    assert (w.run_dir / "auto-arm.lock").read_text().splitlines()[1:] == ["qd-auto-arm"], (
+        "the night's own name is in it"
+    )
 
 
 @pytest.mark.parametrize(
@@ -3501,7 +3510,7 @@ def test_a_lock_that_stays_held_gives_the_night_an_outcome_and_its_one_message(w
         assert (r.rc, r.ok, r.fail) == (0, 1, 0)
         assert dt.datetime.fromisoformat(w.outcome()["ts"]).astimezone(NY).strftime("%H:%M") == ends
         again = w.run("qd-auto-arm", "stopped")
-        assert (again.rc, again.ok, again.fail) == (0, 0, 0), "the outcome is there: nothing more to say"
+        assert (again.rc, again.ok, again.fail) == (0, 1, 0), "the outcome is there: the first run's ping and no other"
     assert w.calls("auto-arm-request") == 0 and w.calls("auto-arm-state") == 0
 
 
