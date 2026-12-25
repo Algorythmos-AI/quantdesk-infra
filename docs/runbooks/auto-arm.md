@@ -83,9 +83,11 @@ one. It is read at 09:40, at 09:47 and once more right before the request; the m
 ready", with "(no answer)", "(its report is old)", "(a check is missing)" or "(its report is not readable)" when that is
 the cause. The log names the checks.
 
-**What this check cannot show.** `ok` for a stream means connected, signed in and subscribed. A stream that is all of
-that and sends nothing also reads `ok`, so a night can arm on it. Between the request and the confirmation the report is
-not read again.
+**What this check cannot show.** `ok` for a stream means connected, signed in and subscribed, and that its socket has
+not been seen to fail. A stream that is all of that and sends nothing also reads `ok`, so a night can arm on it. "At
+most 60 s old" says nothing about the age of the facts in the report: market-data stamps the report's time when it is
+asked, so that limit only catches a wrong clock or a stored copy. The entitlement is probed about every 10 minutes, and
+the calendar may be up to 24 hours old. Between the request and the confirmation the report is not read again.
 
 **Why `halts` is in the list.** It is `ok` once the SIP stream has acknowledged the subscription to trading halts and
 price bands, on any day, whether or not anything is halted. Without it market-data cannot say that a symbol is trading,

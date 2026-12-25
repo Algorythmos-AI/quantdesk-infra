@@ -1181,7 +1181,10 @@ qd_arm_state() {
 # unreadable (also one given twice, or a report that is not this one); or stale, or silent (no answer within 5 s).
 # The report's other checks (request budget, tape, single routes) cost no night, so neither its own status nor the
 # HTTP code is asked for: it answers 503 with the whole report in the body when any check is down.
-# What it cannot show: a stream that is connected and subscribed but sends nothing is "ok" in that report.
+# What it cannot show: a stream that is connected and subscribed but sends nothing is "ok" in that report: a stream's ok
+# means that its socket has not been seen to fail. And market-data stamps `ts` when it is asked, so the age only catches a
+# wrong clock or a stored copy, never old facts: the entitlement is probed about every 10 minutes, the calendar may be up
+# to 24 hours old.
 QD_ARM_DATA_URL=http://172.30.0.21:8081/health     # market-data's fixed address (compose/qd-market-data.yaml)
 QD_ARM_DATA_CHECKS="entitlement stream_sip stream_opra halts calendar"     # halts: the halt feed is subscribed
 qd_arm_market_data() {
