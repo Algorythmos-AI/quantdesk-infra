@@ -7,7 +7,8 @@
 #   the order service is not alive, or alive but not to be heard, and not flat   nothing: the silence rings after the grace.
 #       Only when the last word was "done" (it died right after a new trade), "started" once, to start the clock
 # So a dead server and a dead order service ring alike while a trade is open, and while flat neither rings anyone.
-# As a second way, when the server lives and the order service has shown no life for DOWN_S, this pages by itself.
+# As a second way, when the server lives and the order service has shown no life for DOWN_S, this pages by itself; when
+# its life sign cannot be read at all, at the second look in a row.
 #
 # Two more ways of being down, with a life sign and a trade open:
 #   it cannot speak     it does not see the broker AND its alarms do not go out, for DOWN_S. Either alone is not for the
@@ -28,6 +29,12 @@ QD_PROG=qd-trade-watch
 # shellcheck source=bin/qd-lib.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
 [[ $# -eq 0 ]] || qd_die "usage: qd-trade-watch"
+# Beside the qd-lib.sh of an older release (an undo that left this unit on, or a new checkout before its install) every
+# answer below would be empty, and empty reads as "the order service is down". Then nothing is sent at all.
+for f in qd_trade_state qd_life_age qd_life_checks qd_life_lost qd_life_name qd_proxy_answers \
+    qd_hc qd_page_sure qd_pushover_state; do
+  declare -F "$f" >/dev/null || qd_die "refused: the qd-lib.sh beside this program is of another release (no $f). Run sudo /srv/quantdesk/infra/bin/qd-install-units, or switch qd-trade-watch.timer off."
+done
 
 SLUG=qd-trade-open
 GAP_S=150        # a "started" older than this: the check may be down by now (its grace is 5 minutes)
@@ -39,6 +46,7 @@ LOOP_S=600       # ... within this long are a restart loop (a deploy that fails 
 last="$QD_ROOT/trade-watch/last"      # the last word the check accepted: "start <epoch>" or "done <epoch>"
 mute="$QD_ROOT/trade-watch/mute"      # "<no broker since> <cannot speak since, or 0> <last look>", while it sees no broker
 lives="$QD_ROOT/trade-watch/lives"    # "<first seen> <name>", a line for each of the last processes; the first ever is 0
+blank="$QD_ROOT/trade-watch/blank"    # when a look found no life sign it could read; gone once one is read
 stamp="$QD_RUN/alert/order-service-down"
 install -d -m 0700 "$QD_ROOT/trade-watch" "$QD_RUN/alert" 2>/dev/null || true
 
@@ -66,6 +74,17 @@ state=$(qd_trade_state)
 life=$(qd_life_age)
 alive=no
 if [[ -n "$life" ]] && (( life <= QD_LIFE_S )); then alive=yes; fi
+
+# No life sign that can be read: missing, torn, or of a time still to come (a clock step). One such look says nothing yet:
+# the file is written every few seconds. The second in a row does. That the first cannot be written down is no reason to wait.
+twice=no
+if [[ -n "$life" ]]; then
+  rm -f "$blank" 2>/dev/null || true
+else
+  if [[ -f "$blank" && "$(cat "$blank" 2>/dev/null)" =~ ^([0-9]{9,11})$ ]] \
+      && (( now >= BASH_REMATCH[1] && now - BASH_REMATCH[1] <= GAP_S )); then twice=yes; fi
+  put "$blank" "$now" || twice=yes
+fi
 
 # Can it speak? The clock of "cannot" runs on while there is no life sign either, and starts anew after a gap in the
 # looks: what happened in between was not seen.
@@ -132,7 +151,10 @@ elif [[ "$word" != start ]]; then
 fi
 
 what=""
-if [[ -z "$life" ]] || (( life >= DOWN_S )); then
+if [[ "$twice" == yes ]]; then
+  title="the order service is down and a trade may be open"
+  what="The order service's sign of life is missing or cannot be read, at two looks in a row, and its last word was not that everything is closed."
+elif [[ -n "$life" ]] && (( life >= DOWN_S )); then
   title="the order service is down and a trade may be open"
   what="The order service has shown no sign of life for 5 minutes, and its last word was not that everything is closed."
 elif [[ "$loop" == yes ]]; then

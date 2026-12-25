@@ -9,7 +9,9 @@ import datetime as dt
 import json
 import os
 import re
+import shutil
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -723,6 +725,58 @@ def test_a_missing_health_file_with_a_trade_open_rings_and_one_while_flat_does_n
     assert h.rang()
 
 
+def _torn(h: Host) -> None:
+    (h.exec / "health.json").write_text("{")
+
+
+def _no_sign(h: Host) -> None:
+    (h.exec / "health.json").unlink(missing_ok=True)
+
+
+def _ahead(h: Host) -> None:
+    h.alive(-60)
+
+
+@pytest.mark.parametrize("bad", [_torn, _no_sign, _ahead])
+def test_one_look_without_a_readable_life_sign_pages_nobody_and_the_second_does(
+    h: Host, bad: Callable[[Host], None]
+) -> None:
+    """A clock step, or a look at the wrong moment: the order service lived 30 seconds before."""
+    _started(h)
+    for _ in range(2):
+        h.now += 30
+        bad(h)
+        assert h.watch() == [] and not h.telegram and not h.pushover
+        h.now += 30
+        h.health()
+        assert h.watch() == ["start"], "seen alive in between: the next bad look is a first one again"
+    for looks in (0, 1):
+        h.now += 30
+        bad(h)
+        assert h.watch() == [] and len(h.telegram) == looks
+    assert h.rang() and "missing or cannot be read" in h.telegram[0] and "5 minutes" not in h.telegram[0]
+
+
+def test_a_look_long_ago_is_not_the_look_before(h: Host) -> None:
+    _started(h)
+    h.now += 30
+    _no_sign(h)
+    h.watch()
+    h.watch(7200)
+    assert not h.telegram, "the server was off in between"
+    h.watch(30)
+    assert h.rang()
+
+
+def test_when_the_first_look_cannot_be_written_down_the_page_does_not_wait(h: Host) -> None:
+    _started(h)
+    (h.srv / "trade-watch" / "blank.tmp").mkdir()
+    h.now += 30
+    _no_sign(h)
+    h.watch()
+    assert h.rang()
+
+
 # ---- an order service that lives and cannot speak: it sees no broker, and its alarms do not leave. Measured on the
 # real order service with a trade open and its proxy dead (gone, or answering 503): `broker_view` turns after 9 to 10 s,
 # the page about it is raised after 30 s, and `pager` turns when that page was lost, after 90 s. `pager` then stays
@@ -945,6 +999,7 @@ def test_a_loop_that_ended_is_fed_again(h: Host) -> None:
 def test_the_page_is_tried_again_until_a_channel_takes_it(h: Host) -> None:
     h.flat()
     _position(h)
+    h.alive(300)
     h.env.update(STUB_CURL_EXIT="28", STUB_CURL_ANSWER="x", STUB_PO_ANSWER='{"status":0}')
     h.watch()
     tries = len(h.pushover)
@@ -978,6 +1033,62 @@ def test_the_unit_runs_twice_a_minute_all_week_and_is_harmless_without_its_progr
     assert "ConditionPathExists=/srv/quantdesk/infra/bin/qd-trade-watch" in service
     assert "ExecStart=/usr/local/sbin/qd-trade-watch" in service and "OnFailure=qd-alert@%n.service" in service
     assert os.access(ROOT / "bin" / "qd-trade-watch", os.X_OK)
+
+
+def _functions_the_watch_uses() -> set[str]:
+    text = (ROOT / "bin" / "qd-trade-watch").read_text()
+    code = "\n".join(x for x in text.splitlines() if not x.lstrip().startswith("#"))
+    lib = set(re.findall(r"^(qd_[a-z_]+)\(\)", (ROOT / "bin" / "qd-lib.sh").read_text(), re.M))
+    return {f for f in re.findall(r"\bqd_[a-z_]+\b", code) if f in lib} - {"qd_die", "qd_log"}
+
+
+@pytest.mark.parametrize("gone", ["qd_trade_state", "qd_life_age", "qd_life_checks", "qd_proxy_answers"])
+def test_beside_a_library_without_its_functions_the_watch_refuses_and_sends_nothing(
+    h: Host, tmp_path: Path, gone: str
+) -> None:
+    """The new program with an older release's qd-lib.sh: after an undo and before the next install. It would take
+    every answer it cannot have for "the order service is down"."""
+    old = tmp_path / "older"
+    old.mkdir()
+    shutil.copy(ROOT / "bin" / "qd-trade-watch", old)
+    (old / "qd-lib.sh").write_text(f'. "{ROOT}/bin/qd-lib.sh"\nunset -f {gone}\n')
+    _position(h)
+    h.health()
+    assert h.run(str(old / "qd-trade-watch")) == 2 and "another release" in h.out and gone in h.out
+    assert not h.words() and not h.telegram and not h.pushover and not (h.srv / "trade-watch").exists()
+
+
+def test_the_watch_asks_for_every_function_it_uses_before_it_does_anything() -> None:
+    asked = re.search(r"^for f in ([a-z_ \\\n]+); do$", (ROOT / "bin" / "qd-trade-watch").read_text(), re.M)
+    assert asked and set(asked[1].replace("\\", " ").split()) == _functions_the_watch_uses()
+
+
+def test_the_clock_went_back_and_the_last_word_is_not_believed(h: Host) -> None:
+    """The last word is from later than now: whether the check is up is not known, so "done" goes first."""
+    _started(h)
+    h.now -= 3600
+    h.health()
+    assert h.watch() == ["done", "start"]
+    h.flat()
+    assert h.watch() == ["done"] and h.watch(30) == []
+    h.now -= 3600
+    h.flat()
+    assert h.watch() == ["done"], "flat too is said again at once, not an hour after a time that is still to come"
+
+
+def test_a_danger_that_lasts_is_paged_again_after_an_hour_and_not_before(h: Host) -> None:
+    h.flat()
+    _position(h)
+    h.alive(300)
+    h.watch()
+    assert len(h.pushover) == len(h.telegram) == 1
+    stamps = sorted((h.tmp / "run" / "alert").glob("order-service-down.*"))
+    assert len(stamps) == 2
+    for minutes, pages in ((58, 1), (62, 2)):
+        for f in stamps:
+            os.utime(f, (time.time() - minutes * 60,) * 2)  # find reads the machine's own clock
+        h.watch(30)
+        assert len(h.pushover) == len(h.telegram) == pages
 
 
 def test_the_check_can_be_started_by_hand_for_the_owners_test(h: Host) -> None:
