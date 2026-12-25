@@ -17,7 +17,10 @@
 #                            today's, still ahead and not later than 16:00 New York, and rows before it. A calendar that cannot be read is red, never "closed" and never "open"
 #                            (qd-session-today fails open: it is right for a check and is never asked here).
 #   previous_reconcile_ok    the reconcile file of the PREVIOUS SESSION, which the calendar names (the reconcile job
-#                            writes a file on holidays too, so the newest file is not it), says OK. Missing is red.
+#                            writes a file on holidays too, so the newest file is not it), says OK, from a run at or
+#                            after 16:00 New York on that session's own date, or on a later date. The job runs at 16:45
+#                            on every weekday, half days too, so 16:00 holds for them as well. An earlier run says
+#                            nothing about the day: red, `before_close`, whatever its result. Missing is red.
 #   no_reconcile_block, no_latch, no_kill, no_off_file
 #                            execution's block file, its loss and standing latches (its own rule: a dated latch ends
 #                            with its day or week, a standing one never, an unreadable one is in force), the kill folder
@@ -228,13 +231,14 @@ else
       got=$(read_json -r "${T[@]}" --arg p "$prev" "$QD_JQ_TIME"'
         if type == "object" and .date == $p and (.code | type) == "string" then
           (.ran_at | qd_epoch) as $t
-          | if $t == null or ($t | qd_nyday) < $p or ($t - $now) > $ahead then "unreadable"
+          | if $t == null or ($t - $now) > $ahead then "unreadable"
+            elif ($t | strflocaltime("%Y-%m-%dT%H:%M:%S")) < $p + "T16:00:00" then "before_close \($now - $t)"
             elif .code == "OK" then "ok \($now - $t)"
             else "not_ok \($now - $t)" end
         else "unreadable" end' "$f") || got=unreadable
       case "${got%% *}" in
         ok) put previous_reconcile_ok true ok "$src" "${got#* }" "$of" ;;
-        not_ok) put previous_reconcile_ok false not_ok "$src" "${got#* }" "$of" ;;
+        not_ok|before_close) put previous_reconcile_ok false "${got%% *}" "$src" "${got#* }" "$of" ;;
         *) put previous_reconcile_ok false unreadable "$src" "" "$of" ;;
       esac ;;
   esac
