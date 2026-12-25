@@ -2414,6 +2414,35 @@ def test_the_codes_are_not_put_to_another_reason(w: World) -> None:
 
 # Where each service names the codes it can refuse with. Every word of a code's shape in these files counts, less the
 # few that are no code of a refusal: rather one too many known here than one that is not.
+SHUT = {
+    "ATTEMPT_UNREADABLE": "an arm request on record cannot be read: the night is shut until a new yes is given",
+    "ATTEMPT_AHEAD": "an arm request for a later day is on record: the night is shut until a new yes is given",
+}
+
+
+@pytest.mark.parametrize("code", SHUT)
+def test_a_night_shut_by_another_request_says_what_opens_it_again(w: World, code: str) -> None:
+    """The api answers 409 with the code. It counts a request it cannot read as one of tonight (attempted, refused);
+    one for a later day is not tonight's (not attempted)."""
+    unreadable = code == "ATTEMPT_UNREADABLE"
+    late = {**REFUSED, "attempted": unreadable, "refused": unreadable}
+    green_night(w, late=late)
+    w.state("late", night=late, attempt_code=code)
+    _answered(w, ["ALREADY_ATTEMPTED", code])
+    r = w.night()
+    o = w.outcome()
+    assert (o["outcome"], o["request_codes"]) == ("did_not_arm", ["ALREADY_ATTEMPTED", code])
+    assert len(r.telegram) == 1 and f" (ALREADY_ATTEMPTED, {code}); {SHUT[code]}. Details" in r.telegram[0]
+
+
+@pytest.mark.parametrize("told", [None, "ATTEMPT_UNREADABLE", "ATTEMPT_AHEAD"])
+def test_the_states_own_attempt_code_decides_nothing(w: World, told: str | None) -> None:
+    green_night(w)
+    w.state("late", night=ARMED, attempt_code=told)
+    r = w.night()
+    assert w.outcome()["outcome"] == "armed_confirmed" and not r.telegram
+
+
 CODE_SOURCES: dict[str, tuple[str, ...]] = {
     "quantdesk-api": tuple(
         f"src/quantdesk_api/{m}.py"
