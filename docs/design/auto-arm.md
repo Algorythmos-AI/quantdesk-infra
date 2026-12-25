@@ -153,9 +153,9 @@ and 4 ("Open for the owner", line n).
 
 **Code, 26 Dec.** The host's side is infra pull request 190, execution's is `31fd836`, the api's `3d63f28`.
 
-- **P3 to P6.** The lines of the table above say what the code does. The host reads the outcome from the api from
-  09:59:30, until 10:02:00 at the latest. Before it confirms, the api's answer must be at most 60 s old, looked at again
-  right before the confirmation is written.
+- **P3 to P6.** The lines of the table above now say what the host's code does, and for P5 execution's. The host reads
+  the outcome from the api from 09:59:30, until 10:02:00 at the latest. Before it confirms, the api's answer must be at
+  most 60 s old, looked at again right before the confirmation is written.
 - **P6 and P8, how a report reaches the api.** Execution now reports the take, a refused or dropped arming, and a
   disarm, each until the api answers it: a take only until 09:59, the others at most until the session or the day is
   over. No poll waits for a report. **The client gives a report up after 3 s, and it goes out again after 6 s:** 5 s

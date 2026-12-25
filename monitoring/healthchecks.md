@@ -43,7 +43,7 @@ check that does not exist is ignored.
 **What is lost:** for these three, a job that never starts is silent. The project is then full.
 
 **Two more come beside the 20** (owner decision, 2026-12-26): `qd-trade-open` and the automatic arming's. No existing job
-loses its check for them, `qd-drill` included, so the account's limit is raised first: the owner's step,
+loses its check for them, `qd-drill` included, so room is made first. How is the owner's choice (proposed: a bigger plan):
 [../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md), part A, step 1.
 
 ## The checks

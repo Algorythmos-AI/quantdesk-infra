@@ -167,8 +167,9 @@ Do the next step only when the last one passed. Flat, nothing armed, outside the
 
 1. **Make room for two more checks.** The project holds 20 checks and is full. No check is taken from an existing job
    (owner decision, 2026-12-26): `qd-trade-open` and the arming night's own check ([auto-arm.md](auto-arm.md), "The outside
-   check") come beside the 20, and `qd-drill` keeps its place. So raise the account's limit first (a bigger plan), in the
-   **same** project: the server has one ping key, and a check in another project would never hear it.
+   check") come beside the 20, and `qd-drill` keeps its place. So the account's limit has to rise first. How is the owner's
+   choice; proposed: a bigger plan, for the **same** project, since the server has one ping key and a check in another
+   project would never hear it.
    *Pass:* the account's page shows a limit of 22 checks or more, and the project still lists all 20.
 2. **Make the check.** A new one, name and slug `qd-trade-open`, kind Simple, period **365 days**, grace **5 minutes**, not
    paused.

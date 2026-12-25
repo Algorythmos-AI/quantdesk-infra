@@ -81,8 +81,17 @@ and what each reads are listed at the top of `bin/qd-arm-decide`.
 `ok`. Its other checks (request budget, tape, single routes) cost no night, also when `/health` answers 503 because of
 one. It is read at 09:40, at 09:47 and once more right before the request; the message then says "live market data not
 ready", with "(no answer)", "(its report is old)", "(a check is missing)" or "(its report is not readable)" when that is
-the cause. The log names the checks. **Not seen by it:** a stream that is connected and subscribed and sends nothing
-counts as `ok` there; and between the request and the confirmation it is not read again.
+the cause. The log names the checks.
+
+**What this check cannot show.** `ok` for a stream means connected, signed in and subscribed. A stream that is all of
+that and sends nothing also reads `ok`, so a night can arm on it. Between the request and the confirmation the report is
+not read again.
+
+**Why `halts` is in the list.** It is `ok` once the SIP stream has acknowledged the subscription to trading halts and
+price bands, on any day, whether or not anything is halted. Without it market-data cannot say that a symbol is trading,
+which is part of live data. A market-data whose report has no `halts` (or lacks any other of the five) makes every night
+red: `gateway_ready` `missing`, told at 09:40 as "live market data not ready (a check is missing)", and nothing arms
+until a release with it runs. Every release of market-data so far has it.
 
 `previous_reconcile_ok` counts only a reconcile that ran at or after 16:00 New York on the previous session's own date,
 or on a later date. The job runs at 16:45 on every weekday, half days too. A run by hand before that is red with the
