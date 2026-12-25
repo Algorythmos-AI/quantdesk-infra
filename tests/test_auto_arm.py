@@ -22,6 +22,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import IO, Any
@@ -3435,6 +3436,28 @@ def test_a_second_run_does_nothing_at_all_and_its_last_word_does_not_fail_the_fi
         assert r.rc == 0 and everything(w) == before
     assert (r.ok, r.fail) == (0, 0) and not r.telegram and not r.pushover and not r.hosts
     assert w.calls("auto-arm-request") == 0
+
+
+def test_only_the_nights_own_decision_shares_a_lock_that_names_the_parent(w: World) -> None:
+    """The night waits for a holder whose id is its own parent's (this test's): it takes the lock for itself when it is
+    let go, with its own name in it, and its decision then finds the night's name and shares it."""
+    green_night(w)
+    gone = w.tmp / "gone"
+    w.on_sleep(f"touch '{gone}' && /bin/sleep 1")
+    with held(w, "qd-arm-decide", os.getpid()) as fh:
+
+        def let_go() -> None:
+            while not gone.exists():
+                time.sleep(0.05)
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+        t = threading.Thread(target=let_go)
+        t.start()
+        w.night()
+        gone.touch()
+        t.join()
+    assert w.outcome()["outcome"] == "armed_confirmed"
+    assert (w.run_dir / "auto-arm.lock").read_text().splitlines()[1:] == ["qd-auto-arm"]
 
 
 def test_the_last_word_of_a_run_that_died_is_a_failure_once_no_run_holds_the_lock(w: World) -> None:

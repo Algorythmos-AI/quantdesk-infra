@@ -984,13 +984,14 @@ QD_ARM_AHEAD_S=5                             # ... and one stamped further ahead
 
 # qd_arm_alone: one run at a time. Takes the night's one lock for this process, on descriptor 7, held until it ends;
 # taken before anything is read or removed. The holder writes its process id and its name into the lock file: qd-arm-decide, when
-# qd-auto-arm itself started it, finds its parent's id there and shares the descriptor it inherited; started by hand
-# during a night it does not get the lock. Returns 1 when another run holds the lock, 2 when the lock cannot be made
-# (then there is no night either). What a run starts and may outlive it (a sleep, a container's client) is started with
+# qd-auto-arm itself started it, finds its parent's id and that name there and shares the descriptor it inherited;
+# nothing else ever shares it, and qd-arm-decide started by hand during a night does not get the lock. Returns 1 when
+# another run holds the lock, 2 when the lock cannot be made (then there is no night either). What a run starts and may outlive it (a sleep, a container's client) is started with
 # 7>&-, so that a run that was killed leaves no lock behind.
 qd_arm_alone() {
   local lock="$QD_RUN/auto-arm.lock"
-  if [[ -f "$lock" && ! -L "$lock" && "$(sed -n 1p "$lock" 2>/dev/null)" == "$PPID" ]] && { : >&7; } 2>/dev/null; then
+  if [[ "$QD_PROG" == qd-arm-decide && -f "$lock" && ! -L "$lock" \
+        && "$(sed -n 1,2p "$lock" 2>/dev/null)" == "$PPID"$'\n'qd-auto-arm ]] && { : >&7; } 2>/dev/null; then
     flock -n 7 && return 0
     return 1
   fi
