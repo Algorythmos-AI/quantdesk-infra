@@ -2476,7 +2476,7 @@ OWNERS_STOP = {
     "KILL_1_IN_FORCE": "which kill is in force after the owner's Stop failed",
     "KILL_2_IN_FORCE": "which kill is in force after the owner's Stop failed",
     "KILL_3_IN_FORCE": "which kill is in force after the owner's Stop failed",
-    "KILL_UNREADABLE": "which kill is in force after the owner's Stop failed (listed all the same: execution's word too)",
+    "KILL_UNREADABLE": "which kill is in force after the owner's Stop failed; listed, as execution says it too",
 }
 # Where the api makes them, and the one function that may use those places.
 OWNERS_STOP_MADE_IN = {"kill_there", "_disarm_instead", "STILL_THERE"}
