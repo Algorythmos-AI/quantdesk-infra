@@ -369,8 +369,8 @@ existing switch gives this (the arming holds no entry count, core `src/quantdesk
 counts entries, clone `limits.py:114`). It is new code in execution that counts from execution's own durable trade
 files. Its refusal code goes onto the scorer's registered list before it ships. The cap may not take the form of a
 disarm, because decision 4 would then stop the later nights. The scoring record has to say how the canary night is
-scored. Later nights follow the normal rules if that night was clean; what "clean" means is open (see "Open for the
-owner"). Proposed for the decision record; the owner accepts it there.
+scored. Later nights follow the normal rules if that night was clean; what "clean" means is his answer in "Open for the
+owner", line h.
 
 **Never:** a second sell for the same lots, a short position, a market order on an option, an automatic Kill 2. (The
 resting option stop is a plain stop order. What it becomes at the broker once triggered is under "Not checked by
