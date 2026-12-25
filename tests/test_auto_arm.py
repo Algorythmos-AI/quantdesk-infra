@@ -263,6 +263,7 @@ class World:
 
     def __init__(self, tmp: Path, day: str = DAY, at: str = "09:40:00", prev: str = PREV) -> None:
         self.tmp, self.day, self.prev = tmp, day, prev
+        self.programs = ROOT / "bin"
         tmp.mkdir(exist_ok=True)
         self.srv, self.run_dir, self.etc = tmp / "srv", tmp / "run", tmp / "etc"
         self.stub, self.bin, self.pages = tmp / "stub", tmp / "bin", tmp / "pages"
@@ -409,7 +410,7 @@ class World:
             "_",
             f"{self.bin}:{STUBS}",
             *(f"{k}={v}" for k, v in settings.items()),
-            str(ROOT / "bin" / script),
+            str(self.programs / script),
             *args,
         ]
         r = subprocess.run(argv, capture_output=True, text=True, timeout=120)
@@ -674,6 +675,7 @@ def _no_figures_no_state(w: World) -> None:
 
 EOD = f"execution/eod/{PREV}.json"
 PIPE = f"options-clone/var/pipeline-check/{DAY}-pre-open.json"
+T_1000 = f"{DAY}T10:00:00-05:00"  # twenty minutes ahead of the decision's clock
 HEALTH, LEASE, FLAT = "execution/health.json", "execution/health-lease.json", "execution/flat-view.json"
 BLOCK, LATCHES, MARKER = "execution/reconcile_block.json", "execution/latches", "execution/auto-arm-suspended"
 HOST_MARKER = "auto-arm/suspended"  # root's own marker: the one stop only the host can see
@@ -729,6 +731,7 @@ RED: dict[str, tuple[str, str, Change]] = {
     "kill-root": ("no_kill", "in_force", _text("control/ROOT", '{"type":"kill","state":1}')),
     "kill-engine": ("no_kill", "in_force", _text("control/options_clone", '{"type":"kill","state":2}')),
     "kill-stray-file": ("no_kill", "in_force", _text("control/stop", "")),
+    "kill-hidden-file": ("no_kill", "in_force", _text("control/.ROOT", "")),  # only the lock file is no kill
     "kill-folder-missing": ("no_kill", "unreadable", lambda w: shutil.rmtree(w.srv / "control")),
     "kill-folder-not-a-folder": ("no_kill", "unreadable", _not_a_folder("control")),
     "off-file": ("no_off_file", "present", _text("options-clone/state/entries_off", "")),
@@ -801,6 +804,7 @@ RED: dict[str, tuple[str, str, Change]] = {
     "pipeline-check-not-run": ("pipeline_check_passed", "not_run", _rm(PIPE)),
     "pipeline-check-run-yesterday": ("pipeline_check_passed", "not_run", _edit(PIPE, checked_at=T_0856_PREV)),
     "pipeline-check-failed": ("pipeline_check_passed", "failed", _edit(PIPE, fails=2)),
+    "pipeline-check-of-a-time-to-come": ("pipeline_check_passed", "unreadable", _edit(PIPE, checked_at=T_1000)),
     "pipeline-check-of-another-session": ("pipeline_check_passed", "unreadable", _edit(PIPE, session=PREV)),
     "pipeline-check-after-close-slot": ("pipeline_check_passed", "unreadable", _edit(PIPE, slot="after-close")),
     "pipeline-check-not-json": ("pipeline_check_passed", "unreadable", _text(PIPE, "{")),
@@ -1344,7 +1348,15 @@ def _today(row: str) -> dict[str, str]:
     return {"STUB_CURL_ANSWER": calendar_answer(DAY).replace(TODAY_ROW, row)}
 
 
+def _covers(start: str, end: str) -> dict[str, str]:
+    """The calendar says for which days it speaks, and today is not one of them: no row today is then no closed day."""
+    body = json.loads(calendar_answer(DAY, [s for s in SESSIONS if s != DAY]).removesuffix("\n200"))
+    return {"STUB_CURL_ANSWER": json.dumps({**body, "covers": {"start": start, "end": end}}) + "\n200"}
+
+
 CAL_BAD = {
+    "covers-ending-before-today": _covers("2026-12-01", "2026-12-27"),
+    "covers-beginning-after-today": _covers("2026-12-29", "2027-01-31"),
     "no-answer": {"STUB_CURL_EXIT": "28"},
     "http-503": {"STUB_CURL_ANSWER": calendar_answer(DAY, code=503)},
     "not-json": {"STUB_CURL_ANSWER": "<html>\n200"},
@@ -3091,6 +3103,14 @@ def test_installed_before_the_rest_is_there_it_tells_once_and_does_not_page(w: W
     assert w.run("qd-auto-arm", "stopped").rc == 0
 
 
+def test_the_checks_name_is_not_taken_through_a_link(w: World) -> None:
+    (w.etc / "auto-arm").rename(w.tmp / "elsewhere")
+    (w.etc / "auto-arm").symlink_to(w.tmp / "elsewhere")
+    green_night(w)
+    r = w.night()
+    assert r.rc == 1 and "hc-ping.com" not in w.pages.read_text() and w.outcome()["ping"] == "not_set"
+
+
 def test_a_closed_day_before_the_outside_check_is_named_does_not_page(tmp_path: Path) -> None:
     w = World(tmp_path, day=CLOSED, prev="2026-12-31")
     (w.etc / "auto-arm").unlink()
@@ -3174,6 +3194,48 @@ def test_a_decision_file_that_cannot_be_read_back_is_red(w: World, text: str) ->
     r = w.night()
     assert w.calls("auto-arm-request") == 0 and w.outcome()["outcome"] == "did_not_arm" and len(r.telegram) == 1
     assert w.outcome()["reasons"] == ["decision_unreadable"]
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_a_green_decision_with_an_item_this_release_does_not_know_is_not_green(w: World, value: bool) -> None:
+    """Written by another release: what its item says is not known here."""
+    assert w.decide().rc == 0
+    doc = w.decision()
+    w.decision_path.write_text(json.dumps({**doc, "items": {**doc["items"], "new_item": value}}))
+    green_night(w)
+    w.night()
+    assert w.calls("auto-arm-request") == 0 and w.outcome()["reasons"] == ["decision_unreadable"]
+
+
+@pytest.mark.parametrize(("rc", "reasons"), [(0, []), (3, ["decision_unreadable"]), (5, ["decision_failed"])])
+def test_a_green_file_does_not_count_when_the_decision_itself_did_not_end_green(
+    w: World, rc: int, reasons: list[str]
+) -> None:
+    """The step that decides is a double here: it leaves a good green file and ends as told."""
+    w.clock("09:47:00")
+    w.green()
+    assert w.decide().rc == 0
+    kept = w.tmp / "kept.json"
+    w.decision_path.rename(kept)
+    w.programs = w.tmp / "programs"
+    shutil.copytree(ROOT / "bin", w.programs, symlinks=True)
+    (w.programs / "qd-arm-decide").write_text(f"#!/usr/bin/env bash\ncp '{kept}' '{w.decision_path}'\nexit {rc}\n")
+    green_night(w)
+    r = w.night()
+    assert w.decision()["green"] is True and w.outcome()["reasons"] == reasons, r.out
+    assert w.calls("auto-arm-request") == (0 if reasons else 1)
+
+
+def test_the_requester_has_two_minutes_and_is_then_cut_off(w: World) -> None:
+    """Its own patience with the api ends well before that; a shorter limit could cut the night's one request."""
+    double = w.bin / "timeout"
+    double.write_text(f'#!/usr/bin/env bash\necho "$*" >> "$STUB_STATE/limits"\nexec "{STUBS}/timeout" "$@"\n')
+    double.chmod(0o755)
+    green_night(w)
+    w.night()
+    limits = (w.stub / "limits").read_text().splitlines()
+    (one,) = [x for x in limits if x.endswith("qd-job execution auto-arm-request auto-arm request")]
+    assert one.startswith("-k 5 120 ")
 
 
 def test_a_decision_of_another_day_under_todays_name_is_not_green(w: World) -> None:
