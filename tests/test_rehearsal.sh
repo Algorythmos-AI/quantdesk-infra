@@ -621,6 +621,40 @@ setup; export STUB_PSQL_ROWS=''; touch "$T/psql-up"; export QD_EXECUTION_KEY_ID=
 check "an execution key id that is not a key id: refused before any query, nothing staged" \
   bash -c "test $rc = 2 && test ! -e '$STAGE' && ! grep -q 'DROP' '$STUB_LOG'"
 rm -rf "$T"
+# A night the api armed by itself (the automatic paper arming): the scorer also needs the grant the arm names, whatever
+# ended it, and whether the arming was taken or withdrawn, each row with its number in the chain. The query says which
+# night it is (an arm by the automatic actor in the span); any other night's rows keep today's six fields.
+auto_row() {   # auto_row <action> <actor kind> <seq> [<jq change>]: one staged row of such a night
+  jq -nc --arg a "$1" --arg k "$2" --argjson s "$3" '{action: $a, ts: "2026-12-21T14:48:05.734512Z", actor_kind: $k,
+    reason: null, issued_at: null, env: null, seq: $s, grant_seq: null, arm_seq: null, taken: null}'" | ${4:-.}"
+}
+NIGHT="$(auto_row standing_grant owner 4 '.env = "paper"')
+$(auto_row auto_attempt auto 9)
+$(auto_row arm auto 10 '.env = "paper" | .issued_at = "2026-12-21T14:48:05Z" | .grant_seq = 4')
+$(auto_row arm_taken execution 11 '.arm_seq = 10 | .taken = true')
+$(auto_row auto_withdrawn auto 12 '.arm_seq = 10')
+$(auto_row kill owner 13)"
+setup; export STUB_PSQL_ROWS="$NIGHT"; run "$LAB" "$D"
+check "a night armed by the api itself: the grant, the attempt, the take, a withdrawal and a kill are staged as they came" \
+  bash -c "test $rc = 0 && diff <(jq -cS . <<<'$NIGHT') <(jq -cS . '$STAGE/api-audit.jsonl') \
+    && grep -q \"WHEN actor = 'auto.standing'\" '$STUB_LOG' && grep -q \"payload::json ->> 'via' = 'auto-arm' THEN 'auto'\" '$STUB_LOG'"
+rm -rf "$T"
+for bad in '.grant_seq = "4"' '.taken = "yes"' '.seq = null' '.seq = 1.5' '.action = "arm_refused"' '.actor_kind = "admin"' \
+           '.actor = "label"' 'del(.taken)'; do
+  setup; STUB_PSQL_ROWS=$(auto_row kill owner 13 "$bad"); export STUB_PSQL_ROWS; run "$LAB" "$D"
+  check "an audit row of such a night with $bad: refused, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+  rm -rf "$T"
+done
+setup; export STUB_PSQL_ROWS='{"action":"kill","ts":"2026-12-21T16:00:00Z","actor_kind":"owner","reason":null,"issued_at":null,"env":null}'
+run "$LAB" "$D"
+check "a row of any other action without its number: refused, as before" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+for bad in "x'; DROP TABLE audit; --" access gateway-1; do
+  setup; export STUB_PSQL_ROWS=''; touch "$T/psql-up"; export QD_AUTO_ARM_KEY_ID="$bad"; run "$LAB" "$D"; unset QD_AUTO_ARM_KEY_ID
+  check "the automatic arming's key id '$bad' (no key id, or another's): refused before any query, nothing staged" \
+    bash -c "test $rc = 2 && test ! -e '$STAGE' && ! grep -q 'FROM audit' '$STUB_LOG'"
+  rm -rf "$T"
+done
 setup; export STUB_PSQL_ROWS=''; touch "$T/psql-up"; run "$LAB" "$D"
 check "postgres up, no arm or disarm that day (zero rows): an empty api-audit.jsonl staged, exit 0" \
   bash -c "test $rc = 0 && test -f '$STAGE/api-audit.jsonl' && test ! -s '$STAGE/api-audit.jsonl'"
