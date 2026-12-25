@@ -88,9 +88,10 @@ DATE = """#!/usr/bin/env bash
 # Test double: a clock the test sets ($STUB_STATE/clock, epoch seconds) and the sleep double moves.
 if [[ "$*" == "+%F %H%M%S %Z %s" && "${TZ:-}" == America/New_York ]]; then
   t=$(cat "$STUB_STATE/clock" 2>/dev/null); [[ "$t" =~ ^[0-9]+$ ]] || exit 1
-  exec python3 -c 'import sys, datetime as d, zoneinfo as z
-t = int(sys.argv[1]); n = d.datetime.fromtimestamp(t, z.ZoneInfo("America/New_York"))
-print(n.strftime("%Y-%m-%d %H%M%S"), sys.argv[2] or n.strftime("%Z"), t)' "$t" "$(cat "$STUB_STATE/zone" 2>/dev/null)"
+  n=$(/bin/date -d "@$t" '+%Y-%m-%d %H%M%S %Z' 2>/dev/null) || n=$(/bin/date -r "$t" '+%Y-%m-%d %H%M%S %Z') || exit 1
+  zone=$(cat "$STUB_STATE/zone" 2>/dev/null) || zone=""
+  echo "${n% *} ${zone:-${n##* }} $t"
+  exit 0
 fi
 exec "$STUB_SHARED/date" "$@"
 """
@@ -152,8 +153,8 @@ case "$1" in
           for c in "$S/out.$job.$phase.$k" "$S/out.$job.$phase"; do [[ -f "$c" ]] && { f="$c"; break; }; done
         fi
         if [[ -f "$f" ]]; then
-          stamp=$(python3 -c 'import sys, datetime as d
-print(d.datetime.fromtimestamp(int(sys.argv[1]), d.timezone.utc).isoformat())' "$now")
+          stamp=$(/bin/date -u -d "@$now" '+%Y-%m-%dT%H:%M:%S+00:00' 2>/dev/null) \
+            || stamp=$(/bin/date -u -r "$now" '+%Y-%m-%dT%H:%M:%S+00:00')
           sed "s/@NOW@/$stamp/" "$f"
         fi
         exit "$(cat "$S/rc.$job" 2>/dev/null || echo 0)" ;;
@@ -503,6 +504,7 @@ def _link(rel: str) -> Change:
         p = w.srv / rel
         if p.exists():
             p.unlink()
+        p.parent.mkdir(parents=True, exist_ok=True)
         p.symlink_to(w.tmp / "elsewhere")
 
     return go
@@ -964,9 +966,9 @@ def test_no_host_command_clears_a_marker() -> None:
         if script.name == "qd-arm-decide":
             assert "QD_ARM_SUSPENDED" in text and "qd_arm_marker_over" in text
             continue
-        assert "auto-arm-suspended" not in text and "QD_ARM_SUSPENDED" not in text, script.name
-        if script.name != "qd-lib.sh":
-            assert "auto-arm/suspended" not in text, script.name
+        assert "auto-arm-suspended" not in text and "auto-arm/suspended" not in text, script.name
+        if script.name != "qd-lib.sh":  # the library gives the host's marker its name and holds the one rule
+            assert "QD_ARM_SUSPENDED" not in text and "qd_arm_marker_over" not in text, script.name
     kill = (ROOT / "bin" / "qd-kill").read_text()
     assert "auto-arm" not in kill and "suspended" not in kill
     decide = (ROOT / "bin" / "qd-arm-decide").read_text()
@@ -1227,6 +1229,16 @@ def test_a_wait_that_ends_past_the_window_does_not_start_the_request(w: World) -
     r = w.night()
     assert w.calls("auto-arm-request") == 0 and w.outcome()["reasons"] == ["window_passed"]
     assert len(r.telegram) == 1
+
+
+def test_a_decision_grown_old_while_the_unit_waited_is_not_requested_on(w: World) -> None:
+    """The request rides on a decision about a minute old. The last wait ends five and a half minutes late (a stalled
+    host), still inside the window: the decision of 09:47 is not measured-now any more."""
+    w.on_sleep(f"echo 330 > '{w.stub}/oversleep'")  # from the second wait on
+    green_night(w)
+    r = w.night()
+    assert w.calls("auto-arm-request") == 0 and w.outcome()["reasons"] == ["decision_stale"]
+    assert len(r.telegram) == 1 and "decision too old" in r.telegram[0] and (r.rc, r.ok, r.fail) == (0, 1, 0)
 
 
 def test_a_decision_that_takes_too_long_does_not_start_the_request(w: World) -> None:
