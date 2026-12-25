@@ -114,10 +114,6 @@ plain() {
   return 0
 }
 
-# read_json <jq arguments...>: jq, bounded, in New York's zone (qd_nyday), its errors dropped. Its input is a file named
-# in the arguments, or the text handed to it; with -n, nothing.
-read_json() { TZ=America/New_York timeout -k 2 10 jq "$@" 2>/dev/null; }
-
 # calendar <day>: prints {"word": closed|half|full|unknown|silent, "close": ..., "prev": ...}. closed, half and full
 # only from a whole, valid answer: the asked range echoed, covers reaching today, every row dated, rows BEFORE today
 # (and after it, for closed: a calendar whose rows stop short of today shows no row today as well). half and full
@@ -135,7 +131,7 @@ calendar() {
     || { echo '{"word":"silent"}'; return; }
   [[ "${out##*$'\n'}" == 200 ]] || { echo '{"word":"silent"}'; return; }
   # shellcheck disable=SC2016  # jq's own variables
-  printf '%s' "${out%$'\n'*}" | TZ=America/New_York jq -c --arg d "$day" --arg s "$from" --arg e "$to" "$QD_JQ_TIME"'
+  printf '%s' "${out%$'\n'*}" | qd_json_one - "$QD_JQ_TIME"'
     def isdate: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
     if type == "object" and .start == $s and .end == $e
        and (.covers | type) == "object" and (.covers.start | isdate) and (.covers.end | isdate)
@@ -153,7 +149,7 @@ calendar() {
                   prev: $prev}
             else {word: "unknown"} end
         else {word: "unknown"} end
-    else {word: "unknown"} end' 2>/dev/null || echo '{"word":"unknown"}'
+    else {word: "unknown"} end' -c --arg d "$day" --arg s "$from" --arg e "$to" || echo '{"word":"unknown"}'
 }
 
 # compose_ps <project> <service>: the id of the service's running container, or nothing.
@@ -221,14 +217,14 @@ else
     2) put previous_reconcile_ok false unreadable "$src" "" "$of" ;;
     *)
       # shellcheck disable=SC2016
-      got=$(read_json -r "${T[@]}" --arg p "$prev" "$QD_JQ_TIME"'
+      got=$(qd_json_one "$f" "$QD_JQ_TIME"'
         if type == "object" and .date == $p and (.code | type) == "string" then
           (.ran_at | qd_epoch) as $t
           | if $t == null or ($t - $now) > $ahead then "unreadable"
             elif ($t | strflocaltime("%Y-%m-%dT%H:%M:%S")) < $p + "T16:00:00" then "before_close \($now - $t)"
             elif .code == "OK" then "ok \($now - $t)"
             else "not_ok \($now - $t)" end
-        else "unreadable" end' "$f") || got=unreadable
+        else "unreadable" end' "${T[@]}" --arg p "$prev") || got=unreadable
       case "${got%% *}" in
         ok) put previous_reconcile_ok true ok "$src" "${got#* }" "$of" ;;
         not_ok|before_close) put previous_reconcile_ok false "${got%% *}" "$src" "${got#* }" "$of" ;;
@@ -275,7 +271,7 @@ case $? in
   2) put pager_passed_today false unreadable "execution/pager-check.json" "" ;;
   *)
     # shellcheck disable=SC2016
-    got=$(read_json -r "${T[@]}" "$QD_JQ_TIME"'
+    got=$(qd_json_one "$f" "$QD_JQ_TIME"'
       if type == "object" and .schema == "quantdesk-execution/pager-check@1" and (.ny_date | type) == "string"
          and (.channels | type) == "object" then
         (.ts | qd_epoch) as $t
@@ -285,7 +281,7 @@ case $? in
                and .channels.pushover == "accepted" and .channels.telegram == "accepted"
           then "passed \([$now - $t, 0] | max)"
           else "failed \([$now - $t, 0] | max)" end
-      else "unreadable" end' "$f") || got=unreadable
+      else "unreadable" end' "${T[@]}") || got=unreadable
     case "${got%% *}" in
       passed) put pager_passed_today true passed "execution/pager-check.json" "${got#* }" ;;
       failed) put pager_passed_today false failed "execution/pager-check.json" "${got#* }" ;;
@@ -304,7 +300,7 @@ case $? in
   2) health=unreadable ;;
   *)
     # shellcheck disable=SC2016
-    health=$(read_json -r "${T[@]}" "$QD_JQ_TIME"'
+    health=$(qd_json_one "$f" "$QD_JQ_TIME"'
       if type == "object" and .schema == "quantdesk/health@1" and (.checks | type) == "array" then
         (.ts | qd_epoch) as $t
         | if $t == null then "unreadable"
@@ -321,7 +317,7 @@ case $? in
                then "view_ok" else "view_stale" end) as $b
             | "\($g) \($r) \($b) \([$now - $t, 0] | max)"
           end
-      else "unreadable" end' "$f") || health=unreadable ;;
+      else "unreadable" end' "${T[@]}") || health=unreadable ;;
 esac
 f="$EXEC/health-lease.json"
 plain "$f"
@@ -330,14 +326,14 @@ case $? in
   2) lease=unreadable ;;
   *)
     # shellcheck disable=SC2016
-    lease=$(read_json -r "${T[@]}" "$QD_JQ_TIME"'
+    lease=$(qd_json_one "$f" "$QD_JQ_TIME"'
       if type == "object" then
         (.ts | qd_epoch) as $t
         | if $t == null then "unreadable"
           elif ($now - $t) > $fresh or ($t - $now) > $ahead then "stale"
           elif .status == "ok" and .token != null and (.holder | type) == "string" and (.holder | length) > 0 then "held"
           else "not_held" end
-      else "unreadable" end' "$f") || lease=unreadable ;;
+      else "unreadable" end' "${T[@]}") || lease=unreadable ;;
 esac
 read -r g r view age <<<"$health" || true
 # The gateway's view of the broker. A gateway that cannot read the broker keeps its last positions and orders and stamps
@@ -399,13 +395,13 @@ if [[ -L "$CLONE/journal" || -L "$journal" || ! -f "$journal" || ! -r "$journal"
 else
   # A torn line is skipped (the bot's last write, cut). $row never goes into the decision or the log.
   # shellcheck disable=SC2016
-  row=$(read_json -Rnc --arg d "$day" '
-    reduce (inputs | fromjson? | objects | select(.event == "armed" and .session == $d)) as $x (null; $x)' "$journal") || row=unreadable
+  row=$(timeout -k 2 10 jq -Rnc --arg d "$day" '
+    reduce (inputs | fromjson? | objects | select(.event == "armed" and .session == $d)) as $x (null; $x)' "$journal" 2>/dev/null) || row=unreadable
   case "$row" in
     null) put bot_running false not_reported "$bsrc" "" ;;
     "{"*)
       # shellcheck disable=SC2016
-      age=$(read_json -r "${T[@]}" "$QD_JQ_TIME"'(.ts | qd_epoch) as $t | if $t == null then "" else ([$now - $t, 0] | max) end' <<<"$row") || age=""
+      age=$(qd_json_one - "$QD_JQ_TIME"'(.ts | qd_epoch) as $t | if $t == null then "" else ([$now - $t, 0] | max) end' "${T[@]}" <<<"$row") || age=""
       if timeout -k 2 10 systemctl is-active --quiet "$SESSION_UNIT" </dev/null; then
         put bot_running true running "$bsrc" "$age"
       else
@@ -434,7 +430,7 @@ else
   else
     ended="${ended#@}"
     # shellcheck disable=SC2016
-    on=$(read_json -nr --argjson t "$ended" "$QD_JQ_TIME"'$t | qd_nyday') || on=""
+    on=$(TZ=America/New_York jq -nr --argjson t "$ended" "$QD_JQ_TIME"'$t | qd_nyday' 2>/dev/null) || on=""
     age=$(( now - ended )); (( age >= 0 )) || age=0
     if [[ "$on" != "$day" ]]; then put arm_window_check_passed false not_run "$csrc" ""
     elif [[ "$result" == success && "$status" == 0 ]]; then put arm_window_check_passed true passed "$csrc" "$age"
@@ -450,7 +446,7 @@ case $? in
   2) put pipeline_check_passed false unreadable "$psrc" "" ;;
   *)
     # shellcheck disable=SC2016
-    got=$(read_json -r "${T[@]}" "$QD_JQ_TIME"'
+    got=$(qd_json_one "$f" "$QD_JQ_TIME"'
       if type == "object" and .slot == "pre-open" and .session == $d
          and (.fails | type) == "number" and .fails >= 0 and (.fails | floor) == .fails then
         (.checked_at | qd_epoch) as $t
@@ -458,7 +454,7 @@ case $? in
           elif ($t | qd_nyday) != $d then "not_run"
           elif .fails == 0 then "passed \([$now - $t, 0] | max)"
           else "failed \([$now - $t, 0] | max)" end
-      else "unreadable" end' "$f") || got=unreadable
+      else "unreadable" end' "${T[@]}") || got=unreadable
     case "${got%% *}" in
       passed) put pipeline_check_passed true passed "$psrc" "${got#* }" ;;
       failed) put pipeline_check_passed false failed "$psrc" "${got#* }" ;;
@@ -477,7 +473,7 @@ case $? in
   2) flat=unreadable ;;
   *)
     # shellcheck disable=SC2016
-    flat=$(read_json -r "${T[@]}" "$QD_JQ_TIME"'
+    flat=$(qd_json_one "$f" "$QD_JQ_TIME"'
       def whole: type == "number" and . >= 0 and floor == .;
       if type == "object" and .schema == "quantdesk-execution/flat-view@1" then
         (.ts | qd_epoch) as $t | (.as_of | qd_epoch) as $v
@@ -488,7 +484,7 @@ case $? in
             | (if (.working_orders | whole | not) then "unreadable" elif .working_orders == 0 then "none" else "working" end) as $o
             | "read \($p) \($o) \([$now - $v, 0] | max)"
           end
-      else "unreadable" end' "$f") || flat=unreadable ;;
+      else "unreadable" end' "${T[@]}") || flat=unreadable ;;
 esac
 read -r how p o age <<<"$flat" || true
 if [[ "$how" == read && "$view" != view_ok ]]; then
@@ -601,12 +597,12 @@ fi
 state=""
 if state=$(qd_arm_state "$BIN") && qd_ny_now && [[ "$QD_NY_DAY" == "$day" ]]; then
   # shellcheck disable=SC2016
-  age=$(read_json -r --arg d "$day" --argjson now "$QD_NY_EPOCH" --argjson fresh "$QD_ARM_FRESH_S" \
-    --argjson ahead "$QD_ARM_AHEAD_S" "$QD_JQ_TIME"'
+  age=$(qd_json_one - "$QD_JQ_TIME"'
     if type == "object" and .schema == "quantdesk/auto-arm-state@1" and .ny_date == $d then
       (.ts | qd_epoch) as $t
       | if $t == null or ($now - $t) > $fresh or ($t - $now) > $ahead then "" else ([$now - $t, 0] | max) end
-    else "" end' <<<"$state") || age=""
+    else "" end' --arg d "$day" --argjson now "$QD_NY_EPOCH" --argjson fresh "$QD_ARM_FRESH_S" \
+    --argjson ahead "$QD_ARM_AHEAD_S" <<<"$state") || age=""
   [[ "$age" =~ ^[0-9]{1,3}$ ]] || state=""
 else
   state=""
@@ -617,12 +613,12 @@ if [[ -z "$sha" || -z "$state" ]]; then
   put figures_match false unreadable "$gsrc" "" "{\"from\":\"$from\"}"
 else
   # shellcheck disable=SC2016
-  got=$(read_json -r --arg h "$sha" '
+  got=$(qd_json_one - '
     if (.granted | type) != "boolean" then "unreadable"
     elif .granted == false then "no_grant"
     elif (.grant_figures_sha256 | type) != "string" or (.grant_figures_sha256 | test("^[0-9a-f]{64}$") | not) then "unreadable"
     elif .grant_figures_sha256 == $h then "match"
-    else "differ" end' <<<"$state") || got=unreadable
+    else "differ" end' --arg h "$sha" <<<"$state") || got=unreadable
   case "$got" in
     match) put figures_match true match "$gsrc" "$age" ;;
     differ|no_grant) put figures_match false "$got" "$gsrc" "$age" ;;
@@ -646,9 +642,9 @@ elif [[ ! -f "$QD_ARM_SUSPENDED" || ! -r "$QD_ARM_SUSPENDED" ]]; then ours=unrea
 else
   ours_text=$(head -c 4000 "$QD_ARM_SUSPENDED" 2>/dev/null) || ours_text=""
   # shellcheck disable=SC2016
-  ours_of=$(printf '%s' "$ours_text" | read_json -sr "$QD_JQ_TIME"'
-    if length == 1 and (.[0] | type) == "object" and (.[0].ts | qd_epoch) != null
-    then "of " + (.[0].of | if type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") then . else "none" end)
+  ours_of=$(printf '%s' "$ours_text" | qd_json_one - "$QD_JQ_TIME"'
+    if type == "object" and (.ts | qd_epoch) != null
+    then "of " + (.of | if type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") then . else "none" end)
     else "unreadable" end') || ours_of=unreadable
   if [[ "$ours_of" == "of "* ]]; then ours=present; ours_of="${ours_of#of }"; else ours=unreadable; ours_of=""; fi
 fi

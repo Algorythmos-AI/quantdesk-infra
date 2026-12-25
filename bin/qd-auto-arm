@@ -94,10 +94,10 @@ outcome_ping() {
   local f="$QD_ARM_STATE/$day.outcome"
   [[ -f "$f" && ! -L "$f" ]] || return 1
   # shellcheck disable=SC2016
-  jq -er --arg d "$day" '
+  qd_json_one "$f" '
     if type == "object" and .schema == "quantdesk-infra/arm-outcome@1" and .ny_date == $d
        and (.outcome | IN("armed_confirmed", "closed_day", "did_not_arm", "not_established"))
-    then (.ping | if type == "string" then . else "none" end) else empty end' "$f" 2>/dev/null
+    then (.ping | if type == "string" then . else "none" end) else error("no outcome") end' --arg d "$day"
 }
 
 # verdict: reads today's decision back. Prints "green <figures sha256>", "red <items...>" or "unreadable". Green needs
@@ -106,7 +106,7 @@ verdict() {
   local f="$QD_ARM_DECISIONS/$day.json" out
   if [[ -L "$QD_ARM_DIR" || -L "$QD_ARM_DECISIONS" || -L "$f" || ! -f "$f" ]]; then echo unreadable; return; fi
   # shellcheck disable=SC2016
-  out=$(jq -r --arg d "$day" --arg names "$QD_ARM_ITEMS" '
+  out=$(qd_json_one "$f" '
     ($names | split(" ")) as $n
     | if type == "object" and .schema == "quantdesk-infra/arm-decision@1" and .ny_date == $d
          and (.items | type) == "object" and (.items | keys) == ($n | sort) and all(.items[]; type == "boolean")
@@ -117,7 +117,7 @@ verdict() {
           then "green " + .figures_sha256
           elif ($red | length) > 0 and .green == false then "red " + ($red | join(" "))
           else "unreadable" end
-      else "unreadable" end' "$f" 2>/dev/null) || out=""
+      else "unreadable" end' --arg d "$day" --arg names "$QD_ARM_ITEMS") || out=""
   case "$out" in "green "*|"red "*) echo "$out" ;; *) echo unreadable ;; esac
 }
 
@@ -127,8 +127,8 @@ confirmed() {
   [[ -z "$unconfirmed" ]] || return 1
   [[ -f "$f" && ! -L "$f" ]] || return 1
   # shellcheck disable=SC2016
-  jq -e --arg d "$day" 'type == "object" and .schema == "quantdesk-infra/arm-confirm@1" and .ny_date == $d
-    and (.figures_sha256 | type) == "string"' "$f" >/dev/null 2>&1
+  [[ "$(qd_json_one "$f" 'type == "object" and .schema == "quantdesk-infra/arm-confirm@1" and .ny_date == $d
+    and (.figures_sha256 | type) == "string"' --arg d "$day")" == true ]]
 }
 
 # not_confirmed <reason> [<item>=<word>...]: the arming was, or may have been, taken, and root does not confirm it. Final
@@ -552,8 +552,8 @@ if [[ "$requested" == no ]]; then
   now_today || finish did_not_arm time_unreadable
   # measured now: a wait that ended minutes late (a stalled host) leaves a decision too old to ride on
   # shellcheck disable=SC2016
-  age=$(TZ=America/New_York jq -r --argjson now "$QD_NY_EPOCH" "$QD_JQ_TIME"'
-    (.ts | qd_epoch) as $t | if $t == null then "none" else ($now - $t) end' "$QD_ARM_DECISIONS/$day.json" 2>/dev/null) || age=none
+  age=$(qd_json_one "$QD_ARM_DECISIONS/$day.json" "$QD_JQ_TIME"'
+    (.ts | qd_epoch) as $t | if $t == null then "none" else ($now - $t) end' --argjson now "$QD_NY_EPOCH") || age=none
   [[ "$age" =~ ^-?[0-9]{1,6}$ ]] || finish did_not_arm decision_unreadable
   (( age <= DECISION_MAX_AGE_S && age >= -QD_ARM_AHEAD_S )) || finish did_not_arm decision_stale
   qd_arm_folders || finish did_not_arm state_unwritable      # the requester writes a mark of its own there
@@ -577,10 +577,10 @@ if [[ "$requested" == no ]]; then
     qd_log "$day: green; starting the requester, once"
     answer=$(timeout -k 5 120 "$BIN/qd-job" execution auto-arm-request auto-arm request 2>/dev/null </dev/null 7>&-) || true
     # shellcheck disable=SC2016
-    word=$(printf '%s\n' "$answer" | sed -n '$p' | jq -r '
+    word=$(printf '%s\n' "$answer" | sed -n '$p' | qd_json_one - '
       if type == "object" and (.result | IN("requested", "refused", "unclear", "already_sent", "outside_window",
                                             "no_decision", "mark_unreadable", "mark_unwritable"))
-      then .result else "unknown" end' 2>/dev/null) || word=unknown
+      then .result else "unknown" end') || word=unknown
     [[ -n "$word" ]] || word=unknown
     codes=$(codes_of "$(printf '%s\n' "$answer" | sed -n '$p')") || codes=""
     [[ -n "$codes" ]] || codes="$NO_CODES"
@@ -601,8 +601,7 @@ if [[ -z "$unconfirmed" ]] && ! confirmed; then
       look="wait"
       if state=$(qd_arm_state "$BIN") && now_today; then
         # shellcheck disable=SC2016
-        look=$(TZ=America/New_York jq -r --arg d "$day" --arg h "$sha" --argjson now "$QD_NY_EPOCH" \
-          --argjson fresh "$QD_ARM_FRESH_S" --argjson ahead "$QD_ARM_AHEAD_S" "$QD_JQ_TIME"'
+        look=$(qd_json_one - "$QD_JQ_TIME"'
           if type == "object" and .schema == "quantdesk/auto-arm-state@1" and .ny_date == $d and (.night | type) == "object"
              and .night.ny_date == $d then
             (.ts | qd_epoch) as $t
@@ -613,7 +612,8 @@ if [[ -z "$unconfirmed" ]] && ! confirmed; then
               elif .granted == true and .grant_figures_sha256 == $h and .night.attempted == true
                    and .night.refused == false and .night.armed == true and .night.taken == true then "taken"
               else "wait" end
-          else "wait" end' <<<"$state" 2>/dev/null) || look="wait"
+          else "wait" end' --arg d "$day" --arg h "$sha" --argjson now "$QD_NY_EPOCH" \
+          --argjson fresh "$QD_ARM_FRESH_S" --argjson ahead "$QD_ARM_AHEAD_S" <<<"$state") || look="wait"
       fi
       if [[ "$look" == refused ]]; then break; fi
       if [[ "$look" == taken ]]; then
@@ -657,8 +657,7 @@ night="wait"
 while :; do
   if state=$(qd_arm_state "$BIN") && now_today; then
     # shellcheck disable=SC2016
-    night=$(TZ=America/New_York jq -r --arg d "$day" --argjson now "$QD_NY_EPOCH" --argjson fresh "$QD_ARM_FRESH_S" \
-      --argjson ahead "$QD_ARM_AHEAD_S" --argjson deadline "$(( QD_NY_EPOCH - QD_NY_SOD + DEADLINE ))" "$QD_JQ_TIME"'
+    night=$(qd_json_one - "$QD_JQ_TIME"'
       if type == "object" and .schema == "quantdesk/auto-arm-state@1" and .ny_date == $d and (.night | type) == "object"
              and .night.ny_date == $d then
         (.ts | qd_epoch) as $t
@@ -678,7 +677,8 @@ while :; do
                    and .night.taken == true and .night.armed == false then "let_go"
               else "wait" end
           end
-      else "wait" end' <<<"$state" 2>/dev/null) || night="wait"
+      else "wait" end' --arg d "$day" --argjson now "$QD_NY_EPOCH" --argjson fresh "$QD_ARM_FRESH_S" \
+      --argjson ahead "$QD_ARM_AHEAD_S" --argjson deadline "$(( QD_NY_EPOCH - QD_NY_SOD + DEADLINE ))" <<<"$state") || night="wait"
   else
     night="wait"
   fi
