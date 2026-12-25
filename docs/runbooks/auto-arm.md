@@ -30,7 +30,10 @@ nothing and tells "did not arm: arming window passed". Started again after the r
 second one: it goes on to confirm (until 09:58:30) and to the outcome.
 
 **One run at a time.** The whole run holds one lock, taken before anything is read or removed; `qd-arm-decide` by hand
-takes the same one. A second run does nothing, writes nothing, sends nothing and ends with exit 0. So while somebody
+takes the same one. A second run does nothing, writes nothing, sends nothing and ends with exit 0. If the lock is held at
+09:40 by something else (`qd-arm-decide` by hand, or what a killed run left behind), the night waits for it until
+09:45:00, or for one minute when it starts later. Still held then: "did not arm: another command on the server held the
+night's lock", or "not known" when the request had been sent. So while somebody
 runs `sudo qd-auto-arm` by hand, the unit started by the timer ends at once: if that run by hand is then killed, no
 outcome is written and only the outside check's silence tells. Do not run it by hand between 09:40 and 10:03.
 
@@ -70,7 +73,7 @@ hand that morning with `sudo qd-arm-decide`, also before 09:40.
 |---|---|---|---|
 | `armed_confirmed` | the api serves the arming as armed and taken after 09:59, its switch is on, execution left no "suspended" marker, and root confirmed it in time. Also when the owner withdrew the standing yes after the take: by rule tonight still runs and later nights do not (`note` in the file and the log says it) | none | success |
 | `closed_day` | no session today | none | success |
-| `did_not_arm` | with its reasons: the red items, or the window passed, the request refused, the arming not taken by 09:59, taken and let go again, taken and then suspended or stopped, or taken and not confirmed (stopped, too late, or the confirmation could not be written) | ONE, `NOTICE: automatic arming: did not arm` (Telegram: silent in the owner's quiet hours, with sound outside them, [quiet-hours.md](quiet-hours.md)) | success when the pager accepted the message, otherwise `/fail` |
+| `did_not_arm` | with its reasons: the red items, or the window passed, the request refused, the arming not taken by 09:59, taken and let go again, taken and then suspended or stopped, or taken and not confirmed (stopped, too late, or the confirmation could not be written), or the night's lock held by another command | ONE, `NOTICE: automatic arming: did not arm` (Telegram: silent in the owner's quiet hours, with sound outside them, [quiet-hours.md](quiet-hours.md)) | success when the pager accepted the message, otherwise `/fail` |
 | `not_established` | none of the three could be shown: the api was not readable after 09:59, its switch was not known, or it served as armed an arming root did not confirm | ONE, `NOTICE: automatic arming: not known`, with why; it does not claim that the night armed or did not | `/fail`, and the unit fails |
 
 The night's own fields go first: no state of the switch makes up for an arming that is not served as armed and taken.

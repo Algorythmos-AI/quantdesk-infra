@@ -1992,6 +1992,16 @@ ITEM_WORDS = {
     "disk-low": ("disk_ok", "disk space low"),
     "clock-off": ("clock_ok", "clock out of tolerance"),
 }
+KEPT: list[IO[str]] = []
+
+
+def _lock_kept(w: World) -> None:
+    """A decision made by hand holds the night's lock, and never lets go."""
+    (w.run_dir / "auto-arm.lock").write_text(f"{os.getpid()}\nqd-arm-decide\n")
+    KEPT.append((w.run_dir / "auto-arm.lock").open("a"))
+    fcntl.flock(KEPT[-1], fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 OTHER_WORDS: dict[str, tuple[str, Change]] = {
     "window_passed": ("arming window passed", _late("09:54:01")),
     "not_taken": ("arming not taken by 09:59", _night_of(WITHDRAWN)),
@@ -2021,6 +2031,7 @@ OTHER_WORDS: dict[str, tuple[str, Change]] = {
         "taken, but the decision no longer reads green",
         _before_confirm(f"echo x > SRV/auto-arm/decisions/{DAY}.json"),
     ),
+    "lock_held": ("another command on the server held the night's lock", _lock_kept),
     "time_unreadable": ("time not readable", lambda w: w.on_sleep(f"echo UTC > '{w.stub}/zone'")),
 }
 
