@@ -28,11 +28,14 @@ DOCKER_DOUBLE = """#!/usr/bin/env bash
 # console=running/unhealthy"); `compose ... up ... <service>` fails for a service in STUB_UP_FAIL; `exec ... pg_restore`
 # reads the head of the dump on stdin only (as pg_restore --list does: it stops once it has the table of contents) and
 # prints STUB_PG_LIST ("\\n" separated), or fails with STUB_PG_FAIL=1. `network inspect` prints STUB_NET_IPS
-# ("a.b.c.d/24 ..."); STUB_CONFIG_FAIL="<project> <text>": compose cannot read that project; `run` prints STUB_RUN_OUT; `restart` fails with STUB_RESTART_FAIL=1.
+# ("a.b.c.d/24 ..."); STUB_CONFIG_FAIL="<project> <text>": compose cannot read that project, and says the text; `run`
+# prints STUB_RUN_OUT; `restart` fails with STUB_RESTART_FAIL=1.
 echo "docker $*" >> "${STUB_DOCKER_LOG:-/dev/null}"
 svc="${@: -1}"
 case " $* " in
-  *" config -q "*) [[ -n "${STUB_CONFIG_FAIL:-}" && " $* " == *" -p ${STUB_CONFIG_FAIL%% *} "* ]] && { echo "${STUB_CONFIG_FAIL#* }" >&2; exit 1; } ;;
+  *" config -q "*)
+    bad="${STUB_CONFIG_FAIL:-}"
+    if [[ -n "$bad" && " $* " == *" -p ${bad%% *} "* ]]; then echo "${bad#* }" >&2; exit 1; fi ;;
   *" pg_restore "*) head -c 100 >/dev/null; [[ "${STUB_PG_FAIL:-}" == 1 ]] && exit 1; printf '%b' "${STUB_PG_LIST:-}" ;;
   *" network inspect "*) printf '%s' "${STUB_NET_IPS:-}" ;;
   *" run "*) printf '%s' "${STUB_RUN_OUT:-}" ;;
