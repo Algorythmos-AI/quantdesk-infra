@@ -626,7 +626,8 @@ rm -rf "$T"
 # night it is (an arm by the automatic actor in the span); any other night's rows keep today's six fields.
 auto_row() {   # auto_row <action> <actor kind> <seq> [<jq change>]: one staged row of such a night
   jq -nc --arg a "$1" --arg k "$2" --argjson s "$3" '{action: $a, ts: "2026-12-21T14:48:05.734512Z", actor_kind: $k,
-    reason: null, issued_at: null, env: null, seq: $s, grant_seq: null, arm_seq: null, taken: null}'" | ${4:-.}"
+    reason: null, issued_at: null, env: null, seq: $s, grant_seq: null, arm_seq: null, taken: null,
+    account_ref: null}'" | ${4:-.}"
 }
 NIGHT="$(auto_row standing_grant owner 4 '.env = "paper"')
 $(auto_row auto_attempt auto 9)
@@ -998,6 +999,32 @@ setup; audit_table "$EARLIER"$'\n'"$(gone_row 12 2026-12-21T14:47:00Z 6)
 $(api_row 13 2026-12-21T14:50:00Z owner arm paper-main '{"record":{"env":"paper","issued_at":"2026-12-21T14:50:00Z"},"via":"access"}')"; table_run
 check "a night armed by hand, an earlier automatic arm withdrawn in its span: its one row in its six fields, as before" \
   bash -c "test $rc = 0 && jq -se '. == [{action: \"arm\", ts: \"2026-12-21T14:50:00Z\", actor_kind: \"owner\", reason: null, issued_at: \"2026-12-21T14:50:00Z\", env: \"paper\"}]' '$STAGE/api-audit.jsonl'"
+rm -rf "$T"
+# Whose each row of such a night is: `account_ref`, never the label but a token under the run's own random key, the same
+# for the same account within the night, another in every run; null for a row the api writes with no account.
+LIVE_YES=$(yes_row 12 2026-12-18T21:30:00Z live-main)
+setup; audit_table "$EARLIER"$'\n'"$LIVE_YES"$'\n'"$TONIGHT"$'\n'"$(kill_row 16 2026-12-21T20:30:00Z kill)"; table_run
+check "each row of an automatic night says whose it is by a token, null for a kill, two accounts two tokens" \
+  jq -se '(map({key: (.seq | tostring), value: .account_ref}) | from_entries) as $m | ($m | keys | length) == 6 and $m["16"] == null
+          and ([$m["11", "13", "14", "15"]] | unique | length) == 1 and $m["11"] != $m["12"]
+          and all($m["11", "12"]; type == "string" and test("^a[0-9a-f]{16}$"))' "$STAGE/api-audit.jsonl"
+check "the account's label is in no staged file, no line printed, no command and nothing else left behind" \
+  bash -c "test $rc = 0 && test -s '$STAGE/api-audit.jsonl' && test \"\$(grep -rlE 'paper-main|live-main' '$T')\" = '$T/audit.jsonl'"
+one=$(jq -r 'select(.seq == 11) | .account_ref' "$STAGE/api-audit.jsonl" 2>/dev/null); rm -rf "$T"
+setup; audit_table "$EARLIER"$'\n'"$TONIGHT"; table_run
+check "another run, another token for the same account" \
+  bash -c "test $rc = 0 && test -n '$one' && test \"\$(jq -r 'select(.seq == 11) | .account_ref' '$STAGE/api-audit.jsonl')\" != '$one'"
+rm -rf "$T"
+for bad in '.account_ref = ""' '.account_ref = "Paper Main"' '.account_ref = 12' '.account_ref = true' '.account_ref = ["paper-main"]' \
+           '.account_ref = "paper-main\npaper-two"' '.account_ref = "a\"b"' 'del(.account_ref)'; do
+  setup; STUB_PSQL_ROWS=$(auto_row kill owner 13 "$bad"); export STUB_PSQL_ROWS; run "$LAB" "$D"
+  check "an audit row of an automatic night with $bad: refused, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+  rm -rf "$T"
+done
+setup; export STUB_PSQL_ROWS='{"action":"arm","ts":"2026-12-21T14:50:00Z","actor_kind":"owner","reason":null,"issued_at":"2026-12-21T14:50:00Z","env":"paper","account_ref":"paper-main"}'
+run "$LAB" "$D"
+check "a row of a night armed by hand with an account: refused, as any other odd field, nothing staged" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE' && ! grep -q paper-main '$T/out'"
 rm -rf "$T"
 # ---- end of the rules of the automatic nights ----
 
