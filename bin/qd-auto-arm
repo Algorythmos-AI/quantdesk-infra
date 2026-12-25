@@ -172,28 +172,131 @@ wait_until() {
 }
 
 # ---- the one message
+# item_words <item> <the value the decision measured> [<which of its two sources>]: what the owner is told for a red
+# item. The words are for what was MEASURED: "in force", "not flat", "do not match" only for a value that says so;
+# missing, old or not readable is said as that. A value without words of its own is "not known", never a claim.
+item_words() {
+  case "$1 ${2:-} ${3:-}" in
+    "session_today unreadable "*) echo "market calendar not readable" ;;
+    "session_today over "*) echo "today's session is over" ;;
+    "previous_reconcile_ok not_ok "*) echo "previous session's reconcile not OK" ;;
+    "previous_reconcile_ok before_close "*) echo "previous session's reconcile not OK (it ran before the close)" ;;
+    "previous_reconcile_ok missing "*) echo "previous session's reconcile result missing" ;;
+    "previous_reconcile_ok unreadable "*) echo "previous session's reconcile result not readable" ;;
+    "no_reconcile_block present "*) echo "reconcile block present" ;;
+    "no_reconcile_block unreadable "*) echo "reconcile block not readable" ;;
+    "no_latch in_force "*) echo "a loss latch in force" ;;
+    "no_latch unreadable "*) echo "loss latches not readable" ;;
+    "no_kill in_force "*) echo "kill switch in force" ;;
+    "no_kill unreadable "*) echo "kill folder not readable" ;;
+    "no_off_file present "*) echo "entries off-file present" ;;
+    "no_off_file unreadable "*) echo "entries off-file not readable" ;;
+    "not_suspended present "*) echo "automatic arming suspended" ;;
+    "not_suspended unreadable "*) echo "suspended marker not readable" ;;
+    "pager_passed_today failed "*) echo "pager check not passed today" ;;
+    "pager_passed_today missing "*) echo "pager check result missing" ;;
+    "pager_passed_today stale "*) echo "pager check result not of today" ;;
+    "pager_passed_today unreadable "*) echo "pager check result not readable" ;;
+    "gateway_ready down "*) echo "gateway not ready" ;;
+    "gateway_ready degraded "*) echo "gateway not ready" ;;
+    "gateway_ready missing health"*) echo "gateway health file missing" ;;
+    "gateway_ready stale health"*) echo "gateway health file old" ;;
+    "gateway_ready unreadable health"*) echo "gateway health file not readable" ;;
+    "gateway_ready degraded lease"*) echo "gateway lease not held" ;;
+    "gateway_ready missing lease"*) echo "gateway lease file missing" ;;
+    "gateway_ready stale lease"*) echo "gateway lease file old" ;;
+    "gateway_ready unreadable lease"*) echo "gateway lease file not readable" ;;
+    "gateway_ready account_missing "*) echo "account label missing" ;;
+    "gateway_ready account_unreadable "*) echo "account label not readable" ;;
+    "reconcile_clean unclean "*) echo "reconcile not clean" ;;
+    "reconcile_clean missing "*) echo "reconcile not known: health file missing" ;;
+    "reconcile_clean stale "*) echo "reconcile not known: health file old" ;;
+    "reconcile_clean unreadable "*) echo "reconcile not known: health file not readable" ;;
+    "reconcile_clean view_stale "*) echo "reconcile not known: broker view old" ;;
+    "reconcile_clean view_unproven "*) echo "reconcile not known: broker view not proven" ;;
+    "bot_running stopped "*) echo "bot not running" ;;
+    "bot_running not_reported "*) echo "bot has not reported today" ;;
+    "bot_running stale "*) echo "bot report not of today" ;;
+    "bot_running unreadable "*) echo "bot report not readable" ;;
+    "arm_window_check_passed failed "*) echo "arm-window check not passed" ;;
+    "arm_window_check_passed not_run "*) echo "arm-window check not run today" ;;
+    "arm_window_check_passed too_early "*) echo "arm-window check run too early today" ;;
+    "arm_window_check_passed unreadable "*) echo "arm-window check not readable" ;;
+    "pipeline_check_passed failed "*) echo "pre-open pipeline check not passed" ;;
+    "pipeline_check_passed not_run "*) echo "pre-open pipeline check not run today" ;;
+    "pipeline_check_passed unreadable "*) echo "pre-open pipeline check not readable" ;;
+    "account_flat not_flat "*) echo "account not flat" ;;
+    "account_flat missing "*) echo "flat view missing" ;;
+    "account_flat stale "*) echo "flat view old" ;;
+    "account_flat unreadable "*) echo "flat view not readable" ;;
+    "account_flat view_stale "*) echo "flat not known: broker view old" ;;
+    "account_flat view_unproven "*) echo "flat not known: broker view not proven" ;;
+    "no_working_order working "*) echo "a working order" ;;
+    "no_working_order missing "*) echo "working orders not known: flat view missing" ;;
+    "no_working_order stale "*) echo "working orders not known: flat view old" ;;
+    "no_working_order unreadable "*) echo "working orders not known: flat view not readable" ;;
+    "no_working_order view_stale "*) echo "working orders not known: broker view old" ;;
+    "no_working_order view_unproven "*) echo "working orders not known: broker view not proven" ;;
+    "figures_match differ "*) echo "figures and standing yes do not match" ;;
+    "figures_match no_grant "*) echo "no standing yes" ;;
+    "figures_match unreadable figures"*) echo "figures file not readable" ;;
+    "figures_match unreadable state"*) echo "the control service could not be read" ;;
+    "figures_match unreadable both"*) echo "figures file and control service not readable" ;;
+    "figures_match unreadable yes"*) echo "standing yes not readable" ;;
+    "images_approved differ "*) echo "running images not the approved ones" ;;
+    "images_approved not_running "*) echo "a service not running" ;;
+    "images_approved unreadable "*) echo "release files not readable" ;;
+    "deploy_lock_free held "*) echo "deploy lock held" ;;
+    "deploy_lock_free unreadable "*) echo "deploy lock not readable" ;;
+    "disk_ok low "*) echo "disk space low" ;;
+    "disk_ok unreadable "*) echo "disk space not readable" ;;
+    "clock_ok off "*) echo "clock out of tolerance" ;;
+    "clock_ok unsynchronised "*) echo "clock not synchronised" ;;
+    "clock_ok old "*) echo "clock not updated for over two hours" ;;
+    "clock_ok unreadable "*) echo "clock state not readable" ;;
+    "session_today "*) echo "market calendar not known" ;;
+    "previous_reconcile_ok "*) echo "previous session's reconcile not known" ;;
+    "no_reconcile_block "*) echo "reconcile block not known" ;;
+    "no_latch "*) echo "loss latches not known" ;;
+    "no_kill "*) echo "kill switch not known" ;;
+    "no_off_file "*) echo "entries off-file not known" ;;
+    "not_suspended "*) echo "suspended marker not known" ;;
+    "pager_passed_today "*) echo "pager check not known" ;;
+    "gateway_ready "*) echo "gateway not known" ;;
+    "reconcile_clean "*) echo "reconcile not known" ;;
+    "bot_running "*) echo "bot not known" ;;
+    "arm_window_check_passed "*) echo "arm-window check not known" ;;
+    "pipeline_check_passed "*) echo "pre-open pipeline check not known" ;;
+    "account_flat "*) echo "account not known" ;;
+    "no_working_order "*) echo "working orders not known" ;;
+    "figures_match "*) echo "figures and standing yes not known" ;;
+    "images_approved "*) echo "running images not known" ;;
+    "deploy_lock_free "*) echo "deploy lock not known" ;;
+    "disk_ok "*) echo "disk space not known" ;;
+    "clock_ok "*) echo "clock not known" ;;
+    *) echo "reason not named" ;;
+  esac
+}
+
+# item_told <item>: its words, by the value found right now (stops: <item>=<value>...), else by the one in the day's
+# decision file.
+stops=""
+item_told() {
+  local got="" x
+  for x in $stops; do
+    if [[ "$x" == "$1="* ]]; then got="${x#*=}"; fi
+  done
+  # shellcheck disable=SC2016  # jq's own $i
+  [[ -n "$got" ]] || got=$(qd_json_one "$QD_ARM_DECISIONS/$day.json" \
+    '.evidence[$i] | [.value, (.from // empty)] | map(select(type == "string" and test("^[a-z_]{2,24}$"))) | join(" ")' \
+    --arg i "$1") || got=""
+  # shellcheck disable=SC2086  # at most two words
+  item_words "$1" $got
+}
+
+# words <reason>: the reasons that are not items of the decision; an item's words are item_told's.
 words() {
   case "$1" in
-    session_today) echo "market calendar not readable" ;;
-    previous_reconcile_ok) echo "previous session's reconcile not OK" ;;
-    no_reconcile_block) echo "reconcile block present" ;;
-    no_latch) echo "a loss latch in force" ;;
-    no_kill) echo "kill switch in force" ;;
-    no_off_file) echo "entries off-file present" ;;
-    not_suspended) echo "automatic arming suspended" ;;
-    pager_passed_today) echo "pager check not passed today" ;;
-    gateway_ready) echo "gateway not ready" ;;
-    reconcile_clean) echo "reconcile not clean" ;;
-    bot_running) echo "bot not running" ;;
-    arm_window_check_passed) echo "arm-window check not passed" ;;
-    pipeline_check_passed) echo "pre-open pipeline check not passed" ;;
-    account_flat) echo "account not flat" ;;
-    no_working_order) echo "a working order" ;;
-    figures_match) echo "figures and standing yes do not match" ;;
-    images_approved) echo "running images not the approved ones" ;;
-    deploy_lock_free) echo "deploy lock held" ;;
-    disk_ok) echo "disk space low" ;;
-    clock_ok) echo "clock out of tolerance" ;;
     window_passed) echo "arming window passed" ;;
     not_taken) echo "arming not taken by 09:59" ;;
     let_go) echo "taken, then let go before the check" ;;
@@ -209,7 +312,7 @@ words() {
     decision_stale) echo "decision too old" ;;
     state_unwritable) echo "the night's mark could not be written" ;;
     time_unreadable) echo "time not readable" ;;
-    *) echo "reason not named" ;;
+    *) item_told "$1" ;;
   esac
 }
 
@@ -587,7 +690,7 @@ case "$night" in
   not_taken|let_go)
     # not in force any more because root did not confirm it: that, and why, is the reason
     # shellcheck disable=SC2046,SC2086  # one word each
-    [[ -z "$unconfirmed" ]] || finish did_not_arm $(named $unconfirmed)
+    if [[ -n "$unconfirmed" ]]; then stops="$unconfirmed"; finish did_not_arm $(named $unconfirmed); fi
     finish did_not_arm "$night" ;;
   request_refused|not_requested) finish did_not_arm "$night" ;;
   *) finish not_established ;;

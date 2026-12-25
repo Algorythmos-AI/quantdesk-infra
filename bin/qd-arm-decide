@@ -90,7 +90,7 @@ undecided() { qd_log "$1: no decision"; exit 5; }
 # ---- the evidence: one line an item, in $buf. An item with no line is red.
 buf=""
 # put <item> <true|false> <value> <source> <age in seconds, or nothing> [<a JSON object of this step's own words,
-# whole numbers and dates>]
+# whole numbers and dates; "from" names which of an item's sources the value is about>]
 put() {
   local value="$3" age="${5:-}" more="${6:-}" line
   [[ "$value" =~ ^[a-z_]{2,24}$ ]] || value=invalid
@@ -373,14 +373,14 @@ case "$g" in
     case "$lease" in
       held)
         if [[ "$account_is" == given ]]; then put gateway_ready true ready "$gsrc" "$age"
-        else put gateway_ready false "account_$account_is" "execution's owner file account.env" ""; fi ;;
-      missing|stale) put gateway_ready false "$lease" "$gsrc" "" ;;
-      not_held) put gateway_ready false degraded "$gsrc" "$age" ;;
-      *) put gateway_ready false unreadable "$gsrc" "" ;;
+        else put gateway_ready false "account_$account_is" "execution's owner file account.env" "" '{"from":"account"}'; fi ;;
+      missing|stale) put gateway_ready false "$lease" "$gsrc" "" '{"from":"lease"}' ;;
+      not_held) put gateway_ready false degraded "$gsrc" "$age" '{"from":"lease"}' ;;
+      *) put gateway_ready false unreadable "$gsrc" "" '{"from":"lease"}' ;;
     esac ;;
-  down|degraded) put gateway_ready false "$g" "$gsrc" "$age" ;;
-  missing|stale) put gateway_ready false "$g" "$gsrc" "" ;;
-  *) put gateway_ready false unreadable "$gsrc" "" ;;
+  down|degraded) put gateway_ready false "$g" "$gsrc" "$age" '{"from":"health"}' ;;
+  missing|stale) put gateway_ready false "$g" "$gsrc" "" '{"from":"health"}' ;;
+  *) put gateway_ready false unreadable "$gsrc" "" '{"from":"health"}' ;;
 esac
 case "$g:${r:-}" in
   missing:|stale:) put reconcile_clean false "$g" "$rsrc" "" ;;
@@ -613,7 +613,8 @@ else
 fi
 
 if [[ -z "$sha" || -z "$state" ]]; then
-  put figures_match false unreadable "$gsrc" ""
+  if [[ -n "$sha" ]]; then from=state; elif [[ -n "$state" ]]; then from=figures; else from=both; fi
+  put figures_match false unreadable "$gsrc" "" "{\"from\":\"$from\"}"
 else
   # shellcheck disable=SC2016
   got=$(read_json -r --arg h "$sha" '
@@ -625,7 +626,7 @@ else
   case "$got" in
     match) put figures_match true match "$gsrc" "$age" ;;
     differ|no_grant) put figures_match false "$got" "$gsrc" "$age" ;;
-    *) put figures_match false unreadable "$gsrc" "" ;;
+    *) put figures_match false unreadable "$gsrc" "" '{"from":"yes"}' ;;
   esac
 fi
 
