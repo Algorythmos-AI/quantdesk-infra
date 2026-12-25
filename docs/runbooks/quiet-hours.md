@@ -153,6 +153,16 @@ Do the next step only when the last one passed. Flat, nothing armed, outside the
    ```
 
    *Pass:* each prints the values. This shows that the app was given them, not that its release uses them.
+5. See that the order service and the api read it (their releases that know the setting write one line at each start).
+   **Untried.** Once for each:
+
+   ```
+   sudo docker compose -p qd-execution logs --no-log-prefix execution 2>&1 | grep quiet_hours | tail -n 1
+   sudo docker compose -p qd-platform logs --no-log-prefix api 2>&1 | grep quiet_hours | tail -n 1
+   ```
+
+   *Pass:* a line of the last start with `quiet_hours` and the state `on`. `unset`, `unreadable`, `not_set`, or no line:
+   that service rings at every page. Their jobs read the same file at each run.
 
 ### C. The check (server, after the install)
 
