@@ -1004,6 +1004,41 @@ def test_a_half_day_is_a_session_and_its_own_close_is_written(tmp_path: Path) ->
     assert w.decision()["evidence"]["session_today"]["value"] == "half"
 
 
+def test_the_close_is_a_time_with_an_offset_today_and_is_written_as_the_calendar_gave_it(w: World) -> None:
+    """The api ends the arming at this close, and refuses one that is not today, past, or later than 16:00 New York.
+    A close given in UTC is today's 16:00 all the same."""
+    r = w.decide(**_today(f'"close": "{DAY}T21:00:00+00:00", "half_day": false'))
+    assert r.rc == 0, r.out
+    doc = w.decision()
+    assert (doc["session_kind"], doc["session_close"]) == ("full", f"{DAY}T21:00:00+00:00")
+    assert set(doc) == {
+        *("schema", "ny_date", "ts", "green", "red", "session_kind", "session_close"),
+        *("figures_sha256", "items", "evidence"),
+    }, "flat fields, and no other"
+
+
+@pytest.mark.parametrize(
+    ("at", "day", "prev", "green"),
+    [
+        ("15:59:59", DAY, PREV, True),
+        ("16:00:00", DAY, PREV, False),
+        ("12:59:59", "2026-12-24", "2026-12-23", True),
+        ("13:00:00", "2026-12-24", "2026-12-23", False),
+    ],
+)
+def test_a_session_that_is_over_is_red(tmp_path: Path, at: str, day: str, prev: str, green: bool) -> None:
+    """From the close on (13:00 on a half day) there is no session left to arm: red, with no kind and no close."""
+    w = World(tmp_path, day=day, at=at, prev=prev)
+    r = w.decide()
+    assert r.rc == (0 if green else 3), r.out
+    doc = w.decision()
+    if green:
+        assert doc["session_close"] is not None
+    else:
+        assert reds(doc) == ["session_today"] and doc["evidence"]["session_today"]["value"] == "over"
+        assert doc["session_kind"] is None and doc["session_close"] is None
+
+
 TODAY_ROW = f'"close": "{DAY}T16:00:00-05:00", "half_day": false'
 
 
@@ -1023,6 +1058,10 @@ CAL_BAD = {
     "today-without-a-close": _today('"close": null, "half_day": false'),
     "today-closing-another-day": _today('"close": "2026-12-29T16:00:00-05:00", "half_day": false'),
     "today-half-day-not-a-boolean": _today(f'"close": "{DAY}T16:00:00-05:00", "half_day": "no"'),
+    "today-close-without-an-offset": _today(f'"close": "{DAY}T16:00:00", "half_day": false'),
+    "today-closing-after-1600": _today(f'"close": "{DAY}T16:00:01-05:00", "half_day": false'),
+    "today-closing-after-1600-given-in-utc": _today(f'"close": "{DAY}T23:30:00+00:00", "half_day": false'),
+    "today-closing-on-another-new-york-day": _today('"close": "2026-12-29T02:00:00+00:00", "half_day": false'),
 }
 
 
