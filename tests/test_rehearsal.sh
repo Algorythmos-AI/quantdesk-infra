@@ -816,6 +816,32 @@ if [[ "$(/usr/bin/id -u)" != 0 ]]; then   # root reads anything
   check "execution's data folder cannot be listed: unreadable, never null" mark_is '"unreadable"'
   chmod 0755 "$QD_ROOT/execution"; rm -rf "$T"
 fi
+# The quantity an entry's order was sent for (`qty` of its `sent` row, read from the journaled request): an integer,
+# null when it cannot be read, and null on every other row. Nothing else of the request is staged.
+sent_row() {   # sent_row <client order id> <raw as JSON text> [<event>]
+  jq -nc --arg c "$1" --arg r "$2" --arg e "${3:-sent}" '{schema: "quantdesk/order_event@1", event: $e, seq: 11, intent_id: "i1",
+    engine: "options_clone", account_ref: "acct-x", client_order_id: $c, broker_order_id: "b5", broker_status: null,
+    qty_filled: 3, avg_price: 1.5, reason_code: null, raw: $r, ts: "2026-12-21T15:30:00Z"}' >> "$QD_ROOT/execution/journal/execution.jsonl"
+}
+raw_of() {   # raw_of <qty as JSON>: the request as execution journals it (outbox/store.py request_json)
+  printf '{"asset_class":"option","client_order_id":"i1-e1","kind":"entry","limit_price":"1.55","position_intent":"buy_to_open","qty":%s,"requested_by":null,"side":"buy","stop_loss":null,"stop_price":null,"symbol":"SYMX","tif":"day","type":"limit"}' "$1"
+}
+QTY_WANT=(1 5 1 null null null null null null null null null null null)
+QTY_RAW=("$(raw_of 1)" "$(raw_of 5)" "$(raw_of 1.0)" "$(raw_of '"1"')" "$(raw_of 1.5)" "$(raw_of -1)" "$(raw_of true)" "$(raw_of null)" "$(raw_of '[1]')"
+  "$(raw_of 1)x" 'not json' '' '[1]' '{"kind":"entry"}')
+setup; for r in "${QTY_RAW[@]}"; do sent_row i1-e1 "$r"; done; run "$LAB" "$D"
+check "the quantity of an entry's sent row: an integer, null when it is no whole number or cannot be read" \
+  bash -c "test $rc = 0 && test \"\$(jq -c .qty '$STAGE/execution-orders.jsonl' | tr '\n' ' ')\" = '${QTY_WANT[*]} ' \
+    && jq -se 'all(.[]; has(\"qty\"))' '$STAGE/execution-orders.jsonl' >/dev/null \
+    && ! grep -rqE 'SYMX|1\\.55|acct-x|limit_price|position_intent|\"raw\"' '$STAGE'"
+rm -rf "$T"
+setup; for leg in p1 x1 f1 e; do sent_row "i1-$leg" "$(raw_of 2)"; done; sent_row i1-e1 "$(raw_of 2)" broker_response; sent_row i1-e1 "$(raw_of 2)" fill
+run "$LAB" "$D"
+check "the quantity is an entry's sent row's alone: null on a stop, an exit, a flatten, another id and every other event" \
+  bash -c "test $rc = 0 && jq -se 'length == 6 and all(.[]; has(\"qty\") and .qty == null)
+             and all(.[]; keys == [\"broker_filled_at\",\"broker_status\",\"client_order_id\",\"engine\",\"event\",\"intent_id\",\"order_type\",\"qty\",\"qty_filled\",\"reason_code\",\"reason_codes\",\"seq\",\"ts\"])' \
+    '$STAGE/execution-orders.jsonl' >/dev/null"
+rm -rf "$T"
 # ---- end of the rules of the automatic nights ----
 
 setup; run
