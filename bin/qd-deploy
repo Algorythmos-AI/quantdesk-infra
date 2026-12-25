@@ -216,7 +216,7 @@ if [[ -n "$from" ]]; then
     qd_done 1
   fi
   qd_record "$app" deploy rollback-failed "$from" "$ref" || qd_log "the failure could not be recorded"
-  qd_page_sure "$app is down: deploy and rollback both failed" "Neither the new nor the previous $app image passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
+  QD_PAGE_DANGER="$(qd_down_word "$app")" qd_page_sure "$app is down: deploy and rollback both failed" "Neither the new nor the previous $app image passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
   say "$app is down: deploy and rollback both failed (exit 1; details in $switch_log)"
   qd_done 1
 fi
@@ -224,6 +224,6 @@ fi
 qd_stop_service "$app"
 qd_restore_release "$app"
 qd_record "$app" deploy failed-no-previous "" "$ref" || qd_log "the failure could not be recorded"
-qd_page_sure "first deploy of $app failed" "The $app image failed its $check and there is no previous image to return to; $none." 4
+QD_PAGE_DANGER="$(qd_down_word "$app")" qd_page_sure "first deploy of $app failed" "The $app image failed its $check and there is no previous image to return to; $none." 4
 say "first deploy of $app failed (exit 1; details in $switch_log)"
 qd_done 1

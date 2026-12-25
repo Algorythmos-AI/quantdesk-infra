@@ -1,0 +1,164 @@
+# Quiet hours, and the check for a dead server
+
+**The rule (owner decision, 2026-12-25).** In the owner's quiet hours the phone makes a sound only for danger: a trade
+is open and the system cannot protect or close it. Every other alarm is still sent, without sound, and read in the
+morning. Outside the quiet hours nothing changes.
+
+No command on this page has been run on the server yet. Each is marked **untried** until its first run is recorded.
+
+## What the host does
+
+**The setting** is one line in one file the owner writes, `/srv/quantdesk/owner/quiet-hours.env`:
+
+```
+QD_QUIET_HOURS=<START>-<END> <Area/City>
+```
+
+Times are `HH:MM`, from the start up to, not including, the end, on the clock of that zone, summer and winter. A start
+later than the end passes midnight. There is no default. Without the file, or with a line that is not exactly this (two
+lines, quotes, equal times, a zone the host does not know), every page rings. The host reads the file at every page.
+Execution, the api and market-data get the same file as an environment file, when their containers are next created;
+each app applies it from the release that knows it.
+
+**A page of the host** (`qd_page`) that is not danger goes out in those hours on the same channels, under the same word
+and as often as before, at Pushover's priority -1 and with Telegram's `disable_notification`.
+
+**Danger, for the host, is one thing:** the order service is down AND a trade is open, or it cannot be told. "Down" is
+said by three programs: `qd-deploy` and `qd-rollback` when execution did not come back (or the run stopped part-way),
+and `qd-trade-watch` after 5 minutes without a life sign. A failed job, the bot, the database or a disk is not danger:
+the stop rests at the broker and the order service closes its trades.
+
+**Is a trade open?** is read from what the order service last wrote on the data volume (`qd_trade_state`):
+
+| Answer | From | How old it may be |
+|---|---|---|
+| open | `execution/flat-view.json` shows a position, or a working order (it may fill) | any age |
+| flat | the same file shows neither, and `execution/journal/execution.jsonl` shows no order step later than 30 seconds before the view's own read of the broker (`as_of`) | any age: every order is in the journal before it is sent, so nothing was sent since |
+| cannot be told | anything else: a file missing or torn, a time ahead of the clock, an order step since the view | counts as open |
+
+A life sign is `execution/health.json`, written after every poll; older than 60 seconds is not alive.
+
+## The outside check: `qd-trade-open`
+
+A dead server cannot say that it is dead, so this check lives at healthchecks.io. `qd-trade-watch` (host, twice a
+minute, all week) tells it one word:
+
+| What it finds | What it sends |
+|---|---|
+| a trade open or not known, and the order service alive | `start`, every time |
+| flat | a success ping ("done"), then once an hour |
+| the order service not alive, and not flat | nothing. If the last word was "done", one `start`, so that the clock runs |
+
+After a `start` with no word following, healthchecks.io rings when the grace has passed. So a dead server and a dead
+order service both ring while a trade is open, and while flat neither does. After a gap the watch sends "done" and then
+`start`: a check that is down is not brought back by a `start` alone, and would never ring again.
+
+It reads two files and the end of the journal, without a lock, and pings straight from the host. It asks the order
+service nothing, so it cannot hold up an order.
+
+**The grace is 5 minutes (proposed).** An ordinary restart of the order service is a stop of at most 60 seconds, a
+start, and its first poll; `qd-deploy` waits at most 3 minutes for it to be healthy. That sum is read from the settings,
+not measured on the server. Flat, a deploy or a restart may take any time. With a trade open, one that lasts longer
+than 5 minutes rings, and should.
+
+**What it does not cover:**
+
+- The whole server dies within half a minute of the first order after being flat: the last word was "done".
+- The order service is alive and cannot protect or close: its own alarms say that.
+- healthchecks.io, or the server's way to it, is down for 5 minutes while a trade is open: it rings for nothing.
+- A release of execution that does not write `flat-view.json` yet: nothing is ever "flat", so an order service that is
+  down for 5 minutes rings at any time.
+- A position opened by hand in the broker's app while the order service is down.
+- market-data's own alarms, until its release knows the setting.
+
+## The owner's steps: one at a time
+
+Do the next step only when the last one passed. Flat, nothing armed, outside the deploy window.
+
+### A. Before the install: healthchecks.io (website)
+
+1. **Make the check.** The project holds 20 checks and is full, so one must go or be changed: that is the owner's
+   choice. Proposed: change `qd-drill`, since step C2 proves the same ring. Name and slug `qd-trade-open`, kind Simple,
+   period **365 days**, grace **5 minutes**, not paused.
+   *Pass:* the project shows `qd-trade-open` with "365 days" and "5 minutes".
+2. **Pushover on this check only.** On `qd-trade-open` switch Pushover (emergency priority) on. On every other check
+   switch Pushover off, and leave Telegram and email on.
+   *Pass:* in the list of checks the Pushover icon is lit on one row, `qd-trade-open`.
+3. **Its "up again" message without sound.** In Integrations, open the Pushover integration: the priority for "down"
+   is emergency; if there is one for "up", set the lowest.
+   *Pass:* the integration's page shows both.
+4. **Silence healthchecks.io's own chat in Telegram.** It cannot send without sound. On the phone open the chat in which
+   healthchecks.io's bot writes (not the QuantDesk bot's chat) and mute it for ever. If that is one chat with other
+   pages, stop and say so.
+   *Pass:* the chat shows the crossed-out bell.
+5. **Email.** Check that the phone's sleep mode does not let the mail app through.
+   *Pass:* the mail app is not in the list of allowed apps.
+
+### B. The setting (server)
+
+1. Write it, with the owner's own values. **Untried.**
+
+   ```
+   printf 'QD_QUIET_HOURS=%s\n' '<START>-<END> <Area/City>' | sudo install -m 0644 /dev/stdin /srv/quantdesk/owner/quiet-hours.env
+   ```
+
+   *Pass:* it prints nothing.
+2. Read it back. **Untried.**
+
+   ```
+   sudo cat /srv/quantdesk/owner/quiet-hours.env
+   ```
+
+   *Pass:* exactly one line, as written.
+3. After the install of this release, see that the host understands it. **Untried.**
+
+   ```
+   sudo qd-status | grep 'quiet hours'
+   ```
+
+   *Pass:* `quiet hours  set; now: with sound` by day (`now: quiet` inside the hours). `NOT READABLE` or `none`: every
+   page rings; go back to step 1.
+4. After the apps' containers were created again by their release, see that they hold it. **Untried.** Once for each:
+
+   ```
+   sudo docker compose -p qd-execution exec execution printenv QD_QUIET_HOURS
+   sudo docker compose -p qd-platform exec api printenv QD_QUIET_HOURS
+   sudo docker compose -p qd-market-data exec market-data printenv QD_QUIET_HOURS
+   ```
+
+   *Pass:* each prints the values. This shows that the app was given them, not that its release uses them.
+
+### C. The check (server, after the install)
+
+1. See that the watch runs and the check hears it. **Untried.**
+
+   ```
+   systemctl list-timers qd-trade-watch.timer --no-pager
+   ```
+
+   *Pass:* one line with a next run less than a minute away, and on the website `qd-trade-open` is green with a last
+   ping of today.
+2. The ring itself, phone on silent and in sleep mode. **Untried.**
+
+   ```
+   sudo qd-hc-ping qd-trade-open start
+   ```
+
+   *Pass:* it prints nothing, and 5 to 7 minutes later the phone rings through sleep mode. If it does not ring, look at
+   the check's pings: a success ping may have come in between (the hourly one). Then do this step once more. A second
+   silence is a failed test: do not arm.
+3. Acknowledge it in Pushover, then bring the check back. **Untried.**
+
+   ```
+   sudo qd-hc-ping qd-trade-open
+   ```
+
+   *Pass:* the check is green again, and nothing makes a sound.
+
+## The undo
+
+- **The quiet hours:** `sudo rm /srv/quantdesk/owner/quiet-hours.env`. **Untried.** The host rings again from the next page
+  on; an app rings again once its container is created again.
+- **The check**, only while flat: `sudo systemctl disable --now qd-trade-watch.timer`, then pause `qd-trade-open` on the
+  website. **Untried.** In the other order the next ping wakes the paused check. With a trade open, leave both alone. Then nothing tells the owner
+  of a dead server at night: switch Pushover on `qd-execution` on again.

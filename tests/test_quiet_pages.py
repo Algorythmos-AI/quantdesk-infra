@@ -250,6 +250,26 @@ def test_a_page_with_retries_and_the_notice_of_a_failed_channel_are_quiet_too(h:
     assert len(h.telegram) == 2 and all(p.endswith("silent=true") for p in h.telegram)
 
 
+@pytest.mark.parametrize(
+    ("text", "local", "want"),
+    [
+        (None, "2026-12-28T23:30:00", "none: every page rings"),
+        ("QD_QUIET_HOURS=nonsense\n", "2026-12-28T23:30:00", "NOT READABLE: every page rings"),
+        (f"QD_QUIET_HOURS={NIGHT}\n", "2026-12-28T23:30:00", "set; now: quiet"),
+        (f"QD_QUIET_HOURS={NIGHT}\n", "2026-12-28T12:00:00", "set; now: with sound"),
+    ],
+)
+def test_the_status_tells_a_setting_that_is_not_understood_from_a_loud_hour(
+    h: Host, text: str | None, local: str, want: str
+) -> None:
+    """By day a wrong line and a right one page alike, so the owner needs the word; never the hours or the zone."""
+    if text is not None:
+        h.setting.write_text(text)
+    h.now = at("Europe/London", local)
+    assert h.lib("qd_quiet_text") == 0 and h.out.strip() == want
+    assert 'echo "quiet hours  $(qd_quiet_text)"' in (ROOT / "bin" / "qd-status").read_text()
+
+
 # ---- danger
 
 

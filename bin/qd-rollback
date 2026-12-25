@@ -138,6 +138,6 @@ if [[ -n "$cur" ]] && qd_apply "$app" "$cur"; then
 fi
 qd_stop_service "$app"
 qd_record "$app" rollback failed-stopped "$cur" "$prev" || qd_log "the failure could not be recorded"
-qd_page_sure "$app is down: rollback failed" "Neither image of $app passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
+QD_PAGE_DANGER="$(qd_down_word "$app")" qd_page_sure "$app is down: rollback failed" "Neither image of $app passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
 qd_say "$app is down: rollback failed (exit 1; details in $QD_DEPLOY_LOG/switch.log)" || true
 qd_done 1

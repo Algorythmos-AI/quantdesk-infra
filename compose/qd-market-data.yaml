@@ -28,6 +28,8 @@ services:
     restart: unless-stopped
     image: ${QD_IMAGE_MARKET_DATA:-ghcr.io/algorythmos-ai/quantdesk-market-data:not-deployed}
     user: "10021:10021"
+    env_file:                                  # QD_QUIET_HOURS, for its pages (runbooks/quiet-hours.md)
+      - {path: /srv/quantdesk/owner/quiet-hours.env, required: false}
     environment:
       TZ: UTC
       QD_API_URL: http://api:8000                 # health@1 heartbeat (key id market-data-1)
@@ -80,6 +82,8 @@ services:
     restart: "no"
     image: ${QD_IMAGE_MARKET_DATA:-ghcr.io/algorythmos-ai/quantdesk-market-data:not-deployed}
     user: "10021:10021"
+    env_file:                                  # QD_QUIET_HOURS, for its pages (runbooks/quiet-hours.md)
+      - {path: /srv/quantdesk/owner/quiet-hours.env, required: false}
     environment:
       TZ: UTC
       QD_API_URL: http://api:8000                 # health@1 heartbeat (key id market-data-1)

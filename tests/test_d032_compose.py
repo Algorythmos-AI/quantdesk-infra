@@ -19,6 +19,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER_ENV = "/srv/quantdesk/owner/execution/account.env"
+QUIET_ENV = "/srv/quantdesk/owner/quiet-hours.env"  # the owner's quiet hours, for every service that pages
 
 
 def project(name: str) -> dict[str, Any]:
@@ -36,7 +37,11 @@ def test_every_execution_service_reads_the_account_ref_from_the_owner_file() -> 
     services = project("qd-execution")["services"]
     assert set(services) == {"execution", "job", "auto-arm"}
     for name in services:
-        assert env_files(services[name]) == [{"path": OWNER_ENV, "required": False}], name
+        got = env_files(services[name])
+        assert got[-1] == {"path": OWNER_ENV, "required": False}, (
+            f"{name}: the last file wins, so the ref is this one's"
+        )
+        assert got[:-1] == ([] if name == "auto-arm" else [{"path": QUIET_ENV, "required": False}]), name
 
 
 def test_no_compose_file_bakes_an_account_ref() -> None:
@@ -49,12 +54,19 @@ def test_no_compose_file_bakes_an_account_ref() -> None:
             assert "QD_ACCOUNT_REF" not in keys, f"{f.name}:{name}"
 
 
-def test_only_execution_reads_an_owner_env_file() -> None:
+def test_only_execution_reads_the_account_file_and_only_services_that_page_the_quiet_hours() -> None:
+    pages = {
+        ("qd-platform", "api"),
+        ("qd-platform", "job"),
+        ("qd-market-data", "market-data"),
+        ("qd-market-data", "job"),
+    }
     for f in sorted((ROOT / "compose").glob("qd-*.yaml")):
         for name, svc in yaml.safe_load(f.read_text())["services"].items():
             if f.stem == "qd-execution" and name in ("execution", "job", "auto-arm"):
                 continue
-            assert not svc.get("env_file"), f"{f.name}:{name}"
+            want = [{"path": QUIET_ENV, "required": False}] if (f.stem, name) in pages else []
+            assert env_files(svc) == want, f"{f.name}:{name}"
 
 
 def test_options_clone_mounts_its_owner_folder_read_only() -> None:

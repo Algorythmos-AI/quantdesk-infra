@@ -1,0 +1,16 @@
+[Unit]
+Description=QuantDesk: tell the outside check whether a trade is open and the order service alive
+Wants=network-online.target time-sync.target
+After=network-online.target time-sync.target
+# The program in the CHECKOUT, as for qd-auto-arm: an older checkout installed over this one leaves this unit behind
+# beside an older qd-lib.sh. It is then skipped, which is no failure.
+ConditionPathExists=/srv/quantdesk/infra/bin/qd-trade-watch
+OnFailure=qd-alert@%n.service
+
+[Service]
+Type=oneshot
+Environment=TZ=UTC
+Nice=10
+ExecStart=/usr/local/sbin/qd-trade-watch
+# Two pings (10 s), the reads (20 s) and one page with its retries (48 s) at worst.
+TimeoutStartSec=90

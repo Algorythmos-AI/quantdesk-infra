@@ -32,7 +32,8 @@ services:
     user: "10020:10020"
     # D-032: QD_ACCOUNT_REF (the account policy's one ref) comes from the owner's file, never from this
     # repository; execution has no default, so with no file it refuses to start (ACCOUNT_REF_NOT_ALLOWED).
-    env_file:
+    env_file:   # the later file wins: the account ref never comes from the first
+      - {path: /srv/quantdesk/owner/quiet-hours.env, required: false}   # QD_QUIET_HOURS, for its pages (runbooks/quiet-hours.md)
       - {path: /srv/quantdesk/owner/execution/account.env, required: false}
     environment:
       TZ: UTC
@@ -87,7 +88,8 @@ services:
     user: "10020:10020"
     # D-032: QD_ACCOUNT_REF (the account policy's one ref) comes from the owner's file, never from this
     # repository; execution has no default, so with no file it refuses to start (ACCOUNT_REF_NOT_ALLOWED).
-    env_file:
+    env_file:   # the later file wins: the account ref never comes from the first
+      - {path: /srv/quantdesk/owner/quiet-hours.env, required: false}   # QD_QUIET_HOURS, for its pages (runbooks/quiet-hours.md)
       - {path: /srv/quantdesk/owner/execution/account.env, required: false}
     environment:
       TZ: UTC

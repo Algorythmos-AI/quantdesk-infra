@@ -150,6 +150,82 @@ qd_disk_kb() {
 # KiB as GiB with one decimal (1 GiB = 1024 * 1024 KiB), for a screen.
 qd_kb_as_gb() { awk -v k="$1" 'BEGIN {printf "%.1f", k / 1048576}'; }
 
+# ---- the owner's quiet hours, and danger (docs/runbooks/quiet-hours.md) ---------------------------------------------
+# In the quiet hours every page still goes out, on the same channels and under the same word, but without sound. The one
+# exception is danger: the order service is down AND a trade is open, or it cannot be told whether one is.
+QD_QUIET_FILE="$QD_ROOT/owner/quiet-hours.env"      # one line, written by the owner; the apps get the same file
+QD_PAGE_DANGER=no                                   # set by the caller of a page, for that page; never from outside
+QD_LIFE_S=60                                        # an order service that wrote no health for longer is not alive (its own rule)
+
+# qd_quiet_now: is it inside the owner's quiet hours? The file's one line is QD_QUIET_HOURS=HH:MM-HH:MM Area/City: from
+# the first time up to, not including, the second, on the clock of that zone, over midnight when the first is the later.
+# Anything else (no file, a link, two lines, equal times, a zone the host does not know, no time) is "no": the page rings.
+qd_quiet_now() {
+  local line now from to
+  [[ -f "$QD_QUIET_FILE" && ! -L "$QD_QUIET_FILE" ]] || return 1
+  line=$(grep '^QD_QUIET_HOURS=' "$QD_QUIET_FILE" 2>/dev/null) || return 1       # two lines never match below
+  [[ "$line" =~ ^QD_QUIET_HOURS=([01][0-9]|2[0-3]):([0-5][0-9])-([01][0-9]|2[0-3]):([0-5][0-9])\ ([A-Za-z_]+(/[A-Za-z0-9_+-]+)+)$ ]] || return 1
+  from=$(( 10#${BASH_REMATCH[1]}${BASH_REMATCH[2]} )); to=$(( 10#${BASH_REMATCH[3]}${BASH_REMATCH[4]} ))
+  [[ -f "/usr/share/zoneinfo/${BASH_REMATCH[5]}" ]] || return 1                  # date takes an unknown zone for UTC
+  now=$(TZ="${BASH_REMATCH[5]}" date '+%H%M' 2>/dev/null) || return 1
+  [[ "$now" =~ ^[0-2][0-9][0-5][0-9]$ ]] || return 1
+  now=$(( 10#$now ))
+  if (( from < to )); then (( now >= from && now < to ))
+  elif (( from > to )); then (( now >= from || now < to ))
+  else return 1; fi
+}
+
+# qd_trade_state: prints open, flat or unknown, from what the order service last wrote on the data volume. Reads only.
+#   open      its flat view (execution/flat-view.json, counts of the broker's last good read) shows a position or a
+#             working order, however old the view is
+#   flat      the view shows neither, and the journal (execution/journal/execution.jsonl) shows no order step later than
+#             30 s before the view's read of the broker (as_of). Every order is journalled before it is sent, and nothing
+#             else sends orders, so flat has no age limit: a service that has been down for two days was flat and still is
+#   unknown   everything else: a file missing, a link, torn or of another form, a time ahead of the clock, an order step
+#             since the view, or a journal whose last 200 lines do not reach back to the view
+qd_trade_state() {
+  local view="$QD_ROOT/execution/flat-view.json" journal="$QD_ROOT/execution/journal/execution.jsonl" now got=""
+  now=$(date +%s 2>/dev/null) || now=""
+  if [[ ! "$now" =~ ^[0-9]{9,11}$ || ! -f "$view" || -L "$view" ]]; then echo unknown; return 0; fi
+  # shellcheck disable=SC2016
+  got=$(timeout 5 head -c 65536 "$view" 2>/dev/null | timeout 5 jq -r --argjson now "$now" "$QD_JQ_TIME"'
+    def count: type == "number" and . >= 0 and . == floor;
+    if type == "object" and .schema == "quantdesk-execution/flat-view@1" and (.positions | count) and (.working_orders | count)
+    then (.as_of | qd_epoch) as $t
+      | if .positions > 0 or .working_orders > 0 then "open"
+        elif $t == null or $t - $now > 5 then "unknown" else "flat \($t)" end
+    else "unknown" end' 2>/dev/null) || got=""
+  if [[ "$got" == open ]]; then echo open; return 0; fi
+  if [[ ! "$got" =~ ^flat\ [0-9]{9,11}$ || ! -f "$journal" || -L "$journal" ]]; then echo unknown; return 0; fi
+  # shellcheck disable=SC2016
+  got=$(timeout 5 tail -n 200 "$journal" 2>/dev/null | timeout 5 jq -Rrs --argjson since "$(( ${got#flat } - 30 ))" "$QD_JQ_TIME"'
+    split("\n") as $l
+    | [$l[:-1][] | (try fromjson catch null) | if type == "object" then {s: .schema, t: (.ts | qd_epoch)} else {t: null} end] as $r
+    | if ($r | length) == 0 or $l[-1] != "" or any($r[]; .t == null) then "unknown"
+      elif ($r | length) >= 200 and $r[0].t > $since then "unknown"
+      elif any($r[]; .t > $since and .s != "quantdesk/control@1" and .s != "quantdesk/intent@1") then "unknown"
+      else "flat" end' 2>/dev/null) || got=""
+  if [[ "$got" == flat ]]; then echo flat; else echo unknown; fi
+  return 0
+}
+
+# qd_life_age: prints how many seconds ago the order service last wrote its health (execution/health.json, after every
+# poll of the broker, every few seconds), or nothing when that cannot be read or is stamped ahead of the clock.
+qd_life_age() {
+  local f="$QD_ROOT/execution/health.json" now
+  now=$(date +%s 2>/dev/null) || return 0
+  [[ "$now" =~ ^[0-9]{9,11}$ && -f "$f" && ! -L "$f" ]] || return 0
+  # shellcheck disable=SC2016
+  timeout 5 head -c 1048576 "$f" 2>/dev/null | timeout 5 jq -r --argjson now "$now" "$QD_JQ_TIME"'
+    (.ts | qd_epoch) as $t | if $t == null or $t - $now > 5 then empty else [$now - $t, 0] | max end' 2>/dev/null || true
+}
+
+# qd_down_word <app>: what a page saying that <app> is down puts in QD_PAGE_DANGER. Only the order service's can be danger.
+qd_down_word() { if [[ "$1" == execution ]]; then echo order-service-down; else echo no; fi; }
+
+# qd_page_is_danger: may this page make a sound in the quiet hours?
+qd_page_is_danger() { [[ "$QD_PAGE_DANGER" == order-service-down && "$(qd_trade_state)" != flat ]]; }
+
 # qd_page <title> <body> [priority] [channels]. Pages the owner (docs/runbooks/telegram-paging.md): Telegram for every
 # priority, and Pushover too for 5 (emergency: it rings until acknowledged, every 60 s for 50 minutes) and 4 (high).
 # 3 and below go to Telegram only. [channels] is "telegram pushover" (the default) or one of the two: qd_page_sure sends a
@@ -157,6 +233,8 @@ qd_kb_as_gb() { awk -v k="$1" 'BEGIN {printf "%.1f", k / 1048576}'; }
 # Fixed words only: a page leaves the host (both services keep it and show it on a locked phone), so it never carries a
 # symbol, price, account number or host name. Credentials go to curl in a config on stdin (-K -), never on a command
 # line. Plain text; priority 5 URGENT, 4 ALERT, 3 NOTICE, 1-2 INFO and silent. At most 5 seconds a channel.
+# In the owner's quiet hours a page that is not danger is sent without sound: Pushover at its priority -1, Telegram with
+# disable_notification. Nothing else about it changes, and a setting that cannot be read never quietens a page.
 # Never fails its caller. It sets, for a caller that must know whether the page left:
 #   QD_PAGE_SENT_TELEGRAM, QD_PAGE_SENT_PUSHOVER   yes (accepted), no (tried and not accepted) or off (not configured,
 #                                                  not asked for, or not used at this priority)
@@ -165,12 +243,13 @@ qd_kb_as_gb() { awk -v k="$1" 'BEGIN {printf "%.1f", k / 1048576}'; }
 # value, the render's absent marker or a malformed one turns Pushover off and never stops the Telegram page.
 QD_ABSENT="__qd_absent__"
 qd_page() {
-  local title="$1" body="$2" prio="${3:-4}" channels="${4:-telegram pushover}" label silent=false
+  local title="$1" body="$2" prio="${3:-4}" channels="${4:-telegram pushover}" label silent=false quiet=no
   QD_PAGE_SENT=no; QD_PAGE_SENT_TELEGRAM=off; QD_PAGE_SENT_PUSHOVER=off
   case "$prio" in 5) label=URGENT ;; 4) label=ALERT ;; 3) label=NOTICE ;; *) label=INFO; silent=true ;; esac
+  if qd_quiet_now && ! qd_page_is_danger; then quiet=yes; silent=true; fi
   # Pushover first: on priority 5 it is the channel that rings through the phone's silent and focus modes.
   if [[ " $channels " == *" pushover "* && ( "$prio" == 5 || "$prio" == 4 ) ]]; then
-    _qd_page_pushover "$title" "$body" "$prio" "$label"
+    _qd_page_pushover "$title" "$body" "$prio" "$label" "$quiet"
   fi
   if [[ " $channels " == *" telegram "* ]]; then
     _qd_page_telegram "$title" "$body" "$label" "$silent"
@@ -203,11 +282,11 @@ _qd_page_telegram() {
   return 0
 }
 
-# _qd_page_pushover <title> <body> <priority 4|5> <label>: sets QD_PAGE_SENT_PUSHOVER. Never fails. The app token and
+# _qd_page_pushover <title> <body> <priority 4|5> <label> <quiet yes|no>: sets QD_PAGE_SENT_PUSHOVER. Never fails. The app token and
 # user key travel in the form body, from the config on stdin. Accepted only on Pushover's JSON "status":1. Pushover's
 # limits: a title of at most 250 characters and a message of at most 1024 (cut here; pages are plain ASCII words).
 _qd_page_pushover() {
-  local title="$1" body="$2" prio="$3" label="$4" app="" user="" out="" ptitle message
+  local title="$1" body="$2" prio="$3" label="$4" quiet="$5" app="" user="" out="" ptitle message
   local -a extra=()
   if [[ "$(qd_pushover_state)" != ok ]]; then
     qd_log "Pushover not configured; page not sent on Pushover: $title"
@@ -217,7 +296,8 @@ _qd_page_pushover() {
   app=$(_qd_paging_value QD_PUSHOVER_APP_TOKEN); user=$(_qd_paging_value QD_PUSHOVER_USER_KEY)
   ptitle="QuantDesk $label: $title"; ptitle="${ptitle:0:250}"
   message="$body"; [[ -n "$message" ]] || message="$title"; message="${message:0:1024}"
-  if [[ "$prio" == 5 ]]; then extra=(--data-urlencode "priority=2" --data-urlencode "retry=60" --data-urlencode "expire=3000")
+  if [[ "$quiet" == yes ]]; then extra=(--data-urlencode "priority=-1")
+  elif [[ "$prio" == 5 ]]; then extra=(--data-urlencode "priority=2" --data-urlencode "retry=60" --data-urlencode "expire=3000")
   else extra=(--data-urlencode "priority=1"); fi
   out=$(printf 'url = "https://api.pushover.net/1/messages.json"\ndata-urlencode = "token=%s"\ndata-urlencode = "user=%s"\n' "$app" "$user" \
     | curl -sS --max-time 5 --proto =https -K - --data-urlencode "title=$ptitle" --data-urlencode "message=$message" \
@@ -720,7 +800,7 @@ _qd_on_exit() {
   local schema=""
   [[ "$_qd_app" == api ]] && schema=" The api schema may already be stepped down; a dump from just before is in /srv/quantdesk/backups/pre-step-down (rollback-drill.md, api section)."
   qd_record "$_qd_app" "$_qd_action" aborted "$_qd_from" "$_qd_to" "exit $rc"
-  qd_page "$_qd_app: $_qd_action stopped part-way" "qd-$_qd_action stopped on an unexpected failure (exit $rc) after its first change: $_qd_app may be stopped, and its release files may name either image. Run sudo qd-status and read /srv/quantdesk/deploy/switch.log (rollback-drill.md).$schema If anything is open at the broker, follow kill-and-flatten.md." 5
+  QD_PAGE_DANGER="$(qd_down_word "$_qd_app")" qd_page "$_qd_app: $_qd_action stopped part-way" "qd-$_qd_action stopped on an unexpected failure (exit $rc) after its first change: $_qd_app may be stopped, and its release files may name either image. Run sudo qd-status and read /srv/quantdesk/deploy/switch.log (rollback-drill.md).$schema If anything is open at the broker, follow kill-and-flatten.md." 5
   qd_say "the $_qd_action of $_qd_app stopped part-way: an unexpected failure (exit $rc; details in $QD_DEPLOY_LOG/switch.log)"
   return 0
 }

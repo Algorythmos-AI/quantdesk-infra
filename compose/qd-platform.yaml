@@ -70,6 +70,8 @@ services:
     <<: *hardening
     image: ${QD_IMAGE_API:-ghcr.io/algorythmos-ai/quantdesk-api:not-deployed}
     user: "10010:10010"
+    env_file:                                  # QD_QUIET_HOURS, for its pages (runbooks/quiet-hours.md)
+      - {path: /srv/quantdesk/owner/quiet-hours.env, required: false}
     environment:
       TZ: UTC
       QD_DB_HOST: postgres
@@ -115,6 +117,8 @@ services:
     restart: "no"
     image: ${QD_IMAGE_API:-ghcr.io/algorythmos-ai/quantdesk-api:not-deployed}
     user: "10010:10010"
+    env_file:                                  # QD_QUIET_HOURS, for its pages (runbooks/quiet-hours.md)
+      - {path: /srv/quantdesk/owner/quiet-hours.env, required: false}
     environment:
       TZ: UTC
       QD_DB_HOST: postgres

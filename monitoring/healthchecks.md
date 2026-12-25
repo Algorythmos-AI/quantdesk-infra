@@ -74,6 +74,7 @@ final heads (2026-11-29; market-data's three from `ec1c2d2`, 2026-12-05; `qd-mar
 | `qd-backup` | `qd-backup` (host) | `30 19 * * *` | 2 h | the nightly backup did not finish |
 | `qd-restore-test` | `qd-restore-test` (host) | `0 12 * * 6` | 3 h | the backups could not be read back: fix before the next session |
 | `qd-disk` | `qd-disk-check` (host), every 15 min: the free space of the filesystem that holds `/srv/quantdesk`; 15 GiB (`QD_DISK_MIN_GB`, in GiB) or more pings, less (or a `df` that cannot be read) pings `/fail` and the unit fails, which pages through `qd-alert@` | period 15 min (Simple) | 20 min | **under 15 GiB free on the data disk, or the check cannot run.** `sudo qd-status` shows the free space and the size of the market-data tape; [../docs/runbooks/incident.md](../docs/runbooks/incident.md), "disk low" |
+| `qd-trade-open` (**not created yet**: the owner's step, [../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md) part A; the project is full, so one check must go or be changed, proposed `qd-drill`) | `qd-trade-watch` (host), twice a minute, all week: `/start` while a trade is open or it cannot be told and the order service is alive; a success ping once flat, then hourly; nothing when the order service is dead and not flat | period 365 days (Simple): silence while flat never pages | 5 min, counted from the last `/start` | **a trade is open and the server or the order service went silent** |
 | `qd-drill` | the owner, by hand | period 1 min (Simple) | 1 min | the P1 drill ("the dead-man page fires"); paused afterwards |
 
 ### `qd-execution`: the fit rule (once execution #41 is released)
@@ -139,6 +140,10 @@ judged for protection here: execution's reconcile owns it (`UNKNOWN_POSITION`). 
 process that dies, sends nothing, so both checks page after their grace.
 
 ### Integrations: which checks ring Pushover
+
+**Since the owner's decision of 2026-12-25 only `qd-trade-open` keeps Pushover**; every other check goes to Telegram and
+email ([../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md), part A, not done yet). The table below is what
+holds until then, and what "Owner steps" 4 sets up.
 
 Tier as in [../docs/runbooks/alert-tiers.md](../docs/runbooks/alert-tiers.md). Pushover is attached by the owner
 ("Owner steps" below); until then every row reaches Telegram only.
