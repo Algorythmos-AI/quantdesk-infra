@@ -572,19 +572,26 @@ Each of steps 4, 5 and 6 waits until the one before it is on its branch.
 ## Open for the owner
 
 The decision record D-035 says that the owner accepts the limits listed here, as this section stands at the commit he
-merges. He may strike any line here first. Lines a, b, d, e, g, i, j and l are defaults, each with its cost. Lines c, f,
-h, k and m carry his answers of 25 Dec 2026.
+merges. He may strike any line here first. Lines d, g and i are defaults, each with its cost. Lines a, b, c, e, f, h, j,
+k, l and m carry his answers of 25 Dec 2026.
 
-- **a.** After a restart of the order service a position can be without its stop for at least two minutes; the measured
-  figure will come from the offline rig. Cost: for that time nothing protects the trade.
-- **b.** A failed read of the option chain loses that bar's signal. Cost: a trade the rules would have taken is not
-  taken, and the night's score must explain it.
+- **a. Answered by the owner, 25 Dec 2026: "Yes, accept it".** After a restart of the order service in the middle of a
+  sale a position can be without its stop for about two minutes. Measured offline: up to 118 s; longer, and paged, while
+  the broker's order list cannot be read. Cost: for that time nothing protects the trade. It is measured again in the
+  offline nights; if it is clearly longer than two minutes, he is asked again.
+- **b. Answered by the owner, 25 Dec 2026: "Yes, all three" (b, j and l), for the first nights.** A failed read of the
+  option chain loses that bar's signal. Cost: a trade the rules would have taken is not taken, and the night's score
+  must explain it.
 - **c. Answered by the owner, 25 Dec 2026: "Yes, keep the rule".** The bars rule stays: one failed read of the stock
   bars closes an open trade, as the lab does. Cost: a healthy trade can be closed early.
 - **d.** One class of stop: until the owner. Cost: every disarm, a day-loss limit included, ends the automatic nights
   until he switches on again; some nights are lost for a small cause. (This is decision 3 of the record: striking it
   here means changing the record too.)
-- **e.** "Did not arm" is one message at normal priority. Cost: he is not woken; he learns of it in the morning.
+- **e. Answered by the owner, 25 Dec 2026: "Only for danger".** At night his phone rings only when a trade is open and
+  the system cannot protect or close it. Every other message, "did not arm" among them, is still sent, without sound, and
+  he reads it in the morning. A page of the highest priority that cannot be delivered still stops new entries. Where this
+  page says that a message has the waking priority (F6, F10), this answer decides whether it rings. Cost: he learns of a
+  night that did not arm only in the morning.
 - **f. Answered by the owner, 25 Dec 2026, his second answer: execution closes the trade itself. The database goes out in the
   middle of a trade.** After about 110 s the order service can send nothing: no exit, no close before the end of the
   session, no Kill 3. The stop resting at the broker protects only until the close. A contract can then run into its
@@ -614,11 +621,13 @@ h, k and m carry his answers of 25 Dec 2026.
 - **i.** The scoring record QD-EXP-0004 is amended in place, by a change he merges that says what was already seen.
   Cost: a pre-registered record changes after data of its span was read; the other way, a new record, needs scorer work
   before Monday. The same amendment says how a held exit is judged (F1); that is his to set.
-- **j.** No retry job for the pager check on Monday. Cost: one failed 09:05 New York check costs that night.
+- **j. Answered by the owner, 25 Dec 2026: "Yes, all three", for the first nights.** No retry job for the pager check on
+  Monday. Cost: one failed 09:05 New York check costs that night.
 - **k. Answered by the owner, 25 Dec 2026: a first night with no trade.** An armed night can stay green and pass
   without a trade (new item 8). The one-contract test is then made on the next night (item h).
-- **l.** The registered scoring rule is not changed: one slow broker read during an exit can make that night score
-  `fail` (new item 9). Cost: a night can fail its score for a cause that harmed no trade.
+- **l. Answered by the owner, 25 Dec 2026: "Yes, all three", for the first nights.** The registered scoring rule is not
+  changed: one slow broker read during an exit can make that night score `fail` (new item 9). Cost: a night can fail its
+  score for a cause that harmed no trade.
 - **m. Answered by the owner, 25 Dec 2026: "Yes, keep it".** The registered price rule is not changed for the first
   automatic nights: when the option quote is older than 5 s, a trade is priced on the
   lower of that older bid and the broker's own price for the position. Until now the clone was never given the
