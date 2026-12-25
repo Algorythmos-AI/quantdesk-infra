@@ -828,6 +828,106 @@ qd_ny_now() {
   QD_NY_EPOCH="${BASH_REMATCH[5]}"
 }
 
+# qd_json_one <file, or - for the input> <jq program> [jq options...]: runs the program, raw, in New York's zone and
+# bounded, on the ONE JSON document of the file. A file with none, or with a second one after it, fails: no reader takes
+# the first of two. A key given twice in one object is not seen (jq keeps the last): our own services write these files.
+qd_json_one() {
+  local file="$1" program="$2"
+  shift 2
+  program='(if length == 1 then .[0] else error("not one document") end) | '"$program"
+  if [[ "$file" == - ]]; then TZ=America/New_York timeout -k 2 10 jq -rs "$@" "$program" 2>/dev/null
+  else TZ=America/New_York timeout -k 2 10 jq -rs "$@" "$program" "$file" 2>/dev/null; fi
+}
+
+# ---- the off switches: what stops automatic arming by being there. Read by the decision, and by qd-auto-arm again right
+# before the request and right before the confirmation. Each prints a word; unreadable is never taken for "not there".
+# qd_arm_seen <path>: prints present, absent, or unreadable when its folder cannot be looked into. A link is present.
+qd_arm_seen() {
+  local d
+  d=$(dirname "$1")
+  if [[ -L "$d" || ! -d "$d" || ! -r "$d" || ! -x "$d" ]]; then echo unreadable
+  elif [[ -e "$1" || -L "$1" ]]; then echo present
+  else echo absent; fi
+}
+
+# qd_arm_kill: none, in_force (anything in the kill folder but its lock file) or unreadable (no folder is no "none").
+qd_arm_kill() {
+  local d="$QD_ROOT/control" stray
+  if [[ -L "$d" || ! -d "$d" || ! -r "$d" || ! -x "$d" ]]; then echo unreadable
+  elif ! stray=$(find "$d" -mindepth 1 -maxdepth 1 ! -name .lock -print -quit 2>/dev/null); then echo unreadable
+  elif [[ -n "$stray" ]]; then echo in_force
+  else echo none; fi
+}
+
+# qd_arm_latch <day>: none, in_force or unreadable, by execution's own rule: a dated latch ends with its day or week, a
+# standing one never. Execution makes the folder with its first latch and reads no folder as no latch (risk/latches.py).
+qd_arm_latch() {
+  local d="$QD_ROOT/execution/latches" day="$1" week f kind one latch=none
+  if [[ -L "$d" ]]; then echo unreadable; return 0; fi
+  if [[ ! -e "$d" ]]; then
+    if [[ "$(qd_arm_seen "$d")" == absent ]]; then echo none; else echo unreadable; fi
+    return 0
+  fi
+  if [[ ! -d "$d" || ! -r "$d" || ! -x "$d" ]]; then echo unreadable; return 0; fi
+  week=$(jq -nr --arg d "$day" '$d | strptime("%Y-%m-%d") | mktime | strftime("%G-W%V")' 2>/dev/null) || week=""
+  [[ "$week" =~ ^[0-9]{4}-W[0-9]{2}$ ]] || latch=unreadable
+  for f in "$d/week" "$d/day" "$d/correlated" "$d/unprotected" "$d/stop_slippage" "$d"/engine_*; do
+    [[ -e "$f" || -L "$f" ]] || continue
+    case "${f##*/}" in week) kind=week ;; unprotected|stop_slippage) kind=standing ;; *) kind=day ;; esac
+    one=unreadable
+    if [[ ! -L "$f" && -f "$f" ]]; then
+      # shellcheck disable=SC2016  # jq's own variables
+      one=$(qd_json_one "$f" 'if type == "object" and has("key") then
+          (.key | tostring) as $key
+          | if $k == "standing" or ($k == "week" and $key == $w) or ($k == "day" and $key == $d) then "in_force"
+            else "over" end
+        else "unreadable" end' --arg k "$kind" --arg d "$day" --arg w "$week") || one=unreadable
+    fi
+    case "$one" in
+      over) ;;
+      in_force) latch=in_force ;;
+      *) [[ "$latch" == in_force ]] || latch=unreadable ;;
+    esac
+  done
+  echo "$latch"
+}
+
+# qd_arm_their_marker: execution's "automatic arming suspended": present (even empty), absent or unreadable.
+qd_arm_their_marker() {
+  local f="$QD_ROOT/execution/auto-arm-suspended"
+  if [[ "$(qd_arm_seen "$f")" == unreadable || -L "$f" ]]; then echo unreadable
+  elif [[ -f "$f" ]]; then echo present
+  elif [[ -e "$f" ]]; then echo unreadable
+  else echo absent; fi
+}
+
+# qd_arm_stops <day>: every off switch, read now. Prints "clear", or each one that is in force or cannot be read as
+# <item>=<word>. The host's own marker needs the api's state to be over, which only the decision reads: a marker it
+# found over, written no later than that decision, is still over (a new one has a later time).
+qd_arm_stops() {
+  local day="$1" out="" got theirs host ours f="$QD_ARM_DECISIONS/$1.json"
+  got=$(qd_arm_seen "$QD_ROOT/options-clone/state/entries_off"); [[ "$got" == absent ]] || out+=" no_off_file=$got"
+  got=$(qd_arm_kill); [[ "$got" == none ]] || out+=" no_kill=$got"
+  got=$(qd_arm_latch "$day"); [[ "$got" == none ]] || out+=" no_latch=$got"
+  got=$(qd_arm_seen "$QD_ROOT/execution/reconcile_block.json"); [[ "$got" == absent ]] || out+=" no_reconcile_block=$got"
+  theirs=$(qd_arm_their_marker)
+  if [[ -L "$QD_ARM_DIR" ]]; then ours=unreadable
+  else ours=$(qd_arm_seen "$QD_ARM_SUSPENDED"); fi
+  if [[ "$ours" == present ]]; then
+    host=""
+    if [[ -f "$QD_ARM_SUSPENDED" && ! -L "$QD_ARM_SUSPENDED" ]]; then
+      host=$(qd_json_one "$QD_ARM_SUSPENDED" "$QD_JQ_TIME"'.ts | qd_epoch // "none"') || host=""
+    fi
+    # shellcheck disable=SC2016  # jq's own $t
+    if [[ ! "$host" =~ ^[0-9]{1,12}$ ]]; then ours=unreadable
+    elif [[ "$(qd_json_one "$f" "$QD_JQ_TIME"'.evidence.not_suspended.host == "over" and (.ts | qd_epoch) >= $t' \
+        --argjson t "$host")" == true ]]; then ours=absent; fi
+  fi
+  if [[ "$theirs" == present || "$ours" == present ]]; then out+=" not_suspended=present"
+  elif [[ "$theirs" != absent || "$ours" != absent ]]; then out+=" not_suspended=unreadable"; fi
+  if [[ -z "$out" ]]; then echo clear; else echo "${out# }"; fi
+}
+
 # qd_arm_folders: the folders the requester's container mounts, made before it starts: a folder Docker has to make is
 # root's, and the requester (uid 10020) could not write its once-a-night mark in it. The parent is root's, so nobody
 # can put a link in the way. Fails when one cannot be made.

@@ -114,15 +114,6 @@ plain() {
   return 0
 }
 
-# seen <path>: prints present, absent, or unreadable when its folder cannot be looked into. A link counts as present.
-seen() {
-  local d
-  d=$(dirname "$1")
-  if [[ -L "$d" || ! -d "$d" || ! -r "$d" || ! -x "$d" ]]; then echo unreadable
-  elif [[ -e "$1" || -L "$1" ]]; then echo present
-  else echo absent; fi
-}
-
 # read_json <jq arguments...>: jq, bounded, in New York's zone (qd_nyday), its errors dropped. Its input is a file named
 # in the arguments, or the text handed to it; with -n, nothing.
 read_json() { TZ=America/New_York timeout -k 2 10 jq "$@" 2>/dev/null; }
@@ -247,60 +238,26 @@ else
 fi
 
 # ---- block, latch, kill, off-file, suspended
-case "$(seen "$EXEC/reconcile_block.json")" in
+case "$(qd_arm_seen "$EXEC/reconcile_block.json")" in
   absent) put no_reconcile_block true absent "execution/reconcile_block.json" 0 ;;
   present) put no_reconcile_block false present "execution/reconcile_block.json" 0 ;;
   *) put no_reconcile_block false unreadable "execution/reconcile_block.json" "" ;;
 esac
 
-latches="$EXEC/latches"
-latch=none
-if [[ -L "$latches" ]]; then latch=unreadable
-elif [[ ! -e "$latches" ]]; then
-  # execution makes the folder with its first latch, and reads no folder as no latch (risk/latches.py)
-  [[ "$(seen "$latches")" == absent ]] || latch=unreadable
-elif [[ ! -d "$latches" || ! -r "$latches" || ! -x "$latches" ]]; then latch=unreadable
-else
-  week=$(jq -nr --arg d "$day" '$d | strptime("%Y-%m-%d") | mktime | strftime("%G-W%V")' 2>/dev/null) || week=""
-  [[ "$week" =~ ^[0-9]{4}-W[0-9]{2}$ ]] || latch=unreadable
-  for f in "$latches/week" "$latches/day" "$latches/correlated" "$latches/unprotected" "$latches/stop_slippage" "$latches"/engine_*; do
-    [[ -e "$f" || -L "$f" ]] || continue
-    case "${f##*/}" in week) kind=week ;; unprotected|stop_slippage) kind=standing ;; *) kind=day ;; esac
-    if [[ -L "$f" || ! -f "$f" ]]; then one=unreadable
-    else
-      # shellcheck disable=SC2016
-      one=$(read_json -r --arg k "$kind" --arg d "$day" --arg w "$week" '
-        if type == "object" and has("key") then
-          (.key | tostring) as $key
-          | if $k == "standing" or ($k == "week" and $key == $w) or ($k == "day" and $key == $d) then "in_force"
-            else "over" end
-        else "unreadable" end' "$f") || one=unreadable
-    fi
-    case "$one" in
-      over) ;;
-      in_force) latch=in_force ;;
-      *) [[ "$latch" == in_force ]] || latch=unreadable ;;
-    esac
-  done
-fi
+latch=$(qd_arm_latch "$day") || latch=unreadable
 case "$latch" in
   none) put no_latch true none "execution/latches" 0 ;;
   in_force) put no_latch false in_force "execution/latches" 0 ;;
   *) put no_latch false unreadable "execution/latches" "" ;;
 esac
 
-kill_dir="$QD_ROOT/control"
-if [[ -L "$kill_dir" || ! -d "$kill_dir" || ! -r "$kill_dir" || ! -x "$kill_dir" ]]; then
-  put no_kill false unreadable "the kill folder" ""
-elif ! stray=$(find "$kill_dir" -mindepth 1 -maxdepth 1 ! -name .lock -print -quit 2>/dev/null); then
-  put no_kill false unreadable "the kill folder" ""
-elif [[ -n "$stray" ]]; then
-  put no_kill false in_force "the kill folder" 0
-else
-  put no_kill true none "the kill folder" 0
-fi
+case "$(qd_arm_kill)" in
+  none) put no_kill true none "the kill folder" 0 ;;
+  in_force) put no_kill false in_force "the kill folder" 0 ;;
+  *) put no_kill false unreadable "the kill folder" "" ;;
+esac
 
-case "$(seen "$CLONE/state/entries_off")" in
+case "$(qd_arm_seen "$CLONE/state/entries_off")" in
   absent) put no_off_file true absent "options-clone/state/entries_off" 0 ;;
   present) put no_off_file false present "options-clone/state/entries_off" 0 ;;
   *) put no_off_file false unreadable "options-clone/state/entries_off" "" ;;
@@ -308,11 +265,7 @@ esac
 
 # Execution's marker is execution's: read here, never ended, moved or rewritten here. Present, even empty, is red, and
 # so is one that cannot be read. The item is written further down, with the host's own marker beside it.
-marker="$EXEC/auto-arm-suspended"
-if [[ "$(seen "$marker")" == unreadable || -L "$marker" ]]; then theirs=unreadable
-elif [[ -f "$marker" ]]; then theirs=present
-elif [[ -e "$marker" ]]; then theirs=unreadable
-else theirs=absent; fi
+theirs=$(qd_arm_their_marker) || theirs=unreadable
 
 # ---- the pager check of today
 f="$EXEC/pager-check.json"

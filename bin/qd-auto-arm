@@ -121,14 +121,38 @@ verdict() {
   case "$out" in "green "*|"red "*) echo "$out" ;; *) echo unreadable ;; esac
 }
 
-# confirmed: today's confirmation file is there, and is today's.
+# confirmed: today's confirmation file is there, is today's, and was not judged no confirmation (not_confirmed).
 confirmed() {
   local f="$QD_ARM_DECISIONS/$day.confirm.json"
+  [[ -z "$unconfirmed" ]] || return 1
   [[ -f "$f" && ! -L "$f" ]] || return 1
   # shellcheck disable=SC2016
   jq -e --arg d "$day" 'type == "object" and .schema == "quantdesk-infra/arm-confirm@1" and .ny_date == $d
     and (.figures_sha256 | type) == "string"' "$f" >/dev/null 2>&1
 }
+
+# not_confirmed <reason> [<item>=<word>...]: the arming was, or may have been, taken, and root does not confirm it. Final
+# for the night, and kept in a mark beside the night's others: the api later serves such an arming as let go, and only
+# this says why. The same words are read back after a restart (unconfirmed_kept).
+unconfirmed=""
+UNCONFIRMED_RE='^(stopped_before_confirm|confirm_unwritable|confirm_too_late|decision_not_green)( [a-z_]+=[a-z_]+)*$'
+not_confirmed() {
+  local f="$QD_ARM_STATE/$day.unconfirmed"
+  unconfirmed="$*"
+  if ! ( set -o noclobber; printf '%s\n' "$unconfirmed" > "$f" ) 2>/dev/null; then
+    qd_log "$day: the reason for no confirmation cannot be written down"
+  fi
+  sync "$f" "$QD_ARM_STATE" 2>/dev/null || sync 2>/dev/null || true
+  qd_log "$day: no confirmation: $unconfirmed"
+}
+unconfirmed_kept() {
+  local f="$QD_ARM_STATE/$day.unconfirmed"
+  [[ -e "$f" || -L "$f" ]] || return 0
+  [[ -f "$f" && ! -L "$f" ]] && unconfirmed=$(sed -n 1p "$f" 2>/dev/null)
+  [[ "$unconfirmed" =~ $UNCONFIRMED_RE ]] || unconfirmed=decision_not_green
+}
+# named <reason> [<item>=<word>...]: prints the reason and its items, without their words.
+named() { local x; for x in "$@"; do printf '%s ' "${x%%=*}"; done; }
 
 # now_today: the New York time, read again. Fails when it cannot be read or the day is no longer the run's day.
 now_today() { qd_ny_now && [[ "$QD_NY_DAY" == "$day" ]]; }
@@ -175,6 +199,11 @@ words() {
     let_go) echo "taken, then let go before the check" ;;
     request_refused) echo "arm request refused" ;;
     not_requested) echo "no arm request on record" ;;
+    stopped_before_request) echo "stopped right before the request" ;;
+    stopped_before_confirm) echo "stopped before the confirmation" ;;
+    confirm_unwritable) echo "taken, but the confirmation could not be written" ;;
+    confirm_too_late) echo "taken, but too late to confirm" ;;
+    decision_not_green) echo "taken, but the decision no longer reads green" ;;
     decision_unreadable) echo "decision file not readable" ;;
     decision_failed) echo "decision could not be made" ;;
     decision_stale) echo "decision too old" ;;
@@ -352,6 +381,7 @@ fi
 
 mark="$QD_ARM_STATE/$day.request"
 requested=no; fresh=no
+unconfirmed_kept
 if [[ -L "$mark" || ( -e "$mark" && ! -f "$mark" ) ]]; then
   finish did_not_arm state_unwritable
 elif [[ -f "$mark" ]]; then
@@ -411,6 +441,9 @@ if [[ "$requested" == no ]]; then
     "green "*) ;;
     *) did_not_arm_as_decided ;;
   esac
+  # a state read that was cut off may still hold the one address both runs have
+  timeout -k 2 10 docker rm -f qd-execution-auto-arm-state qd-execution-auto-arm-request >/dev/null 2>&1 </dev/null 7>&- || true
+  now_today || finish did_not_arm time_unreadable
   # measured now: a wait that ended minutes late (a stalled host) leaves a decision too old to ride on
   # shellcheck disable=SC2016
   age=$(TZ=America/New_York jq -r --argjson now "$QD_NY_EPOCH" "$QD_JQ_TIME"'
@@ -418,6 +451,15 @@ if [[ "$requested" == no ]]; then
   [[ "$age" =~ ^-?[0-9]{1,6}$ ]] || finish did_not_arm decision_unreadable
   (( age <= DECISION_MAX_AGE_S && age >= -QD_ARM_AHEAD_S )) || finish did_not_arm decision_stale
   qd_arm_folders || finish did_not_arm state_unwritable      # the requester writes a mark of its own there
+  # The off switches once more: one set since the last look stops the night here, and the night's request is not used.
+  stops=$(qd_arm_stops "$day")
+  if [[ "$stops" != clear ]]; then
+    qd_log "$day: right before the request: ${stops:-not readable}"
+    # shellcheck disable=SC2046,SC2086  # one word each
+    finish did_not_arm $(named stopped_before_request $stops)
+  fi
+  now_today || finish did_not_arm time_unreadable
+  (( QD_NY_SOD <= REQUEST_LAST )) || finish did_not_arm window_passed
   if ! ( set -o noclobber; printf 'started\n' > "$mark" ) 2>/dev/null; then
     # made by another run in this very moment: that run's request is the night's one request
     [[ -f "$mark" && ! -L "$mark" ]] || finish did_not_arm state_unwritable
@@ -427,8 +469,6 @@ if [[ "$requested" == no ]]; then
       qd_log "$day: the mark could not be synced to the disk"
     fi
     qd_log "$day: green; starting the requester, once"
-    # a state read that was cut off may still hold the one address both runs have
-    timeout -k 2 10 docker rm -f qd-execution-auto-arm-state qd-execution-auto-arm-request >/dev/null 2>&1 </dev/null 7>&- || true
     answer=$(timeout -k 5 120 "$BIN/qd-job" execution auto-arm-request auto-arm request 2>/dev/null </dev/null 7>&-) || true
     # shellcheck disable=SC2016
     word=$(printf '%s\n' "$answer" | sed -n '$p' | jq -r '
@@ -446,7 +486,7 @@ if [[ "$requested" == no ]]; then
 fi
 
 # ---- confirm: root's second check, before 09:59
-if ! confirmed; then
+if [[ -z "$unconfirmed" ]] && ! confirmed; then
   v=$(verdict)
   if [[ "$v" == "green "* ]]; then
     sha="${v#green }"
@@ -468,27 +508,37 @@ if ! confirmed; then
       fi
       if [[ "$look" == refused ]]; then break; fi
       if [[ "$look" == taken ]]; then
-        # The decision must still read green, and the clock, read after the api answered, must be before 09:59.
-        if now_today && (( QD_NY_SOD < DEADLINE )) && [[ "$(verdict)" == "green $sha" ]]; then
-          f="$QD_ARM_DECISIONS/$day.confirm.json"; tmp="$QD_ARM_DECISIONS/.$day.confirm.json.tmp"
-          # shellcheck disable=SC2016
-          if jq -nc --arg d "$day" --arg h "$sha" --argjson t "$QD_NY_EPOCH" '
-              {schema: "quantdesk-infra/arm-confirm@1", ny_date: $d,
-               ts: ($t | strftime("%Y-%m-%dT%H:%M:%S+00:00")), figures_sha256: $h}' > "$tmp" 2>/dev/null \
-              && chmod 0644 "$tmp" 2>/dev/null && mv -f "$tmp" "$f" 2>/dev/null; then
-            sync "$f" "$QD_ARM_DECISIONS" 2>/dev/null || sync 2>/dev/null || true
-            qd_log "$day: the arming is served as taken: confirmed"
-          else
-            rm -f "$tmp" 2>/dev/null || true
-            qd_log "$day: the confirmation file cannot be written"
-          fi
+        # The decision must still read green, every off switch must still be clear, and the clock must be before 09:59,
+        # all read after the api answered; the clock once more when the file is in place, since the host may have
+        # stalled in between. A confirmation that is in place at 09:59:00 or later is taken away again.
+        f="$QD_ARM_DECISIONS/$day.confirm.json"; tmp="$QD_ARM_DECISIONS/.$day.confirm.json.tmp"
+        # shellcheck disable=SC2016
+        if ! now_today || (( QD_NY_SOD >= DEADLINE )); then not_confirmed confirm_too_late
+        elif [[ "$(verdict)" != "green $sha" ]]; then not_confirmed decision_not_green
+        elif ! jq -nc --arg d "$day" --arg h "$sha" --argjson t "$QD_NY_EPOCH" '
+            {schema: "quantdesk-infra/arm-confirm@1", ny_date: $d,
+             ts: ($t | strftime("%Y-%m-%dT%H:%M:%S+00:00")), figures_sha256: $h}' > "$tmp" 2>/dev/null \
+            || ! chmod 0644 "$tmp" 2>/dev/null || [[ -d "$f" ]]; then not_confirmed confirm_unwritable
+        elif stops=$(qd_arm_stops "$day"); [[ "$stops" != clear ]]; then
+          # shellcheck disable=SC2086  # one word each
+          not_confirmed stopped_before_confirm $stops
+        elif ! now_today || (( QD_NY_SOD >= DEADLINE )); then not_confirmed confirm_too_late
+        elif ! mv -f "$tmp" "$f" 2>/dev/null || ! confirmed; then not_confirmed confirm_unwritable
+        elif ! now_today || (( QD_NY_SOD >= DEADLINE )); then
+          rm -f "$f" 2>/dev/null || true
+          not_confirmed confirm_too_late
+          [[ ! -e "$f" && ! -L "$f" ]] || qd_log "$day: the late confirmation could not be taken away"
+        else
+          qd_log "$day: the arming is served as taken: confirmed"
         fi
+        rm -f "$tmp" 2>/dev/null || true
+        sync "$QD_ARM_DECISIONS" 2>/dev/null || sync 2>/dev/null || true
         break
       fi
       pause "$CONFIRM_EVERY" || break
     done
   else
-    qd_log "$day: the decision does not read green any more: no confirmation"
+    not_confirmed decision_not_green
   fi
 fi
 
@@ -534,6 +584,11 @@ case "$night" in
     if confirmed; then finish armed_confirmed; fi
     qd_log "$day: the api serves the arming as taken, and root did not confirm it"
     finish not_established ;;
-  request_refused|not_requested|not_taken|let_go) finish did_not_arm "$night" ;;
+  not_taken|let_go)
+    # not in force any more because root did not confirm it: that, and why, is the reason
+    # shellcheck disable=SC2046,SC2086  # one word each
+    [[ -z "$unconfirmed" ]] || finish did_not_arm $(named $unconfirmed)
+    finish did_not_arm "$night" ;;
+  request_refused|not_requested) finish did_not_arm "$night" ;;
   *) finish not_established ;;
 esac
