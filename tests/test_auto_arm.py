@@ -2714,7 +2714,7 @@ def test_a_yes_the_owner_withdrew_after_the_take_lets_tonight_run(w: World) -> N
     r = w.night()
     assert (w.outcome()["outcome"], w.outcome()["reasons"]) == ("armed_confirmed", [])
     assert w.outcome()["note"] == "the standing yes was withdrawn: tonight still runs, later nights do not"
-    assert w.outcome()["note"] in r.out + r.err
+    assert w.outcome()["note"] in r.out
     assert (r.rc, r.ok, r.fail) == (0, 1, 0) and not r.telegram
 
 
@@ -2818,7 +2818,7 @@ def test_the_real_document_is_read_whole(w: World, which: str, over: Night, outc
         over = {**over, "switch": {**REAL[which]["switch"], "state": "off"}}
     real_state(w, which, **over)
     r = w.night()
-    assert (w.outcome()["outcome"], w.outcome()["reasons"]) == (outcome, reasons) and "characters" not in r.err
+    assert (w.outcome()["outcome"], w.outcome()["reasons"]) == (outcome, reasons) and "characters" not in r.out
 
 
 def test_the_longest_stop_of_the_real_document_is_a_stop_and_none_of_its_words_is_copied(w: World) -> None:
@@ -2826,7 +2826,7 @@ def test_the_longest_stop_of_the_real_document_is_a_stop_and_none_of_its_words_i
     real_state(w, "longest", outcome="taken", switch={**REAL["longest"]["switch"], "state": "off"})
     r = w.night()
     assert w.outcome()["reasons"] == ["stopped_after_take"]
-    assert not re.search("x{8}|Y{8}", r.telegram[0] + json.dumps(w.outcome()) + r.out + r.err)
+    assert not re.search("x{8}|Y{8}", r.telegram[0] + json.dumps(w.outcome()) + r.out)
 
 
 def test_keys_the_host_does_not_know_change_nothing(w: World) -> None:
@@ -2855,7 +2855,7 @@ def test_a_line_too_long_to_take_is_said_and_never_lost_without_a_word(w: World,
         assert w.outcome()["outcome"] == "armed_confirmed"
     else:
         assert w.outcome()["reasons"] == ["state_not_read"] and told_not_known(r) == NOT_READ
-        assert f"{size} characters" in r.out + r.err
+        assert f"{size} characters" in r.out
 
 
 def test_a_refusal_with_every_code_at_once_is_kept_and_told(w: World) -> None:
