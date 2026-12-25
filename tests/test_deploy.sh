@@ -283,6 +283,14 @@ for cmd in "dep console $A" "dep api $B" "$BIN/qd-deploy base"; do
   check "a damaged release file (${cmd##*/}): refused (2), and it says what the file holds and how to write it again" \
     bash -c "test $rc = 2 && grep -q 'compose cannot read $QD_ROOT/releases/api.env.*docker ps --no-trunc.*QD_IMAGE_API=.*tee $QD_ROOT/releases/api.env' '$T/out' && ! grep -q SECRET-TEXT '$T/out'"
 done
+# The image to write back, found with the command it prints: qd-up's line and --allow-non-main's do not count.
+setup; run dep api "$A" >/dev/null; run dep api "$B" --allow-non-main >/dev/null
+export STUB_HEADS="$A=0002:0002,0001 $B=0002:0002,0001"; run "$BIN/qd-rollback" api >/dev/null
+jq -cn --arg r "$REG/quantdesk-api@$C" '{app:"api",action:"allow-non-main",result:"ok",to:$r}, {app:"api",action:"start",result:"ok",to:""}, {app:"console",action:"deploy",result:"ok",to:"other"}' >> "$QD_ROOT/deploy/deploys.jsonl"
+export STUB_CONFIG_FAIL="failed to read $QD_ROOT/releases/api.env: line 1: x"; rc=$(run dep api "$C")
+cure=$(sed -n "s/.*: sudo \(jq -r .* | tail -n 1\)\. .*/\1/p" "$T/out")
+check "a damaged release file: the printed command finds the image of the last deploy or rollback that went well" \
+  test "$rc" = 2 -a -n "$cure" -a "$(bash -c "$cure")" = "$REG/quantdesk-api@$A"
 setup; export STUB_CONFIG_FAIL="some other words"; rc=$(run dep execution "$A")
 check "no file named: refused, with the command that says why" bash -c "test $rc = 2 && grep -q 'docker compose -p qd-execution .*config -q' '$T/out'"
 setup; export STUB_CONFIG_SLOW=1; rc=$(run dep execution "$A")
@@ -308,6 +316,26 @@ check "a good line: base too (0)" test "$rc" = 0
 setup; quiet_line 'x\n'; rc=$(run "$BIN/qd-deploy" base)
 check "a line only the host cannot use does not hold back base, which is not handed it (0)" test "$rc" = 0
 unset STUB_CONFIG_FAIL STUB_CONFIG_OK_FIRST STUB_CONFIG_SLOW
+
+# ---- the scopes file before an api rollback: said, never refused
+scopes() { mkdir -p "$QD_ROOT/api/config"; printf '%s\n' "$1" > "$QD_ROOT/api/config/scopes.json"; }
+same() { export STUB_HEADS="$A=0002:0002,0001 $B=0002:0002,0001"; }     # both images on one schema
+says() { grep -c "$1" "$T/out"; }
+for w in auto_arm arm_taken auto_suspended; do
+  setup; two_releases api; same; scopes "{\"keys\":{\"x\":{\"ingest\":[\"$w\"]}}}"; rc=$(run "$BIN/qd-rollback" api)
+  check "api rollback with $w in the scopes: one warning that names the runbook, before the switch, and it goes on (0)" \
+    test "$rc" = 0 -a "$(says 'warning: .*scopes.json.*503.*rollback-drill.md')" = 1 -a "$(rel api)" = "$REG/quantdesk-api@$A" \
+      -a "$(grep -n 'warning: ' "$T/out" | cut -d: -f1)" -lt "$(grep -n 'rolling api back' "$T/out" | head -1 | cut -d: -f1)"
+done
+setup; two_releases api; same; scopes '{"keys":{"x":{"ingest":["alerts"],"read":["control"]}}}'; rc=$(run "$BIN/qd-rollback" api)
+check "api rollback without those words: no warning" test "$rc" = 0 -a "$(says 'warning: ')" = 0
+setup; two_releases api; same; rc=$(run "$BIN/qd-rollback" api)
+check "api rollback, no scopes file to read: it says so and goes on (0)" test "$rc" = 0 -a "$(says 'warning: cannot read .*scopes.json')" = 1
+setup; two_releases api; same; mkdir -p "$QD_ROOT/api/config/scopes.json"; rc=$(run "$BIN/qd-rollback" api)
+check "api rollback, a folder of that name: it says so and goes on (0)" test "$rc" = 0 -a "$(says 'warning: cannot read .*scopes.json')" = 1
+setup; two_releases execution; scopes '{"keys":{"x":{"ingest":["arm_taken"]}}}'; rc=$(run "$BIN/qd-rollback" execution)
+check "a rollback of another app says nothing about the scopes" test "$rc" = 0 -a "$(says 'warning: ')" = 0
+unset STUB_HEADS
 
 # ---- the override: logged, recorded, paged; the window only ------------------------------------------------------------
 setup; export STUB_NOW="3 1000"; rc=$(run dep execution "$A" --override-window BROKER_API_CHANGE)

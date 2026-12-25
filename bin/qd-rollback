@@ -57,6 +57,17 @@ qd_config_ok "$project" "$app" going-back || exit 2
 # The first change is next: an override of the window is recorded and paged here, not for a command refused above.
 if qd_window_app "$app"; then qd_window_gate "$app" || exit 2; fi
 
+# An older api refuses its whole scopes file for one word it does not know, and then answers 503 to every machine. Said,
+# never refused: this is the way out of a bad release.
+if [[ "$app" == api ]]; then
+  scopes="$QD_ROOT/api/config/scopes.json"; how="(docs/runbooks/rollback-drill.md, \"Scopes before an api rollback\")"
+  if [[ ! -f "$scopes" ]] || ! words=$(cat "$scopes" 2>/dev/null); then
+    qd_log "warning: cannot read $scopes, so see yourself that the older api knows every word in it $how; going on"
+  elif [[ "$words" =~ \"(auto_arm|arm_taken|auto_suspended)\" ]]; then
+    qd_log "warning: $scopes holds auto_arm, arm_taken or auto_suspended. An api from before the automatic arming then answers 503 to every machine: take the words out first $how; going on"
+  fi
+fi
+
 # The previous image is usually still on the host (qd-deploy pulled it before). Use that copy when Docker holds it under
 # exactly this repository and digest, so a rollback does not depend on the registry; otherwise pull it.
 cached_ref() {

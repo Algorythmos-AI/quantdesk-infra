@@ -112,6 +112,31 @@ def test_one_bad_line_makes_compose_refuse_the_whole_project_and_the_file_is_nam
     f = h.setting(BROKEN[what])
     rc, out = h.ok(project)
     assert rc == 1 and f"compose cannot read {f} " in out and f"sudo rm -r {f}" in out and "22:00" not in out
+    assert "no service that is handed it, or depends on one that is, can be created" in out
+
+
+HELD = {"postgres": False, "egress-proxy": False, "cloudflared": True, "console": True, "api": True}
+
+
+@real
+@pytest.mark.parametrize("service", HELD)
+def test_which_service_a_bad_line_holds_back(h: Host, service: str) -> None:
+    """What qd-up counts on, and why `qd-deploy console` and `base` are refused though neither is handed the file: `up
+    --no-deps` still reads the env files of a service's `depends_on` (cloudflared, console, api). The address is no
+    daemon's, so a start that gets past the files ends there."""
+    f = h.setting(BROKEN["an open quote"])
+    args = [str(DOCKER), "compose", "-p", "qd-platform", "-f", str(h.compose / "qd-platform.yaml"), "up", "-d"]
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("COMPOSE_", "DOCKER_"))}
+    r = subprocess.run(
+        [*args, "--no-deps", "--pull", "never", service],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        stdin=subprocess.DEVNULL,
+        env={**env, "DOCKER_HOST": f"unix://{h.tmp}/no-daemon.sock"},
+    )
+    assert r.returncode != 0 and (str(f) in r.stderr) is HELD[service], r.stderr
 
 
 @real
@@ -148,6 +173,8 @@ def test_a_damaged_release_file_is_named_with_its_cure(h: Host) -> None:
     f.write_text('QD_IMAGE_MARKET_DATA="ghcr.io/x/y@sha256:12\n')
     rc, out = h.ok("qd-market-data", "market-data")
     assert rc == 1 and f"compose cannot read {f}" in out and "sha256:12" not in out
+    assert """(.action == "deploy" or .action == "rollback") and .result == "ok") | .to'""" in out
+    assert "no service of qd-market-data can be created" in out
     assert "docker ps --no-trunc" in out and f"'QD_IMAGE_MARKET_DATA=<that image>' | sudo tee {f}" in out
 
 

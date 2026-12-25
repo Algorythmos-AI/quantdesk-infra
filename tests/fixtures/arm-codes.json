@@ -1,6 +1,6 @@
 {
   "quantdesk-api": {
-    "commit": "5633d32",
+    "commit": "3d63f28",
     "codes": [
       "AHEAD_OF_CLOCK",
       "ALREADY_ARMED",
@@ -72,6 +72,7 @@
       "STEP_UP_MISSING",
       "STEP_UP_REFUSED",
       "STEP_UP_REUSED",
+      "STEP_UP_SPENT",
       "STEP_UP_UNAVAILABLE",
       "STOP_SINCE_REQUEST",
       "TAKE_REFUSED",

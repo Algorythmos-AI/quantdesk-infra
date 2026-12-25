@@ -2510,6 +2510,7 @@ OWNERS_ASK = {
     "STOP_SINCE_REQUEST": "the owner's own arm, yes or Clear was overtaken by a stop",
     "KILL_CLEAR_REFUSED": "the owner's own Clear was refused",
     "KILL_CLEAR_FAILED": "the owner's own Clear could not be written",
+    "STEP_UP_SPENT": "second to the two above, or to a stop: the code from the owner's app was used up all the same",
 }
 OWNERS_ASK_USED_IN = {"control.arm", "control._clear_overtaken", "control.kill_clear", "standing.grant"}
 # Where the api makes them, and the one function that may use those places.
