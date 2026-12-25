@@ -157,3 +157,29 @@ of `arm` is compared with the same field of every arm record in execution's jour
 
 The evening command also tolerates a torn last line in execution's or the clone's journal (a write cut short): it
 skips that line and says so. A line that is not JSON anywhere else stops the evening, and nothing is staged.
+
+## What a night the system armed by itself adds
+
+You do nothing different on such a night. The command stages these as well, and research judges the night from them:
+
+| Staged file | Field | What it holds |
+|---|---|---|
+| `execution-evidence.json` | `auto_first_night` | the order service's mark of the first automatic night: `state` and `ts`. `null` when there is no mark yet. `"unreadable"` when there is one that cannot be read, or when its folder cannot be looked into |
+| `execution-evidence.json` | `eod.not_flat` | `true` when the end-of-day run says the night did not end flat, `false` when its code is `OK`, `null` when the run does not say |
+| `execution-evidence.json` | `eod.eod_previous_ran_at` | the time of the newest end-of-day run of an earlier day, a half day's included. `null` when there is none or its file cannot be read |
+| `execution-orders.jsonl` | `qty` | the number of contracts an entry was sent for, on its `sent` row. `null` when it cannot be read, and on every other row |
+| `api-audit.jsonl` | `account_ref` | whose the row is, as a token made for this run only, never the account's label. `null` on a row the api writes with no account, such as a kill |
+
+The first four are staged every evening. The audit rows of a night you armed by hand have the same six fields as before.
+
+Two more things to know when you read the staged files:
+
+- **An earlier night's arm.** The api can record a withdrawal after the night it belongs to. When a withdrawal or a
+  take report names an automatic arm made before this session's span, that arm is staged too, with its grant and
+  whatever ended that grant since. Your own arms from before the span are not.
+- **Pages sent without sound.** They are staged as the ordinary page of the same code. If both kinds were sent for one
+  code and day, and one of them reached no channel, every row of that code and day says `accepted: false`. One page
+  that arrived never hides one that was lost.
+
+A mark that cannot be read does not stop the evening, but research then does not judge the night. The command prints
+a line that says so. An account label of an unexpected shape does stop it, and nothing is staged.
