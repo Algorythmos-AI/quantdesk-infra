@@ -70,7 +70,7 @@ Then from outside the host:
 | What you read | Do |
 |---|---|
 | an app or a base service `not running`, and its secrets folder is missing or older than the boot | `sudo systemctl start qd-secrets.service`, wait for it to end, then `sudo qd-up`: it starts what is not running on the release it already has, and leaves the rest alone (disarmed only) |
-| `qd-up` says that compose cannot read a file | nothing of that project can be created. It names the file and the cure; the owner's quiet hours: `sudo rm -r /srv/quantdesk/owner/quiet-hours.env`. Then `sudo qd-up` again |
+| `qd-up` says that compose cannot read a file | it names the file and the cure. A release file holds back its whole project; the owner's quiet hours hold back execution, market-data, the api, the console and cloudflared, not postgres and the egress proxy; their cure is `sudo rm -r /srv/quantdesk/owner/quiet-hours.env`. Then `sudo qd-up` again |
 | base services not healthy | `sudo qd-deploy base` (outside the window, disarmed) |
 | market-data `degraded` for the calendar after execution is deployed | the start order of [go-live-checklist.md](go-live-checklist.md): restart market-data once execution's `/calendar` answers |
 | `qd-firewall.service` failed | Docker did not start, by design. `journalctl -u qd-firewall`, fix, `sudo systemctl start qd-firewall docker` |

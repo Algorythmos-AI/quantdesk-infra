@@ -13,10 +13,26 @@ session morning at about 09:40 New York, one Telegram message `automatic arming:
 example no standing yes, or a file that is missing). It makes a sound unless that time lies in the quiet hours
 ([quiet-hours.md](quiet-hours.md)). Nothing was armed and nothing has to be done. On a day without a session there is
 no message. A session morning without it means that the night armed, or that the server did not run: the outside check
-tells the two apart, so it is made before the standing yes is given.
+tells the two apart, so it is made before the standing yes is given. A third case: Telegram did not accept the message.
+Then the unit fails and `qd-alert@` pages it, and the outside check, once it is named, gets `/fail`.
 
 Paper account only. The host never arms anything: it decides whether the night is green, starts the requester's own
 container once, confirms, and tells the outcome. The api and execution check the night again on their side.
+
+## The order of the one install (the same in auto-arm.md and quiet-hours.md)
+
+The owner's steps, one at a time, while disarmed and flat. "Step" below is a step of "The install, in this order".
+
+1. [quiet-hours.md](quiet-hours.md), part A; and the secret: "Before the checkout".
+2. The checkout, the install, the render: step 2.
+3. The key id, and the render again: step 3.
+4. The look at execution's **new** digest: [quiet-hours.md](quiet-hours.md), "Before part B".
+5. **Only when it printed `yes`:** B1 to B3. Otherwise go on without the setting, and leave out B4 and B5 too.
+6. The deploys: execution, then the api, then market-data if it has a new digest: step 4.
+7. The scopes, and their look: step 5.
+8. With the setting: B4 and B5.
+9. [quiet-hours.md](quiet-hours.md), part C.
+10. The arming check's name: step 6. Then "A drill, on a day without a session". The standing yes last.
 
 ## The night, New York time
 
@@ -155,28 +171,79 @@ not know, and answers 503 to every machine: the order service, market-data, the 
 before this release does not know `auto_arm`, `arm_taken` and `auto_suspended`.
 
 1. "Before the checkout" has passed.
-2. The checkout, `sudo /srv/quantdesk/infra/bin/qd-install-units` (the checkout's own copy: the installed one is the
-   previous release's), then `sudo systemctl start qd-secrets.service` and a look at its result.
-3. The same key under the id `auto-arm` in `qd-api-ingest-keys`, then the render again. The id alone may go in early: a
-   key without an entry in the scopes is refused, and nothing else changes. **No scopes yet.**
-4. `sudo qd-deploy execution sha256:<new digest>`, and when it has passed `sudo qd-deploy api sha256:<new digest>`. Both have
-   the decisions folder only once their container is created again, and only a **new** digest does that: `already runs
-   ...; nothing to do` (exit 0) means that the container is the old one, without the folder.
+2. The checkout, then the install and the render. **Untried.**
+
+   ```
+   sudo /srv/quantdesk/infra/bin/qd-install-units
+   ```
+
+   (The checkout's own copy: the installed one is the previous release's.) *Pass:* it ends with exit 0 (`echo $?` prints
+   `0`). Then:
+
+   ```
+   sudo systemctl start qd-secrets.service
+   systemctl show -p Result qd-secrets.service
+   sudo ls -ln /run/quantdesk/secrets/execution/qd_auto_arm_key
+   ```
+
+   *Pass:* `Result=success`, then one line that begins with `-r--------` and names the owner `10020`. `No such file or
+   directory`: the secret has no version yet; add its value (`gcp/project-bootstrap.md`, section 4) and render again.
+3. The same key under the id `auto-arm` in the api's key map, then the render again: [routine-ingest.md](routine-ingest.md),
+   steps 5 and 7, with these changes. **Untried.**
+
+   - **Step 5:** generate no key. In Cloud Shell, instead of the line `read -rs -p "routine key ...`:
+     `k_rt=$(gcloud secrets versions access latest --secret=qd-execution-auto-arm-key)`. It prints nothing. In the
+     commands `{routine: $ENV.RT}` becomes `{"auto-arm": $ENV.RT}`, and `(.routine | type == "string")` becomes
+     `(.["auto-arm"] | type == "string")`. *Pass:* the list of ids after equals the one before plus `auto-arm`.
+   - **Step 7:** `has("routine")` becomes `has("auto-arm")`, and **leave out its last two lines, the restart of the api**
+     and the look after it: step 4 below creates the api again. *Pass:* `map ok`.
+
+   The id alone may go in early: a key without an entry in the scopes is refused, and nothing else changes. **No scopes
+   yet.**
+4. The deploys, one after the other, each only when the one before has passed. **Untried.**
+
+   ```
+   sudo qd-deploy execution sha256:<new digest>
+   sudo qd-deploy api sha256:<new digest>
+   ```
+
+   *Pass:* `execution now runs <new digest>`, then `api now runs <new digest>`. Both have the decisions folder only once
+   their container is created again, and only a **new** digest does that: `already runs ...; nothing to do` (exit 0) means
+   that the container is the old one, without the folder. Then market-data the same way, if it has a new digest.
 5. The scopes, only when step 4 ended with `api now runs <new digest>`. In `/srv/quantdesk/api/config/scopes.json`: a new
    entry `auto-arm` with `control` `["auto_arm"]` and `read` `["control"]`, nothing else; and in the entry of the order
    service (`gateway-1`) the two `ingest` words `arm_taken` and `auto_suspended` beside those it has. Without them no
-   take is noted and no night is ever armed. The api's `config/scopes.example.json` of the same commit shows both. Edit a
-   copy and put it in place in one move, as [routine-ingest.md](routine-ingest.md), step 6, does. The api reads the file
-   again by itself. Then look at once. **Untried.**
+   take is noted and no night is ever armed. The api's `config/scopes.example.json` of the same commit shows both. This
+   makes a copy, checks it and puts it in place in one move; the old file is kept. Run it once: a second run would keep the
+   new file as the old one. **Untried.**
+
+   ```
+   d=/srv/quantdesk/api/config
+   sudo cp -p "$d/scopes.json" "$d/scopes.json.before-auto-arm"
+   sudo jq '.keys["auto-arm"] = {"control": ["auto_arm"], "read": ["control"]} | .keys["gateway-1"].ingest |= (. + (["arm_taken","auto_suspended"] - .))' "$d/scopes.json" | sudo tee "$d/.scopes.new" >/dev/null
+   sudo jq -e '(.keys["auto-arm"] == {"control": ["auto_arm"], "read": ["control"]}) and (["arm_taken","auto_suspended"] - .keys["gateway-1"].ingest == [])' "$d/.scopes.new" && sudo chown 10010:10010 "$d/.scopes.new" && sudo chmod 0600 "$d/.scopes.new" && sudo mv -f "$d/.scopes.new" "$d/scopes.json"
+   ```
+
+   *Pass:* `true`. Anything else, or nothing: `scopes.json` was not touched; `sudo rm -f "$d/.scopes.new"`, and stop.
+   **The way back:** `sudo mv -f "$d/scopes.json.before-auto-arm" "$d/scopes.json"`.
+
+   The api reads the file again by itself. Then look at once. **Untried.**
 
    ```
    sleep 90; sudo docker compose -p qd-platform logs --no-log-prefix --since 80s api | grep -E 'scopes_unavailable|KEY_SCOPE|auto_suspended'
    ```
 
    *Pass:* one or two lines with `auto_suspended` and the outcome `stored` (the order service sends that report every
-   minute), and none with `scopes_unavailable` or `KEY_SCOPE`. `scopes_unavailable`: put the old file back at once.
+   minute), and none with `scopes_unavailable` or `KEY_SCOPE`. `scopes_unavailable`: the way back above, at once.
    `KEY_SCOPE`: a word is missing at the key it names. **Nothing printed proves nothing:** no machine asked in that time; look again.
-6. `/etc/quantdesk/auto-arm` with the outside check's name. The standing yes last.
+6. The outside check's name ("The outside check: its name is a setting" says how to make the check first). **Untried.**
+
+   ```
+   printf 'QD_AUTO_ARM_CHECK=%s\n' '<slug>' | sudo install -m 0644 /dev/stdin /etc/quantdesk/auto-arm
+   sudo cat /etc/quantdesk/auto-arm
+   ```
+
+   *Pass:* exactly one line, with the check's slug. Then the drill below. The standing yes last.
 
 **Going back to an older api:** take the entry `auto-arm` and the two `ingest` words out of the scopes first
 ([rollback-drill.md](rollback-drill.md), "Scopes before an api rollback").
@@ -224,7 +291,9 @@ switch.
 
 - The next install (`sudo /srv/quantdesk/infra/bin/qd-install-units`) of a checkout that has the timer switches it on again. To keep it off, disable it again
   after the install.
-- **Going back to an older checkout: disable the timer FIRST.** `qd-install-units` does not remove a unit of
+- **Going back to an older checkout: FIRST, while flat, disable both timers that it does not have:**
+  `sudo systemctl disable --now qd-auto-arm.timer qd-trade-watch.timer` (then pause the checks of both on the website;
+  [quiet-hours.md](quiet-hours.md), "The undo"). **Untried.** `qd-install-units` does not remove a unit of
   `systemd/` that the older checkout does not have: the timer would stay on with a program that no longer fits the
   older `qd-lib.sh`. If it was forgotten, the unit is skipped every weekday (`ConditionPathExists` on the program in
   the checkout): nothing runs and nothing pages, but the outside check alarms on the silence. After the disable the

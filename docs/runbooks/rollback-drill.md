@@ -102,7 +102,8 @@ against the scopes it knows, and refuses the whole file on one it does not know:
 console's reads) is then refused until the file is fixed. The `metrics` scope is new with the api release that
 serves `GET /metrics`; the field `control` with `auto_arm`, and the `ingest` words `arm_taken` and `auto_suspended`, are new
 with the one that has the automatic paper arming ([auto-arm.md](auto-arm.md)): before going back behind that one, take the
-entry `auto-arm` and those two words out, all three at once. Before rolling the api back to a release without it, remove `"metrics"` from every key's
+entry `auto-arm` and those two words out, all three at once. `qd-rollback api` says so in one warning line when the file
+holds one of the three, and goes on. Before rolling the api back to a release without `metrics`, remove `"metrics"` from every key's
 `read` list (`sudoedit`); put it back after going forward again. Add it in the first place only once that api release
 runs.
 

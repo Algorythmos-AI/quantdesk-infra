@@ -6,6 +6,21 @@ morning. Outside the quiet hours nothing changes.
 
 No command on this page has been run on the server yet. Each is marked **untried** until its first run is recorded.
 
+## The order of the one install (the same in auto-arm.md and quiet-hours.md)
+
+The owner's steps, one at a time, while disarmed and flat. "Step" below is a step of [auto-arm.md](auto-arm.md), "The install, in this order".
+
+1. Part A; and the secret: [auto-arm.md](auto-arm.md), "Before the checkout".
+2. The checkout, the install, the render: step 2.
+3. The key id, and the render again: step 3.
+4. The look at execution's **new** digest: "Before part B".
+5. **Only when it printed `yes`:** B1 to B3. Otherwise go on without the setting, and leave out B4 and B5 too.
+6. The deploys: execution, then the api, then market-data if it has a new digest: step 4.
+7. The scopes, and their look: step 5.
+8. With the setting: B4 and B5.
+9. Part C.
+10. The arming check's name: step 6. Then [auto-arm.md](auto-arm.md), "A drill, on a day without a session". The standing yes last.
+
 ## What the host does
 
 **The setting** is one line in one file the owner writes, `/srv/quantdesk/owner/quiet-hours.env`:
@@ -26,16 +41,17 @@ compose does, and hands them what it made of it. So a wrong line does one of thr
 |---|---|---|
 | has quotes around the value, a comment behind it, `export` before it, a blank at the end, Windows line ends, or stands there twice | rings at every page; `qd-status` says `NOT USABLE` | compose cleans the value, so an app created with it **keeps the quiet hours** |
 | has a wrong value (no zone, hours that do not exist, start and end swapped) | the same | are handed the wrong value, and ring at every page |
-| has an open quote, is broken after the hours, holds `${`, or a folder has the file's name | the same | compose refuses the **whole project**: none of its services can be created, and none of its jobs starts. What runs already runs on |
+| has an open quote, is broken after the hours, holds `${`, or a folder has the file's name | the same | compose cannot create an app that is handed the file, nor one that depends on such an app (**the console and cloudflared**, through the api), and none of their jobs starts. Postgres and the egress proxy can be created. What runs already runs on |
 
 `qd-deploy`, `qd-rollback` and `qd-deploy base` therefore ask first, before they stop or change anything. They refuse with
-exit 2 and name the file when compose cannot read the configuration. The service that runs is left alone. `qd-deploy` of
+exit 2 and name the file when compose cannot read the configuration. The service that runs is left alone. That holds for `base` and the console too, though neither is handed the file: compose
+reads it for every service they depend on, and a failed switch would end with the running console stopped. `qd-deploy` of
 the api, execution or market-data refuses also when only the host cannot use the line. `qd-rollback` then says so and goes
 on: it is the way out of a bad release, and other quiet hours are the smaller harm.
 
 **After a reboot** Docker starts the containers it had, whatever the line says. One that is missing is made by
-`sudo qd-up`, and with a line of the third kind it cannot be: `qd-up` names the file, starts the services of the other
-projects and ends with exit 1. A job asks nothing: with such a line it fails, and that is paged. So check the line right after it is
+`sudo qd-up`. With a line of the third kind it still starts postgres and the egress proxy, the order service's way to the
+broker, and the apps that are not handed the file; for each of the others it names the file, and it ends with exit 1. A job asks nothing: with such a line it fails, and that is paged. So check the line right after it is
 written (step B2), and **when `qd-status` says `NOT USABLE`, repair or remove the file before any deploy or reboot.**
 
 The one file reaches the host's pages at every page; and as an environment file execution's service and its jobs, the
@@ -319,8 +335,9 @@ is, it can wait until the morning.
 ## The undo
 
 - **Going back to an older checkout of this repository: FIRST, while flat,** `sudo systemctl disable --now
-  qd-trade-watch.timer`, **then** pause `qd-trade-open` on the website, then the checkout and its own install. **Untried.**
-  `qd-install-units` of an older checkout does not take away a unit it does not know: the timer would stay on. The unit is
+  qd-auto-arm.timer qd-trade-watch.timer`, **then** pause `qd-trade-open` and the arming's check, if it is made, on the
+  website, then the checkout and its own install. **Untried.**
+  `qd-install-units` of an older checkout does not take away a unit it does not know: both timers would stay on. The watch is
   then skipped and the check rings on the silence if its last word was "start". And at the next checkout of a newer
   release, until its install, the new program stands beside the older `qd-lib.sh`: it refuses to run, sends nothing, and `qd-trade-watch failed`
   is paged once an hour. So go from a checkout to its install without a stop in between.
