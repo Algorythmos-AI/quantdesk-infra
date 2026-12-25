@@ -652,8 +652,8 @@ standing yes.
   broker's price is old and low while the real bid is fine, a healthy trade can be sold at its stop. How the broker
   sets that price, and how often it moves, is not checked (see "Not checked by anyone"). The other way, using the
   broker's price only when a poll has no bid at all, is a change of a registered rule and needs its own record.
-- **n. Four readings of his rules, not answered by him yet.** They are put to him in the list of later limits and used
-  as written unless he strikes one. (1) A night whose confirmation is late or missing only did not arm, by analogy with
+- **n. Four readings of his rules, not answered by him yet.** Merging this page does not accept them: he
+  answers each one before the standing yes. The code is built as written here. (1) A night whose confirmation is late or missing only did not arm, by analogy with
   a red check (D-035, item 3); the next night is checked afresh. Cost: a fault that shows only as a late confirmation
   costs one night after another, each with its message. (2) A real fault or a kill switches the system off also when
   nothing is armed. Cost: a fault at the weekend or after the close ends the automatic nights until he switches on
