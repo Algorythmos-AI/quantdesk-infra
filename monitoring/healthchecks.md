@@ -75,6 +75,7 @@ final heads (2026-11-29; market-data's three from `ec1c2d2`, 2026-12-05; `qd-mar
 | `qd-restore-test` | `qd-restore-test` (host) | `0 12 * * 6` | 3 h | the backups could not be read back: fix before the next session |
 | `qd-disk` | `qd-disk-check` (host), every 15 min: the free space of the filesystem that holds `/srv/quantdesk`; 15 GiB (`QD_DISK_MIN_GB`, in GiB) or more pings, less (or a `df` that cannot be read) pings `/fail` and the unit fails, which pages through `qd-alert@` | period 15 min (Simple) | 20 min | **under 15 GiB free on the data disk, or the check cannot run.** `sudo qd-status` shows the free space and the size of the market-data tape; [../docs/runbooks/incident.md](../docs/runbooks/incident.md), "disk low" |
 | `qd-trade-open` (**not created yet**: the owner's step, [../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md) part A; the project is full, so one check must go or be changed, proposed `qd-drill`) | `qd-trade-watch` (host), twice a minute, all week: `/start` while a trade is open or it cannot be told and the order service is alive and can speak; a success ping once flat, then hourly; nothing when the order service is dead, cannot speak or is in a restart loop, and not flat | period 365 days (Simple): silence while flat never pages | 5 min, counted from the last `/start` | **a trade is open and the server or the order service went silent** |
+| the automatic arming's (**not created yet**: the owner chooses the name and writes it into `/etc/quantdesk/auto-arm`, [../docs/runbooks/auto-arm.md](../docs/runbooks/auto-arm.md); the project is full, so another check must go first) | `qd-auto-arm` (host), when the night ends: a success ping when it armed, when the day has no session, and when "did not arm" was told and accepted; `/fail` when it is not known whether it armed, when a message was not accepted, or when the run ended without an outcome | `40 9 * * 1-5` | 25 min | the night's automatic arming did not run, or its message did not go out |
 | `qd-drill` | the owner, by hand | period 1 min (Simple) | 1 min | the P1 drill ("the dead-man page fires"); paused afterwards |
 
 ### `qd-execution`: the fit rule (once execution #41 is released)
@@ -144,7 +145,7 @@ process that dies, sends nothing, so both checks page after their grace.
 **Since the owner's decision of 2026-12-25 only `qd-trade-open` keeps Pushover**, and `qd-api-desk-watch` until
 the lead says otherwise ([../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md), "Later"; it says `POSITION_UNPROTECTED`, and `SNAPSHOT_STALE` while a trade is
 held; it also fails while armed and flat, which is no danger). With a trade open and the order service silent or dead,
-the host pages 300 to 330 s after its last life sign and `qd-trade-open` rings at most 360 s after it; one that lives but
+the host pages 300 to 330 s after its last life sign (30 to 60 s after it can no longer be read at all) and `qd-trade-open` rings at most 360 s after it; one that lives but
 sees no broker and cannot send its alarms (the egress proxy is dead) is treated alike, within 400 s; with the whole
 server dead it rings at most 300 s later, and healthchecks.io's own delay comes on top. Not covered: the whole server dead within 30 s of the first order after being
 flat, and `POSITION_UNPROTECTED`, which is the order service's own alarm

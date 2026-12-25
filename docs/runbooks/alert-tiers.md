@@ -72,7 +72,7 @@ others'). When an app adds, removes or re-prioritises a page, its row changes he
 | `options bot did not finish its day` | `qd-clone-turnup`, 16:30 (13:30 on a half day, and again at 16:30) | URGENT | Alpaca app: any open position and its stop; then `journalctl -u qd-options-clone-session` |
 | `options bot may have left a trade open` | `qd-clone-turnup`, 16:30 (13:30 on a half day) | URGENT | Alpaca app: is the position open, and does it have its stop? The bot has ended and manages nothing; it had a trade open, or could not tell |
 | `options bot check could not run` (the journal or the New York time cannot be read), `qd-clone-turnup failed` | `qd-clone-turnup`, `qd-alert@` | URGENT | `journalctl -u qd-clone-turnup` and `journalctl -u qd-options-clone-session`: is the bot up? |
-| `the order service is down and a trade may be open` | `qd-trade-watch`, after 5 minutes without a life sign, once an hour | URGENT, **rings at night** | Alpaca app: is a position open, and does it have its stop? Then [kill-and-flatten.md](kill-and-flatten.md), section 3 |
+| `the order service is down and a trade may be open`, `the order service starts again and again and a trade may be open`, `the order service cannot be heard and a trade may be open` | `qd-trade-watch`, once an hour: after 5 minutes without a life sign or at the second look that finds none it can read; at the third start within 10 minutes; after 5 minutes without the broker and without a way out for its alarms | URGENT, **rings at night** | Alpaca app: is a position open, and does it have its stop? Then [kill-and-flatten.md](kill-and-flatten.md), section 3 |
 | `<app> is down: deploy and rollback both failed` | `qd-deploy` | URGENT; for execution **rings at night** unless flat | `sudo qd-status`; anything open at the broker: [kill-and-flatten.md](kill-and-flatten.md) |
 | `<app> is down: rollback failed` | `qd-rollback` | URGENT; for execution **rings at night** unless flat | the same |
 | `base services unhealthy after deploy` | `qd-deploy base` | URGENT | `sudo qd-status`, section "base services" |
@@ -91,6 +91,8 @@ others'). When an app adds, removes or re-prioritises a page, its row changes he
 | `deploy of a build that is not the release` | `qd-deploy --allow-non-main` (execution, market-data, api) | WARN | confirm it was you; return to the `:main` digest at the next release |
 | `Pushover did not accept a page`, `Telegram did not accept a page` (D-031 rule 4) | `qd_page_sure` (`qd-alert@`, `qd-deploy`, `qd-rollback`) and `qd-md-live`, on the channel that took the page, at most once a New York day per failed channel | WARN | until it is fixed, pages may reach you on one channel only. Check the provider (Pushover: app token and user key still valid; Telegram: the bot not blocked), then `sudo qd-status`, section "paging" |
 | `secrets rendered after a failed try` | `qd-secrets-after` | WARN | `sudo qd-status`, then `sudo qd-up` ([reboot.md](reboot.md), section 5) |
+| `automatic arming: did not arm` | `qd-auto-arm`, once a session, from 09:40 New York (NOTICE, Telegram only, no sound in the quiet hours) | WARN | read the reasons in it; nothing was armed. Expected every session morning until all of [auto-arm.md](auto-arm.md), "The install, in this order", is done |
+| `automatic arming: not known` | `qd-auto-arm`, once a session, by 10:03 New York (the same) | WARN | the console's Live page: is it armed? If that is not wanted, disarm there. Then the day's files, as the message says |
 | `root kill state <n> set on the host` | `qd-kill` | WARN | confirm it was you; [kill-and-flatten.md](kill-and-flatten.md), "After any kill" |
 | `root kill cleared on the host` | `qd-kill` | WARN | confirm it was you; name it in the incident (no api audit row is written) |
 | `deploy of <app> finished`, `rollback of <app> finished`, `deploy of base finished` | `qd-deploy`, `qd-rollback` | NOTICE | nothing: the session that started it ended and the run finished (best effort; a failure pages its own row) |
@@ -127,6 +129,7 @@ they ring as their tier says.
 | `qd-backup`, `qd-restore-test` | WARN | fix before the next session ([backup-restore.md](backup-restore.md)) |
 | `qd-options-clone-session` | URGENT | the options bot is absent (its own page says how), or the turn-up check did not run: `journalctl -u qd-clone-turnup`, then `journalctl -u qd-options-clone-session` |
 | `qd-execution-expiry-sweep`, `qd-execution-eod-reconcile` (created when their jobs leave `jobs/parked/`) | URGENT | the sweep or the reconcile did not run: [incident.md](incident.md), the row for it |
+| the automatic arming's own check (**not created yet**; the name in `/etc/quantdesk/auto-arm`, [auto-arm.md](auto-arm.md)) | WARN | the night did not end as a run should, or never ran: the console's Live page: is it armed? Then `journalctl -u qd-auto-arm` |
 | `qd-drill` | none | the owner's own drill; paused afterwards |
 
 ## Pages sent by the apps
@@ -163,6 +166,7 @@ says so, and it stays URGENT until the owner decides (the last section).
 | `TRADE_SYNC_FAILED` (or the cause's own code, below) | one trade could not be brought up to date this poll | watch for a repeat; execution's log for the trade and the cause | WARN |
 | `LEASE_LOST` | armed, and execution does not hold the one-writer lease (kept in Postgres) | `sudo qd-status`: Postgres healthy? A second execution running? Never two writers | |
 | `BROKER_UNREACHABLE`, `BROKER_VIEW_STALE` | no fresh broker view for over a minute; stops already at the broker stand | Alpaca app: positions and their stops; then the egress proxy's log | |
+| `CANNOT_CLOSE` (from the release that knows the quiet hours; in them the two codes above make no sound, and this one rings) | for 5 minutes a trade was held and no sale could have been sent: no lease, or no view of the broker | Alpaca app: the position and its stop; [kill-and-flatten.md](kill-and-flatten.md), section 3, if it must be closed now | |
 | `BROKER_RATE_LIMITED` | the broker answered 429 | [shared-login.md](shared-login.md), "429s" | |
 | `BROKER_ACK_TERMS_DIFFER`, `DUPLICATE_TERMS_DIFFER` | the broker answered an order with terms other than those sent; the leg is unknown | Alpaca app: the open orders; [incident.md](incident.md) section 1 | |
 | `BROKER_REJECTED_ENTRY_<class>` | the broker refused an entry (buying power, a 422, ...) | nothing now; entries go on; read the class in the log before the next session | WARN |

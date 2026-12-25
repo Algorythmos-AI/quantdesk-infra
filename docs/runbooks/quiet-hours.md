@@ -29,9 +29,14 @@ compose does, and hands them what it made of it. So a wrong line does one of thr
 | has an open quote, is broken after the hours, holds `${`, or a folder has the file's name | the same | compose refuses the **whole project**: none of its services can be created, and none of its jobs starts. What runs already runs on |
 
 `qd-deploy`, `qd-rollback` and `qd-deploy base` therefore ask first, before they stop or change anything. They refuse with
-exit 2 and name the file when compose cannot read the configuration, and, for the api, execution and market-data, also
-when the host cannot use the line. The service that runs is left alone. A job asks nothing: with a line of the third kind
-it fails, and that is paged. So check the line right after it is written (step B2).
+exit 2 and name the file when compose cannot read the configuration. The service that runs is left alone. `qd-deploy` of
+the api, execution or market-data refuses also when only the host cannot use the line. `qd-rollback` then says so and goes
+on: it is the way out of a bad release, and other quiet hours are the smaller harm.
+
+**After a reboot** Docker starts the containers it had, whatever the line says. One that is missing is made by
+`sudo qd-up`, and with a line of the third kind it cannot be: `qd-up` names the file, starts the services of the other
+projects and ends with exit 1. A job asks nothing: with such a line it fails, and that is paged. So check the line right after it is
+written (step B2), and **when `qd-status` says `NOT USABLE`, repair or remove the file before any deploy or reboot.**
 
 The one file reaches the host's pages at every page; and as an environment file execution's service and its jobs, the
 api's `api` and `job` services, and market-data's service and jobs. **A service keeps the value it was started with**:
@@ -44,12 +49,15 @@ and as often as before, at Pushover's priority -1 and with Telegram's `disable_n
 said by three programs: `qd-deploy` and `qd-rollback` when execution did not come back (or the run stopped part-way),
 and `qd-trade-watch`, in three cases:
 
-- no life sign for 5 minutes;
+- no life sign for 5 minutes, or none that can be read (missing, torn, or of a time still to come) at two looks in a row;
 - a life sign, but **it cannot speak** for 5 minutes: it does not see the broker AND its own alarms do not leave the server;
 - it was started three times within 10 minutes (a restart loop).
 
-A broker outage alone does not ring from the host: the order service sees it and says it itself. A failed job, the bot,
-the database or a disk is not danger: the stop rests at the broker and the order service closes its trades.
+A broker outage alone does not ring from the host: that is the order service's own alarm. In the quiet hours it says so
+**without sound** at first (`BROKER_UNREACHABLE`, `BROKER_VIEW_STALE`), and rings when it could not have sold for 5
+minutes while a trade is held (`CANNOT_CLOSE`). A release that knows the quiet hours but not `CANNOT_CLOSE` would never
+ring for it: the look before part B is for that. A failed job, the bot, the database or a disk is not danger: the stop
+rests at the broker and the order service closes its trades.
 
 **Is a trade open?** is read from what the order service last wrote on the data volume (`qd_trade_state`):
 
@@ -85,7 +93,8 @@ Counted from the programs and tested with their clocks; healthchecks.io's own de
 | What dies | Who tells | After |
 |---|---|---|
 | the order service is silent or dead, the server lives | the host's own page (`qd-trade-watch`, rings) | 300 to 330 s after its last life sign |
-| the same | the check: the last `start` is sent at most 60 s after the last life sign, then the grace runs | at most 360 s after its last life sign |
+| the order service's life sign is missing or cannot be read | the host's own page, at the second such look in a row | 30 to 60 s after it became so |
+| the order service is silent or dead, the server lives | the check: the last `start` is sent at most 60 s after the last life sign, then the grace runs | at most 360 s after its last life sign |
 | the egress proxy is gone: the order service lives, sees no broker, and neither its alarms nor the api's can leave | the host's own page, which does not use the proxy. The order service says after 9 to 10 s that it does not see the broker (measured on the real one), and the next look counts from there | 310 to 345 s after the proxy died |
 | the same | the check: no `start` from that look on | at most 340 s after |
 | the proxy answers, but lets nothing out (503) | the host's own page, once the order service's first urgent page was lost: raised after about 30 s, lost after about 90 s (measured). It counts from when that page was raised | at most 400 s after |
@@ -125,8 +134,12 @@ than 5 minutes rings, and should.
 - The order service sees the broker and only its alarms do not leave: it can still protect and close. The outside check
   `qd-api-page-lost` and the api's silence tell of it.
 - healthchecks.io, or the server's way to it, is down for 5 minutes while a trade is open: it rings for nothing.
-- A release of execution that does not write `flat-view.json` yet: nothing is ever "flat", so an order service that is
-  down for 5 minutes rings at any time.
+- A release of execution that does not write `flat-view.json` yet: "not known" never ends and nothing is ever "flat". So an
+  order service that is down for 5 minutes rings at any time, and so do three starts of it within 10 minutes, **also on
+  the day of the install and although nothing is open**. Look in the broker's app; if nothing is open, there is nothing to do.
+- The watch itself stands still for more than 150 seconds (the server is overloaded or was paused) while the proxy answers
+  but lets nothing out (503): what happened before the gap no longer counts. If the order service lost its urgent page
+  before that, the host rings only when the next one is lost; the silent check rings if the gap is longer than its grace.
 - A position opened by hand in the broker's app while the order service is down.
 - market-data's own alarms, until its release knows the setting.
 
@@ -154,6 +167,23 @@ Do the next step only when the last one passed. Flat, nothing armed, outside the
    *Pass:* the chat shows the crossed-out bell.
 5. **Email.** Check that the phone's sleep mode does not let the mail app through.
    *Pass:* the mail app is not in the list of allowed apps.
+
+### Before part B: does the order service ring when it cannot close?
+
+**The setting only together with an order service that has `CANNOT_CLOSE`.** Without it a broker outage in the quiet hours,
+with a trade open, would make no sound at all. This asks the image itself, before it is deployed. It pulls the image if
+it is not there, has no network, no key and no folder, and is gone afterwards. `<digest>` is the one execution's deploy
+will be given. **Untried.**
+
+```
+sudo docker run --rm --network none --entrypoint python ghcr.io/algorythmos-ai/quantdesk-execution@sha256:<digest> -I -c 'from quantdesk_execution import quiet; from quantdesk_execution.risk import trade_watch; print("yes" if trade_watch.CANNOT_CLOSE in quiet.RINGS else "no")'
+```
+
+*Pass:* `yes`. `ImportError`: that release knows no quiet hours and rings at every page, or it knows them and not this
+code; `AttributeError` or `no`: it knows them and not this code. In each of these cases stop: do not write the setting. If it is
+there already, take it away before that image is deployed: `sudo rm -r /srv/quantdesk/owner/quiet-hours.env`.
+
+The same look belongs before **every** later deploy or rollback of execution to another image, as long as the setting stands.
 
 ### B. The setting (server)
 
@@ -191,8 +221,12 @@ Do the next step only when the last one passed. Flat, nothing armed, outside the
    ```
 
    *Pass:* `quiet hours  set; now: with sound` by day (`now: quiet` inside the hours). `NOT USABLE` or `none`: every
-   page of the host rings; take the file away as in step 2 and go back to step 1.
-4. After the apps' containers were created again by their release, see that they hold it. **Untried.** Once for each:
+   page of the host rings; take the file away as in step 2 and go back to step 1. **`NOT USABLE` means: repair or remove the file
+   before any deploy and before any reboot.** Until then `qd-deploy` refuses, and after a reboot a missing service may not
+   come back.
+4. After the apps' containers were created again by their release, see that they hold it. Only a deploy of a **new** digest
+   creates them again: with the digest that already runs, `qd-deploy` says `already runs ...; nothing to do` (exit 0) and
+   the container keeps what it was started with. **Untried.** Once for each:
 
    ```
    sudo docker compose -p qd-execution exec execution printenv QD_QUIET_HOURS
@@ -243,13 +277,18 @@ part C.
 
    *Pass:* one line with a next run less than a minute away, and on the website `qd-trade-open` is green with a last
    ping of today.
-2. The ring itself, phone on silent and in sleep mode. **Untried.**
+2. The ring itself, phone on silent and in sleep mode. Only when the first look above passed and nothing is open: without
+   `flat-view.json` the watch sends `start` twice a minute, each moves the check's clock, and it **can never ring**. **Untried.**
 
    ```
    sudo qd-hc-ping qd-trade-open start
    ```
 
-   *Pass:* it prints nothing, and 5 to 7 minutes later the phone rings through sleep mode. If it does not ring, look at
+   It prints nothing, **and that proves nothing**: it prints nothing and ends with exit 0 also when the ping key is
+   missing or the ping did not arrive. So look at the website now: the check's newest ping is a "start" of this minute.
+   If it is not, stop.
+
+   *Pass:* that "start", and 5 to 7 minutes later the phone rings through sleep mode. If it does not ring, look at
    the check's pings: a success ping may have come in between (the hourly one). Then do this step once more. A second
    silence is a failed test: do not arm.
 3. **Always, also when step 2 did not ring or you stop here.** Acknowledge the page in Pushover if one came, then bring the
@@ -260,11 +299,12 @@ part C.
    sudo qd-hc-ping qd-trade-open
    ```
 
-   *Pass:* the check is green again, and nothing makes a sound.
+   *Pass:* on the website the check is green again with a ping of this minute (the command itself prints nothing either
+   way), and nothing makes a sound.
 
 ### Later, only on the lead's word: Pushover off on `qd-api-desk-watch`
 
-Not part of this install. Two conditions: the release in which the host rings for an order service that cannot speak is
+Not part of this install, and not before the order service that writes `flat-view.json` runs. Two conditions: the release in which the host rings for an order service that cannot speak is
 live, and the ring of step C2 has been heard once.
 
 On the website switch Pushover off on `qd-api-desk-watch`, and leave Telegram and email on.
@@ -276,6 +316,12 @@ is, it can wait until the morning.
 
 ## The undo
 
+- **Going back to an older checkout of this repository: FIRST, while flat,** `sudo systemctl disable --now
+  qd-trade-watch.timer`, **then** pause `qd-trade-open` on the website, then the checkout and its own install. **Untried.**
+  `qd-install-units` of an older checkout does not take away a unit it does not know: the timer would stay on. The unit is
+  then skipped and the check rings on the silence if its last word was "start". And at the next checkout of a newer
+  release, until its install, the new program stands beside the older `qd-lib.sh`: it refuses to run, sends nothing, and `qd-trade-watch failed`
+  is paged once an hour. So go from a checkout to its install without a stop in between.
 - **The quiet hours:** `sudo rm /srv/quantdesk/owner/quiet-hours.env`. **Untried.** The host rings again from the next page
   on; an app rings again once its container is created again.
 - **The check**, only while flat: `sudo systemctl disable --now qd-trade-watch.timer`, then pause `qd-trade-open` on the

@@ -8,6 +8,13 @@ provide", below). Until both are there, every night this unit runs ends "did not
 or the outside check is missing, a night is red: no request, one message at normal priority with the reasons, exit 0,
 no page.
 
+**What the owner sees until everything is in place:** the install switches the timer on, so from the next session on, every
+session morning at about 09:40 New York, one Telegram message `automatic arming: did not arm`, with what is missing (for
+example no standing yes, or a file that is missing). It makes a sound unless that time lies in the quiet hours
+([quiet-hours.md](quiet-hours.md)). Nothing was armed and nothing has to be done. On a day without a session there is
+no message. A session morning without it means that the night armed, or that the server did not run: the outside check
+tells the two apart, so it is made before the standing yes is given.
+
 Paper account only. The host never arms anything: it decides whether the night is green, starts the requester's own
 container once, confirms, and tells the outcome. The api and execution check the night again on their side.
 
@@ -143,12 +150,34 @@ container cannot start, and that night does not arm. The command does not show w
 
 ## The install, in this order
 
+**The scopes come after the new api, never before.** The api refuses its whole scopes file when it holds one word it does
+not know, and answers 503 to every machine: the order service, market-data, the bot and the console. The api that runs
+before this release does not know `auto_arm`, `arm_taken` and `auto_suspended`.
+
 1. "Before the checkout" has passed.
-2. The checkout, `sudo qd-install-units`, then `sudo systemctl start qd-secrets.service` and a look at its result.
-3. The same key under the id `auto-arm` in `qd-api-ingest-keys`, and in the api's scopes `auto-arm` with control
-   `auto_arm` and read `control`. Nothing else.
-4. api and execution recreated by their next deploy: only then do they have the decisions folder.
-5. `/etc/quantdesk/auto-arm` with the outside check's name. The standing yes last.
+2. The checkout, `sudo /srv/quantdesk/infra/bin/qd-install-units` (the checkout's own copy: the installed one is the
+   previous release's), then `sudo systemctl start qd-secrets.service` and a look at its result.
+3. The same key under the id `auto-arm` in `qd-api-ingest-keys`, then the render again. The id alone may go in early: a
+   key without an entry in the scopes is refused, and nothing else changes. **No scopes yet.**
+4. `sudo qd-deploy execution sha256:<new digest>`, and when it has passed `sudo qd-deploy api sha256:<new digest>`. Both have
+   the decisions folder only once their container is created again, and only a **new** digest does that: `already runs
+   ...; nothing to do` (exit 0) means that the container is the old one, without the folder.
+5. The scopes, only when step 4 ended with `api now runs <new digest>`. In `/srv/quantdesk/api/config/scopes.json`: a new
+   entry `auto-arm` with `control` `["auto_arm"]` and `read` `["control"]`, nothing else; and in the entry of the order
+   service (`gateway-1`) the two `ingest` words `arm_taken` and `auto_suspended` beside those it has. Without them no
+   take is noted and no night is ever armed. The api's `config/scopes.example.json` of the same commit shows both. Edit a
+   copy and put it in place in one move, as [routine-ingest.md](routine-ingest.md), step 6, does. The api reads the file
+   again by itself. Then look at once. **Untried.**
+
+   ```
+   sleep 60; sudo docker compose -p qd-platform logs --since 1m api | grep -c -i scopes_unavailable
+   ```
+
+   *Pass:* `0`. Any other number: put the old file back at once.
+6. `/etc/quantdesk/auto-arm` with the outside check's name. The standing yes last.
+
+**Going back to an older api:** take the entry `auto-arm` and the two `ingest` words out of the scopes first
+([rollback-drill.md](rollback-drill.md), "Scopes before an api rollback").
 
 The timer is new, so installing it starts nothing: it first runs at the next weekday 09:40 New York. A timer that was
 stopped by hand and is enabled again may run its service at once; for this one, outside 09:40 to 09:54 on a session
@@ -191,7 +220,7 @@ and no confirmation mean no automatic arming. Everything else goes on working. A
 paused by the owner: it alarms on the silence. This does not end an arming already given: that is `disarm` or the kill
 switch.
 
-- The next `qd-install-units` of a checkout that has the timer switches it on again. To keep it off, disable it again
+- The next install (`sudo /srv/quantdesk/infra/bin/qd-install-units`) of a checkout that has the timer switches it on again. To keep it off, disable it again
   after the install.
 - **Going back to an older checkout: disable the timer FIRST.** `qd-install-units` does not remove a unit of
   `systemd/` that the older checkout does not have: the timer would stay on with a program that no longer fits the
@@ -244,7 +273,8 @@ Nothing here invents the other side; each item is red, or the outcome not establ
   `judged`}, `switch` {`state`: `on`, `off`, `suspended` or `not_known`; `ended_by`: null or an object}, and `outcome` as the api gives it (`taken`, `did_not_arm`, `pending`): without it an arming taken and let
   go again before 09:59 is told as "arming not taken by 09:59". **`granted_at` is needed for the host's marker to end** (below): without it
   the marker stays, and every night stays red, until the owner removes the file. **Without `switch` no night is ever
-  `armed_confirmed`**: execution's release with it goes on before this unit is enabled. Unknown keys are ignored. A line
+  `armed_confirmed`**. The install switches this unit on before that release is there; until then every night is red and
+  says so ("The install, in this order"). Unknown keys are ignored. A line
   of more than 2,000 characters is not read, and the log says how long it was; the longest real one has under 700.
 - **The api**: reads the day's decision itself; serves the state above, where `judged` is true only once it has applied
   its 09:59 rule to tonight's arming (kept because execution reported it taken, or withdrawn); hashes the grant's six
