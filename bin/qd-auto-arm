@@ -31,8 +31,8 @@
 #   closed_day        the calendar has no session today
 #   did_not_arm       with its reasons: the decision's red items, or the window passed, the request refused, the arming
 #                     not taken by 09:59, or taken and let go again before the check, ... ONE message goes to the
-#                     owner's phone, at normal priority (NOTICE: Telegram, with its sound, no Pushover): fixed words for
-#                     each reason, the codes a refusal gave, and no symbol, price, account or host name. A mark is
+#                     owner's phone, at normal priority (NOTICE: Telegram only; silent in the owner's quiet hours, with
+#                     its sound outside them): fixed words for each reason, the codes a refusal gave, and no symbol, price, account or host name. A mark is
 #                     written before it is handed to the pager, so it is never sent twice.
 #   not_established   none of the three could be shown (the api not readable after 09:59, its switch not known, or
 #                     serving as taken an arming root did not confirm). ONE message says "not known" and why; it does not

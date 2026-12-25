@@ -96,6 +96,9 @@ if [[ "$*" == "+%F %H%M%S %Z %s" && "${TZ:-}" == America/New_York ]]; then
   echo "${n% *} ${zone:-${n##* }} $t"
   exit 0
 fi
+if [[ "$*" == "+%H%M" ]]; then  # the quiet hours: the same clock, in the zone the program asks for
+  t=$(cat "$STUB_STATE/clock"); /bin/date -d "@$t" "$1" 2>/dev/null || exec /bin/date -r "$t" "$1"; exit
+fi
 exec "$STUB_SHARED/date" "$@"
 """
 SLEEP = """#!/usr/bin/env bash
@@ -2905,6 +2908,31 @@ def test_a_refusal_with_every_code_at_once_is_kept_and_told(w: World) -> None:
 
 
 # ---- the message and the ping
+
+
+@pytest.mark.parametrize(
+    ("setting", "silent"),
+    [
+        ("09:00-18:00 America/New_York", True),
+        ("22:00-07:00 America/New_York", False),
+        ("18:00-09:00 America/New_York", False),  # longer than twelve hours: no quiet hours
+        ("09:00-18:00", False),
+    ],
+)
+@pytest.mark.parametrize("what", ["did not arm", "not known"])
+def test_the_nights_message_makes_no_sound_in_the_owners_quiet_hours(
+    w: World, what: str, setting: str, silent: bool
+) -> None:
+    """No night's outcome is danger: nothing of it is a trade that is open and cannot be protected."""
+    w.put("owner/quiet-hours.env", f"QD_QUIET_HOURS={setting}\n")
+    if what == "did not arm":
+        w.put(BLOCK, "{}")
+    else:
+        green_night(w)
+        w.state("late", text="")
+    r = w.night()
+    assert len(r.telegram) == 1 and what in r.telegram[0] and not r.pushover
+    assert r.telegram[0].endswith(f"silent={str(silent).lower()}")
 
 
 def test_a_message_the_pager_did_not_take_fails_the_ping_and_the_unit(w: World) -> None:
