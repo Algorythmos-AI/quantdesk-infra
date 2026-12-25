@@ -67,9 +67,12 @@ and its answer is written into the Decision above. Each is the drafter's reading
 2. *Settled 25 Dec 2026: a first night with no trade. The owner's answer is in item 7.*
 3. *Settled 25 Dec 2026: a night that only failed to arm. The owner's answer is in item 3.*
 4. *Settled 25 Dec 2026: "ready" and the date, and a missed Monday. The owner's answer is in item 9.*
-5. **The limits of the design's section "Open for the owner".** Its lines f, h and k need his answer; the others are
-   defaults he may strike. The design (pull request 185) is merged **before** this record, with those answers in it,
-   so that "as that section stands in the commit he merges" names one text.
+5. **The limits of the design's section "Open for the owner".** Its lines f, h and k carry his answers of 25 Dec 2026.
+   His answer to line f was replaced the same day by his second answer, "Yes, build the rule": when the database fails
+   while a trade is open, the order service closes the trade itself, by a rule that is a must-hold item of the design;
+   he is not woken and closes nothing by hand at night. The other lines are defaults he may strike. The design (pull
+   request 185) is merged **before** this record, with those answers in it, so that "as that section stands in the
+   commit he merges" names one text.
 
 ## Rules this record changes
 
@@ -140,8 +143,8 @@ On the live account every one of these stands as written.
   reading. The first pull request of the chain names this record.
 - **To build first,** each in its own reviewed pull request: the owner's route for the standing yes; the nightly
   decision on the host; the one arming request with its own key; the take, the confirmation, the durable stop and the
-  one-trade limit in the order service; the "did not arm" message and one alarm from outside the host; the scoring
-  record's amendment and the scorer's part.
+  one-trade limit in the order service; the order service's rule for a database that fails while a trade is open; the
+  "did not arm" message and one alarm from outside the host; the scoring record's amendment and the scorer's part.
 - **To prove first:** the must-hold items of the design (its section 4), by the proof plan of its section 9. Item 9
   of this record holds the system off until they are proven.
 - **The owner's own steps:** accept this record; merge each pull request; create the new arming key and its scope;
