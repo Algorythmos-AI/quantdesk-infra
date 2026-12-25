@@ -879,7 +879,9 @@ def test_no_reconcile_result_at_all_writes_the_hosts_marker(w: World) -> None:
     assert w.decide().rc == 3
     assert host_marker(w) == {"code": "NO_RECONCILE_RESULT", "ts": iso(w.now), "of": PREV}
     assert stat.S_IMODE((w.srv / HOST_MARKER).stat().st_mode) == 0o644
-    assert sorted(p.name for p in (w.srv / "auto-arm").iterdir()) == ["decisions", "suspended"], "no temporary file"
+    assert sorted(p.name for p in (w.srv / "auto-arm").iterdir()) == ["decisions", "requester", "suspended"], (
+        "no temporary file"
+    )
     ev = w.decision()["evidence"]["not_suspended"]
     assert (ev["value"], ev["execution"], ev["host"]) == ("present", "absent", "present")
 
