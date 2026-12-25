@@ -1,0 +1,17 @@
+[Unit]
+Description=QuantDesk: the night's automatic paper arming (decide, request once, confirm, one outcome)
+# After the 09:30 turn-up check, when that one is still running; the decision reads the bot's two facts again itself.
+# Wants, not Requires: a missing piece must make the decision red and be told, not keep the unit from starting.
+Wants=docker.service network-online.target time-sync.target
+After=docker.service network-online.target time-sync.target qd-secrets.service qd-clone-turnup.service
+OnFailure=qd-alert@%n.service
+
+[Service]
+Type=oneshot
+Environment=TZ=UTC
+ExecStart=/usr/local/sbin/qd-auto-arm
+# However the run ended (killed, timed out, crashed): a night left without an outcome is a fail ping.
+ExecStopPost=-/usr/local/sbin/qd-auto-arm stopped
+# 09:40:00 to the last outcome read at 10:02:00 is 1320 s; that read (65 s at worst), the message and the ping (10 s)
+# end by 10:03:15. Nothing starts the unit again by itself: it is never restarted, and its timer is not Persistent.
+TimeoutStartSec=1500
