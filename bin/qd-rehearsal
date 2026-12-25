@@ -649,21 +649,59 @@ if [[ -f "$new/clone-decisions.jsonl" ]]; then src clone-decisions.jsonl "$decis
 pg=$(qd_compose qd-platform ps -q postgres 2>/dev/null </dev/null | head -1 || true)
 exec_kid="${QD_EXECUTION_KEY_ID:-gateway-1}"
 [[ "$exec_kid" =~ ^[a-z0-9][a-z0-9_.-]{0,63}$ && "$exec_kid" != access ]] || qd_die "QD_EXECUTION_KEY_ID is not a key id: nothing staged"
-audit_sql="SELECT json_build_object('action', action, 'ts', ts,
-  'actor_kind', CASE WHEN payload::json ->> 'via' = 'access' AND actor <> 'execution' THEN 'owner'
+auto_kid="${QD_AUTO_ARM_KEY_ID:-auto-arm}"
+[[ "$auto_kid" =~ ^[a-z0-9][a-z0-9_.-]{0,63}$ && "$auto_kid" != access && "$auto_kid" != "$exec_kid" ]] \
+  || qd_die "QD_AUTO_ARM_KEY_ID is not a key id of its own: nothing staged"
+# A night the api armed by itself (an arm by its actor auto.standing in the span, D-035's automatic paper arming) also
+# needs: the owner's standing grant that the arm names, even from days before; every later row that could have ended
+# it (a newer grant, a revoke, a disarm, a kill, a kill cleared); the attempt; execution's word that it took the arm;
+# and a withdrawal. Each row of such a night then also carries its number in the chain (seq), the grant an arm names
+# (grant_seq), the arm a take or a withdrawal names (arm_seq) and whether it was taken. `auto` is a row of the api's own
+# automatic actor, sent by the requester's key ($QD_AUTO_ARM_KEY_ID, default auto-arm, as compose/qd-execution.yaml
+# names it) or, for a withdrawal, by nobody. On every other night the rows and their six fields are as they always were.
+# A kill made on the host with qd-kill writes no audit row, so it is not among them.
+in_span="ts::timestamptz > '$prev_close'::timestamptz AND ts::timestamptz <= '$day_close'::timestamptz"
+six="'action', action, 'ts', ts,
+  'actor_kind', CASE WHEN actor = 'auto.standing' THEN
+                       CASE WHEN action = 'auto_withdrawn' THEN 'auto'
+                            WHEN action IN ('arm', 'auto_attempt', 'auto_refused')
+                             AND payload::json ->> 'via' = '$auto_kid' THEN 'auto'
+                            ELSE 'unknown' END
+                     WHEN payload::json ->> 'via' = 'access' AND actor <> 'execution' THEN 'owner'
                      WHEN payload::json ->> 'via' = '$exec_kid' AND actor = 'execution' THEN 'execution'
+                     WHEN payload::json ->> 'via' = '$exec_kid' AND actor = '$exec_kid' AND action = 'arm_taken' THEN 'execution'
                      ELSE 'unknown' END,
   'reason', CASE WHEN action = 'disarm' THEN coalesce(payload::json #>> '{record,reason_code}', payload::json ->> 'reason_code') END,
   'issued_at', CASE WHEN action = 'arm' THEN payload::json #>> '{record,issued_at}'
                     WHEN action = 'disarm' THEN payload::json #>> '{record,ts}' END,
-  'env', CASE WHEN action = 'arm' THEN payload::json #>> '{record,env}' END)
-  FROM audit WHERE action IN ('arm', 'disarm')
-    AND ts::timestamptz > '$prev_close'::timestamptz AND ts::timestamptz <= '$day_close'::timestamptz ORDER BY seq"
+  'env', CASE WHEN action IN ('arm', 'standing_grant') THEN payload::json #>> '{record,env}' END"
+audit_sql="WITH auto AS (SELECT count(*) AS arms, min((payload::json #>> '{auto,grant_seq}')::bigint) AS grant_seq
+    FROM audit WHERE action = 'arm' AND actor = 'auto.standing' AND $in_span)
+SELECT CASE WHEN auto.arms = 0 THEN json_build_object($six) ELSE json_build_object($six,
+  'seq', seq,
+  'grant_seq', CASE WHEN action = 'arm' THEN payload::json #> '{auto,grant_seq}' END,
+  'arm_seq', CASE WHEN action IN ('arm_taken', 'auto_withdrawn') THEN payload::json #> '{arm_seq}' END,
+  'taken', CASE WHEN action = 'arm_taken' THEN payload::json #> '{record,taken}' END) END
+  FROM audit, auto WHERE (action IN ('arm', 'disarm') AND $in_span)
+    OR (auto.arms > 0 AND $in_span
+        AND action IN ('kill', 'kill_clear', 'standing_grant', 'standing_revoke', 'auto_attempt', 'auto_refused',
+                       'auto_withdrawn', 'arm_taken'))
+    OR (auto.arms > 0 AND seq >= auto.grant_seq AND ts::timestamptz <= '$prev_close'::timestamptz
+        AND action IN ('standing_grant', 'standing_revoke', 'disarm', 'kill', 'kill_clear')) ORDER BY seq"
 if ! [[ "$prev_close" =~ $iso_re && "$day_close" =~ $iso_re ]]; then
   qd_log "the staged calendar has no previous session or no close for $day: no api-audit.jsonl"
 elif [[ -n "$pg" ]] && rows=$(docker exec "$pg" psql -U qd_admin -d quantdesk -At -v ON_ERROR_STOP=1 -c "$audit_sql" </dev/null 2>/dev/null); then
-  printf '%s\n' "$rows" | { grep . || true; } | jq -c 'if type == "object" and (keys == ["action", "actor_kind", "env", "issued_at", "reason", "ts"])
+  printf '%s\n' "$rows" | { grep . || true; } | jq -c 'def whole: type == "number" and . >= 0 and . == floor;
+      if type == "object" and (keys == ["action", "actor_kind", "env", "issued_at", "reason", "ts"])
         and (.action == "arm" or .action == "disarm") and (.actor_kind | IN("owner", "execution", "unknown"))
+      then .
+      elif type == "object" and (keys == ["action", "actor_kind", "arm_seq", "env", "grant_seq", "issued_at", "reason",
+                                          "seq", "taken", "ts"])
+        and (.action | IN("arm", "disarm", "kill", "kill_clear", "standing_grant", "standing_revoke", "auto_attempt",
+                          "auto_refused", "auto_withdrawn", "arm_taken"))
+        and (.actor_kind | IN("owner", "execution", "auto", "unknown")) and (.seq | whole)
+        and (.grant_seq == null or (.grant_seq | whole)) and (.arm_seq == null or (.arm_seq | whole))
+        and (.taken | IN(null, true, false))
       then . else error("odd") end' > "$new/api-audit.jsonl" 2>/dev/null \
     || qd_die "the api's audit rows are not in the expected shape: nothing staged"
   src api-audit.jsonl "api audit"
