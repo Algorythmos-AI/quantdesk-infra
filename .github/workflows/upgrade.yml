@@ -1,0 +1,19 @@
+name: bot-monday
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  bot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CLONE_OLD: 7672b80ea2ae05c6898d563cbed5ed0857f0520d
+      CLONE_NEW: 18d781b65b0441285326058fe6f10907bea6543d
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+      - run: bash upgrade/bot.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: looks-bot, path: looks-bot}

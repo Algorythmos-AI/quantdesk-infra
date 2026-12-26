@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Stands in front of docker while CUT is set: the power goes off at one named moment of a deploy. Passes all else on.
+real=/usr/bin/docker
+off() { local p; for p in $(pgrep -f '/usr/local/sbin/qd-(deploy|rollback)'); do kill -9 "$p" 2>/dev/null; done; pkill -9 -f 'timeout .*docker' 2>/dev/null; }
+case "${CUT:-}:$*" in
+  pull:pull*) echo "CUT: during the pull" >&2; off; exit 137 ;;
+  before:compose*" up "*) echo "CUT: the release file is written, the container not yet touched" >&2; off; exit 137 ;;
+  during:compose*" up "*) echo "CUT: while the container is being changed" >&2; setsid "$real" "$@" >/dev/null 2>&1 </dev/null & c=$!; sleep "${CUT_S:-4}"; off; kill -9 "$c" 2>/dev/null; pkill -9 -f 'docker-compose compose|compose .* up ' ; exit 137 ;;
+esac
+exec "$real" "$@"
