@@ -4,7 +4,7 @@
 # deploys, the qd-* timers and the age of the rendered secrets. Reads only;
 # prints no secret value.
 #
-#   sudo qd-status
+#   sudo qd-status [--no-tape]     --no-tape: do not measure the tape (qd-report: a full read of it every run)
 set -uo pipefail
 QD_PROG=qd-status
 # shellcheck source=bin/qd-lib.sh
@@ -48,7 +48,9 @@ else
   echo "data disk:    UNREADABLE (df $QD_ROOT gave no answer)"
 fi
 tape="$QD_ROOT/market-data/tape"
-if [[ -d "$tape" ]]; then
+if [[ "${1:-}" == --no-tape ]]; then
+  echo "tape:         not measured"
+elif [[ -d "$tape" ]]; then
   tape_kb=$(du -sk "$tape" 2>/dev/null | awk 'NR == 1 && $1 ~ /^[0-9]+$/ {print $1}')
   if [[ -n "$tape_kb" ]]; then
     printf 'tape:         %s GiB in %s\n' "$(qd_kb_as_gb "$tape_kb")" "$tape"
@@ -119,6 +121,7 @@ unset tg_token tg_chat
   missing)   echo "pushover   OFF: no Pushover pair in $QD_PAGING (render secrets after this release); Telegram pages alone" ;;
   *)         echo "pushover   OFF: MALFORMED value (not 30 letters and digits; a stray character?); Telegram pages alone" ;;
 esac
+echo "quiet hours  $(qd_quiet_text)"
 for f in "$QD_RUN"/alert/channel-failed.*; do
   [[ -e "$f" ]] || continue
   n="${f##*/channel-failed.}"

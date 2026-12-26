@@ -1,0 +1,11 @@
+[Unit]
+Description=QuantDesk: the host report every 10 minutes, when the owner has turned it on
+
+[Timer]
+# By the clock, not from the last run: a run the condition skips would leave OnUnitActiveSec with nothing to count from.
+OnCalendar=*:03/10
+AccuracySec=30s
+Unit=qd-report.service
+
+[Install]
+WantedBy=timers.target

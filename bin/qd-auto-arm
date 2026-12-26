@@ -1,0 +1,813 @@
+#!/usr/bin/env bash
+# The night's automatic arming, host side: the ONE program of qd-auto-arm.service (its timer: 09:40 New York, Monday to
+# Friday). Run as root, it does the night's steps in order and ends with exactly one outcome. It never arms anything
+# itself and holds no key of the api: the arm request is made by the requester's own container, with its own key, and
+# the api and execution each check the night again on their side.
+#
+#   09:40:00  decide            qd-arm-decide measures the host and writes the day's decision (root's folder, read-only
+#                               to every other account). Closed day: no decision, outcome closed_day. Red: outcome
+#                               did_not_arm, told at once.
+#   09:47:00  look once more    the decision is measured again and replaces the first, so the request rides on a
+#                               decision about a minute old (skipped when the first look was at 09:46:00 or later).
+#   09:48:05  request, once     only on a decision that reads back green and is at most five minutes old, and only
+#                               from 09:48:05 to 09:54:00 by the clock read again right before (the api takes it 09:48
+#                               to 09:55). A mark for the day is
+#                               written to the data disk and synced BEFORE the requester starts; with the mark there no
+#                               request is ever started again that day, whatever is restarted or rebooted. No mark, no
+#                               request. After 09:54:00 nothing is requested: "did not arm".
+#   to 09:58:30  confirm        root's second check. The api's state is asked every 30 s; once it serves tonight's arming
+#                               as taken by execution, under the standing yes and the figures of the decision, and the
+#                               decision still reads green, the day's confirmation file is written beside the decision.
+#                               Never at or after 09:59:00. Execution holds every entry until it reads that file.
+#   09:59:30  outcome           read from the api AFTER its 09:59 deadline, never taken from the requester's answer: the
+#                               api withdraws an arming execution did not report taken by 09:59. Only a state that is
+#                               today's, answered after 09:59:00 and says the deadline was judged counts; asked again
+#                               every 15 s until 10:02:00.
+#
+# The outcome, exactly one ($QD_ROOT/auto-arm/state/<day>.outcome):
+#   armed_confirmed   the api serves the arming as armed and taken after 09:59, its switch is on, the order service left
+#                     no "suspended" marker, AND root's confirmation was written in time. A yes the owner withdrew after
+#                     the take does not end the night by rule: confirmed too, with a note that later nights do not run.
+#   closed_day        the calendar has no session today
+#   did_not_arm       with its reasons: the decision's red items, or the window passed, the request refused, the arming
+#                     not taken by 09:59, or taken and let go again before the check, ... ONE message goes to the
+#                     owner's phone, at normal priority (NOTICE: Telegram only; silent in the owner's quiet hours, with
+#                     its sound outside them): fixed words for each reason, the codes a refusal gave, and no symbol, price, account or host name. A mark is
+#                     written before it is handed to the pager, so it is never sent twice.
+#   not_established   none of the three could be shown (the api not readable after 09:59, its switch not known, or
+#                     serving as taken an arming root did not confirm). ONE message says "not known" and why; it does not
+#                     claim that the night armed or did not. The unit fails.
+#
+# The outside dead-man check gets the success ping only for armed_confirmed, for closed_day, and for did_not_arm whose
+# message the pager accepted. Every other end gets the fail ping, and a run that died gets it from ExecStopPost
+# (`qd-auto-arm stopped`); a host that is down gives silence. The check's NAME is a setting, not a new check of this
+# repo: the line QD_AUTO_ARM_CHECK=<slug> in the root-owned file `auto-arm` beside the paging file. Without a valid
+# name there is no ping and the unit fails (qd-alert@ pages a failed unit). Exit 0 only when the success ping was due
+# and healthchecks.io took it, with one exception for a host that is not set up yet: with no `auto-arm` file at all, a closed
+# day, and a did_not_arm whose message was accepted, end with exit 0 too (ping "not_set_up"). Installed before the api,
+# the order service and the owner's yes are there, a night is one message and no page. An arming is never quiet that way.
+#
+# One run at a time: the whole run holds one lock (qd_arm_alone), taken before anything is read or removed. A second run
+# does nothing, sends nothing, writes nothing and ends with exit 0, and `stopped` says nothing while a run holds the lock.
+# Another holder makes no outcome (qd-arm-decide started by hand, or what a killed run left behind): the night waits for
+# it, until 09:45:00 or, started later, for one minute, so that the second look and the request still fit. Is the lock
+# still held then, the night ends with an outcome and its message, not in silence.
+#
+# A red decision is final for the night: started again, the unit reads it and does not measure again. No argument but
+# `stopped`, no switch, and no setting from the environment.
+set -uo pipefail
+QD_PROG=qd-auto-arm
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+umask 077
+case "$#:${1:-}" in
+  0:) mode=night ;;
+  1:stopped) mode=stopped ;;
+  *) qd_die "usage: qd-auto-arm [stopped]" ;;
+esac
+[[ "$(id -u)" -eq 0 ]] || qd_die "run as root"
+
+# Seconds since New York's midnight.
+SLOT=$(( 9 * 3600 + 40 * 60 ))               # 09:40:00  the timer's time; before it the unit does nothing
+LOCK_LAST=$(( 9 * 3600 + 45 * 60 ))          # 09:45:00  no longer wait for the lock ...
+LOCK_WAIT=60                                 # ... but this long at least, for a run that starts later
+LOOK=$(( 9 * 3600 + 47 * 60 ))               # 09:47:00  the second look
+LOOK_ENOUGH=$(( 9 * 3600 + 46 * 60 ))        # 09:46:00  a first look from here on needs no second
+REQUEST_FROM=$(( 9 * 3600 + 48 * 60 + 5 ))   # 09:48:05  never earlier: the api's window opens at 09:48:00
+REQUEST_LAST=$(( 9 * 3600 + 54 * 60 ))       # 09:54:00  the last start: the requester has a minute before 09:55
+CONFIRM_LAST=$(( 9 * 3600 + 58 * 60 + 30 ))  # 09:58:30  the last look that may confirm
+DEADLINE=$(( 9 * 3600 + 59 * 60 ))           # 09:59:00  no confirmation from here on; the api judges the night
+OUTCOME_FROM=$(( 9 * 3600 + 59 * 60 + 30 ))  # 09:59:30  the first outcome read
+GIVE_UP=$(( 10 * 3600 + 2 * 60 ))            # 10:02:00  the last outcome read
+CONFIRM_EVERY=30
+DECISION_MAX_AGE_S=300                       # the request rides on a decision no older than this (usually 65 s)
+OUTCOME_EVERY=15
+
+# ---- the outside check's name: a setting in a root-owned file, read when a ping is due
+CHECK=""
+setting="$(dirname "$QD_PAGING")/auto-arm"
+check_name() {
+  local f="$setting" line
+  CHECK=""
+  [[ -f "$f" && ! -L "$f" && -r "$f" ]] || return 1
+  line=$(sed -n 's/^QD_AUTO_ARM_CHECK=//p' "$f" 2>/dev/null | sed -n '$p') || return 1
+  [[ "$line" =~ ^qd-[a-z0-9-]{1,60}$ ]] || return 1
+  CHECK="$line"
+}
+
+# ---- what the day has on disk
+# outcome_ping: prints the ping word of a valid outcome file of today, and fails when there is none.
+outcome_ping() {
+  local f="$QD_ARM_STATE/$day.outcome"
+  [[ -f "$f" && ! -L "$f" ]] || return 1
+  # shellcheck disable=SC2016
+  qd_json_one "$f" '
+    if type == "object" and .schema == "quantdesk-infra/arm-outcome@1" and .ny_date == $d
+       and (.outcome | IN("armed_confirmed", "closed_day", "did_not_arm", "not_established"))
+    then (.ping | if type == "string" then . else "none" end) else error("no outcome") end' --arg d "$day"
+}
+
+# verdict: reads today's decision back. Prints "green <figures sha256>", "red <items...>" or "unreadable". Green needs
+# the known schema, today's date, exactly the items of QD_ARM_ITEMS, every one of them exactly true, and the hash.
+verdict() {
+  local f="$QD_ARM_DECISIONS/$day.json" out
+  if [[ -L "$QD_ARM_DIR" || -L "$QD_ARM_DECISIONS" || -L "$f" || ! -f "$f" ]]; then echo unreadable; return; fi
+  # shellcheck disable=SC2016
+  out=$(qd_json_one "$f" '
+    ($names | split(" ")) as $n
+    | if type == "object" and .schema == "quantdesk-infra/arm-decision@1" and .ny_date == $d
+         and (.items | type) == "object" and (.items | keys) == ($n | sort) and all(.items[]; type == "boolean")
+      then [$n[] as $k | select(.items[$k] != true) | $k] as $red
+        | if ($red | length) == 0 and .green == true and (.figures_sha256 | type) == "string"
+             and (.figures_sha256 | test("^[0-9a-f]{64}$"))
+             and (.session_kind | IN("full", "half")) and (.session_close | type) == "string"
+          then "green " + .figures_sha256
+          elif ($red | length) > 0 and .green == false then "red " + ($red | join(" "))
+          else "unreadable" end
+      else "unreadable" end' --arg d "$day" --arg names "$QD_ARM_ITEMS") || out=""
+  case "$out" in "green "*|"red "*) echo "$out" ;; *) echo unreadable ;; esac
+}
+
+# confirmed: today's confirmation file is there, is today's, and was not judged no confirmation (not_confirmed).
+confirmed() {
+  local f="$QD_ARM_DECISIONS/$day.confirm.json"
+  [[ -z "$unconfirmed" ]] || return 1
+  [[ -f "$f" && ! -L "$f" ]] || return 1
+  # shellcheck disable=SC2016
+  [[ "$(qd_json_one "$f" 'type == "object" and .schema == "quantdesk-infra/arm-confirm@1" and .ny_date == $d
+    and (.figures_sha256 | type) == "string"' --arg d "$day")" == true ]]
+}
+
+# not_confirmed <reason> [<item>=<word>...]: the arming was, or may have been, taken, and root does not confirm it. Final
+# for the night, and kept in a mark beside the night's others: the api later serves such an arming as let go, and only
+# this says why. The same words are read back after a restart (unconfirmed_kept).
+unconfirmed=""
+UNCONFIRMED_RE='^(stopped_before_confirm|confirm_unwritable|confirm_too_late|confirm_answer_old|decision_not_green)( [a-z_]+=[a-z_]+(:[a-z_]+)?)*$'
+not_confirmed() {
+  local f="$QD_ARM_STATE/$day.unconfirmed"
+  unconfirmed="$*"
+  if ! ( set -o noclobber; printf '%s\n' "$unconfirmed" > "$f" ) 2>/dev/null; then
+    qd_log "$day: the reason for no confirmation cannot be written down"
+  fi
+  sync "$f" "$QD_ARM_STATE" 2>/dev/null || sync 2>/dev/null || true
+  qd_log "$day: no confirmation: $unconfirmed"
+}
+unconfirmed_kept() {
+  local f="$QD_ARM_STATE/$day.unconfirmed"
+  [[ -e "$f" || -L "$f" ]] || return 0
+  [[ -f "$f" && ! -L "$f" ]] && unconfirmed=$(sed -n 1p "$f" 2>/dev/null)
+  [[ "$unconfirmed" =~ $UNCONFIRMED_RE ]] || unconfirmed=decision_not_green
+}
+# named <reason> [<item>=<word>...]: prints the reason and its items, without their words.
+named() { local x; for x in "$@"; do printf '%s ' "${x%%=*}"; done; }
+
+# now_today: the New York time, read again. Fails when it cannot be read or the day is no longer the run's day.
+now_today() { qd_ny_now && [[ "$QD_NY_DAY" == "$day" ]]; }
+
+# pause <seconds>: a sleep that does not hold the night's lock when this run is killed.
+pause() { sleep "$1" 7>&-; }
+
+# wait_until <seconds of the day>: fails when the time is lost on the way. The time is read again after every sleep.
+wait_until() {
+  local left
+  while :; do
+    now_today || return 1
+    left=$(( $1 - QD_NY_SOD ))
+    (( left > 0 )) || return 0
+    pause "$left" || return 1
+  done
+}
+
+# ---- the one message
+# item_words <item> <the value the decision measured> [<which of its two sources>]: what the owner is told for a red
+# item. The words are for what was MEASURED: "in force", "not flat", "do not match" only for a value that says so;
+# missing, old or not readable is said as that. A value without words of its own is "not known", never a claim.
+item_words() {
+  case "$1 ${2:-} ${3:-}" in
+    "session_today unreadable "*) echo "market calendar not readable" ;;
+    "session_today over "*) echo "today's session is over" ;;
+    "previous_reconcile_ok not_ok "*) echo "previous session's reconcile not OK" ;;
+    "previous_reconcile_ok before_close "*) echo "previous session's reconcile not OK (it ran before the close)" ;;
+    "previous_reconcile_ok missing "*) echo "previous session's reconcile result missing" ;;
+    "previous_reconcile_ok unreadable "*) echo "previous session's reconcile result not readable" ;;
+    "no_reconcile_block present "*) echo "reconcile block present" ;;
+    "no_reconcile_block unreadable "*) echo "reconcile block not readable" ;;
+    "no_latch in_force unprotected") echo "a latch in force: a position was not protected" ;;
+    "no_latch in_force stop_slippage") echo "a latch in force: stops filled too far away" ;;
+    "no_latch in_force engine_silent") echo "a latch in force: the bot was silent with a trade open" ;;
+    "no_latch in_force exit_not_flat") echo "a latch in force: an exit did not close its trade" ;;
+    "no_latch in_force sell_refused") echo "a latch in force: the broker refused a sell again and again" ;;
+    "no_latch in_force held_past_close") echo "a latch in force: a position was held past the close" ;;
+    "no_latch in_force blind_exits") echo "a latch in force: two trades sold without a price in one day" ;;
+    "no_latch in_force database_lost") echo "a latch in force: the database was lost" ;;
+    "no_latch in_force unknown") echo "a latch in force that this server has no name for" ;;
+    "no_latch in_force "*) echo "a loss latch in force" ;;
+    "no_latch unreadable "*) echo "loss latches not readable" ;;
+    "no_kill in_force "*) echo "kill switch in force" ;;
+    "no_kill unreadable "*) echo "kill folder not readable" ;;
+    "no_off_file present "*) echo "entries off-file present" ;;
+    "no_off_file unreadable "*) echo "entries off-file not readable" ;;
+    "not_suspended present "*) echo "automatic arming suspended" ;;
+    "not_suspended unreadable "*) echo "suspended marker not readable" ;;
+    "pager_passed_today failed "*) echo "pager check not passed today" ;;
+    "pager_passed_today missing "*) echo "pager check result missing" ;;
+    "pager_passed_today stale "*) echo "pager check result not of today" ;;
+    "pager_passed_today unreadable "*) echo "pager check result not readable" ;;
+    # live market data: "<value> market_data" from the decision, "<value>_market_data" right before the request
+    "gateway_ready down"?market_data*|"gateway_ready degraded"?market_data*) echo "live market data not ready" ;;
+    "gateway_ready silent"?market_data*) echo "live market data not ready (no answer)" ;;
+    "gateway_ready stale"?market_data*) echo "live market data not ready (its report is old)" ;;
+    "gateway_ready missing"?market_data*) echo "live market data not ready (a check is missing)" ;;
+    "gateway_ready unreadable"?market_data*) echo "live market data not ready (its report is not readable)" ;;
+    "gateway_ready down "*) echo "gateway not ready" ;;
+    "gateway_ready missing health"*) echo "gateway health file missing" ;;
+    "gateway_ready stale health"*) echo "gateway health file old" ;;
+    "gateway_ready unreadable health"*) echo "gateway health file not readable" ;;
+    "gateway_ready degraded lease"*) echo "gateway lease not held" ;;
+    "gateway_ready degraded "*) echo "gateway not ready" ;;
+    "gateway_ready missing lease"*) echo "gateway lease file missing" ;;
+    "gateway_ready stale lease"*) echo "gateway lease file old" ;;
+    "gateway_ready unreadable lease"*) echo "gateway lease file not readable" ;;
+    "gateway_ready account_missing "*) echo "account label missing" ;;
+    "gateway_ready account_unreadable "*) echo "account label not readable" ;;
+    "reconcile_clean unclean "*) echo "reconcile not clean" ;;
+    "reconcile_clean missing "*) echo "reconcile not known: health file missing" ;;
+    "reconcile_clean stale "*) echo "reconcile not known: health file old" ;;
+    "reconcile_clean unreadable "*) echo "reconcile not known: health file not readable" ;;
+    "reconcile_clean view_stale "*) echo "reconcile not known: broker view old" ;;
+    "reconcile_clean view_unproven "*) echo "reconcile not known: broker view not proven" ;;
+    "bot_running stopped "*) echo "bot not running" ;;
+    "bot_running not_reported "*) echo "bot has not reported today" ;;
+    "bot_running stale "*) echo "bot report not of today" ;;
+    "bot_running unreadable "*) echo "bot report not readable" ;;
+    "arm_window_check_passed failed "*) echo "arm-window check not passed" ;;
+    "arm_window_check_passed not_run "*) echo "arm-window check not run today" ;;
+    "arm_window_check_passed too_early "*) echo "arm-window check run too early today" ;;
+    "arm_window_check_passed unreadable "*) echo "arm-window check not readable" ;;
+    "pipeline_check_passed failed "*) echo "pre-open pipeline check not passed" ;;
+    "pipeline_check_passed not_run "*) echo "pre-open pipeline check not run today" ;;
+    "pipeline_check_passed unreadable "*) echo "pre-open pipeline check not readable" ;;
+    "account_flat not_flat "*) echo "account not flat" ;;
+    "account_flat missing "*) echo "flat view missing" ;;
+    "account_flat stale "*) echo "flat view old" ;;
+    "account_flat unreadable "*) echo "flat view not readable" ;;
+    "account_flat view_stale "*) echo "flat not known: broker view old" ;;
+    "account_flat view_unproven "*) echo "flat not known: broker view not proven" ;;
+    "no_working_order working "*) echo "a working order" ;;
+    "no_working_order missing "*) echo "working orders not known: flat view missing" ;;
+    "no_working_order stale "*) echo "working orders not known: flat view old" ;;
+    "no_working_order unreadable "*) echo "working orders not known: flat view not readable" ;;
+    "no_working_order view_stale "*) echo "working orders not known: broker view old" ;;
+    "no_working_order view_unproven "*) echo "working orders not known: broker view not proven" ;;
+    "figures_match differ "*) echo "figures and standing yes do not match" ;;
+    "figures_match no_grant "*) echo "no standing yes" ;;
+    "figures_match unreadable figures"*) echo "figures file not readable" ;;
+    "figures_match unreadable state"*) echo "the control service could not be read" ;;
+    "figures_match unreadable both"*) echo "figures file and control service not readable" ;;
+    "figures_match unreadable yes"*) echo "standing yes not readable" ;;
+    "images_approved differ "*) echo "running images not the approved ones" ;;
+    "images_approved not_running "*) echo "a service not running" ;;
+    "images_approved unreadable "*) echo "release files not readable" ;;
+    "deploy_lock_free held "*) echo "deploy lock held" ;;
+    "deploy_lock_free unreadable "*) echo "deploy lock not readable" ;;
+    "disk_ok low "*) echo "disk space low" ;;
+    "disk_ok unreadable "*) echo "disk space not readable" ;;
+    "clock_ok off "*) echo "clock out of tolerance" ;;
+    "clock_ok unsynchronised "*) echo "clock not synchronised" ;;
+    "clock_ok old "*) echo "clock not updated for over two hours" ;;
+    "clock_ok unreadable "*) echo "clock state not readable" ;;
+    "session_today "*) echo "market calendar not known" ;;
+    "previous_reconcile_ok "*) echo "previous session's reconcile not known" ;;
+    "no_reconcile_block "*) echo "reconcile block not known" ;;
+    "no_latch "*) echo "loss latches not known" ;;
+    "no_kill "*) echo "kill switch not known" ;;
+    "no_off_file "*) echo "entries off-file not known" ;;
+    "not_suspended "*) echo "suspended marker not known" ;;
+    "pager_passed_today "*) echo "pager check not known" ;;
+    "gateway_ready "*) echo "gateway not known" ;;
+    "reconcile_clean "*) echo "reconcile not known" ;;
+    "bot_running "*) echo "bot not known" ;;
+    "arm_window_check_passed "*) echo "arm-window check not known" ;;
+    "pipeline_check_passed "*) echo "pre-open pipeline check not known" ;;
+    "account_flat "*) echo "account not known" ;;
+    "no_working_order "*) echo "working orders not known" ;;
+    "figures_match "*) echo "figures and standing yes not known" ;;
+    "images_approved "*) echo "running images not known" ;;
+    "deploy_lock_free "*) echo "deploy lock not known" ;;
+    "disk_ok "*) echo "disk space not known" ;;
+    "clock_ok "*) echo "clock not known" ;;
+    *) echo "reason not named" ;;
+  esac
+}
+
+# item_told <item>: its words, by the value found right now (stops: <item>=<value>...), else by the one in the day's
+# decision file.
+stops=""
+item_told() {
+  local got="" x
+  for x in $stops; do
+    if [[ "$x" == "$1="* ]]; then got="${x#*=}" got="${got/:/ }"; fi
+  done
+  # shellcheck disable=SC2016  # jq's own $i
+  [[ -n "$got" ]] || got=$(qd_json_one "$QD_ARM_DECISIONS/$day.json" \
+    '.evidence[$i] | [.value, (.from // empty)] | map(select(type == "string" and test("^[a-z_]{2,24}$"))) | join(" ")' \
+    --arg i "$1") || got=""
+  # shellcheck disable=SC2086  # at most two words
+  item_words "$1" $got
+}
+
+# words <reason>: the reasons that are not items of the decision; an item's words are item_told's.
+words() {
+  case "$1" in
+    window_passed) echo "arming window passed" ;;
+    not_taken) echo "arming not taken by 09:59" ;;
+    let_go) echo "taken, then let go before the check" ;;
+    request_refused) echo "arm request refused" ;;
+    not_requested) echo "no arm request on record" ;;
+    suspended_after_take) echo "taken, then automatic arming was suspended" ;;
+    stopped_after_take) echo "taken, then stopped by a safety stop" ;;
+    switch_not_known) echo "served as armed, but the switch is not known" ;;
+    not_confirmed) echo "served as armed without the server's confirmation" ;;
+    state_not_read) echo "the control service could not be read after 09:59" ;;
+    stopped_before_request) echo "stopped right before the request" ;;
+    stopped_before_confirm) echo "stopped before the confirmation" ;;
+    confirm_unwritable) echo "taken, but the confirmation could not be written" ;;
+    confirm_too_late) echo "taken, but too late to confirm" ;;
+    confirm_answer_old) echo "taken, but the control service's answer was too old to confirm on" ;;
+    decision_not_green) echo "taken, but the decision no longer reads green" ;;
+    decision_unreadable) echo "decision file not readable" ;;
+    decision_failed) echo "decision could not be made" ;;
+    decision_stale) echo "decision too old" ;;
+    state_unwritable) echo "the night's mark could not be written" ;;
+    time_unreadable) echo "time not readable" ;;
+    lock_held) echo "another command on the server held the night's lock" ;;
+    *) item_told "$1" ;;
+  esac
+}
+
+# The codes the requester's answer gave, for the log, the outcome file and the message; they decide nothing. Only a code
+# of the fixed list (QD_ARM_CODES) is ever shown or stored: at most five, then how many more; anything else is said as
+# "other reason", never copied.
+NO_CODES='{"codes":[],"more":0,"other":false}'
+codes="$NO_CODES"
+# codes_of <the answer>: prints {"codes": [...], "more": n, "other": bool}
+codes_of() {
+  # shellcheck disable=SC2016
+  qd_json_one - '
+    ($known | split(" ")) as $k
+    | (if type == "object" then .codes else null end) as $all
+    | if $all == null then {codes: [], more: 0, other: false}
+      elif ($all | type) != "array" then {codes: [], more: 0, other: true}
+      else [$all[] | select(IN($k[]))] as $ok
+        | {codes: $ok[:5], more: ([($ok | length) - 5, 0] | max), other: (($ok | length) < ($all | length))}
+      end' -c --arg known "$QD_ARM_CODES" <<<"$1"
+}
+# codes_kept <a line of the night's mark>: the same document, or a failure when the line is not exactly one.
+codes_kept() {
+  # shellcheck disable=SC2016
+  qd_json_one - '
+    ($known | split(" ")) as $k
+    | if type == "object" and keys == ["codes", "more", "other"] and (.codes | type) == "array"
+        and (.codes | length) <= 5 and all(.codes[]; IN($k[]))
+        and (.more | type) == "number" and .more >= 0 and .more == (.more | floor) and (.other | type) == "boolean"
+      then . else error("not this document") end' -c --arg known "$QD_ARM_CODES" <<<"$1"
+}
+# codes_told: prints " (A, B, 2 more, unreadable reason)", or nothing when no code is known.
+codes_told() {
+  jq -r '(.codes + (if .more > 0 then ["\(.more) more"] else [] end)
+          + (if .other then ["other reason"] else [] end))
+         | if length == 0 then "" else " (" + join(", ") + ")" end' <<<"$codes" 2>/dev/null || true
+}
+
+# not_armed_words <request_refused|not_requested>: the reason with its codes. When the api shut the night for a request
+# that is not tonight's own (dated for a later day, by a clock that was ahead) or cannot be told from it (not readable),
+# that alone is said, with what the owner does: "no arm request on record" beside it says the contrary. The codes are in
+# the outcome file. A new yes given after that request opens the night again.
+not_armed_words() {
+  case "$(jq -r '.codes | join(" ")' <<<"$codes" 2>/dev/null)" in
+    *ATTEMPT_AHEAD*) echo "an arm request dated for a later day is on record, so tonight is not armed. See that the server's clock is right, then give a new yes in the app" ;;
+    *ATTEMPT_UNREADABLE*) echo "an arm request on record cannot be read, so tonight is not armed. Give a new yes in the app" ;;
+    *) echo "$(words "$1")$(codes_told)" ;;
+  esac
+}
+
+# tell <did not arm|not known> <reasons...>: sets message to accepted or not_accepted. The mark is made first (never overwritten: a mark that
+# is there means the message may have left, and it is not sent again), then the message goes out once.
+message=none
+tell() {
+  local mark="$QD_ARM_STATE/$day.message" title="automatic arming: $1" body sep="" r tmp
+  shift
+  message=not_accepted
+  if [[ -e "$mark" || -L "$mark" ]]; then
+    if [[ -f "$mark" && ! -L "$mark" && "$(sed -n 1p "$mark" 2>/dev/null)" == accepted ]]; then message=accepted; fi
+    qd_log "$day: the night's message was handed to the pager by an earlier run ($message); not sent again"
+    return 0
+  fi
+  if ! ( set -o noclobber; printf 'sending\n' > "$mark" ) 2>/dev/null; then
+    qd_log "$day: the message's mark cannot be written; the message is not sent"
+    return 0
+  fi
+  sync "$mark" "$QD_ARM_STATE" 2>/dev/null || sync 2>/dev/null || true
+  body="$day: "
+  for r in "$@"; do
+    case "$r" in
+      request_refused|not_requested) body+="$sep$(not_armed_words "$r")" ;;
+      *) body+="$sep$(words "$r")" ;;
+    esac
+    sep="; "
+  done
+  [[ -n "$sep" ]] || body+="$(words none)"
+  body+=". Details: the day's decision and outcome files on the server."
+  qd_page "$title" "$body" 3 telegram
+  [[ "$QD_PAGE_SENT_TELEGRAM" == yes ]] && message=accepted
+  tmp="$QD_ARM_STATE/.$day.message.tmp"
+  if printf '%s\n' "$message" > "$tmp" 2>/dev/null && mv -f "$tmp" "$mark" 2>/dev/null; then
+    sync "$mark" "$QD_ARM_STATE" 2>/dev/null || sync 2>/dev/null || true
+  else
+    rm -f "$tmp" 2>/dev/null || true
+  fi
+  return 0
+}
+
+# ---- the end of the night: the message when it is due, the ping, the outcome file, the exit
+note=""          # what an outcome that sends no message still has to say; for the record and the log
+word=""          # the requester's own word for its answer, for the record; it decides nothing
+# finish <armed_confirmed|closed_day|did_not_arm|not_established> [reasons...]
+finish() {
+  local outcome="$1" want=fail ping conf=false stamp tmp f
+  shift
+  case "$outcome" in
+    did_not_arm) tell "did not arm" "$@" ;;
+    not_established) tell "not known" "$@" ;;
+  esac
+  case "$outcome" in
+    armed_confirmed|closed_day) want=ok ;;
+    did_not_arm) [[ "$message" == accepted ]] && want=ok ;;
+  esac
+  if ! check_name; then
+    ping=not_set
+    [[ "$want" == ok && "$outcome" != armed_confirmed && ! -e "$setting" && ! -L "$setting" ]] && ping=not_set_up
+    qd_log "no outside check is named (QD_AUTO_ARM_CHECK in the file auto-arm beside the paging file): no ping"
+  else
+    if [[ "$want" == ok ]]; then qd_hc "$CHECK"; else qd_hc "$CHECK" fail; fi
+    if [[ "$QD_HC_SENT" == yes ]]; then ping="$want"; else ping=not_taken; fi
+  fi
+  confirmed && conf=true
+  qd_ny_now || true
+  stamp="$QD_NY_EPOCH"; [[ "$stamp" =~ ^[0-9]{9,11}$ ]] || stamp=null
+  f="$QD_ARM_STATE/$day.outcome"; tmp="$QD_ARM_STATE/.$day.outcome.tmp"
+  # shellcheck disable=SC2016
+  if jq -nc --arg d "$day" --arg o "$outcome" --arg r "$*" --arg q "$word" --argjson c "$conf" --arg m "$message" \
+      --arg p "$ping" --arg n "$note" --argjson t "$stamp" --argjson k "$codes" '
+      {schema: "quantdesk-infra/arm-outcome@1", ny_date: $d, outcome: $o,
+       reasons: ($r | split(" ") | map(select(. != ""))), request: (if $q == "" then null else $q end),
+       request_codes: $k.codes, request_codes_more: $k.more, request_codes_other: $k.other,
+       confirmed: $c, message: $m, ping: $p, note: (if $n == "" then null else $n end),
+       ts: (if $t == null then null else ($t | strftime("%Y-%m-%dT%H:%M:%S+00:00")) end)}' > "$tmp" 2>/dev/null \
+      && mv -f "$tmp" "$f" 2>/dev/null; then
+    sync "$f" "$QD_ARM_STATE" 2>/dev/null || sync 2>/dev/null || true
+  else
+    rm -f "$tmp" 2>/dev/null || true
+    qd_log "$day: the outcome file cannot be written"
+    ping=unwritten
+  fi
+  qd_log "$day: $outcome${*:+ ($*)}; message $message; ping $ping${note:+; $note}"
+  [[ "$ping" == ok || "$ping" == not_set_up ]] && exit 0
+  exit 1
+}
+
+# did_not_arm_as_decided: the red decision that is on disk is the night's answer.
+did_not_arm_as_decided() {
+  local v
+  v=$(verdict)
+  case "$v" in
+    "red "*)
+      # shellcheck disable=SC2086  # item names, one word each
+      finish did_not_arm ${v#red } ;;
+    *) finish did_not_arm decision_unreadable ;;
+  esac
+}
+
+# ---- the start
+# lock_waited: waits for a holder that makes no outcome. Sets alone as qd_arm_alone does; 1 when it is still held.
+lock_waited() {
+  local until
+  qd_ny_now || return 0
+  (( QD_NY_SOD >= SLOT )) || return 0
+  until=$(( QD_NY_SOD + LOCK_WAIT )); (( until >= LOCK_LAST )) || until="$LOCK_LAST"
+  qd_log "the night's lock is held by a command that is not the night's run: waiting for it"
+  while (( alone == 1 && QD_NY_SOD < until )); do
+    pause 5 || return 0
+    qd_ny_now || return 0
+    qd_arm_alone; alone=$?
+    if (( alone == 1 )) && qd_arm_night_runs; then return 0; fi
+  done
+}
+qd_arm_alone; alone=$?
+if (( alone == 1 )) && ! qd_arm_night_runs && [[ "$mode" == night ]]; then lock_waited; fi
+if (( alone == 1 )) && qd_arm_night_runs; then
+  qd_log "another run holds the night's lock: nothing is done here"
+  exit 0
+fi
+if (( alone == 2 )) && [[ "$mode" == night ]]; then
+  qd_log "the night's lock cannot be made: nothing is measured, requested or recorded"
+  if check_name; then qd_hc "$CHECK" fail; fi
+  exit 1
+fi
+if ! qd_ny_now; then
+  qd_log "the New York time cannot be read"
+  if check_name; then qd_hc "$CHECK" fail; fi
+  [[ "$mode" == stopped ]] && exit 0
+  exit 1
+fi
+day="$QD_NY_DAY"
+
+if [[ "$mode" == stopped ]]; then
+  # ExecStopPost: the run is over, however it ended. A run that left no outcome for today (killed, timed out, crashed)
+  # is told to the outside check as a failure. Starts nothing, changes nothing, never fails.
+  (( QD_NY_SOD >= SLOT )) || exit 0
+  outcome_ping >/dev/null && exit 0
+  qd_log "$day: the run ended without an outcome"
+  if check_name; then qd_hc "$CHECK" fail; fi
+  exit 0
+fi
+
+if (( QD_NY_SOD < SLOT )); then
+  qd_log "$day: started before 09:40 New York: nothing to do (the timer starts the night)"
+  exit 0
+fi
+if told=$(outcome_ping); then
+  qd_log "$day: the night already has its outcome; nothing more is done"
+  [[ "$told" == ok || "$told" == not_set_up ]] && exit 0
+  exit 1
+fi
+
+if [[ -L "$QD_ARM_DIR" || -L "$QD_ARM_STATE" ]] \
+    || ! install -d -m 0755 "$QD_ARM_DIR" 2>/dev/null || ! install -d -m 0700 "$QD_ARM_STATE" 2>/dev/null; then
+  qd_log "$day: the folder for the night's marks cannot be made: nothing is requested and nothing can be recorded"
+  if check_name; then qd_hc "$CHECK" fail; fi
+  exit 1
+fi
+
+mark="$QD_ARM_STATE/$day.request"
+requested=no; fresh=no
+unconfirmed_kept
+if [[ -L "$mark" || ( -e "$mark" && ! -f "$mark" ) ]]; then
+  finish did_not_arm state_unwritable
+elif [[ -f "$mark" ]]; then
+  requested=yes
+  case "$(sed -n 1p "$mark" 2>/dev/null)" in
+    requested|refused|unclear|already_sent|outside_window|no_decision|mark_unreadable|mark_unwritable|unknown)
+      word=$(sed -n 1p "$mark")
+      codes=$(codes_kept "$(sed -n 2p "$mark")") || codes=""
+      [[ -n "$codes" ]] || codes="$NO_CODES" ;;
+  esac
+  qd_log "$day: the request was started by an earlier run; it is never started again"
+fi
+if (( alone != 0 )); then          # still held: nothing was measured or requested by this run, and nothing will be
+  qd_log "$day: the night's lock is still held by another command"
+  if [[ "$requested" == yes ]]; then finish not_established lock_held; else finish did_not_arm lock_held; fi
+fi
+
+if [[ "$requested" == no ]]; then
+  # ---- decide. A decision of today that is already there and is not green is final.
+  looked=""
+  if [[ -e "$QD_ARM_DECISIONS/$day.json" || -L "$QD_ARM_DECISIONS/$day.json" ]]; then
+    case "$(verdict)" in
+      "green "*) ;;
+      *) did_not_arm_as_decided ;;
+    esac
+    # green, from a run before a restart: past the window it is not used; inside it, it is measured again
+    (( QD_NY_SOD <= REQUEST_LAST )) || finish did_not_arm window_passed
+  fi
+  while :; do
+    now_today || finish did_not_arm time_unreadable
+    late=no; (( QD_NY_SOD <= REQUEST_LAST )) || late=yes
+    first="$QD_NY_SOD"
+    "$BIN/qd-arm-decide" >/dev/null </dev/null
+    rc=$?
+    now_today || finish did_not_arm time_unreadable
+    case "$rc" in
+      4) finish closed_day ;;
+      0|3) ;;
+      *) [[ "$late" == yes ]] && finish did_not_arm window_passed
+         finish did_not_arm decision_failed ;;
+    esac
+    # A start after the window never arms; the decision was made to learn whether the day is closed, and it stays on
+    # disk as the day's evidence.
+    [[ "$late" == yes ]] && finish did_not_arm window_passed
+    case "$(verdict)" in
+      "green "*) [[ "$rc" == 0 ]] || finish did_not_arm decision_unreadable ;;
+      *) did_not_arm_as_decided ;;
+    esac
+    (( QD_NY_SOD <= REQUEST_LAST )) || finish did_not_arm window_passed
+    [[ -n "$looked" ]] && break                       # this was the second look
+    (( first >= LOOK_ENOUGH )) && break               # the first look is recent enough
+    looked=once
+    wait_until "$LOOK" || finish did_not_arm time_unreadable
+    (( QD_NY_SOD <= REQUEST_LAST )) || finish did_not_arm window_passed
+  done
+
+  # ---- request, once
+  wait_until "$REQUEST_FROM" || finish did_not_arm time_unreadable
+  (( QD_NY_SOD >= REQUEST_FROM && QD_NY_SOD <= REQUEST_LAST )) || finish did_not_arm window_passed
+  case "$(verdict)" in
+    "green "*) ;;
+    *) did_not_arm_as_decided ;;
+  esac
+  # a state read that was cut off may still hold the one address both runs have
+  timeout -k 2 10 docker rm -f qd-execution-auto-arm-state qd-execution-auto-arm-request >/dev/null 2>&1 </dev/null 7>&- || true
+  data=$(qd_arm_market_data)          # read before the off switches: one set during its 5 s is still seen below
+  now_today || finish did_not_arm time_unreadable
+  # measured now: a wait that ended minutes late (a stalled host) leaves a decision too old to ride on
+  # shellcheck disable=SC2016
+  age=$(qd_json_one "$QD_ARM_DECISIONS/$day.json" "$QD_JQ_TIME"'
+    (.ts | qd_epoch) as $t | if $t == null then "none" else ($now - $t) end' --argjson now "$QD_NY_EPOCH") || age=none
+  [[ "$age" =~ ^-?[0-9]{1,6}$ ]] || finish did_not_arm decision_unreadable
+  (( age <= DECISION_MAX_AGE_S && age >= -QD_ARM_AHEAD_S )) || finish did_not_arm decision_stale
+  qd_arm_folders || finish did_not_arm state_unwritable      # the requester writes a mark of its own there
+  # The off switches once more, and live market data: one set, or a stream that died, since the last look stops the
+  # night here, and the night's request is not used.
+  stops=$(qd_arm_stops "$day")
+  if [[ "${data%% *}" != ready ]]; then
+    qd_log "$day: market-data: $data"
+    [[ "$stops" != clear ]] || stops=""
+    stops+="${stops:+ }gateway_ready=${data%% *}_market_data"
+  fi
+  if [[ "$stops" != clear ]]; then
+    qd_log "$day: right before the request: ${stops:-not readable}"
+    # shellcheck disable=SC2046,SC2086  # one word each
+    finish did_not_arm $(named stopped_before_request $stops)
+  fi
+  now_today || finish did_not_arm time_unreadable
+  (( QD_NY_SOD <= REQUEST_LAST )) || finish did_not_arm window_passed
+  if ! ( set -o noclobber; printf 'started\n' > "$mark" ) 2>/dev/null; then
+    # made by another run in this very moment: that run's request is the night's one request
+    [[ -f "$mark" && ! -L "$mark" ]] || finish did_not_arm state_unwritable
+    qd_log "$day: another run started the request; it is not started again"
+  else
+    if ! sync "$mark" "$QD_ARM_STATE" 2>/dev/null && ! sync 2>/dev/null; then
+      qd_log "$day: the mark could not be synced to the disk"
+    fi
+    qd_log "$day: green; starting the requester, once"
+    answer=$(timeout -k 5 120 "$BIN/qd-job" execution auto-arm-request auto-arm request 2>/dev/null </dev/null 7>&-) || true
+    # shellcheck disable=SC2016
+    word=$(printf '%s\n' "$answer" | sed -n '$p' | qd_json_one - '
+      if type == "object" and (.result | IN("requested", "refused", "unclear", "already_sent", "outside_window",
+                                            "no_decision", "mark_unreadable", "mark_unwritable"))
+      then .result else "unknown" end') || word=unknown
+    [[ -n "$word" ]] || word=unknown
+    codes=$(codes_of "$(printf '%s\n' "$answer" | sed -n '$p')") || codes=""
+    [[ -n "$codes" ]] || codes="$NO_CODES"
+    tmp="$QD_ARM_STATE/.$day.request.tmp"
+    if printf '%s\n%s\n' "$word" "$codes" > "$tmp" 2>/dev/null && mv -f "$tmp" "$mark" 2>/dev/null; then :; else rm -f "$tmp" 2>/dev/null || true; fi
+    qd_log "$day: the requester answered: $word$(codes_told) (the outcome is read from the api after 09:59)"
+    fresh=yes
+  fi
+fi
+
+# ---- confirm: root's second check, before 09:59
+if [[ -z "$unconfirmed" ]] && ! confirmed; then
+  v=$(verdict)
+  if [[ "$v" == "green "* ]]; then
+    sha="${v#green }"
+    [[ "$fresh" == yes ]] && { pause "$CONFIRM_EVERY" || true; }
+    while now_today && (( QD_NY_SOD <= CONFIRM_LAST )); do
+      look="wait"
+      if state=$(qd_arm_state "$BIN") && now_today; then
+        # shellcheck disable=SC2016
+        look=$(qd_json_one - "$QD_JQ_TIME"'
+          if type == "object" and .schema == "quantdesk/auto-arm-state@1" and .ny_date == $d and (.night | type) == "object"
+             and .night.ny_date == $d then
+            (.ts | qd_epoch) as $t
+            # the api may give its own word for the night: any but "taken" contradicts an arming that is taken
+            | if $t == null or ($now - $t) > $fresh or ($t - $now) > $ahead then "wait"
+              elif .night.refused != true and has("outcome") and .outcome != "taken" then "wait"
+              elif .night.refused == true then "refused"
+              elif .granted == true and .grant_figures_sha256 == $h and .night.attempted == true
+                   and .night.refused == false and .night.armed == true and .night.taken == true then "taken \($t)"
+              else "wait" end
+          else "wait" end' --arg d "$day" --arg h "$sha" --argjson now "$QD_NY_EPOCH" \
+          --argjson fresh "$QD_ARM_FRESH_S" --argjson ahead "$QD_ARM_AHEAD_S" <<<"$state") || look="wait"
+      fi
+      if [[ "$look" == refused ]]; then break; fi
+      if [[ "$look" =~ ^taken\ [0-9]{9,11}$ ]]; then
+        answered="${look#taken }"               # the time of the api's answer
+        # The decision must still read green, every off switch must still be clear, and the clock must be before 09:59,
+        # all read after the api answered; the clock and the age of that answer once more when the file is in place,
+        # since the host may have stalled in between. A confirmation that is in place at 09:59:00 or later, or on an
+        # answer that is too old by then, is taken away again.
+        f="$QD_ARM_DECISIONS/$day.confirm.json"; tmp="$QD_ARM_DECISIONS/.$day.confirm.json.tmp"
+        # shellcheck disable=SC2016
+        if ! now_today || (( QD_NY_SOD >= DEADLINE )); then not_confirmed confirm_too_late
+        elif [[ "$(verdict)" != "green $sha" ]]; then not_confirmed decision_not_green
+        elif ! jq -nc --arg d "$day" --arg h "$sha" --argjson t "$QD_NY_EPOCH" '
+            {schema: "quantdesk-infra/arm-confirm@1", ny_date: $d,
+             ts: ($t | strftime("%Y-%m-%dT%H:%M:%S+00:00")), figures_sha256: $h}' > "$tmp" 2>/dev/null \
+            || ! chmod 0644 "$tmp" 2>/dev/null || [[ -d "$f" ]]; then not_confirmed confirm_unwritable
+        elif stops=$(qd_arm_stops "$day"); [[ "$stops" != clear ]]; then
+          # shellcheck disable=SC2086  # one word each
+          not_confirmed stopped_before_confirm $stops
+        elif ! now_today || (( QD_NY_SOD >= DEADLINE )); then not_confirmed confirm_too_late
+        # the host may have stalled since the api answered: its answer must still be fresh when the file is written
+        elif (( QD_NY_EPOCH - answered > QD_ARM_FRESH_S )); then not_confirmed confirm_answer_old
+        elif ! mv -f "$tmp" "$f" 2>/dev/null || ! confirmed; then not_confirmed confirm_unwritable
+        elif { late=confirm_too_late; ! now_today || (( QD_NY_SOD >= DEADLINE )); } \
+            || { late=confirm_answer_old; (( QD_NY_EPOCH - answered > QD_ARM_FRESH_S )); }; then
+          rm -f "$f" 2>/dev/null || true
+          not_confirmed "$late"
+          [[ ! -e "$f" && ! -L "$f" ]] || qd_log "$day: the late confirmation could not be taken away"
+        else
+          qd_log "$day: the arming is served as taken: confirmed"
+        fi
+        rm -f "$tmp" 2>/dev/null || true
+        sync "$QD_ARM_DECISIONS" 2>/dev/null || sync 2>/dev/null || true
+        break
+      fi
+      pause "$CONFIRM_EVERY" || break
+    done
+  else
+    not_confirmed decision_not_green
+  fi
+fi
+
+# ---- the outcome: from the api, after its deadline
+# armed is said only when the night's own fields say so AND the switch agrees: the order service may have let the arming go
+# and its report to the api may be lost. A stop's words are never copied, and a switch without `ended_by` is not known.
+wait_until "$OUTCOME_FROM" || finish not_established time_unreadable
+night="wait"
+while :; do
+  if state=$(qd_arm_state "$BIN") && now_today; then
+    # shellcheck disable=SC2016
+    night=$(qd_json_one - "$QD_JQ_TIME"'
+      if type == "object" and .schema == "quantdesk/auto-arm-state@1" and .ny_date == $d and (.night | type) == "object"
+             and .night.ny_date == $d then
+        (.ts | qd_epoch) as $t
+        | if $t == null or ($now - $t) > $fresh or ($t - $now) > $ahead or $t < $deadline or .night.judged != true then "wait"
+          else
+            (if .night.attempted == true and .night.refused == false and .night.armed == true and .night.taken == true
+             then
+               (if (.switch | type) != "object" or (.switch | has("ended_by") | not) then "switch_not_known"
+                elif .switch.state == "suspended" then "suspended_after_take"
+                elif .switch.state == "off" and .granted == false and (.switch.ended_by | type) == "object"
+                then "stopped_after_take"
+                elif .switch.state == "off" and .granted == false and .switch.ended_by == null then "armed_withdrawn"
+                elif .switch.state == "on" and .granted == true and .switch.ended_by == null then "armed"
+                else "switch_not_known" end)
+             elif .night.refused == true then "request_refused"
+             elif .night.attempted != true then "not_requested"
+             else "not_taken" end) as $flags
+            # the api may give its one word for the night as well: then the two must agree, or neither is believed
+            | ($flags | IN("request_refused", "not_requested", "not_taken") | not) as $served
+            | if has("outcome") | not then $flags
+              elif .outcome == "taken" and $served then $flags
+              elif .outcome == "did_not_arm" and ($served | not) then $flags
+              # taken in time, and not in force any more: execution let it go, or a disarm or a kill came
+              elif .outcome == "taken" and .night.attempted == true and .night.refused == false
+                   and .night.taken == true and .night.armed == false then "let_go"
+              else "wait" end
+          end
+      else "wait" end' --arg d "$day" --argjson now "$QD_NY_EPOCH" --argjson fresh "$QD_ARM_FRESH_S" \
+      --argjson ahead "$QD_ARM_AHEAD_S" --argjson deadline "$(( QD_NY_EPOCH - QD_NY_SOD + DEADLINE ))" <<<"$state") || night="wait"
+  else
+    night="wait"
+  fi
+  case "$night" in
+    armed|armed_withdrawn|switch_not_known)
+      # the order service's own marker counts whatever the api says
+      case "$(qd_arm_their_marker)" in
+        absent) ;;
+        present) night=suspended_after_take ;;
+        *) night=switch_not_known ;;
+      esac ;;
+  esac
+  case "$night" in
+    armed|armed_withdrawn|suspended_after_take|stopped_after_take|request_refused|not_requested|not_taken|let_go) break ;;
+    switch_not_known) ;;                              # asked again, as an answer that could not be read is
+    *) night="wait" ;;
+  esac
+  now_today || break
+  (( QD_NY_SOD < GIVE_UP )) || break
+  left=$(( GIVE_UP - QD_NY_SOD )); (( left < OUTCOME_EVERY )) || left="$OUTCOME_EVERY"
+  pause "$left" || break
+done
+
+case "$night" in
+  armed|armed_withdrawn)
+    if confirmed; then
+      [[ "$night" == armed ]] || note="the standing yes was withdrawn: tonight still runs, later nights do not"
+      finish armed_confirmed
+    fi
+    qd_log "$day: the api serves the arming as taken, and root did not confirm it"
+    finish not_established not_confirmed ;;
+  suspended_after_take|stopped_after_take) finish did_not_arm "$night" ;;
+  switch_not_known) finish not_established switch_not_known ;;
+  not_taken|let_go)
+    # not in force any more because root did not confirm it: that, and why, is the reason
+    # shellcheck disable=SC2046,SC2086  # one word each
+    if [[ -n "$unconfirmed" ]]; then stops="$unconfirmed"; finish did_not_arm $(named $unconfirmed); fi
+    finish did_not_arm "$night" ;;
+  request_refused|not_requested) finish did_not_arm "$night" ;;
+  *) finish not_established state_not_read ;;
+esac

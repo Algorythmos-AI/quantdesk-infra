@@ -24,21 +24,28 @@ SOURCED = {"bin/qd-lib.sh", "secrets/manifest"}
 STUBS = ROOT / "tests" / "stubs"
 DOCKER_DOUBLE = """#!/usr/bin/env bash
 # Records every call to $STUB_DOCKER_LOG. `compose ... ps -q <service>` prints cid-<service> unless the service is in
-# STUB_ABSENT; `inspect ... cid-<service>` prints the state STUB_STATES names for it ("api=running/healthy
+# STUB_ABSENT; `compose ... up ... <service>` fails for one in STUB_UP_HELD with STUB_CONFIG_FAIL's text (it is held
+# back by the file); `inspect ... cid-<service>` prints the state STUB_STATES names for it ("api=running/healthy
 # console=running/unhealthy"); `compose ... up ... <service>` fails for a service in STUB_UP_FAIL; `exec ... pg_restore`
 # reads the head of the dump on stdin only (as pg_restore --list does: it stops once it has the table of contents) and
 # prints STUB_PG_LIST ("\\n" separated), or fails with STUB_PG_FAIL=1. `network inspect` prints STUB_NET_IPS
-# ("a.b.c.d/24 ..."); `run` prints STUB_RUN_OUT; `restart` fails with STUB_RESTART_FAIL=1.
+# ("a.b.c.d/24 ..."); STUB_CONFIG_FAIL="<project> <text>": compose cannot read that project, and says the text; `run`
+# prints STUB_RUN_OUT; `restart` fails with STUB_RESTART_FAIL=1.
 echo "docker $*" >> "${STUB_DOCKER_LOG:-/dev/null}"
 svc="${@: -1}"
 case " $* " in
+  *" config -q "*)
+    bad="${STUB_CONFIG_FAIL:-}"
+    if [[ -n "$bad" && " $* " == *" -p ${bad%% *} "* ]]; then echo "${bad#* }" >&2; exit 1; fi ;;
   *" pg_restore "*) head -c 100 >/dev/null; [[ "${STUB_PG_FAIL:-}" == 1 ]] && exit 1; printf '%b' "${STUB_PG_LIST:-}" ;;
   *" network inspect "*) printf '%s' "${STUB_NET_IPS:-}" ;;
   *" run "*) printf '%s' "${STUB_RUN_OUT:-}" ;;
   *" restart "*) [[ "${STUB_RESTART_FAIL:-}" == 1 ]] && exit 1 ;;
   *" ps -q "*) [[ " ${STUB_ABSENT:-} " == *" $svc "* ]] || echo "cid-$svc" ;;
   *" inspect "*) for kv in ${STUB_STATES:-}; do [[ "cid-${kv%%=*}" == "$svc" ]] && echo "${kv#*=}"; done ;;
-  *" up "*) [[ " ${STUB_UP_FAIL:-} " == *" $svc "* ]] && exit 1 ;;
+  *" up "*)
+    if [[ " ${STUB_UP_HELD:-} " == *" $svc "* ]]; then echo "${STUB_CONFIG_FAIL#* }" >&2; exit 1; fi
+    if [[ " ${STUB_UP_FAIL:-} " == *" $svc "* ]]; then echo "container $svc is unhealthy" >&2; exit 1; fi ;;
 esac
 exit 0
 """
@@ -219,6 +226,22 @@ def test_alert_pages_a_failed_run_that_is_started_again(tmp_path: Path) -> None:
     # within the hour: no second "stopped" page, but the page for the final failure still goes out
     assert alert(tmp_path, "--stopped", unit, "2", "3", **killed) == ""
     assert "qd-options-clone-session failed" in alert(tmp_path, unit)
+
+
+@pytest.mark.parametrize("unit", ["qd-options-clone-session.service", "qd-options-clone-exits.service"])
+def test_a_bot_session_that_failed_for_good_is_urgent_and_one_that_restarts_is_not(tmp_path: Path, unit: str) -> None:
+    """21 and 22 Dec 2026: the session failed before the open and its page was an ALERT, which does not ring through."""
+    crashed = {"SERVICE_RESULT": "exit-code", "EXIT_CODE": "exited", "EXIT_STATUS": "1"}
+    tg, po = alert2(tmp_path, "--stopped", unit, "2", "3", "124", **crashed)
+    assert len(tg) == len(po) == 1 and "ALERT" in tg[0] and po[0].endswith("priority=1 retry= expire=")
+    tg, po = alert2(tmp_path, unit)
+    assert "QuantDesk URGENT: " in tg[-1] and po[-1].endswith("priority=2 retry=60 expire=3000")
+
+
+@pytest.mark.parametrize("unit", ["qd-options-clone-forward-score.service", "qd-backup.service"])
+def test_a_job_that_does_not_trade_stays_an_alert(tmp_path: Path, unit: str) -> None:
+    _, po = alert2(tmp_path, unit)
+    assert po[0].endswith("priority=1 retry= expire=")
 
 
 def test_alert_a_page_telegram_did_not_take_is_tried_again_and_not_counted_as_sent(tmp_path: Path) -> None:
@@ -697,6 +720,58 @@ def test_up_skips_an_app_without_a_release_and_reports_one_that_stays_down(tmp_p
     assert rc == 1
     assert [ln.split()[-1] for ln in ups] == ["console"], "execution has no release: nothing to start"
     assert '"result":"failed"' in (tmp_path / "srv" / "deploy" / "deploys.jsonl").read_text()
+
+
+def test_up_names_the_file_compose_cannot_read_and_starts_the_other_projects(tmp_path: Path) -> None:
+    """After a reboot a line of the owner's quiet hours that compose cannot read holds back the services that are handed
+    it. What the start said was only "did not become healthy"."""
+    f = tmp_path / "srv" / "owner" / "quiet-hours.env"
+    f.parent.mkdir(parents=True)
+    f.write_text("QD_QUIET_HOURS=x")
+    bad = f"qd-platform failed to read {f}: line 1: SECRET-TEXT"
+    rc, ups = up(tmp_path, STUB_ABSENT="api market-data", STUB_CONFIG_FAIL=bad, STUB_UP_HELD="api")
+    said = (tmp_path / "out").read_text()
+    assert rc == 1 and [ln.split()[-1] for ln in ups] == ["api", "market-data"]
+    assert f"compose cannot read {f}" in said and f"sudo rm -r {f}" in said and "did not become healthy" not in said
+    assert "SECRET-TEXT" not in said
+    record = (tmp_path / "srv" / "deploy" / "deploys.jsonl").read_text()
+    assert record.count('"result":"failed"') == 1 and record.count('"result":"ok"') == 1
+
+
+def test_up_starts_the_database_and_the_proxy_with_a_line_only_the_api_is_handed(tmp_path: Path) -> None:
+    """`config -q` fails for the whole project, `up` only for a service that is handed the file or depends on one that
+    is (test_config_check.py asks compose itself). Without the proxy the order service has no way to the broker."""
+    f = tmp_path / "srv" / "owner" / "quiet-hours.env"
+    bad = f"qd-platform failed to read {f}: x"
+    absent = "postgres egress-proxy cloudflared api console"
+    rc, ups = up(tmp_path, STUB_ABSENT=absent, STUB_CONFIG_FAIL=bad, STUB_UP_HELD="cloudflared api console")
+    assert rc == 1 and [ln.split()[-1] for ln in ups] == "postgres egress-proxy cloudflared api console".split()
+    lines = (tmp_path / "srv" / "deploy" / "deploys.jsonl").read_text().splitlines()
+    assert [json.loads(ln)["result"] for ln in lines] == ["ok", "ok", "failed", "failed", "failed"]
+    assert (tmp_path / "out").read_text().count(f"compose cannot read {f}") == 3
+
+
+def test_up_does_not_put_an_unhealthy_service_on_the_file_alone(tmp_path: Path) -> None:
+    """The line is bad and the proxy fails for a reason of its own: both are said, with compose's own words."""
+    f = tmp_path / "srv" / "owner" / "quiet-hours.env"
+    bad = f"qd-platform failed to read {f}: x"
+    rc, _ = up(tmp_path, STUB_ABSENT="egress-proxy", STUB_CONFIG_FAIL=bad, STUB_UP_FAIL="egress-proxy")
+    said = (tmp_path / "out").read_text()
+    assert rc == 1 and "egress-proxy did not become healthy" in said and "container egress-proxy is unhealthy" in said
+
+
+def test_up_asks_nothing_about_the_files_when_the_start_went_well(tmp_path: Path) -> None:
+    rc, _ = up(tmp_path, STUB_ABSENT="postgres api")
+    assert rc == 0 and " config -q" not in (tmp_path / "docker.log").read_text()
+
+
+def test_up_starts_a_service_with_a_line_only_the_host_cannot_use(tmp_path: Path) -> None:
+    """A service that is down is worse than one that keeps other quiet hours than the host."""
+    f = tmp_path / "srv" / "owner" / "quiet-hours.env"
+    f.parent.mkdir(parents=True)
+    f.write_text('QD_QUIET_HOURS="22:00-07:00 Europe/London"\n')
+    rc, ups = up(tmp_path, STUB_ABSENT="api")
+    assert rc == 0 and [ln.split()[-1] for ln in ups] == ["api"]
 
 
 def test_up_refuses_while_armed_and_while_a_deploy_runs(tmp_path: Path) -> None:

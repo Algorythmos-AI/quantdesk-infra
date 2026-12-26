@@ -29,9 +29,10 @@ see the `quantdesk` project is in the wrong account.
 
 ## The plan's limit: 20 checks
 
-The `quantdesk` project is on healthchecks.io's free plan, which holds **20 checks**; the table below names 23. The
-owner decided on 2026-12-20 to stay on the free plan and to leave these three out, because something else tells the
-owner when each job fails. Their jobs run as before: a ping to a check that does not exist is ignored.
+The `quantdesk` project is on healthchecks.io's free plan, which holds **20 checks**; the table below names 25: 23, and
+the two of 2026-12-26 that are not created yet (below). The owner decided on 2026-12-20 to stay on the free plan and to
+leave these three out, because something else tells the owner when each job fails. Their jobs run as before: a ping to a
+check that does not exist is ignored.
 
 | Left out | What still tells the owner |
 |---|---|
@@ -39,8 +40,12 @@ owner when each job fails. Their jobs run as before: a ping to a check that does
 | `qd-api-health-digest` | a digest that cannot be built fails its unit, and `qd-alert@` pages; the api and Postgres have their own live checks |
 | `qd-market-data-prune` | a failed or timed-out prune pages through `qd-alert@`; `qd-disk` pages when space runs low |
 
-**What is lost:** for these three, a job that never starts is silent. The project is then full: a new check needs one
-of the 20 to go, or a bigger plan.
+**What is lost:** for these three, a job that never starts is silent. The project is then full.
+
+**Two more come beside the 20** (owner decision, 2026-12-26): `qd-trade-open` and the automatic arming's. No existing job
+loses its check for them, `qd-drill` included, so room is made first. How is the owner's choice (proposed: a
+plan that holds at least 22 checks; the first paid plan may hold only 20 too):
+[../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md), part A, step 1.
 
 ## The checks
 
@@ -67,13 +72,15 @@ final heads (2026-11-29; market-data's three from `ec1c2d2`, 2026-12-05; `qd-mar
 | `qd-console-live` | `qd-stack-live`, the same for the console container | period 5 min (Simple) | 10 min | the console is not healthy |
 | `qd-postgres-live` | `qd-stack-live`, the same for Postgres (`pg_isready`) | period 5 min (Simple) | 10 min | **Postgres is not accepting connections**: the api and execution cannot write |
 | `qd-tunnel-live` | `qd-stack-live`, the same for cloudflared (its own readiness: a connection to the edge is up) | period 5 min (Simple) | 10 min | the tunnel is down: the console is not reachable from outside. This is not a request from outside through the tunnel (see "Wanted" below) |
-| `qd-options-clone-session` | the unit `qd-options-clone-session.service`, once it has started the session job at 09:00 (`ExecStartPost`); a start after a failure pings again. **Create it only when `jobs/parked/options-clone.yaml` is moved out of `parked/`** | `0 9 * * 1-5` | 10 min | the session job was not started: no entries today. A job that starts and then fails pages through `qd-alert` |
+| `qd-options-clone-session` | `qd-clone-turnup` (host) at 09:30 and 16:30, from what the bot wrote in its journal (and at 13:30: the end of a half day; on a full day only whether a bot that reported in still runs): a success ping when the bot's line is there or the day is closed; `/fail` with every page, so it is never green while the bot is absent (the same fault then rings twice: the page, and this check). **Until the release that carries `qd-clone-turnup` is installed**, the session's unit pings it when the job starts, on `0 9 * * 1-5`: change the schedule in healthchecks.io the same evening as `qd-install-units`, or it rings at 09:10 the next morning. **Before that install**, `sudo qd-status` must show Pushover `configured`, and this check must have the Pushover integration ("Owner steps", item 4): without them neither the page nor `/fail` can wake the owner | `30 9,16 * * 1-5` | 10 min | **the options bot is absent, or nobody checked** (the host is down, the timer is off, the check crashed): `journalctl -u qd-clone-turnup` and `journalctl -u qd-options-clone-session` |
 | `qd-execution-expiry-sweep` | the unit `qd-execution-expiry-sweep.service` when a run ends (`ExecStopPost`): success by systemd's result, `/fail` otherwise. **Create it only when `jobs/parked/execution.yaml` is moved out of `parked/`** | `55 11,14 * * 1-5` | 10 min (the job's timeout is 120 s) | **an expiry sweep did not run or failed**: see expiry-day in kill-and-flatten.md |
 | `qd-execution-eod-reconcile` | the unit `qd-execution-eod-reconcile.service` when the run ends, the same way. **Create it with the one above** | `45 16 * * 1-5` | 20 min (the job's timeout is 600 s) | the end-of-day reconcile did not run or failed |
 | `qd-execution-pager-check` | the unit `qd-execution-pager-check.service` when a run ends (`ExecStopPost`, `qd-hc-ping … exit`): success only when execution's `pager-check` job exited 0 (Pushover and Telegram each accepted one quiet test), `/fail` otherwise. Exit 3 (a channel refused, was unreachable or is not configured) is the unit's `SuccessExitStatus`: the unit does not fail, so `qd-alert@` does not page, and this check is the only alert. Exit 1 (the verdict could not be written), a crash or a timeout fails the unit, and `qd-alert@` pages it as for every `qd-execution…` unit. **Create it only when `jobs/parked/execution.yaml` is moved out of `parked/`, with an execution release that has the job (A9)** | `5 9 * * 1-5` | 15 min (the job's timeout is 120 s) | **this morning's pager check failed or did not run: no arming today** (execution refuses `PAGER_UNVERIFIED` until a check passes; run it again by hand once the channel is fixed: `sudo systemctl start qd-execution-pager-check.service`). WARN, Telegram only: the check never rings at 01:05 Sydney (decision 4). Without a Pushover pair the check can never pass, so this WARN comes every weekday until the pair is set |
 | `qd-backup` | `qd-backup` (host) | `30 19 * * *` | 2 h | the nightly backup did not finish |
 | `qd-restore-test` | `qd-restore-test` (host) | `0 12 * * 6` | 3 h | the backups could not be read back: fix before the next session |
 | `qd-disk` | `qd-disk-check` (host), every 15 min: the free space of the filesystem that holds `/srv/quantdesk`; 15 GiB (`QD_DISK_MIN_GB`, in GiB) or more pings, less (or a `df` that cannot be read) pings `/fail` and the unit fails, which pages through `qd-alert@` | period 15 min (Simple) | 20 min | **under 15 GiB free on the data disk, or the check cannot run.** `sudo qd-status` shows the free space and the size of the market-data tape; [../docs/runbooks/incident.md](../docs/runbooks/incident.md), "disk low" |
+| `qd-trade-open` (**not created yet**: the owner's step, [../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md) part A: an additional check, once there is room) | `qd-trade-watch` (host), twice a minute, all week: `/start` while a trade is open or it cannot be told and the order service is alive and can speak; a success ping once flat, then hourly; nothing when the order service is dead, cannot speak or is in a restart loop, and not flat | period 365 days (Simple): silence while flat never pages | 5 min, counted from the last `/start` | **a trade is open and the server or the order service went silent** |
+| the automatic arming's (**not created yet**: the owner chooses the name and writes it into `/etc/quantdesk/auto-arm`, [../docs/runbooks/auto-arm.md](../docs/runbooks/auto-arm.md): an additional check, once there is room) | `qd-auto-arm` (host), when the night ends: a success ping when it armed, when the day has no session, and when "did not arm" was told and accepted; `/fail` when it is not known whether it armed, when a message was not accepted, or when the run ended without an outcome | `40 9 * * 1-5` | 25 min | the night's automatic arming did not run, or its message did not go out |
 | `qd-drill` | the owner, by hand | period 1 min (Simple) | 1 min | the P1 drill ("the dead-man page fires"); paused afterwards |
 
 ### `qd-execution`: the fit rule (once execution #41 is released)
@@ -140,6 +147,18 @@ process that dies, sends nothing, so both checks page after their grace.
 
 ### Integrations: which checks ring Pushover
 
+**Since the owner's decision of 2026-12-25 only `qd-trade-open` keeps Pushover, beside the paused `qd-drill`** (it rings
+only in the owner's drill), and `qd-api-desk-watch` until
+the lead says otherwise ([../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md), "Later"; it says `POSITION_UNPROTECTED`, and `SNAPSHOT_STALE` while a trade is
+held; it also fails while armed and flat, which is no danger). With a trade open and the order service silent or dead,
+the host pages 300 to 330 s after its last life sign (30 to 60 s after it can no longer be read at all) and `qd-trade-open` rings at most 360 s after it; one that lives but
+sees no broker and cannot send its alarms (the egress proxy is dead) is treated alike, within 400 s; with the whole
+server dead it rings at most 300 s later, and healthchecks.io's own delay comes on top. Not covered: the whole server dead within 30 s of the first order after being
+flat, and `POSITION_UNPROTECTED`, which is the order service's own alarm
+([../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md), "When it rings"). Every other check goes to Telegram and
+email ([../docs/runbooks/quiet-hours.md](../docs/runbooks/quiet-hours.md), part A, not done yet). The table below is what
+holds until then, and what "Owner steps" 4 sets up.
+
 Tier as in [../docs/runbooks/alert-tiers.md](../docs/runbooks/alert-tiers.md). Pushover is attached by the owner
 ("Owner steps" below); until then every row reaches Telegram only.
 
@@ -156,7 +175,7 @@ Tier as in [../docs/runbooks/alert-tiers.md](../docs/runbooks/alert-tiers.md). P
 
 | Wanted check | Why | Who must add the ping |
 |---|---|---|
-| gap-hunter's `session` job | a session that never started is silent: the engine is jobs-only and has no egress. Its unit can ping the way options-clone's does (one line in `PINGS`) once the job is rendered | **quantdesk-infra**, when `jobs/parked/gap-hunter.yaml` leaves `parked/` |
+| gap-hunter's `session` job | a session that never started is silent: the engine is jobs-only and has no egress. It needs a check of what it wrote, as `qd-clone-turnup` does for options-clone, not a ping when its job starts | **quantdesk-infra**, when `jobs/parked/gap-hunter.yaml` leaves `parked/` |
 | a request from outside through the tunnel to the console | `qd-tunnel-live` reads cloudflared's own readiness on the host; a broken route, certificate or access rule at the edge keeps it green | a probe that runs off the host (nothing in these repositories does) |
 
 The two api rows that stood here ("a session that started but stopped trading" and "a check of the gateway that the
@@ -189,7 +208,8 @@ Each in healthchecks.io's web UI, in the `quantdesk` project. No step here reads
    each. You should see both integrations on each of those checks, and Telegram alone on the WARN checks.
 5. **Around host work** ([D-031](../docs/decisions/D-031-second-pager.md), item 8): pause the URGENT checks before a
    deploy or `qd-install-units`, and resume them afterwards, so a planned gap in the pings does not ring the emergency
-   channel.
+   channel. A resumed check says nothing until its first ping, so a job that never starts would stay silent: after resuming
+   one, run `sudo qd-hc-ping <check>` once on the host and see it turn green.
 6. **End-to-end test, with the iPhone on silent and in Sleep focus:** run the dead-man drill of
    [../docs/runbooks/owner-p1-checklist.md](../docs/runbooks/owner-p1-checklist.md) ("The dead-man page fires") on
    `qd-drill`: unpause it, ping it once, then stop pinging. When it goes down the phone must ring through silent and

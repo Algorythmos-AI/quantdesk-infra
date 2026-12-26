@@ -70,19 +70,27 @@ Then from outside the host:
 | What you read | Do |
 |---|---|
 | an app or a base service `not running`, and its secrets folder is missing or older than the boot | `sudo systemctl start qd-secrets.service`, wait for it to end, then `sudo qd-up`: it starts what is not running on the release it already has, and leaves the rest alone (disarmed only) |
+| `qd-up` says that compose cannot read a file | it names the file and the cure. A release file holds back its whole project; the owner's quiet hours hold back execution, market-data, the api, the console and cloudflared, not postgres and the egress proxy; their cure is `sudo rm -r /srv/quantdesk/owner/quiet-hours.env`. Then `sudo qd-up` again |
 | base services not healthy | `sudo qd-deploy base` (outside the window, disarmed) |
 | market-data `degraded` for the calendar after execution is deployed | the start order of [go-live-checklist.md](go-live-checklist.md): restart market-data once execution's `/calendar` answers |
 | `qd-firewall.service` failed | Docker did not start, by design. `journalctl -u qd-firewall`, fix, `sudo systemctl start qd-firewall docker` |
 | the clock is not synchronised | wait for chrony (`chronyc sources`); `qd-clock-check` pages over 100 ms and execution disarms by itself at 2 s |
 | anything about an open position | [kill-and-flatten.md](kill-and-flatten.md) first, then [incident.md](incident.md) |
 
-Restart one app that is running, on the release it already has (outside the window; `qd-up` only starts what is
-not running):
+Restart one app that is running, on the release it already has (`qd-up` only starts what is not running). **Only when
+disarmed and flat, and never Mon-Fri 03:45-20:00 New York: the command does not check this.** First, `sudo qd-status`
+says `armed: no`, and the Alpaca app shows no position and no working order. While execution restarts, nothing sends an
+exit or a stop, and Kill 3 has nobody to close the position. With a position open, go to
+[kill-and-flatten.md](kill-and-flatten.md), not here.
 
 ```bash
 sudo docker compose -p qd-<project> -f /srv/quantdesk/infra/compose/qd-<project>.yaml \
-  --env-file /srv/quantdesk/releases/<app>.env up -d --no-deps --wait <service>
+  --env-file /srv/quantdesk/releases/<app>.env restart <service>
 ```
+
+`restart`, not `up -d`: `up -d` leaves a running container whose settings did not change as it is, so an app that hangs
+would go on hanging. `restart` does not wait: after two minutes `sudo qd-status` must say running/healthy again. It does not load a changed
+compose file or a changed `account.env`. Never restart two apps at once; execution comes before market-data.
 
 (`qd-platform` holds api and console: pass both `--env-file` lines. `sudo qd-deploy <app> <digest>` with the digest
 already running changes nothing and starts nothing.)

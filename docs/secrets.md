@@ -13,7 +13,8 @@ The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI check
 1. `qd-secrets.service` runs `qd-render-secrets` as root at boot and every 15 minutes (`qd-secrets.timer`).
 2. The Secret Manager reads run as `qd-secrets` (`qd-sm-read`), the only non-root uid `qd-firewall` lets reach the
    metadata server, with the access token of the VM's service account `qd-host-secrets`. That account holds
-   `roles/secretmanager.secretAccessor` on each secret below, one binding per secret, and nothing else.
+   `roles/secretmanager.secretAccessor` on each secret below, one binding per secret, and nothing else (but for the
+   right to add to the report bucket, while the owner has [the host report](runbooks/host-report.md) on).
 3. Everything is read into a stage first. If Secret Manager is unreachable, a required secret is missing, a read
    is refused or a value is empty, **nothing changes**: a live file is never truncated or removed by a failed read.
    The one exception is an `absent-ok` secret (the Pushover pair, below): when Secret Manager holds no value for it,
@@ -38,6 +39,7 @@ The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI check
 | execution | `qd_execution_db_password` | `qd-db-execution-password` | yes |
 | execution | `qd_engine_keys`: JSON `{"<key_id>": {"engine": "<engine>", "key": "<hex>"}}`, one entry per engine, the same keys as the engines' own `qd_publish_key` | `qd-execution-engine-keys` | yes |
 | execution | `qd_publish_key` (signs execution's calls to the api) | `qd-execution-publish-key` | yes |
+| execution (the one-shot `auto-arm` only) | `qd_auto_arm_key` (signs the night's one automatic arming request, [runbooks/auto-arm.md](runbooks/auto-arm.md)) | `qd-execution-auto-arm-key` | no (`optional`) |
 | gap-hunter (10030) | `qd_publish_key` (its own key: intents to execution, publishes to api) | `qd-gap-hunter-publish-key` | yes |
 | options-clone (10031) | `qd_publish_key` (its own key) | `qd-options-clone-publish-key` | yes |
 | research (10040) | none: it reads no secret, database or network (its README); add rows only when its code does | | |
@@ -82,7 +84,7 @@ The machine-readable list is [`secrets/manifest`](../secrets/manifest); CI check
 | Value | Secret Manager has no usable value (MISSING: no version yet, or the newest version disabled or destroyed) | Used for |
 |---|---|---|
 | `required` | the whole render refuses; nothing changes | everything else, Telegram included |
-| `optional` | no file is written (an existing one is left alone), so a compose project that mounts it **cannot start** | none in the manifest today |
+| `optional` | no file is written (an existing one is left alone), so a service that mounts it **cannot start** | the automatic arming's key: only the one-shot `auto-arm` mounts it, and without it that night does not arm |
 | `absent-ok` | the file is written with exactly `__qd_absent__` and a newline, 0400, owned by the app's uid, like a real value | the Pushover pair, and the two broker key pairs (D-032) |
 
 Why `absent-ok`: the Pushover pair is a second paging channel beside Telegram. The render is all or nothing and

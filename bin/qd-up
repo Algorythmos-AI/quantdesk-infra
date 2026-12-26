@@ -18,17 +18,22 @@ qd_lock || exit 2
 rc=0
 # start <label> <compose project> <service>
 start() {
-  local label="$1" project="$2" service="$3" cid
+  local label="$1" project="$2" service="$3" cid out named=no
   cid=$(qd_compose "$project" ps -q "$service" 2>/dev/null </dev/null | head -1)
   if [[ -n "$cid" ]]; then echo "qd-up: $service is running; left alone"; return 0; fi
+  # The start first, the question about the files only when it failed: a line in the owner's quiet hours that compose
+  # cannot read does not hold back postgres or the proxy, and without the proxy the order service has no way to the broker.
   echo "qd-up: starting $service"
-  if qd_compose "$project" up -d --no-deps --wait --wait-timeout "$QD_HEALTH_WAIT_S" "$service" </dev/null; then
+  if out=$(qd_compose "$project" up -d --no-deps --wait --wait-timeout "$QD_HEALTH_WAIT_S" "$service" 2>&1 </dev/null); then
     qd_record "$label" start ok "" "" || true
-  else
-    qd_log "$service did not become healthy (docker compose -p $project logs $service)"
-    qd_record "$label" start failed "" "" || true
-    rc=1
+    return 0
   fi
+  qd_config_ok "$project" || named=yes       # says which file, and its cure
+  # When compose stopped at a file, its words may hold the file's text: they are not printed.
+  if [[ "$out" != *"failed to read"* ]]; then printf '%s\n' "$out" >&2; named=no; fi
+  if [[ "$named" == no ]]; then qd_log "$service did not become healthy (docker compose -p $project logs $service)"; fi
+  qd_record "$label" start failed "" "" || true
+  rc=1
 }
 
 for s in postgres egress-proxy cloudflared; do start base qd-platform "$s"; done

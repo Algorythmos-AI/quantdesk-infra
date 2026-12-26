@@ -1,0 +1,11 @@
+[Unit]
+Description=QuantDesk: the options bot's turn-up check, 09:30, 13:30 and 16:30 New York
+
+[Timer]
+OnCalendar=Mon..Fri 09,13,16:30:00 America/New_York
+AccuracySec=1s
+Persistent=false
+Unit=qd-clone-turnup.service
+
+[Install]
+WantedBy=timers.target

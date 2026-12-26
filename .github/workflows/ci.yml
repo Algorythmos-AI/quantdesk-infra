@@ -12,8 +12,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Every test runs once. The night's arming tests take most of the time (each runs the real programs through a whole night
+# with doubles), so they run in parts beside the rest. `test` is the check the branch rules require: it is green only
+# when every part is.
 jobs:
-  test:
+  checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -36,11 +39,50 @@ jobs:
           SH
           sudo chmod +x /usr/local/bin/actionlint
       - name: make ci (shellcheck, yamllint, actionlint, compose config, hardening, secrets, tests, cloud-init schema, Trivy config)
-        run: make ci PY=python
+        shell: bash
+        run: make ci PY=python PYTEST_ARGS=--ignore=tests/test_auto_arm.py 2>&1 | tee "$RUNNER_TEMP/ci.log"
       - name: No SKIP in CI
+        run: ci/no-skip.sh "$RUNNER_TEMP/ci.log"
+
+  arming:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Tools
         run: |
-          make ci PY=python 2>&1 | tee ci.log >/dev/null
-          if grep -q '^SKIP' ci.log; then grep '^SKIP' ci.log; exit 1; fi
+          python -m pip install --disable-pip-version-check pyyaml==6.0.4 pytest==8.4.2 jsonschema==4.26.0
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq jq
+      - name: The night's arming tests, one part
+        shell: bash
+        run: |
+          python -m pytest -q -rs --part ${{ matrix.part }}/${{ strategy.job-total }} tests/test_auto_arm.py 2>&1 \
+            | tee "$RUNNER_TEMP/ci.log"
+      - name: No SKIP in CI
+        run: ci/no-skip.sh "$RUNNER_TEMP/ci.log"
+
+  test:
+    needs: [checks, arming]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "checks and arming: $RESULTS"
+          [[ "$RESULTS" == "success success" ]]
 
   containers:
     runs-on: ubuntu-24.04

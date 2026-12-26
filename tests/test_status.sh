@@ -58,6 +58,8 @@ status
 check "disk low: exit 0 (the screen never fails)" test "$rc" = 0
 check "disk low: the line says LOW and names the limit" disk_line 'data disk: ' '12.5 GiB free of 58.0 GiB .*LOW: under the 15 GiB limit'
 check "tape: its size and its folder" disk_line 'tape: ' "0.0 GiB in $QD_ROOT/market-data/tape\$"
+"$HERE/../bin/qd-status" --no-tape >"$T/out" 2>&1
+check "tape: --no-tape does not measure it" disk_line 'tape: ' 'not measured$'
 rm -rf "$T"
 
 setup; export STUB_DF_FAIL=1; status
