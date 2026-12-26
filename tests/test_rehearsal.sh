@@ -1235,7 +1235,7 @@ $(api_row 14 2026-12-21T15:06:00Z owner grant_paused paper-main '{"via":"access"
 check "an unknown action on a night armed by hand: its arm in six fields and nothing more, as before" \
   bash -c "test $rc = 0 && jq -se 'length == 1 and .[0].action == \"arm\" and (.[0] | keys | length) == 6' '$STAGE/api-audit.jsonl'"
 rm -rf "$T"
-for bad in '.action = "arm_refused"' '.action = "step_up_failed"' '.action = "step_up_used"' '.action = "close_delivery"' '.action = "grant_refused"' \
+for bad in '.action = "arm_refused"' '.action = "step_up_failed"' '.action = "step_up_used"' '.action = "close_delivery"' '.action = "grant_refused"' '.action = "kill_clear_refused"' \
            '.action = "Kill"' '.action = "kill\n"' '.action = ""' '.action = "a_name_longer_than_the_api"' '.action = 3' '.action = ["kill"]' 'del(.action)'; do
   setup; STUB_PSQL_ROWS=$(auto_row kill owner 13 "$bad"); export STUB_PSQL_ROWS; run "$LAB" "$D"
   check "an audit row of an automatic night that the query never makes, with $bad: refused, nothing staged" \
