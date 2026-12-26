@@ -8,7 +8,7 @@ Who: the owner. Agents never arm, kill or place an order. Keep this page on the 
 |---|---|---|
 | **1** | No new entries; working entry orders are cancelled. Protective stops stay; exits keep being managed. | anything looks wrong and positions are protected |
 | **2** | Cancel all working orders except the protective stops of open positions, which stay (execution `kill/controller.py`). | a burst of bad orders, or before stopping an engine |
-| **3** | Flatten: cancel, wait for the confirmation, then close with collared marketable limits. A market order only as a last resort, never into a halt. | you want to be flat now |
+| **3** | Flatten: cancel, wait for the confirmation, then close with collared marketable limits. A market order only for shares, as a last resort, never into a halt. | you want to be flat now |
 
 Kill files are core's (`quantdesk_core.kill`): `/srv/quantdesk/control/ROOT` covers every engine and
 `/srv/quantdesk/control/<engine>` one engine; each holds a JSON record with `state` 1, 2 or 3, and an engine obeys
@@ -25,7 +25,8 @@ Every action is in the audit log.
 
 A kill only goes **up** through those buttons: Kill 1 or Kill 2 over a kill 3 is refused (`KILL_WOULD_LOWER`). The
 way down is **Clear kill…** on the same bar: choose the scope (every engine, or one), give a reason code
-(`[A-Z0-9_]{2,32}`, why it is safe), and either clear it completely or **lower it to kill 1 or 2**. It calls
+(`[A-Z0-9_]{2,32}`, why it is safe) and the one-time code, and either clear it completely or
+**lower it to kill 1 or 2**. It calls
 `POST /control/kill_clear` (with `lower_to` when lowering) and the row is in the audit log. Host fallback when the
 console or the tunnel is down: `sudo qd-kill 1|2|3` only **raises** ROOT (a lower state over a higher one is refused,
 exit 2); to go down, `sudo qd-kill clear && sudo qd-kill <lower state>` on one line, since no kill is in force between
@@ -55,33 +56,52 @@ Stopping options-clone by hand can send an URGENT `qd-options-clone-session fail
 
 ## 3. Manual fallback: the flatten card (Alpaca app)
 
-For an URGENT page in the night (a regular session is about 01:30 to 08:00 Sydney time), when the console, the host
-or execution cannot be reached. The broker-side stops already protect every position of the desk. One step at a
-time; do not skip ahead.
+For an URGENT page in the night (in December a regular session is about 01:30 to 08:00 Sydney time, a half day 01:30
+to 05:00), when the console, the host or execution cannot be reached. A resting broker-side stop protects a position
+only until that day's close, and only if Orders shows it: check. One step at a time; do not skip ahead.
+
+**If the console still works, use Kill 3 there first**, and give it 5 minutes: it sells again by itself on every poll.
+An order placed by hand is the last resort. It can make execution disarm itself, and it can block the next arming; if it
+is the only way to get flat, do it anyway. Still not flat after 5 minutes:
+
+- **Console works:** press **Disarm**, then **Clear kill…**, "Lower it to kill 2", and wait 15 seconds. Under kill 3
+  execution would keep cancelling and selling against you. Then step 1 below.
+- **Console unreachable:** leave the kill as it is, and use the steps below.
 
 1. **Acknowledge** the page.
-2. **Open the Alpaca app, live account** (not paper). Read **Positions**, then **Orders**.
-   - Taps to confirm (owner): how to switch to the live account; where Positions and Orders are.
+2. **Open the Alpaca app on the account the desk trades.** During the paper sessions that is the desk's **paper** account
+   (the runbook of the session names it), not the live one; after the swap to live it is the live account. Read **Positions**, then **Orders**.
+   - Taps to confirm (owner): how to switch to that account; where Positions and Orders are.
 3. **Nothing open** (no position, no working order): **stop.** Look at the host in the morning.
    An order working but no position: cancel that order, then stop.
 4. **A position open:** close it, one position at a time.
-   1. A sell for it already working that you did not place: the desk is still flattening. Do not add a sell; read
-      Orders again in a minute.
+   1. A **limit** sell for it already working that you did not place: the desk is still flattening. (A resting
+      **stop** is not that: go on to 2.) Do not add a sell; read Orders again in a minute. Two exceptions.
+      **Console unreachable and the same position still open after 5 minutes:** check 2 below first; if there is a
+      bid and no halt, cancel the working limit sell, then go on to 3. **Execution restarted with the trade open:**
+      wait two full minutes after the newest `RESTARTED_WITH_OPEN_TRADES` page (it may not be able to sell before
+      that), then Kill 3 (console, or `sudo qd-kill 3` on the host). Only if the position is still open 60 seconds later, both
+      `RESTARTED_WITH_OPEN_TRADES` and `UNPROTECTED_NO_ROOM` were paged, and there is a bid and no halt: cancel that
+      one sell, add none, and let Kill 3 sell. Before that, the sell you see may be the only stop: leave it.
    2. Is there a bid, and is it trading? **No bid, or halted: stop here.** Leave its stop in place; never sell into
       a halt. Look again in a few minutes.
    3. **Cancel its resting stop first.** Wait until Orders shows it cancelled. (A sell sent while the stop still rests
-      is refused, or sells twice.)
+      is refused, or sells twice.) A running execution puts the stop back within 1 to 2 seconds, so the sell can be
+      refused for insufficient quantity: cancel the new stop and send the sell again at once. **Never cancel its
+      stop more than three times in all, the first one included.** After a fourth, execution puts no stop back and
+      sells by itself about once a minute: read Orders before every sell, and never add one beside its sell.
    4. **Sell to close: limit at the bid.**
    5. Not filled in **about 30 seconds**: lower the limit **one step**, wait again, repeat. Change the one order;
       never send a second sell while one is working.
-   6. **Market order only as a last resort, never into a halt.**
+   6. **Options: never a market order.** Shares: a market order only as a last resort, never into a halt.
    - Taps to confirm (owner): cancelling one order; selling to close with a limit; changing a working order's limit;
      what a halt looks like in the app.
-5. **Then the host, when you can reach it:** `sudo qd-kill 1` (section 2), so nothing re-enters.
+5. **Then the host, when you can reach it:** `sudo qd-kill 1` (section 2), so nothing re-enters. If a higher
+   kill is already on, leave it.
    **Never re-arm before morning.** Write the incident then ([incident.md](incident.md)).
 
 **Expiry day** (options; New York time, read it from a New York clock on the phone; in December 14:45 New York is
-06:45 Sydney):
+06:45 Sydney; on a half day 11:45, 11:55 and 12:00 New York are 03:45, 03:55 and 04:00 Sydney):
 
 | | Regular day (16:00 close) | Half day (13:00 close) |
 |---|---|---|
@@ -98,14 +118,14 @@ card.
 
 ## Expiry day (options; all times New York)
 
-| Time | What the desk does by itself | If it did not |
+| Time (half day) | What the desk does by itself | If it did not |
 |---|---|---|
-| 14:30 | no openings on contracts expiring today | kill 1 for options-clone (`sudo qd-kill 1` covers every engine) |
-| **14:45** | **flat** on every contract expiring today (collared exits) | close by hand in the Alpaca app |
-| **14:55** | **do-not-exercise sweep**: execution's `expiry-sweep` job submits DNE for anything expiring still held | submit DNE in the app before 15:00 |
+| 14:30 (11:30) | no openings on contracts expiring today | kill 1 for options-clone (`sudo qd-kill 1` covers every engine) |
+| **14:45** (11:45) | **flat** on every contract expiring today (collared exits) | close by hand in the Alpaca app |
+| **14:55** (11:55) | **do-not-exercise sweep**: execution's `expiry-sweep` job submits DNE for anything expiring still held | submit DNE in the app before 15:00 (12:00) |
 | evening | the end-of-day reconcile checks exercises and assignments | incident, before the next arming |
 
-Check the sweep: `journalctl -u qd-execution-expiry-sweep --since today`. A failure pages (`qd-alert@`).
+Check the sweep: `sudo journalctl -u qd-execution-expiry-sweep --since today`. A failure pages (`qd-alert@`).
 
 ## Engine heartbeats
 
@@ -113,8 +133,8 @@ Each engine posts `POST /v1/heartbeat` to execution at least every 10 seconds wh
 silence puts that engine into kill 1** (no entries; its working entries are cancelled; its intents are refused with
 `ENGINE_HEARTBEAT_LOST`). Execution does not page it today, and the hold lifts by itself when the heartbeat returns
 (read from quantdesk-execution `120e666`). Execution's health snapshot carries each engine's `heartbeat_age_s`.
-(No off-host check covers an engine yet: monitoring/healthchecks.md, "Wanted"). Exits stay managed by execution and
-the broker-side stops.
+The api also pings the off-host check `qd-api-clone-heartbeat`; it alarms only when the heartbeat is lost
+while the clone is armed or holds a position in the session. Exits stay managed by execution and the broker-side stops.
 
 ## After any kill
 
