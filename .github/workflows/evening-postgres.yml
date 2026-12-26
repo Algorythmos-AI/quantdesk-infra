@@ -1,0 +1,23 @@
+name: evening-postgres
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+      - name: The evening command's audit query on a real Postgres
+        run: |
+          set -euo pipefail
+          a=$RUNNER_TEMP/api; git init -q "$a"
+          git -C "$a" fetch -q --depth 1 https://github.com/Algorythmos-AI/quantdesk-api.git 20791fb236503f2164d9a763979224f953bb757c
+          git -C "$a" checkout -q --detach FETCH_HEAD
+          uv venv -q "$RUNNER_TEMP/v" --python 3.12; py=$RUNNER_TEMP/v/bin/python
+          uv pip install -q --python "$py" --require-hashes -r "$a/requirements-pg.txt"
+          uv pip install -q --python "$py" --no-deps "quantdesk-core @ git+https://github.com/Algorythmos-AI/quantdesk-core@$(tr -d '[:space:]' < "$a/CORE_SHA")"
+          docker pull -q postgres:16
+          QD_API_REPO=$a PYTHONDONTWRITEBYTECODE=1 TESTCONTAINERS_RYUK_DISABLED=true "$py" -m pytest -v -rs -p no:cacheprovider tests/test_rehearsal_postgres.py | tee out.txt
+          grep -Eq '^=+ [0-9]+ passed(, [0-9]+ warnings?)? in' out.txt
