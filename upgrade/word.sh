@@ -46,11 +46,19 @@ hand() {  # an arming by hand, by the owner's own call; taken by the running ord
   if [[ "$n" == "$(jq -c .expires_at /root/record.json)" ]]; then res "  the order service took the arming by itself"; else
     res "  the order service did not take it ($(docker logs --since 40s "$(ex)" 2>&1 | grep -oE '"codes": \[[^]]*\]|arm_refused[^}]*' | tail -1 | cut -c1-200)): the row is written into its journal while it is stopped"
     docker stop "$(ex)" >/dev/null; docker run --rm --network none --user 10020:10020 -v $X:/data -v /root/record.json:/r.json:ro --entrypoint python "$(img execution-NEW)" -B -c 'import json; from pathlib import Path; from quantdesk_execution.outbox.journal import Journal; Journal(Path("/data/journal/execution.jsonl")).append(json.load(open("/r.json")))' 2>&1 | tail -2; docker start "$(ex)" >/dev/null; sleep 45; fi; }
-plain() { local p x; p=$(pg); x=$(ex); docker stop "$p"; sleep 20; docker restart "$x"; sleep 100; docker start "$p"; }
 sleep 340; docker stop "$(ex)" >/dev/null; cp -a $X /root/clean; docker start "$(ex)" >/dev/null; sleep 160
-keep case2-none; drill "CASE 2, no arming by hand inside its hours" plain 200; short after
-fresh; drill "CASE 2, the same, by the line" drill_b.txt 200; short after
-fresh; hand; short before; keep case2-armed; drill "CASE 2, an arming by hand inside its hours, no Disarm" plain 200; short after
-fresh; hand; python3 -B "$here/act.py" disarm | cut -c1-100; sleep 25; short before; keep case2-disarmed; drill "CASE 2, the same arming, Disarm pressed while the order service ran" plain 200; short after
-fresh; hand; docker stop "$(ex)" >/dev/null; python3 -B "$here/act.py" disarm | cut -c1-100; docker start "$(ex)" >/dev/null; sleep 45; short before; keep case2-disarm-unheard; drill "CASE 2, the same arming, Disarm pressed while the order service was stopped" plain 200; short after
+want() { local l; l=$(tail -1 /root/said); [[ "$l" == "$2" ]] && res "  ENDING of $1 as wanted: $l" || res "  <<<<<< ENDING of $1: [$l], wanted [$2]"; }
+DOWN="STOP: THE DATABASE IS STILL DOWN"; ELSE="STOP: the database is back, but something else is not right"; NONE="STOP: nothing was stopped"
+say_line() { (cd / && bash "$here/$1" 2>&1) | tee /root/said; }
+drill "CASE A" final_a.txt 60; grep -q 'printed: \[PASS\]' $T || res "  <<<<<< CASE A did not say PASS"; short after
+fresh; drill "CASE B" final_b.txt 200; [[ $(grep -c 'printed: \[PASS\]' $T) == 2 ]] || res "  <<<<<< CASE B did not say PASS"; short after
+for f in final_a.txt final_b.txt; do pressed "$f" $f "terminal closed"; pressed "$f" $f "ctrl-c"; sleep 60; done
+S=$(docker inspect -f '{{range .Mounts}}{{.Source}}{{"\n"}}{{end}}' "$(pg)" | grep /secrets/ | head -1); [[ -n "$S" ]] || res "HARNESS: no file to take away"
+for f in final_a.txt final_b.txt; do
+  res "== $f: the start fails (a file of the database is not there)"; (sleep 12; mv "$S" "$S.away") & say_line $f; want $f "$DOWN"; res "  $(pgs)"
+  say_line final_cure.txt; want "the cure, fault still there" "$DOWN"; mv "$S.away" "$S"; say_line final_cure.txt; want "the cure" PASS; res "  $(pgs)"; sleep 60
+  res "== $f: the order service does not come back"; (sleep $([[ $f == final_a.txt ]] && echo 30 || echo 110); docker stop "$(ex)" >/dev/null) & say_line $f; want $f "$ELSE"; res "  $(pgs)"; docker start "$(ex)" >/dev/null; sleep 90
+  touch $X/armed; say_line $f; want "$f, armed file present" "$NONE"; rm -f $X/armed; done
+boot "final_a" final_a.txt; say_line final_cure.txt; want "the cure after a reboot" PASS; res "  $(pgs)"
+sleep 90; short "at the end"; p=$(pg); docker stop "$p" >/dev/null; docker rm "$p" >/dev/null; for f in final_a.txt final_b.txt; do say_line $f; want "$f, no postgres container" "$NONE"; done
 say SUMMARY; cat $T; ! grep -q '<<<<<<\|HARNESS' $T
