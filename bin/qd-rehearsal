@@ -448,7 +448,8 @@ if [[ "$mode" == normal ]]; then
 #                            code and at), `pager_check` (pager-check.json: ny_date and the per-channel verdicts) and
 #                            `pages` (pages.jsonl lines of the New York day: ts, proc, event, code, priority, channel, outcome).
 #                            `deliveries` (core's per-channel delivery latches in alerts/ and alerts-jobs/ state.json,
-#                            the day's only: code, channel, accepted (sent by that channel) and ts; R5).
+#                            the day's only: code, channel, accepted (sent by that channel; null when the page was
+#                            cleared since and nothing proves it) and ts; R5).
 #                            `journal_chain_ok`: execution's journal hash chain verified on the snapshot (R1-R5).
 #                            `auto_first_night`: the order service's mark of the first automatic night, its state and ts;
 #                            null when there is no mark yet, "unreadable" when there is one that cannot be read.
@@ -618,13 +619,14 @@ src execution-orders.jsonl "$exec_journal"
 src execution-intents.jsonl "$exec_journal"
 # R1-R5's inputs (execution #47): each file read once into the snapshot, then cut to the fields above.
 xd="$QD_ROOT/execution"
+echo '[]' > "$snap/pages-sent.json"   # the page ledger's own lines of the span's days, once it is read (below)
 evid() {   # evid <path> <folder> <name> <jq filter>: the kept JSON; null when absent; "unreadable" when it does not fit
   local p="$1" c out
   if [[ ! -e "$p" && ! -L "$p" ]]; then echo null; return 0; fi
   owned "$p" "$2" "execution's $3"
   c=$(snapshot "$p" "evidence.$3")
   if out=$(jq -R -n -c --arg d "$day" --arg from "$ny_from" --arg to "$ny_to" --arg sfrom "$span_from" \
-      --arg dfrom "${span_from:+${prev_close:0:10}}" "$inday $4" "$c" 2>/dev/null) && [[ -n "$out" ]]; then printf '%s\n' "$out"; else echo '"unreadable"'; fi
+      --arg dfrom "${span_from:+${prev_close:0:10}}" --slurpfile sent "$snap/pages-sent.json" "$inday $4" "$c" 2>/dev/null) && [[ -n "$out" ]]; then printf '%s\n' "$out"; else echo '"unreadable"'; fi
 }
 ts_ok='type == "string" and test("^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-9:.]{8,15}(Z|[+-][0-9]{2}:[0-9]{2})$")'
 code_ok='type == "string" and test("^[A-Z0-9_]{1,40}$")'
@@ -668,12 +670,37 @@ ev_pages=$(evid "$xd/pages.jsonl" "$xd" pages "[inputs | select(test(\"[^[:space
        and (.channel == null or (.channel | type == \"string\" and test(\"^[a-z]{1,16}$\")))
        and (.priority == null or (.priority | type == \"number\" and . >= -2 and . <= 5 and . == floor))
     then . else error(\"odd\") end | select(.ts | inspan)]")
+# The ledger's lines of a page handed to the pager, each with its New York date, for the pages that were cleared since
+# (`deliv`). A ledger that is absent or was not read has none, so nothing is proved by it.
+if [[ "$ev_pages" == \[* && -n "$span_from" ]]; then
+  ny_days=$(python3 -I -c '
+import datetime as d, json, sys, zoneinfo
+ny, a, b = zoneinfo.ZoneInfo("America/New_York"), d.date.fromisoformat(sys.argv[1]), d.date.fromisoformat(sys.argv[2])
+utc = lambda x: d.datetime.combine(x, d.time(0), ny).astimezone(d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+days = [a + d.timedelta(days=n) for n in range((b - a).days + 1)]
+print(json.dumps([[x.isoformat(), utc(x), utc(x + d.timedelta(days=1))] for x in days]))' "${prev_close:0:10}" "$day" 2>/dev/null) || ny_days='[]'
+  jq -R -n -c --argjson days "${ny_days:-[]}" '[inputs | select(test("[^[:space:]]")) | fromjson
+      | select(.event == "page" and .outcome == "queued" and .code != null and (.ts | test("(Z|[+]00:00)$"))) | . as $l
+      | $days[] | select($l.ts[0:19] >= .[1] and $l.ts[0:19] < .[2])
+      | {proc: $l.proc, code: $l.code, priority: $l.priority, ts: $l.ts, date: .[0]}]' \
+    "$snap/evidence.pages" > "$snap/pages-sent.tmp" 2>/dev/null && mv -f "$snap/pages-sent.tmp" "$snap/pages-sent.json"
+fi
 # core's per-channel delivery latches (`<channel>|<code lower>:<day>@<bucket>` -> {via, since}) in execution's two pager
 # folders: per page code whose key's New York date is in the session's span (the previous close's date to the day),
 # the channel, whether it sent the page, when, and that date. Never a page's text. A key with the mark `@quiet` before
 # its bucket (execution's quiet hours) is the same page sent without sound, and is staged alike (`q` only until both
 # folders are read, below).
-deliv() {
+# When a page's condition ends, core's `resolve` rewrites each of its rows that stood as {firing: false, resolved}: whether
+# the channel sent the page is no longer in it. For priority 5 it still follows: core latches such a page on a channel
+# only once that channel sent it (alerts.py `_run`, `_flush_channel`), never for a copy that waits in the spool. So the
+# row, with a line of the page ledger that says this process paged this code that New York day, before it was cleared, at
+# priority 5, is a page the channel sent. Without that proof (a lower priority, no such line, no ledger) the row is staged
+# with `accepted` null, not known: research counts it as not delivered. Two kinds of page a null row would misreport: one research
+# requires (a disarm, the unprotected latch, a missing stop) would read as lost, and one it judges by being there (a latch,
+# a held position with no stop) would count in this session though its time is not known. Without proof the folder stays
+# unreadable for those, which research reads as UNKNOWN.
+# A cleared row's `ts` is the ledger's (the last such line before it was cleared), null when there is none.
+deliv() {   # deliv <folder> <the ledger's name of its process>
   evid "$xd/$1/state.json" "$xd/$1" "$1.state" "[inputs] | join(\"\n\") | fromjson
     | if type == \"object\" then . else error(\"odd\") end | to_entries
     | if \$dfrom == \"\" then error(\"no span\") else . end
@@ -681,11 +708,19 @@ deliv() {
           | select(\$k != null and \$k.date >= \$dfrom and \$k.date <= \$d) | .value
           | if type == \"object\" and (.via | type == \"string\") and (.since | $ts_ok)
             then {code: (\$k.code | ascii_upcase), channel: \$k.ch, accepted: (.via == \"sent\"), ts: .since, date: \$k.date, q: ((\$k.q // \"\") != \"\")}
+            elif type == \"object\" and keys == [\"firing\", \"resolved\"] and .firing == false
+              and (.resolved | $ts_ok) and (.resolved | test(\"(Z|[+]00:00)$\"))
+            then .resolved as \$end | (\$k.code | ascii_upcase) as \$code
+              | [\$sent[0][] | select(.proc == \"$2\" and .code == \$code and .date == \$k.date and .ts[0:19] <= \$end[0:19])] as \$lines
+              | ((\$lines | length) > 0 and (\$lines | all(.[]; .priority == 5))) as \$proved
+              | if (\$proved | not) and (\$code | test(\"^(DISARMED_.*|LATCH_.*|NO_STOP_ORDER_UNKNOWN(_T[0-9]+)?|PROTECT_MISSING_T[0-9]+)$\")) then error(\"not known\")
+                else {code: \$code, channel: \$k.ch, accepted: (if \$proved then true else null end), ts: (\$lines | map(.ts) | max),
+                      date: \$k.date, q: ((\$k.q // \"\") != \"\")} end
             else error(\"odd\") end)
     | sort_by(.channel, .code, .date, .ts)"
 }
-ev_dserve=$(deliv alerts)
-ev_djob=$(deliv alerts-jobs)
+ev_dserve=$(deliv alerts serve)
+ev_djob=$(deliv alerts-jobs job)
 # research reads a page of a code and a day as delivered when any row of it, of either folder, says accepted. The plain
 # page and the one without sound are two pages: where both were written for one code and day and one of them reached no
 # channel at all, every row of that code and day is staged as not accepted, so that neither hides the other's loss.
@@ -693,7 +728,7 @@ ev_deliv=$(jq -nc --argjson s "$ev_dserve" --argjson j "$ev_djob" '
   [([$s, $j] | map(arrays) | add // []) | group_by([.code, .date])[] | group_by(.q)
    | select(length == 2 and any(.[]; any(.[]; .accepted) | not)) | .[0][0] | [.code, .date]] as $lost
   | {serve: $s, job: $j}
-  | map_values(if type == "array" then map(if ([.code, .date] | IN($lost[])) then .accepted = false else . end | del(.q)) else . end)') \
+  | map_values(if type == "array" then map(if ([.code, .date] | IN($lost[])) then .accepted = (if .accepted == null then null else false end) else . end | del(.q)) else . end)') \
   || qd_die "execution's delivery latches could not be put together: nothing staged"
 # The order service's mark of the first automatic night (its data folder's auto-arm-first-night, at most 4096 bytes as
 # the order service reads it): `state` and `ts` only. null says one thing, that there is no mark yet, which research
@@ -751,8 +786,8 @@ auto_kid="${QD_AUTO_ARM_KEY_ID:-auto-arm}"
 # and a withdrawal. A take or a withdrawal of the span can name an arm made before it (the api writes a withdrawal when
 # it next looks): that automatic arm is then staged too, with its grant and whatever ended that grant since, so that
 # research can tell whose it was. An owner's own arm of before the span never is.
-# The api writes five more actions, which say nothing about who armed or ended what ($passed_over: a refused arm or
-# grant, the owner's step-up used or failed, a delivery closed): they are left out. A row with an action this command
+# The api writes six more actions, which say nothing about who armed or ended what ($passed_over: a refused arm, grant
+# or clearing of a kill, the owner's step-up used or failed, a delivery closed): they are left out. A row with an action this command
 # does not know may be anything, an end of the grant too, so it is never left out silently: it is staged as any other
 # row, in the span and between the grant and the span's start, and research then does not judge the night. Its name is
 # staged when it has the form of the api's own ([a-z_], at most 24); of any other form it is null.
@@ -765,7 +800,7 @@ auto_kid="${QD_AUTO_ARM_KEY_ID:-auto-arm}"
 # in every run, null for a row the api writes with no account (a kill, its clearing). A label of another shape refuses.
 # A kill made on the host with qd-kill writes no audit row, so it is not among them.
 in_span="ts::timestamptz > '$prev_close'::timestamptz AND ts::timestamptz <= '$day_close'::timestamptz"
-passed_over="'arm_refused', 'step_up_failed', 'step_up_used', 'close_delivery', 'grant_refused'"
+passed_over="'arm_refused', 'step_up_failed', 'step_up_used', 'close_delivery', 'grant_refused', 'kill_clear_refused'"
 six="'action', CASE WHEN action ~ '^[a-z_]{1,24}\$' THEN action END, 'ts', ts,
   'actor_kind', CASE WHEN actor = 'auto.standing' THEN
                        CASE WHEN action = 'auto_withdrawn' THEN 'auto'
@@ -811,7 +846,7 @@ elif [[ -n "$pg" ]] && rows=$(docker exec "$pg" psql -U qd_admin -d quantdesk -A
       elif type == "object" and (keys == ["account_ref", "action", "actor_kind", "arm_seq", "env", "grant_seq",
                                           "issued_at", "reason", "seq", "taken", "ts"])
         and (.action == null or ((.action | type) == "string" and (.action | test("\\A[a-z_]{1,24}\\z"))
-             and (.action | IN("arm_refused", "step_up_failed", "step_up_used", "close_delivery", "grant_refused") | not)))
+             and (.action | IN("arm_refused", "step_up_failed", "step_up_used", "close_delivery", "grant_refused", "kill_clear_refused") | not)))
         and (.actor_kind | IN("owner", "execution", "auto", "unknown")) and (.seq | whole)
         and (.grant_seq == null or (.grant_seq | whole)) and (.arm_seq == null or (.arm_seq | whole))
         and (.taken | IN(null, true, false))

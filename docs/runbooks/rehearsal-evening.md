@@ -185,9 +185,13 @@ More to know when you read the staged files:
 - **Pages sent without sound.** They are staged as the ordinary page of the same code. If both kinds were sent for one
   code and day, and one of them reached no channel, every row of that code and day says `accepted: false`. One page
   that arrived never hides one that was lost.
+- **A page whose condition ended.** The pager then forgets which channel took it. For an urgent page (priority 5) the
+  page ledger still proves that it was sent, and the row says `accepted: true`. Without that proof it says
+  `accepted: null`, not known, for that page only. For a page research judges the night by (a disarm, a latch, a missing
+  stop) the whole folder is then `unreadable`: the night is not known, and never reads as a lost page.
 - **An action the command does not know.** It is staged by its name, or as `null` when the name has an odd form, and
-  research then does not judge the night. Five known actions say nothing about the arming and are left out:
-  `arm_refused`, `grant_refused`, `step_up_used`, `step_up_failed` and `close_delivery`.
+  research then does not judge the night. Six known actions say nothing about the arming and are left out:
+  `arm_refused`, `grant_refused`, `kill_clear_refused`, `step_up_used`, `step_up_failed` and `close_delivery`.
 - **The earlier arm's grant.** It is staged with that arm, although research judges only the arm of the session's own
   day by its grant.
 - **A refusal for an account the api does not know.** Its row has no account, so research reads the night as one with
