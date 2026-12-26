@@ -24,6 +24,16 @@ logs() { docker compose -p "$1" logs --no-log-prefix --since "$3" "$2" 2>&1; }
 events() { logs qd-execution execution "$1" | grep -oE '"event": "[a-z_]+"' | sort | uniq -c | sort -rn | head -40; }
 apicodes() { logs qd-platform api "$1" | grep -oE 'KEY_SCOPE|scopes_unavailable|SCOPES_[A-Z_]+|auto_suspended|KEY_UNKNOWN|"code": ?"[A-Z_]+"' | sort | uniq -c; }
 
+# the owner's look at the container itself, word for word as he pastes it
+owner_look() { local out rc c
+  case "$1" in execution) c='sudo docker inspect --format '"'{{.Config.Image}}'"' "$(sudo docker compose -p qd-execution ps -q execution)"' ;;
+    api) c='sudo docker inspect --format '"'{{.Config.Image}}'"' "$(sudo docker compose -p qd-platform ps -q api)"' ;; esac
+  out=$(cd / && bash -c "$c" 2>&1); rc=$?; echo "$out"; while read -r a b; do out=${out//$b/$a}; done < /root/images.txt; res "    the owner's look at $1 ($2): $out  exit $rc"; }
+# a finished trade's plan, written and read by the bot's own image on the host's own folder, as its jobs run
+bot() { docker run --rm --network none --user 10031:10031 -v $R/options-clone:/data --entrypoint python "$(img options-clone-$1)" -B -c "$2" 2>&1 | tail -3; }
+bot_reads() { res "    the bot's $1 image reads: $(bot "$1" 'from pathlib import Path; from quantdesk_options_clone.plan import PlanStore; s = PlanStore(Path("/data/state/plans")); print([(p.trade_id, p.state, p.exit_fill, p.recorded) for p in s.load_all()], "damaged", getattr(s, "damaged", "no such word"))')"; }
+bot_writes() { res "    the bot's $1 image writes: $(bot "$1" 'from pathlib import Path; from quantdesk_options_clone.plan import OptionPlan, PlanStore; PlanStore(Path("/data/state/plans")).save(OptionPlan("'"$2"'-O-1", "'"$2"'", "ABC", "ABC261224C00020000", "call", "retest", "PDH", 20.0, 19.0, None, 2.0, 2.0, 1.0, "09:50", state="closed", seq=2, fill=2.0, exit_fill=2.4, recorded=True)); print("ok")')"; }
+
 say "0 the old server"
 files_to "$INFRA_OLD"
 for a in execution api options-clone; do main_is $a OLD; done
@@ -31,6 +41,7 @@ plat up -d --wait postgres >/dev/null 2>&1; res "  postgres up: exit $?"
 c=$(QD_IMAGE_API=$(img api-OLD) plat run -d --no-deps job serve --init 2>/root/looks/init.txt | tail -1); sleep 25; docker logs "$c" 2>&1 | tail -5; docker rm -f "$c" >/dev/null; ls $R/api
 deploy api; python3 -B "$here/act.py" past; res "  the owner's acts on the old control service: exit $?"
 deploy execution; deploy options-clone
+bot_writes OLD 2026-12-22; owner_look execution "old"; owner_look api "old"
 look "0 old versions on their own days" "TRADE_STREAM_DOWN" 150; status; events 5m
 docker exec "$(plat ps -q postgres)" pg_dump -U qd_admin quantdesk > /root/looks/before.sql
 
@@ -40,11 +51,11 @@ echo 'QD_QUIET_HOURS=22:00-07:00 Australia/Sydney' > $R/owner/quiet-hours.env
 
 say "2 order service"
 for a in execution api options-clone; do main_is $a NEW; done
-deploy execution; look "2 new order service, old control service" "TRADE_STREAM_DOWN" 150; status; events 3m; apicodes 3m
+deploy execution; owner_look execution "5a, after step 5"; look "2 new order service, old control service" "TRADE_STREAM_DOWN" 150; status; events 3m; apicodes 3m
 say "3 bot at once"
-deploy options-clone; look "3 new bot" "TRADE_STREAM_DOWN" 5
+deploy options-clone; bot_reads NEW; bot_writes NEW 2026-12-23; look "3 new bot" "TRADE_STREAM_DOWN" 5
 say "4 control service"
-deploy api; look "4 new control service, old scope words" "TRADE_STREAM_DOWN,ARM_SOURCE_UNREACHABLE" 130; status; events 3m; apicodes 2m
+deploy api; owner_look api "after step 6"; look "4 new control service, old scope words" "TRADE_STREAM_DOWN,ARM_SOURCE_UNREACHABLE" 130; status; events 3m; apicodes 2m
 say "5 the new scope words"
 words_in() { cp -p $R/api/config/scopes.json /root/scopes.old; jq '.keys["auto-arm"]={"control":["auto_arm"],"read":["control"]}|.keys["gateway-1"].ingest+=["arm_taken","auto_suspended"]' /root/scopes.old > $R/api/config/.n; chown 10010:10010 $R/api/config/.n; chmod 0600 $R/api/config/.n; mv $R/api/config/.n $R/api/config/scopes.json; }
 words_out() { cp -p /root/scopes.old $R/api/config/scopes.json; }
@@ -59,6 +70,7 @@ docker restart "$(docker ps -q --filter label=com.docker.compose.service=executi
 say "7 the way back: order service, bot"
 back execution; look "7a old order service on what the new one wrote, new control service with the new words" "TRADE_STREAM_DOWN" 150; status; events 3m; apicodes 3m
 back options-clone; look "7b both back" "TRADE_STREAM_DOWN" 5
+bot_reads OLD
 say "8 the way back: control service, first WRONG (words left in), then right"
 back api; look "8a old control service, new words left in the file" "TRADE_STREAM_DOWN,ARM_SOURCE_UNREACHABLE" 100; status; apicodes 90s
 words_out; look "8b words out" "TRADE_STREAM_DOWN" 100; status
@@ -74,7 +86,7 @@ said() { local n; n=$("$SBIN/qd-status" --no-tape 2>/dev/null | sed -n "/^APP/,/
 after() { res "    after $1: container: $(runs "$2" | tr '\n' ';')  file: $(python3 -c "import act" 2>/dev/null; f=$(cat $R/releases/$2.env); while read -r a b; do f=${f//$b/$a}; done < /root/images.txt; echo "$f")  previous: $(f=$(cat $R/releases/$2.env.previous 2>/dev/null); while read -r a b; do f=${f//$b/$a}; done < /root/images.txt; echo "$f")"; }
 say "9b the FIRST deploy of the release is cut: the old container was made from the old host files"
 files_to "$INFRA_NEW"; after "before it" execution
-cutdeploy execution before; after "the cut" execution; deploy execution 0 "repeated"; after "the repeat" execution; said execution
+cutdeploy execution before; after "the cut" execution; deploy execution 0 "repeated"; after "the repeat" execution; said execution; owner_look execution "first deploy cut"
 q "the look at the setting of the automatic start (prints nothing: exit 1)" 1 docker compose -p qd-execution exec -T execution printenv QD_AUTO_ARM_DECISIONS
 "$SBIN/qd-up" 2>&1 | grep execution; after "qd-up" execution
 back execution 0 "as the cure"; after "the cure" execution; look "9b after the cure" "TRADE_STREAM_DOWN" 60
@@ -87,7 +99,7 @@ for app in execution api; do
   say "11 $app cut during the pull"
   back $app 0 "to begin"; docker rmi -f "$(img $app-NEW)" >/dev/null 2>&1; cutdeploy $app pull; after "the cut in the pull" $app; deploy $app 0 "repeated"; after "the repeat" $app; said $app
   say "12 $app cut after the release file, before the container"
-  back $app 0 "to begin"; cutdeploy $app before; after "the cut before the change" $app; deploy $app 0 "repeated"; after "the repeat" $app; said $app; status
+  back $app 0 "to begin"; cutdeploy $app before; after "the cut before the change" $app; deploy $app 0 "repeated"; after "the repeat" $app; said $app; owner_look $app "after the cut and the repeat"; status
   back $app 0 "as a cure"; after "the rollback as a cure" $app; deploy $app 0 "after the cure"; after "the deploy after the cure" $app
   say "13 $app cut there, the container gone too, then qd-up"
   back $app 0 "to begin"; cutdeploy $app before; docker rm -f "$(docker ps -q --filter label=com.docker.compose.service=$app)" >/dev/null; after "the container is gone" $app; deploy $app 0 "repeated"; after "the repeat" $app; said $app; "$SBIN/qd-up" 2>&1 | grep -E "$app"; after "qd-up" $app
@@ -98,7 +110,7 @@ done
 words_in; look "14 after all cuts" "TRADE_STREAM_DOWN,ARM_SOURCE_UNREACHABLE" 110; status
 say "15 a new order service that works and fails its health check: the script goes back by itself"
 back execution 0 "to begin"; sleep 20; docker tag ghcr.io/algorythmos-ai/quantdesk-execution:sick ghcr.io/algorythmos-ai/quantdesk-execution:main; docker push -q ghcr.io/algorythmos-ai/quantdesk-execution:main >/dev/null
-s=$SECONDS; deploy execution 1 "that fails"; res "    it took $((SECONDS - s)) s"; after "the script's own way back" execution; look "15 after the script's own way back" "TRADE_STREAM_DOWN" 130; status
+s=$SECONDS; deploy execution 1 "that fails"; res "    it took $((SECONDS - s)) s"; after "the script's own way back" execution; owner_look execution "after the script's own way back"; look "15 after the script's own way back" "TRADE_STREAM_DOWN" 130; status
 say "the database, before and after"
 docker exec "$(plat ps -q postgres)" pg_dump -s -U qd_admin quantdesk | sha256sum; grep -c . /root/looks/before.sql
 tail -30 $R/deploy/deploys.jsonl | jq -c '[.app,.action,.result]'
