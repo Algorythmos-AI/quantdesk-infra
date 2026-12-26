@@ -13,6 +13,11 @@ from tests.rig import Rig
 
 import datetime as dt
 
+DAY = dt.date(2026, 12, 4)
+with contextlib.redirect_stdout(io.StringIO()):
+    e = Rig(Path(tempfile.mkdtemp()), "09:25", DAY)
+    went = e.r.arm()
+print("control, an empty journal:", went, sorted(e.r.off), sorted(map(str, e.pages.keys())))
 seen, rows = Counter(), 0
 for f in sorted(Path(sys.argv[1]).rglob("options_clone.jsonl")):
     t = Path(tempfile.mkdtemp())
@@ -22,7 +27,7 @@ for f in sorted(Path(sys.argv[1]).rglob("options_clone.jsonl")):
     rows += len(before.splitlines())
     try:
         with contextlib.redirect_stdout(io.StringIO()):
-            g = Rig(t, "09:25", dt.date(2027, 1, 5))
+            g = Rig(t, "09:25", DAY)
             ok = g.r.arm()
         now = (t / "journal" / f.name).read_bytes()
         what = f"starts={ok} off={sorted(g.r.off)} pages={sorted(map(str, g.pages.keys()))} old rows kept={now.startswith(before)} breaks before={breaks} after={len(ledger.verify_chain(t / 'journal' / f.name))}"
