@@ -79,3 +79,25 @@ def test_no_night_a_positions_row_cannot_be_read(h: Any, row: str, when: str) ->
     assert any(x in h.result.telegram[0] for x in PLAIN), h.result.telegram
     assert "request" not in [a["verb"] for a in h.asked], h.asked
     never_armed(h)
+
+
+LIMIT = (
+    "NAMED LIMIT (lead, 26 Dec 2026): a positions row that turns unreadable after the host's 09:47 look does not stop the "
+    "night. The decision rests on a whole, fresh answer of 09:47 that said nothing is held. Between that look and the take "
+    "nothing of ours can buy, since nothing is armed, and a position made by hand is excluded by the owner's hand rules. "
+    "The host does not read the account again before the request, and the order service does not refuse the take for it."
+)
+
+
+@pytest.mark.parametrize("row", ROWS)
+def test_named_limit_a_row_that_turns_unreadable_after_the_last_look_arms(h: Any, row: str) -> None:
+    j = h.j
+    evening(h)
+    j.walk(j.xs_at(9, 40, 0), step=2)
+    j.notes["named limit"] = LIMIT
+    h.at(9, 47, 30, lambda: answers(h, [ROWS[row]]), "a positions row that cannot be read, after the last look")
+    h.night()
+    assert h.decision()["green"] is True, h.decision()
+    told(h, "armed_confirmed")
+    assert j.r.b.positions().malformed == 1, "the row was still there at the take and at the end"
+    s.on(j.see("after the script ended"))
