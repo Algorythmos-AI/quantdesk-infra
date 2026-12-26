@@ -65,24 +65,34 @@ words_out; look "8b words out" "TRADE_STREAM_DOWN" 100; status
 say "9 the way back: host files; containers made again from the old files"
 files_to "$INFRA_OLD"; docker rm -f "$(docker ps -q --filter label=com.docker.compose.service=execution)" "$(plat ps -q api)" >/dev/null
 q "qd-up without cloudflared and proxy of our own" 1 "$SBIN/qd-up"; look "9 all old again" "TRADE_STREAM_DOWN,ARM_SOURCE_UNREACHABLE" 130; status
+cutdeploy() { CUT="$2" PATH=/opt/cut:$PATH "$SBIN/qd-deploy" "$1" "$(dig "$1-NEW")" 2>&1 | cut -c1-300; sleep 2; }
+runs() {  # what the CONTAINER itself was made from, not what the release file says
+  local c n; c=$(docker ps -aq --filter "label=com.docker.compose.service=$1" --filter label=com.docker.compose.oneoff=False | head -1)
+  [[ -n "$c" ]] || { echo "NO CONTAINER"; return; }
+  n=$(docker inspect -f '{{.Config.Image}} {{.State.Status}}/{{if .State.Health}}{{.State.Health.Status}}{{end}} made {{.Created}}' "$c"); while read -r a b; do n=${n//$b/$a}; done < /root/images.txt; echo "$n"; }
+said() { local n; n=$("$SBIN/qd-status" --no-tape 2>/dev/null | sed -n "/^APP/,/^== base/s/^$1  *//p" | head -1); while read -r a b; do b=${b##*@sha256:}; n=${n//${b:0:12}/$a}; done < /root/images.txt; res "    qd-status says of $1: $(echo $n)"; }
+after() { res "    after $1: container: $(runs "$2" | tr '\n' ';')  file: $(python3 -c "import act" 2>/dev/null; f=$(cat $R/releases/$2.env); while read -r a b; do f=${f//$b/$a}; done < /root/images.txt; echo "$f")  previous: $(f=$(cat $R/releases/$2.env.previous 2>/dev/null); while read -r a b; do f=${f//$b/$a}; done < /root/images.txt; echo "$f")"; }
+say "9b the FIRST deploy of the release is cut: the old container was made from the old host files"
+files_to "$INFRA_NEW"; after "before it" execution
+cutdeploy execution before; after "the cut" execution; deploy execution 0 "repeated"; after "the repeat" execution; said execution
+q "the look at the setting of the automatic start (prints nothing: exit 1)" 1 docker compose -p qd-execution exec -T execution printenv QD_AUTO_ARM_DECISIONS
+"$SBIN/qd-up" 2>&1 | grep execution; after "qd-up" execution
+back execution 0 "as the cure"; after "the cure" execution; look "9b after the cure" "TRADE_STREAM_DOWN" 60
 say "10 forward again, all"
 files_to "$INFRA_NEW"; deploy execution 0 again; deploy options-clone 0 again; deploy api 0 again; words_in
 look "10 forward again" "TRADE_STREAM_DOWN,ARM_SOURCE_UNREACHABLE" 130; status
 
-cutdeploy() { CUT="$2" PATH=/opt/cut:$PATH "$SBIN/qd-deploy" "$1" "$(dig "$1-NEW")" 2>&1 | cut -c1-300; sleep 2; }
-runs() { local s=$1 c; c=$(docker ps -a --filter "label=com.docker.compose.service=$s" --filter label=com.docker.compose.oneoff=False --format '{{.Image}} {{.Status}}' | head -3); while read -r a b; do c=${c//$b/$a}; done < /root/images.txt; echo "$c"; }
-after() { res "    after $1: container: $(runs "$2" | tr '\n' ';')  file: $(python3 -c "import act" 2>/dev/null; f=$(cat $R/releases/$2.env); while read -r a b; do f=${f//$b/$a}; done < /root/images.txt; echo "$f")  previous: $(f=$(cat $R/releases/$2.env.previous 2>/dev/null); while read -r a b; do f=${f//$b/$a}; done < /root/images.txt; echo "$f")"; }
 for app in execution api; do
   [[ $app == api ]] && words_out
   say "11 $app cut during the pull"
-  back $app 0 "to begin"; docker rmi -f "$(img $app-NEW)" >/dev/null 2>&1; cutdeploy $app pull; after "the cut in the pull" $app; deploy $app 0 "repeated"; after "the repeat" $app
+  back $app 0 "to begin"; docker rmi -f "$(img $app-NEW)" >/dev/null 2>&1; cutdeploy $app pull; after "the cut in the pull" $app; deploy $app 0 "repeated"; after "the repeat" $app; said $app
   say "12 $app cut after the release file, before the container"
-  back $app 0 "to begin"; cutdeploy $app before; after "the cut before the change" $app; deploy $app 0 "repeated"; after "the repeat" $app; status
+  back $app 0 "to begin"; cutdeploy $app before; after "the cut before the change" $app; deploy $app 0 "repeated"; after "the repeat" $app; said $app; status
   back $app 0 "as a cure"; after "the rollback as a cure" $app; deploy $app 0 "after the cure"; after "the deploy after the cure" $app
   say "13 $app cut there, the container gone too, then qd-up"
-  back $app 0 "to begin"; cutdeploy $app before; docker rm -f "$(docker ps -q --filter label=com.docker.compose.service=$app)" >/dev/null; deploy $app 0 "repeated"; after "the repeat" $app; "$SBIN/qd-up" 2>&1 | grep -E "$app"; after "qd-up" $app
+  back $app 0 "to begin"; cutdeploy $app before; docker rm -f "$(docker ps -q --filter label=com.docker.compose.service=$app)" >/dev/null; after "the container is gone" $app; deploy $app 0 "repeated"; after "the repeat" $app; said $app; "$SBIN/qd-up" 2>&1 | grep -E "$app"; after "qd-up" $app
   say "14 $app cut while the container is changed"
-  back $app 0 "to begin"; CUT_S=2 cutdeploy $app during; after "the cut in the change" $app; deploy $app 0 "repeated"; after "the repeat" $app; "$SBIN/qd-up" 2>&1 | grep -E "$app"; sleep 45; after "qd-up and 45 s" $app
+  back $app 0 "to begin"; CUT_S=2 cutdeploy $app during; after "the cut in the change" $app; deploy $app 0 "repeated"; after "the repeat" $app; said $app; "$SBIN/qd-up" 2>&1 | grep -E "$app"; sleep 45; after "qd-up and 45 s" $app
   ls -A $R/releases | tr '\n' ' '
 done
 words_in; look "14 after all cuts" "TRADE_STREAM_DOWN,ARM_SOURCE_UNREACHABLE" 110; status
