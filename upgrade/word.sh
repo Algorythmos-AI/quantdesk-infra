@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The one-word look BEFORE any deploy, with the ids that the release files name written into it.
+# The deploy with the id of the release written into the command: main right, main naming another image, no registry.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 source <(sed '/^say "0 the old server"/,$d' "$here/run.sh"); here=$(cd "$(dirname "$0")" && pwd); T=/root/looks/summary.txt
@@ -15,14 +15,16 @@ fwd() { word "$1" "$(dig $1-NEW)" "$2" "forward line, $3"; }; bck() { word "$1" 
 files_to "$INFRA_OLD"; for a in $APPS; do main_is $a OLD; done
 plat up -d --wait postgres >/dev/null 2>&1
 c=$(QD_IMAGE_API=$(img api-OLD) plat run -d --no-deps job serve --init | tail -1); sleep 25; docker rm -f "$c" >/dev/null
-for a in api console execution options-clone research; do deploy $a; done
-files_to "$INFRA_NEW"; for a in $APPS; do main_is $a NEW; done
-keep() { mkdir -p /root/looks/$1; cp $R/releases/*.env /root/looks/$1/; chmod -R a+rX /root/looks/$1; }
-five() { for a in $APPS; do word $a "$(sed -n 's/.*@//p' $R/releases/$a.env)" "$([[ $1 == good || $a == options-clone || $a == research ]] && echo PASS || echo STOP)" "$2"; done; }
-say "1 good: nothing deployed yet"; keep case1; five good "case 1, the id its release file names"
-say "2 the release file names another image, which is on the host; the container is the old one"
-for a in $APPS; do docker pull -q "$(img $a-NEW)" >/dev/null; cp -p $R/releases/$a.env /root/$a.keep; sed -i "s|=.*|=$(img $a-NEW)|" $R/releases/$a.env; done
-keep case2; five other "case 2, the id its release file names"
-for a in $APPS; do word $a "$(dig $a-OLD)" STOP "case 2, the true old id written in"; done
-for a in $APPS; do cp -p /root/$a.keep $R/releases/$a.env; done; five good "files put back"
+deploy api; deploy execution; files_to "$INFRA_NEW"
+running() { docker ps --no-trunc --filter "label=com.docker.compose.service=$1" --format '{{.ID}}'; cat $R/releases/$1.env $R/releases/$1.env.previous 2>/dev/null; }
+fixed() {  # app, wanted exit, wanted: same|new, what is tried
+  local a b rc out; a=$(running $1); out=$($SBIN/qd-deploy "$1" "$(dig $1-NEW)" 2>&1); rc=$?; b=$(running $1)
+  res "== $1: $4: exit $rc$([[ $rc == "$2" ]] || echo " <<<<<< WANTED $2"), container and release file $([[ "$a" == "$b" ]] && echo unchanged || echo changed)$([[ $3 == same && "$a" != "$b" || $3 == new && "$a" == "$b" ]] && echo ' <<<<<< NOT WANTED')"; res "$(tail -2 <<<"$out" | cut -c1-420)"; }
+for a in execution api; do
+  main_is $a OLD; fixed $a 2 same "main still names the old version"
+  printf 'FROM %s\nLABEL late=yes\n' "$(img $a-NEW)" | docker build -q -t "ghcr.io/algorythmos-ai/quantdesk-$a:main" - >/dev/null; docker push -q "ghcr.io/algorythmos-ai/quantdesk-$a:main" >/dev/null
+  fixed $a 2 same "main names another new image"; word $a "$(dig $a-OLD)" PASS "way-back line after the refusal"
+  docker stop ghcr >/dev/null; fixed $a 2 same "the registry does not answer"; word $a "$(dig $a-OLD)" PASS "way-back line after the refusal"; docker start ghcr >/dev/null; sleep 3
+  main_is $a NEW; fixed $a 0 new "main names the release"; word $a "$(dig $a-NEW)" PASS "forward line"
+done
 say SUMMARY; cat $T; ! grep -q '<<<<<<\|HARNESS' $T
