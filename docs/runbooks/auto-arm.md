@@ -340,6 +340,18 @@ switch.
   the checkout): nothing runs and nothing pages, but the outside check alarms on the silence. After the disable the
   files left behind start nothing.
 
+## What the owner does by hand, and what never (26 December 2026)
+
+- Nothing is bought, sold or cancelled by hand in the paper account: [kill-and-flatten.md](kill-and-flatten.md), "The hand rule".
+- **A Stop is pressed at once when it is needed**, also while another request still waits. Then look: the console must
+  show it as in force. If not, press it again, or press Disarm. If Stop gives no answer, press Disarm.
+- **After Disarm or Withdraw, look** that the console shows it as off, and once more about a minute later.
+- After a Disarm or a Withdraw in the night, do not arm by hand again in the same night.
+- "Suspended" is not "off": a new yes lifts it. Only Withdraw or a Stop is sure.
+- After a fault, switch automatic arming on again only once its cause is fixed.
+- The morning page says "entry outcome unknown" and nothing is held: the order service is restarted, disarmed, before the
+  next arming. Clearing the latch alone leaves the bot blocked without a page.
+
 ## Suspended: two markers, one rule
 
 `not_suspended` is red while either marker is there, and red when either cannot be read.
