@@ -1,0 +1,40 @@
+name: one-word-look
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      INFRA_OLD: dc6b8be
+      INFRA_NEW: fdace682885b1eb8cb573ca9f3a9c79b6543127d
+      API_OLD: a8ae9048507e372b93a4318489e288ceb2a1452b
+      API_NEW: 20791fb236503f2164d9a763979224f953bb757c
+      EXECUTION_OLD: 06194b5487023e9c59a07b5fc205e47abd94b37d
+      EXECUTION_NEW: a08ae4930009a9e07d816dfcca782a893a68d1d3
+      CLONE_OLD: 7672b80ea2ae05c6898d563cbed5ed0857f0520d
+      CLONE_NEW: 18d781b65b0441285326058fe6f10907bea6543d
+      CONSOLE_OLD: "1111111111111111111111111111111111111111"
+      CONSOLE_NEW: "2222222222222222222222222222222222222222"
+      RESEARCH_OLD: "3333333333333333333333333333333333333333"
+      RESEARCH_NEW: "4444444444444444444444444444444444444444"
+      CORE_SHA: db5e66423dca270d1eaa9dfe43797cf0a27661e0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: {python-version: "3.12"}
+      - name: Images of both versions
+        run: sudo -E env PATH="$PATH" bash upgrade/build.sh
+      - name: The stand-in server
+        run: sudo -E env PATH="$PATH" bash -c 'bash upgrade/host.sh && bash upgrade/venv.sh'
+      - name: Forward, back, forward again, and cut
+        run: sudo -E env PATH="$PATH" bash upgrade/word.sh
+      - name: Logs
+        if: always()
+        run: |
+          sudo bash -c 'cp /root/standin/log/outside.jsonl /root/looks/ 2>/dev/null; cp /srv/quantdesk/execution/journal/execution.jsonl /srv/quantdesk/execution/pages.jsonl /srv/quantdesk/deploy/deploys.jsonl /srv/quantdesk/deploy/switch.log /root/looks/ 2>/dev/null; for a in alerts alerts-jobs; do cp /srv/quantdesk/execution/$a/state.json /root/looks/$a-state.json 2>/dev/null; done; for c in $(docker ps -aq); do n=$(docker inspect -f "{{.Name}}" $c); docker logs $c > /root/looks/${n#/}.log 2>&1; done; cp -R /root/looks looks; chmod -R a+rX looks'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: looks, path: looks}
