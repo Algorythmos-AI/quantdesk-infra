@@ -1056,6 +1056,19 @@ setup; cleared alerts "pushover|$E@quiet@987654"; cleared alerts-jobs "telegram|
 page_line serve $EN 5; page_line job $EN 5; run "$LAB" "$D"
 check "the same for a page sent without sound, in both folders" delivered_is "pushover $EN true|telegram $EN true"
 rm -rf "$T"
+# A Monday with the data feed still off when its New York day starts, and back 45 minutes later. Sunday's page, never cleared,
+# stands beside it.
+setup; mkdir -p "$QD_ROOT/execution/alerts"
+echo '{"pushover|entitlement_lost:2026-12-20@quiet@989900":{"firing":true,"since":"2026-12-20T05:01:36+00:00","via":"sent"},
+  "pushover|entitlement_lost:2026-12-21@quiet@989948":{"firing":false,"resolved":"2026-12-21T05:46:10.5+00:00"},
+  "telegram|entitlement_lost:2026-12-21@quiet@989948":{"firing":false,"resolved":"2026-12-21T05:46:10.5+00:00"}}' > "$QD_ROOT/execution/alerts/state.json"
+page_line serve $EN 5 2026-12-20T05:01:35+00:00; page_line serve $EN 5 2026-12-21T05:01:35+00:00
+page_line serve $EN 2 2026-12-21T05:46:10+00:00 resolve; run "$LAB" "$D"
+check "the data feed's page sent at the start of the New York day and cleared: the folder is read, every page delivered" bash -c "test $rc = 0 && jq -e '.deliveries.serve
+  == [{code: \"$EN\", channel: \"pushover\", accepted: true, ts: \"2026-12-20T05:01:36+00:00\", date: \"2026-12-20\"},
+      {code: \"$EN\", channel: \"pushover\", accepted: true, ts: \"2026-12-21T05:01:35+00:00\", date: \"$D\"},
+      {code: \"$EN\", channel: \"telegram\", accepted: true, ts: \"2026-12-21T05:01:35+00:00\", date: \"$D\"}]' '$STAGE/execution-evidence.json' >/dev/null"
+rm -rf "$T"
 setup; latch_file alerts "pushover|$K@987654=sent"; cleared alerts "pushover|$E@987654"; run "$LAB" "$D"
 check "cleared, with no page ledger: not known for that page only, never accepted" bash -c "test $rc = 0 && jq -e '.deliveries.serve
   == [{code: \"$EN\", channel: \"pushover\", accepted: null, ts: null, date: \"$D\"},
