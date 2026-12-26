@@ -75,19 +75,21 @@ is the only way to get flat, do it anyway. Still not flat after 5 minutes:
 3. **Nothing open** (no position, no working order): **stop.** Look at the host in the morning.
    An order working but no position: cancel that order, then stop.
 4. **A position open:** close it, one position at a time.
-   1. A sell for it already working that you did not place: the desk is still flattening. Do not add a sell; read
-      Orders again in a minute. Two exceptions. **Console unreachable and the same position still open after 5
-      minutes:** check 2 below first; if there is a bid and no halt, cancel every working order on the contract, then
-      go on to 4. **Execution restarted with the trade open:** wait until execution is healthy and two minutes past
-      its restart (it may not be able to sell before that), then Kill 3. Only if the position is still open 60 seconds later, both
+   1. A **limit** sell for it already working that you did not place: the desk is still flattening. (A resting
+      **stop** is not that: go on to 2.) Do not add a sell; read Orders again in a minute. Two exceptions.
+      **Console unreachable and the same position still open after 5 minutes:** check 2 below first; if there is a
+      bid and no halt, cancel the working limit sell, then go on to 3. **Execution restarted with the trade open:**
+      wait two full minutes after the newest `RESTARTED_WITH_OPEN_TRADES` page (it may not be able to sell before
+      that), then Kill 3 (console, or `sudo qd-kill 3` on the host). Only if the position is still open 60 seconds later, both
       `RESTARTED_WITH_OPEN_TRADES` and `UNPROTECTED_NO_ROOM` were paged, and there is a bid and no halt: cancel that
       one sell, add none, and let Kill 3 sell. Before that, the sell you see may be the only stop: leave it.
    2. Is there a bid, and is it trading? **No bid, or halted: stop here.** Leave its stop in place; never sell into
       a halt. Look again in a few minutes.
    3. **Cancel its resting stop first.** Wait until Orders shows it cancelled. (A sell sent while the stop still rests
       is refused, or sells twice.) A running execution puts the stop back within 1 to 2 seconds, so the sell can be
-      refused for insufficient quantity: cancel the new stop and send the sell again at once. Do this at most three
-      times. After that execution sells by itself: read Orders before every sell, and never add one beside its sell.
+      refused for insufficient quantity: cancel the new stop and send the sell again at once. **Never cancel its
+      stop more than three times in all, the first one included.** After a fourth, execution puts no stop back and
+      sells by itself about once a minute: read Orders before every sell, and never add one beside its sell.
    4. **Sell to close: limit at the bid.**
    5. Not filled in **about 30 seconds**: lower the limit **one step**, wait again, repeat. Change the one order;
       never send a second sell while one is working.
@@ -131,8 +133,8 @@ Each engine posts `POST /v1/heartbeat` to execution at least every 10 seconds wh
 silence puts that engine into kill 1** (no entries; its working entries are cancelled; its intents are refused with
 `ENGINE_HEARTBEAT_LOST`). Execution does not page it today, and the hold lifts by itself when the heartbeat returns
 (read from quantdesk-execution `120e666`). Execution's health snapshot carries each engine's `heartbeat_age_s`.
-The api also pings the off-host check `qd-api-clone-heartbeat` while the clone's heartbeat is good.
-Exits stay managed by execution and the broker-side stops.
+The api also pings the off-host check `qd-api-clone-heartbeat`; it alarms only when the heartbeat is lost
+while the clone is armed or holds a position in the session. Exits stay managed by execution and the broker-side stops.
 
 ## After any kill
 
