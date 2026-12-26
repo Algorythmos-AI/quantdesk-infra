@@ -101,3 +101,44 @@ def test_named_limit_a_row_that_turns_unreadable_after_the_last_look_arms(h: Any
     told(h, "armed_confirmed")
     assert j.r.b.positions().malformed == 1, "the row was still there at the take and at the end"
     s.on(j.see("after the script ended"))
+
+
+HELD_THEN_NOTHING = [
+    {"symbol": "ABC", "side": "long", "asset_class": "us_equity", "qty": "5", "avg_entry_price": "10"},
+    {"symbol": "ABC", "side": "long", "asset_class": "us_equity", "qty": "0", "avg_entry_price": "10"},
+]
+
+
+def twice(h: Any) -> None:
+    """One symbol in two rows, each readable, the held one first: kept by symbol, the second hides the first."""
+    reader = SimpleNamespace(_read=lambda *_a, **_k: HELD_THEN_NOTHING)
+    broker = h.j.r.b
+    broker.positions = lambda *_a, **_k: AlpacaBroker.positions(reader)  # type: ignore[arg-type]
+    broker.closing_reads = lambda: (broker.open_orders(), broker.positions())
+    rows = broker.positions()
+    assert rows.malformed == 0 and [(p.symbol, p.qty) for p in rows] == [("ABC", 5), ("ABC", 0)], "the fault is there"
+
+
+def order_row(h: Any) -> None:
+    """The broker's list of open orders holds one row that is no order at all."""
+    reader = SimpleNamespace(_read=lambda *_a, **_k: ["ABC"])
+    broker = h.j.r.b
+    broker.open_orders = lambda: AlpacaBroker._paged_orders(reader, {"status": "open"})  # type: ignore[arg-type]
+    broker.closing_reads = lambda: (broker.open_orders(), broker.positions())
+    rows = broker.open_orders()
+    assert rows.malformed == 1 and list(rows) == [], "the fault is there"
+
+
+@pytest.mark.parametrize("fault", [order_row, twice], ids=["an_open_order_row_cannot_be_read", "one_symbol_twice"])
+def test_no_night_the_answer_is_not_whole(h: Any, fault: Callable[[Any], None]) -> None:
+    evening(h)
+    fault(h)
+    h.j.walk(h.j.xs_at(9, 40, 0), step=2)
+    h.night()
+    d, doc = h.decision(), h.outcome()
+    assert d["green"] is False and set(d["red"]) == {"account_flat", "no_working_order"}, d
+    told(h, "did_not_arm", *doc["reasons"], request=None)
+    assert set(doc["reasons"]) == {"account_flat", "no_working_order"}, doc
+    assert any(x in h.result.telegram[0] for x in PLAIN), h.result.telegram
+    assert "request" not in [a["verb"] for a in h.asked], h.asked
+    never_armed(h)
