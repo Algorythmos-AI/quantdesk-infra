@@ -4,6 +4,8 @@ SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
 PY ?= $(shell [ -x ../.venv/bin/python ] && echo ../.venv/bin/python || echo python3)
 SHELL_SCRIPTS := $(shell grep -lE '^\#!.*(bash|/sh)' bin/* secrets/* compose/postgres/initdb/* ci/*.sh tests/*.sh tests/*/*.sh tests/stubs/* tests/stubs-secrets/* 2>/dev/null) bin/qd-lib.sh
+# CI runs the arming tests in parts beside the rest (.github/workflows/ci.yml); empty here: `make ci` runs every test
+PYTEST_ARGS ?=
 PROJECTS := qd-platform qd-execution qd-market-data qd-gap-hunter qd-options-clone qd-research
 TRIVY_IMAGE := aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
 
@@ -17,7 +19,7 @@ shellcheck:
 	shellcheck -x $(SHELL_SCRIPTS)
 	@echo "shellcheck: $(words $(SHELL_SCRIPTS)) scripts clean"
 
-PY_FILES := bin/qd-render-units bin/qd-report ci/check-compose-hardening.py ci/check-secrets-manifest.py ci/check-no-prod-secret-names.py tests/test_render_units.py tests/test_compose_hardening.py tests/test_host_commands.py tests/test_secrets_manifest.py tests/test_release_workflow.py tests/test_d032_compose.py tests/test_report.py tests/test_daily_check.py tests/test_clone_turnup.py \
+PY_FILES := bin/qd-render-units bin/qd-report ci/check-compose-hardening.py ci/check-secrets-manifest.py ci/check-no-prod-secret-names.py tests/test_render_units.py tests/test_compose_hardening.py tests/test_host_commands.py tests/test_secrets_manifest.py tests/test_release_workflow.py tests/test_d032_compose.py tests/test_report.py tests/test_daily_check.py tests/test_clone_turnup.py tests/test_auto_arm.py tests/test_auto_arm_compose.py tests/test_quiet_pages.py tests/test_config_check.py tests/test_rehearsal_postgres.py tests/test_ci_parts.py tests/pytest_parts.py \
             tests/fullstack/fullstack_driver.py tests/fullstack/test_fullstack_driver.py
 
 python-lint:
@@ -46,7 +48,7 @@ prod-names:
 	$(PY) ci/check-no-prod-secret-names.py
 
 test:
-	$(PY) -m pytest -q tests
+	$(PY) -m pytest -q -rs $(PYTEST_ARGS) tests
 	tests/test_deploy.sh
 	tests/test_kill.sh
 	tests/test_md_live.sh

@@ -91,7 +91,7 @@ for s in qd-execution-alpaca-live-key-id qd-execution-alpaca-live-secret-key \
          qd-market-data-alpaca-key-id qd-market-data-alpaca-secret-key \
          qd-db-admin-password qd-db-api-password qd-db-execution-password \
          qd-telegram-bot-token qd-telegram-chat-id qd-hc-ping-key qd-api-ingest-keys qd-api-totp-secret qd-cloudflared-tunnel-token \
-         qd-execution-engine-keys qd-execution-publish-key qd-gap-hunter-publish-key qd-options-clone-publish-key \
+         qd-execution-engine-keys qd-execution-publish-key qd-execution-auto-arm-key qd-gap-hunter-publish-key qd-options-clone-publish-key \
          qd-market-data-publish-key \
          qd-console-key \
          qd-r2-account-id qd-market-data-r2-key-id qd-market-data-r2-secret-key \

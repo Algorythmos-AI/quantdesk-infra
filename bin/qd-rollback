@@ -49,8 +49,24 @@ if [[ "$(qd_app_field "$app" 3)" == "-" ]]; then
   check="start check"
   down="and its release file names the image from before the rollback: the next job starts on it, so disable its timers or deploy a good image first"
 fi
+# Can compose create the service at all, as the files stand? Asked here, and again before anything changes.
+project=$(qd_app_field "$app" 2)
+if [[ -n "$QD_OVERRIDE" ]]; then qd_record_ready "the override for $app" || exit 2; fi
+# A quiet line that only the host cannot use does not hold back the way out of a bad release: it is said, once.
+qd_config_ok "$project" "$app" going-back || exit 2
 # The first change is next: an override of the window is recorded and paged here, not for a command refused above.
 if qd_window_app "$app"; then qd_window_gate "$app" || exit 2; fi
+
+# An older api refuses its whole scopes file for one word it does not know, and then answers 503 to every machine. Said,
+# never refused: this is the way out of a bad release.
+if [[ "$app" == api ]]; then
+  scopes="$QD_ROOT/api/config/scopes.json"; how="(docs/runbooks/rollback-drill.md, \"Scopes before an api rollback\")"
+  if [[ ! -f "$scopes" ]] || ! words=$(cat "$scopes" 2>/dev/null); then
+    qd_log "warning: cannot read $scopes, so see yourself that the older api knows every word in it $how; going on"
+  elif [[ "$words" =~ \"(auto_arm|arm_taken|auto_suspended)\" ]]; then
+    qd_log "warning: $scopes holds auto_arm, arm_taken or auto_suspended. An api from before the automatic arming then answers 503 to every machine: take the words out first $how; going on"
+  fi
+fi
 
 # The previous image is usually still on the host (qd-deploy pulled it before). Use that copy when Docker holds it under
 # exactly this repository and digest, so a rollback does not depend on the registry; otherwise pull it.
@@ -66,7 +82,7 @@ else
 fi
 # The pull can take minutes: arming, the window and running jobs are checked again before anything changes (before
 # the api's schema reads too, so no refusal can come after a step-down).
-if ! qd_regate "$app"; then
+if ! qd_regate "$app" || ! qd_config_ok "$project"; then
   qd_record "$app" rollback refused-after-pull "$cur" "$prev" || true
   qd_die "refused after the pull; nothing changed"
 fi
@@ -138,6 +154,6 @@ if [[ -n "$cur" ]] && qd_apply "$app" "$cur"; then
 fi
 qd_stop_service "$app"
 qd_record "$app" rollback failed-stopped "$cur" "$prev" || qd_log "the failure could not be recorded"
-qd_page_sure "$app is down: rollback failed" "Neither image of $app passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
+QD_PAGE_DANGER="$(qd_down_word "$app")" qd_page_sure "$app is down: rollback failed" "Neither image of $app passed its $check, $down. If anything is open at the broker, follow kill-and-flatten.md." 5
 qd_say "$app is down: rollback failed (exit 1; details in $QD_DEPLOY_LOG/switch.log)" || true
 qd_done 1

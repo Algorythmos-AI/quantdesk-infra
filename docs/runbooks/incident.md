@@ -22,6 +22,9 @@ sudo docker compose -p qd-platform logs --since 1h egress-proxy | grep TCP_DENIE
 tail -n 20 /srv/quantdesk/deploy/deploys.jsonl
 chronyc tracking
 ```
+A denied `hc-ping.com:443` every 30 seconds is the host itself: `qd-trade-watch` asks whether the proxy still answers, while
+the order service does not see the broker and a trade may be open.
+
 Logs are JSON, one event per line, with no secrets. Pages carry no symbol or price: the detail is on the host.
 
 ## 3. Decide
@@ -31,7 +34,7 @@ Logs are JSON, one event per line, with no secrets. Pages carry no symbol or pri
 | reconcile mismatch | arming is blocked by itself; compare execution's journal with Alpaca's activities for the day; explain every line |
 | journal write failure | entries stopped by themselves; check the disk (`df -h /srv`), the journal's last lines, the chain |
 | gateway silent (`qd-execution`) | Alpaca app: positions and their stops; then the host |
-| engine heartbeat lost (no page today: the engine is held at kill 1 and its intents are refused `ENGINE_HEARTBEAT_LOST`; execution's health snapshot carries `heartbeat_age_s`) | `journalctl -u 'qd-<engine>-*' --since today`; the hold lifts when the heartbeat returns |
+| engine heartbeat lost (the engine is held at kill 1 and its intents are refused `ENGINE_HEARTBEAT_LOST`; after 10 minutes with its trade open the order service closes the trade, latches, disarms and pages `LATCH_ENGINE_SILENT`; execution's health snapshot carries `heartbeat_age_s`) | `journalctl -u 'qd-<engine>-*' --since today`; the hold lifts when the heartbeat returns |
 | expiry sweep failed (`qd-execution-expiry-sweep`) | before 15:00 ET: do-not-exercise by hand in the Alpaca app ([kill-and-flatten.md](kill-and-flatten.md), "Expiry day") |
 | data stale | entries stop by themselves; `qd-market-data` logs, the stream status, any 429 ([shared-login.md](shared-login.md)) |
 | clock skew | `chronyc sources`; execution disarms at 2 s |
@@ -84,20 +87,20 @@ edit a journal, an outbox or a release file by hand.
 | `DISARMED_JOURNAL_FAILURE` | the journal could not be written | `df -h /srv`; the journal's last lines | stay disarmed; free space without removing a journal or an outbox | desk disarms; owner |
 | `DISARMED_CONTRACT_MISMATCH` | execution's image fails its contract check | `sudo qd-status`: which execution release runs | stay disarmed; `qd-rollback execution` outside the window | desk disarms; owner |
 | `DISARMED_LATCH` | a loss latch tripped | Alpaca app: positions and stops | no arming today | desk disarms; owner |
-| `PROTECT_MISSING`, `UNPROTECTED_NO_ROOM`, `H1_PROTECTION_TIMEOUT`, `PROTECT_FAILED_CLOSING`, `PROTECTED_SHORTFALL` | a position has no stop, or a stop for less than it | Alpaca app: the position and its stop | kill state 1 at least; close the uncovered part by hand if it stays | desk retries; owner |
-| `STOP_LIMIT_UNFILLED`, `EXIT_NO_BID`, `FLATTEN_NO_BID`, `FLATTEN_DEFERRED`, `FLATTEN_LADDER_EXHAUSTED`, `FLATTEN_FAILED` | an exit is waiting or failed | Alpaca app: the position | let the desk retry while it says so; close by hand when it stops ([kill-and-flatten.md](kill-and-flatten.md), section 3) | desk retries; owner |
-| `EXIT_POSITION_SHORTFALL`, `SELL_NO_FRESH_POSITION`, `SELL_REFUSED_REPEATEDLY` | the desk did not, or could not, sell | Alpaca app: the position and why an order is refused | close by hand; the stop stays until then | owner |
+| `PROTECT_MISSING`, `UNPROTECTED_NO_ROOM`, `H1_PROTECTION_TIMEOUT`, `PROTECT_FAILED_CLOSING`, `PROTECTED_SHORTFALL` | a position has no stop, or a stop for less than it | Alpaca app: the position and its stop | kill state 1 at least, Kill 3 if it stays; nothing by hand ([kill-and-flatten.md](kill-and-flatten.md), "The hand rule") | desk retries; owner |
+| `STOP_LIMIT_UNFILLED`, `EXIT_NO_BID`, `FLATTEN_NO_BID`, `FLATTEN_DEFERRED`, `FLATTEN_LADDER_EXHAUSTED`, `FLATTEN_FAILED` | an exit is waiting or failed | Alpaca app: the position | let the desk retry; nothing by hand, also when it stops ([kill-and-flatten.md](kill-and-flatten.md), "The hand rule") | desk retries; owner |
+| `EXIT_POSITION_SHORTFALL`, `SELL_NO_FRESH_POSITION`, `SELL_REFUSED_REPEATEDLY` | the desk did not, or could not, sell | Alpaca app: the position and why an order is refused | nothing by hand ([kill-and-flatten.md](kill-and-flatten.md), "The hand rule"): the stop stays; tell the lead | owner |
 | `LATE_FILL_AFTER_ABSENT` | an entry filled after the desk gave up on it | Alpaca app: the position and its stop | none if protected; kill state 1 if not | desk manages; owner checks |
 | `LEASE_LOST` | execution lost the one-writer lease | `sudo qd-status`: two executions? | stop the second one; never two writers on the account | owner |
 | `BROKER_UNREACHABLE`, `BROKER_VIEW_STALE`, `BROKER_RATE_LIMITED` | no fresh view of the account | Alpaca app; the proxy's log; [shared-login.md](shared-login.md) for a 429 | kill state 1 if it lasts; stops already at the broker stand | owner |
-| `BROKER_ACK_TERMS_DIFFER`, `DUPLICATE_TERMS_DIFFER` | the broker holds an order on other terms than sent | Alpaca app: open orders | cancel by hand what the desk did not send; then the reconcile | owner |
+| `BROKER_ACK_TERMS_DIFFER`, `DUPLICATE_TERMS_DIFFER` | the broker holds an order on other terms than sent | Alpaca app: open orders | cancel nothing by hand ([kill-and-flatten.md](kill-and-flatten.md), "The hand rule"); tell the lead; then the reconcile | owner |
 | `ARMED_MARKER_UNWRITABLE`, `DISARM_FILE_UNWRITABLE`, `DISARM_REPORT_FAILED` | an arming state could not be written or reported | `df -h /srv`; `sudo qd-status` against the console | trust the page over the console; deploy nothing until they agree | owner |
 | `KILL_FILE_UNREADABLE` | a kill file could not be read; the engine is held at kill 1 | `sudo qd-status`, section "kill" | leave it held; fix the file's owner or mode | desk holds; owner |
 | `ENTITLEMENT_LOST` (both services), `ENTITLEMENT_PROBE_FAILED`, `DATA_AUTH_401`, `DATA_FORBIDDEN_403`, `STREAM_AUTH_FAILED`, `STREAM_NOT_ENTITLED`, `STREAM_406_CONNECTION_LIMIT`, `STREAM_PROTOCOL_ERROR` | market-data cannot serve trusted data | market-data's log; [shared-login.md](shared-login.md) | nothing to close: entries are off by themselves; never regenerate the lent pair | desk stops entries; owner |
 | `REST_429_BUDGET_HALVED` | Alpaca rate-limited market-data | `docs/runbooks/p2_429.sh` | nothing; the budget recovers; find the other caller on the shared login | owner |
 | `TAPE_DISK_LOW`, `TAPE_WRITE_FAILED` | the tape cannot be written | "disk low" above | never remove a journal, an outbox or an unverified tape session | owner |
 | `DNE_SWEEP_FAILED`, `DNE_SWEEP_NO_CALENDAR`, `DNE_SWEEP_BROKER_UNREADABLE`, `DNE_REFUSED` | the do-not-exercise sweep did not complete | Alpaca app: today's expiring contracts | do-not-exercise by hand before 15:00 New York | owner |
-| `OPTION_DELIVERY`, `SHORT_DELIVERY` | an exercise or assignment left shares | Alpaca app: the delivered position | the desk protects a long delivery; close it with `close_delivery`; a short is the owner's alone | desk protects; owner |
+| `OPTION_DELIVERY`, `SHORT_DELIVERY` | an exercise or assignment left shares | Alpaca app: the delivered position | the desk protects a long delivery; close it with `close_delivery`; a short: nothing by hand, tell the lead | desk protects; owner |
 | `Audit chain broken` (api) | the control audit chain failed its check | `journalctl -u qd-api-audit-anchor` | do not arm until the break is explained | owner |
 | `EOD_RECONCILE_BROKER_UNREADABLE`, `EOD_OPTION_EVENTS_UNREADABLE` | the evening reconcile could not read the broker | the job's log; the Alpaca app's activities for the day | stay disarmed until a reconcile runs clean | owner |
 | `STRAY_ORDER_CANCELLED`, `EXCESS_SELLS_CANCELLED` | the desk cancelled one of its own orders it could not account for | Alpaca app: the position still has its stop | none if protected; kill state 1 if not | desk cancels; owner checks |

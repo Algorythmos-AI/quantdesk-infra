@@ -1,0 +1,43 @@
+# Run in quantdesk-execution at pull request 57 (e978112), as tests/unit/test_scratch_f2.py: pytest -q -s <file>
+# A measurement, not a test of the rule: test_x is the close with and without a fill or a quote, test_y the cut-off.
+import datetime as dt
+from decimal import Decimal
+from pathlib import Path
+import pytest
+from doubles.rig import Rig
+OCC = "ABC261204C00020000"
+def run(tmp, start, fill, back=None, quote=True, end=999):
+    r=Rig(tmp); r.arm()
+    r.quotes.set(OCC,"1.95","2.05")
+    doc=r.intent(engine="options_clone",option=True,qty=1,limit=2.0,stop=1.5,max_loss=300)
+    assert r.submit(doc).status=="accepted"
+    t=r.trade(doc); r.b.fill(t.entry_cid,"2.00")
+    r.gw.poll()
+    sym=t.symbol; t0=r.clock(); r.lease_store.down=True
+    if fill: r.fill_sells_when_sleeping(sym)
+    if not quote: r.quotes.q.clear()
+    nostop=0.0; last=None; done=None; tl=[]
+    while (r.clock()-t0).total_seconds()<200:
+        r.clock.sleep(2); r.beat(); r.gw.poll()
+        el=(r.clock()-t0).total_seconds()
+        if back and el>=back: r.lease_store.down=False
+        if start<=el<=end and t.state not in("closed","aborted"):
+            r.oms.flatten_isolated(t,"DB_LOST",r.gw.positions,r.gw.open_orders)
+        o=[x for x in r.b.orders.values() if x.status in("new","accepted","partially_filled")]
+        kinds=sorted(f'{x.type}@{x.side}' for x in r.b.working(sym))
+        if kinds!=last: tl.append((round((r.clock()-t0).total_seconds()),kinds,t.state)); last=kinds
+        if t.state=="closed": done=(r.clock()-t0).total_seconds(); break
+    return tl,done,t.state,[p for p in dict.fromkeys(r.pages)]
+
+@pytest.mark.parametrize("end",[60,70,80,90,100,999])
+@pytest.mark.parametrize("start",[40,41,42,43,44,45,46,47])
+def test_y(tmp_path:Path,start,end):
+    r=run(tmp_path,start,False,end=end)
+    print(f"\nCUT start={start} end={end} state={r[2]} last={r[0][-1][1]}")
+
+
+@pytest.mark.parametrize("fill,quote", [(True, True), (False, True), (True, False)])
+@pytest.mark.parametrize("start", [10, 30, 45, 60, 90, 100, 106, 120])
+def test_x(tmp_path: Path, start: int, fill: bool, quote: bool) -> None:
+    tl, done, state, pages = run(tmp_path, start, fill, quote=quote)
+    print(f"\nRES start={start} fill={fill} quote={quote} done={done} state={state} last={tl[-1][1]} pages={pages}")

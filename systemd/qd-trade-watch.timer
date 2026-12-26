@@ -1,0 +1,11 @@
+[Unit]
+Description=QuantDesk: the outside check while a trade is open, twice a minute
+
+[Timer]
+OnCalendar=*:*:00/30
+AccuracySec=1s
+Persistent=false
+Unit=qd-trade-watch.service
+
+[Install]
+WantedBy=timers.target

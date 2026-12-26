@@ -70,6 +70,7 @@ gcloud compute ssh <VM_NAME> --zone=<ZONE> --tunnel-through-iap -- \
    | Signer | Secret | Key id | Verified by |
    |---|---|---|---|
    | execution | `qd-execution-publish-key` | `gateway-1` (`QD_API_KEY_ID` default) | api (`qd-api-ingest-keys`) |
+   | the automatic arming's requester | `qd-execution-auto-arm-key` | `auto-arm` | api (scope: control `auto_arm`, read `control`; [auto-arm.md](auto-arm.md)) |
    | market-data | `qd-market-data-publish-key` | `market-data-1` | api |
    | gap-hunter | `qd-gap-hunter-publish-key` | `gap-hunter-1` (to execution **and** to the api's alert relay) | execution (`qd-execution-engine-keys`) and api |
    | options-clone | `qd-options-clone-publish-key` | `options-clone-1` (to execution and the api) | execution and api |

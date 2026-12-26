@@ -1,0 +1,699 @@
+diff --git a/src/quantdesk_execution/api_client.py b/src/quantdesk_execution/api_client.py
+index ddd41b9..8f088c1 100644
+--- a/src/quantdesk_execution/api_client.py
++++ b/src/quantdesk_execution/api_client.py
+@@ -111,6 +111,17 @@ class ApiClient:
+                 code = doc["error"]
+         return EventsAnswer(r.status_code, code)
+ 
++    def auto_arm(self, body: object) -> int | None:
++        """POST /control/auto_arm, once: the http status, or None when no answer came (it may still have armed)."""
++        raw = canonical_json(body).encode()
++        try:
++            r = self._c.post(
++                "/control/auto_arm", content=raw, headers={**self._headers(raw), "Content-Type": "application/json"}
++            )
++        except httpx.HTTPError:
++            return None
++        return r.status_code
++
+     def close_deliveries(self) -> list[dict[str, Any]]:
+         """The owner's close_delivery requests of the last 24 h, oldest first (quantdesk-api README)."""
+         reqs = self.control_state().get("close_deliveries") or []
+diff --git a/src/quantdesk_execution/auto_arm.py b/src/quantdesk_execution/auto_arm.py
+new file mode 100644
+index 0000000..9b674d0
+--- /dev/null
++++ b/src/quantdesk_execution/auto_arm.py
+@@ -0,0 +1,129 @@
++"""The nightly automatic paper arming, execution's side (P4 request, P5 rules). PROTOTYPE.
++
++The gateway's rules for an arming whose actor is `auto.standing` (`Gateway._read_auto`): the paper account only, on a
++session day, taken within MAX_AGE_S of its issue, with the kill folder read directly and unchanged since the issue.
++The day's mark (MARK_FILE) is written BEFORE anything is judged, so a refusal, a crash or a restart is final for that
++day. A kill after it was taken disarms it. Nothing here touches an owner's arming.
++
++`request_once` is the job: it reads the decision file, writes its own mark, sends ONE signed request, and settles a
++lost answer by reading the api's state. It never sends twice."""
++
++from __future__ import annotations
++
++import datetime as dt
++import json
++from collections.abc import Iterable
++from pathlib import Path
++from typing import Any, Final, Protocol
++
++from quantdesk_core.clock import ET
++from quantdesk_core.kill import KillFiles
++from quantdesk_core.safety import ArmingRecord
++
++from quantdesk_execution.risk.latches import durable_write
++
++ACTOR: Final = "auto.standing"
++MAX_AGE_S: Final = 60.0
++MARK_FILE: Final = "auto-arm.json"
++FROM_ET, UNTIL_ET = dt.time(9, 48), dt.time(9, 55)
++DECISION_MAX_AGE: Final = dt.timedelta(minutes=15)
++ITEMS: Final = ("session_day", "previous_reconcile_ok", "no_block", "no_latch", "no_kill", "no_off_file",
++                "pager_passed", "serve_healthy", "reconcile_clean", "clone_armed_line", "clone_job_running",
++                "pipeline_ok", "account_flat", "no_working_order", "digests_approved", "disk_free", "clock_ok",
++                "stop_test_passed", "audit_not_red")  # fmt: skip
++
++
++def is_auto(rec: ArmingRecord | None) -> bool:
++    return rec is not None and rec.actor.startswith("auto.")
++
++
++def kill_view(root: Path, engines: Iterable[str]) -> tuple[bool, float]:
++    """(any kill in force or unreadable, the folder's last change), the time read first."""
++    names = tuple(engines)
++    try:
++        changed = root.stat().st_mtime
++    except OSError:
++        return True, 0.0
++    reads = [KillFiles(root, e, engines=names).read() for e in names]
++    return any(r.state is not None or r.unreadable for r in reads), changed
++
++
++def codes(rec: ArmingRecord, now: dt.datetime, paper: bool, session: object, kill: tuple[bool, float]) -> list[str]:
++    out = []
++    if rec.actor != ACTOR:
++        out.append("AUTO_ACTOR_UNKNOWN")
++    if not paper:
++        out.append("AUTO_NOT_PAPER")
++    if not 0 <= (now - rec.issued_at).total_seconds() <= MAX_AGE_S:
++        out.append("AUTO_STALE")
++    if session is None:
++        out.append("NO_SESSION_TODAY")
++    if kill[0]:
++        out.append("KILL_IN_FORCE")
++    elif kill[1] >= rec.issued_at.timestamp():
++        out.append("KILL_SINCE_ISSUE")
++    return out
++
++
++def mark(data: Path, day: dt.date, raw: str) -> list[str]:
++    """Take the day's one try, durably, before it is judged. The codes that refuse it when it was taken before."""
++    p = data / MARK_FILE
++    try:
++        if p.exists():
++            held = json.loads(p.read_text(encoding="utf-8"))
++            if held["day"] == day.isoformat():
++                return ["AUTO_RESTART" if held["raw"] == raw else "AUTO_SECOND_TODAY"]
++    except (OSError, ValueError, KeyError, TypeError):
++        return ["AUTO_MARK_UNREADABLE"]
++    try:
++        durable_write(p, json.dumps({"day": day.isoformat(), "raw": raw}))
++    except OSError:
++        return ["AUTO_MARK_UNWRITABLE"]
++    return []
++
++
++class Client(Protocol):
++    def auto_arm(self, body: object) -> int | None: ...
++    def control_state(self) -> dict[str, Any]: ...
++
++
++def green(path: Path, now: dt.datetime) -> dict[str, Any] | None:
++    """The decision when it is today's, fresh, and every item is exactly true; else None."""
++    try:
++        doc = json.loads(path.read_text(encoding="utf-8"))
++        age = now - dt.datetime.fromisoformat(doc["ts"])
++        fresh = dt.timedelta(0) <= age <= DECISION_MAX_AGE and doc["ny_date"] == now.astimezone(ET).date().isoformat()
++        ok = fresh and len(doc["figures_sha256"]) == 64 and all(doc["items"][i] is True for i in ITEMS)
++    except (OSError, ValueError, KeyError, TypeError):
++        return None
++    return doc if ok else None
++
++
++def request_once(api: Client, account_ref: str, decision: Path, sent: Path, now: dt.datetime) -> str:
++    """`armed`, `refused`, `unclear` (P6 settles it after the api's window has closed), or why nothing was sent."""
++    ny = now.astimezone(ET)
++    if not FROM_ET <= ny.timetz().replace(tzinfo=None) <= UNTIL_ET:
++        return "window"
++    try:
++        if sent.exists() and json.loads(sent.read_text(encoding="utf-8"))["day"] == ny.date().isoformat():
++            return "already_sent"
++        doc = green(decision, now)
++        if doc is None:
++            return "red"
++        durable_write(sent, json.dumps({"day": ny.date().isoformat()}))
++    except (OSError, ValueError, KeyError, TypeError):
++        return "red"
++    body = {"account_ref": account_ref, "ny_date": ny.date().isoformat(), "figures_sha256": doc["figures_sha256"]}
++    status = api.auto_arm(body)
++    if status == 200:
++        return "armed"
++    if status is not None and 400 <= status < 500:
++        return "refused"
++    try:
++        for a in api.control_state().get("arms", []):
++            r = a.get("record") or {}
++            if a.get("account_ref") == account_ref and a.get("armed") is True and r.get("actor") == ACTOR:
++                return "armed"
++    except Exception:  # noqa: BLE001 — not read is not armed, and not refused either
++        return "unclear"
++    return "unclear"
+diff --git a/src/quantdesk_execution/gateway.py b/src/quantdesk_execution/gateway.py
+index 079c159..3b1bb03 100644
+--- a/src/quantdesk_execution/gateway.py
++++ b/src/quantdesk_execution/gateway.py
+@@ -53,6 +53,7 @@ from quantdesk_core.ids import (
+ )
+ from quantdesk_core.safety import AccountPolicy, ArmingError, ArmingRecord, DisarmReason, arming_violations
+ 
++from quantdesk_execution import auto_arm
+ from quantdesk_execution.broker import budget, statuses
+ from quantdesk_execution.broker.base import Broker, BrokerError, TransportError
+ from quantdesk_execution.broker.budget import protective_floor
+@@ -92,6 +93,7 @@ RETRY_ON_REPOST: Final = frozenset(
+     }
+ )
+ 
++AUTO_ENV = {Environment.PAPER: True}  # P5: the only environment an automatic arming exists in
+ LOCK_BUDGET_S = 5.0  # a poll or an intent never holds the gateway lock across broker calls for longer (re-review B f)
+ ENTITLEMENT_FAILS = 3
+ ENTITLEMENT_WINDOW_S = 90.0
+@@ -329,6 +331,8 @@ class Gateway:
+         # LATCH: the contract has no reason of its own for it yet)
+         self.latch_fault = False
+         self.arm_refused: list[str] = []
++        self._auto_done: str | None = None  # P5: the automatic arming this process judged; its answer is final
++        self._auto_kill_at = 0.0  # P5: the kill folder's last change when it was taken
+         self.intents: dict[str, dict[str, Any]] = {}
+         self.results: dict[str, Result] = {}  # every answered intent: re-posts get the same answer (review A)
+         self._close_seq = 0
+@@ -826,7 +830,8 @@ class Gateway:
+         if self._journal_disarms or self._saved_disarms(raw):
+             return False
+         try:
+-            if ArmingRecord.from_dict(json.loads(raw)).expires_at <= self.now():
++            kept = ArmingRecord.from_dict(json.loads(raw))
++            if kept.expires_at <= self.now() or auto_arm.is_auto(kept):  # P5: an automatic arming is never restored
+                 return False
+         except (ArmingError, ValueError):
+             return False
+@@ -941,6 +946,9 @@ class Gateway:
+             return
+         if self.arming is not None and rec.issued_at <= self.arming.issued_at:
+             return
++        if auto_arm.is_auto(rec):
++            self._read_auto(raw, doc, rec, account)
++            return
+         if raw == self._journal_arm:
+             # accepted before a restart: restored with its disarms (journal and file, E18), and only when the
+             # pre-arm checks still pass (E18/G12): a restart never re-arms a session
+@@ -965,6 +973,37 @@ class Gateway:
+                 self.page("ARM_REFUSED")
+             self.arm_refused = codes
+             return
++        self._take_arm(raw, doc, rec)
++
++    def _read_auto(self, raw: str, doc: Mapping[str, Any], rec: ArmingRecord, account: Account | None) -> None:
++        """P5: an automatic arming is judged once. The day's mark goes to the disk first."""
++        if raw == self._auto_done:
++            return
++        self._auto_done = raw
++        codes = ["AUTO_RESTART"] if raw == self._journal_arm else auto_arm.mark(self.data_dir, self.ny_date(), raw)
++        kill = auto_arm.kill_view(self.kill.root, self.engines)
++        paper = bool(AUTO_ENV.get(self.env) and AUTO_ENV.get(rec.env))
++        if not codes:
++            codes = auto_arm.codes(rec, self.now(), paper, self._session(), kill)
++            codes += self.pre_arm_codes(rec, account)
++            if self.armed():
++                codes.append("ALREADY_ARMED")
++        if codes:
++            self.arm_refused = list(dict.fromkeys(codes))
++            self.log("auto_arm_refused", codes=self.arm_refused)
++            self.page("ARM_REFUSED")
++            return
++        self._auto_kill_at = kill[1]
++        self._take_arm(raw, doc, rec)
++
++    def _auto_watch(self) -> None:
++        """P5: a kill, even one set and cleared since the last look, ends an automatic arming (never a restore)."""
++        if self.armed() and auto_arm.is_auto(self.arming):
++            on, changed = auto_arm.kill_view(self.kill.root, self.engines)
++            if on or changed != self._auto_kill_at:
++                self.disarm(DisarmReason.OWNER)
++
++    def _take_arm(self, raw: str, doc: Mapping[str, Any], rec: ArmingRecord) -> None:
+         try:
+             self.j.append(dict(doc))
+         except JournalError:
+@@ -1317,6 +1356,7 @@ class Gateway:
+             if outage is not None and outage() > BROKER_OUTAGE_PAGE_S:
+                 self._condition("BROKER_UNREACHABLE")  # one page when an outage passes 60 s (stack-run D5)
+             self._read_arm(account)
++            self._auto_watch()
+             self._mirror_marker()  # E5
+             if not self.contracts_ok():
+                 self.disarm(DisarmReason.CONTRACT_MISMATCH)
+@@ -2054,6 +2094,7 @@ class Gateway:
+         option = intent["asset_class"] == "option"
+         symbol = self._symbol(intent)
+         self._pages_ok()
++        self._auto_watch()
+         account = self._view()  # read fresh for this order (C6)
+         ac = AssetClass.OPTION if option else AssetClass.STOCK
+         order, prot = intent["order"], intent["protection"]
+diff --git a/tests/unit/test_auto_arm.py b/tests/unit/test_auto_arm.py
+new file mode 100644
+index 0000000..6f1ea8a
+--- /dev/null
++++ b/tests/unit/test_auto_arm.py
+@@ -0,0 +1,433 @@
++"""P5: what the gateway does with an arming whose actor is `auto.standing`; P4's request job. Real gateway, doubles."""
++
++from __future__ import annotations
++
++import datetime as dt
++import json
++import os
++from collections.abc import Callable
++from pathlib import Path
++from typing import Any
++
++import httpx
++import pytest
++from pydantic import SecretStr
++from quantdesk_core.clock import ET
++from quantdesk_core.config import Environment
++from quantdesk_core.kill import KillFiles
++from quantdesk_core.safety import AccountPolicy
++
++from doubles.rig import Rig
++from quantdesk_execution import auto_arm
++from quantdesk_execution.api_client import ApiClient
++from quantdesk_execution.broker.base import TransportError
++from quantdesk_execution.types import AssetClass
++from unit.test_d032_env import LAB, PAPER_NUMBER
++
++T = dt.datetime(2026, 12, 1, 9, 48, 0, tzinfo=ET)
++
++
++def touch(r: Rig, t: dt.datetime | None = None) -> None:
++    """The kill folder's mtime is real time and the rig's clock is not: put its last change on the rig's clock."""
++    ts = (t or r.clock()).timestamp()
++    os.utime(r.control, (ts, ts))
++
++
++def rig(tmp: Path, *, now: dt.datetime = T, env: str = "paper", polls: int = 2) -> Rig:
++    r = Rig(tmp, now=now)
++    if env == "paper":
++        r.b.account_number = PAPER_NUMBER
++        r.policy = AccountPolicy(
++            env=Environment.PAPER, account_ref="live-main", account_number=PAPER_NUMBER, deny=frozenset({LAB})
++        )
++        r.build()
++    r.verify_pager()
++    touch(r, now - dt.timedelta(days=1))
++    r.beat()
++    for _ in range(polls):
++        r.gw.poll()
++    r.pages.clear()
++    return r
++
++
++def issue(r: Rig, **over: Any) -> dict[str, Any]:
++    end = r.clock().astimezone(ET).replace(hour=16, minute=0, second=0, microsecond=0)
++    doc = r.arm_doc(env="paper", actor="auto.standing", issued_at=r.clock().isoformat(), expires_at=end.isoformat())
++    r.arm_record = json.loads(json.dumps({**doc, **over}))
++    return r.arm_record
++
++
++def later(r: Rig, s: float) -> None:
++    r.clock.t += dt.timedelta(seconds=s)
++
++
++def arms(r: Rig) -> int:
++    return sum(1 for x in r.journal.records() if x.get("type") == "arm")
++
++
++def test_green_is_taken_once(tmp_path: Path) -> None:
++    r = rig(tmp_path)
++    issue(r)
++    for _ in range(5):
++        later(r, 2)
++        r.beat()
++        r.gw.poll()
++    assert r.gw.armed() and arms(r) == 1 and (r.data / "armed").exists()
++    r.entered()
++
++
++@pytest.mark.parametrize(
++    ("age", "ok"), [(0, True), (59.9, True), (60, True), (60.1, False), (3600, False), (-1, False)]
++)
++def test_only_within_60_s_of_issue(tmp_path: Path, age: float, ok: bool) -> None:
++    r = rig(tmp_path)
++    issue(r, issued_at=(r.clock() - dt.timedelta(seconds=age)).isoformat())
++    r.gw.poll()
++    assert r.gw.armed() is ok
++    if not ok:
++        later(r, 5)
++        r.gw.poll()
++        assert not r.gw.armed()
++
++
++def test_live_refuses_the_automatic_actor_even_with_a_live_record(tmp_path: Path) -> None:
++    r = rig(tmp_path, env="live")
++    issue(r, env="live")
++    r.gw.poll()
++    assert not r.gw.armed() and "AUTO_NOT_PAPER" in r.gw.arm_refused
++    r.arm()  # the owner's own arming is untouched
++    assert r.gw.armed()
++
++
++def _acct_down(r: Rig) -> None:
++    real = r.b.account
++
++    def down() -> Any:
++        raise TransportError("HTTP 503")
++
++    r.b.account = down  # type: ignore[method-assign]
++    r._undo = lambda: setattr(r.b, "account", real)  # type: ignore[attr-defined]
++
++
++def _file(rel: str, text: str = "x") -> Callable[[Rig], None]:
++    def go(r: Rig) -> None:
++        p = r.tmp / rel
++        p.parent.mkdir(parents=True, exist_ok=True)
++        p.write_text(text)
++        touch(r, T - dt.timedelta(days=1))
++        r._undo = lambda: (p.unlink(), touch(r, T - dt.timedelta(days=1)))  # type: ignore[attr-defined]
++
++    return go
++
++
++def _attr(obj: Callable[[Rig], Any], name: str, value: Any) -> Callable[[Rig], None]:
++    def go(r: Rig) -> None:
++        o = obj(r)
++        was = getattr(o, name)
++        setattr(o, name, value)
++        r._undo = lambda: setattr(o, name, was)  # type: ignore[attr-defined]
++
++    return go
++
++
++def _pager(r: Rig) -> None:
++    r.verify_pager(pushover="failed")
++    r._undo = r.verify_pager  # type: ignore[attr-defined]
++
++
++def _position(r: Rig) -> None:
++    from decimal import Decimal
++
++    r.b.pos["ZZZ"] = [5, Decimal(10), AssetClass.STOCK]
++    r.gw.poll()
++    r.gw.poll()
++    r._undo = lambda: r.b.pos.pop("ZZZ")  # type: ignore[attr-defined]
++
++
++def _block(r: Rig) -> None:
++    from quantdesk_execution.reconcile import eod
++
++    r.gw.data_dir.mkdir(exist_ok=True)
++    before = set(r.data.iterdir())
++    eod.write_block(r.data, eod.EodResult(r.gw.ny_date(), mismatches=["X"]))
++    new = set(r.data.iterdir()) - before
++    r._undo = lambda: [p.unlink() for p in new]  # type: ignore[attr-defined]
++
++
++def _latch(r: Rig) -> None:
++    r.gw.latches.active, was = (lambda _d: ["DAY"]), r.gw.latches.active  # type: ignore[method-assign]
++    r._undo = lambda: setattr(r.gw.latches, "active", was)  # type: ignore[attr-defined]
++
++
++def _lease(r: Rig) -> None:
++    was = r.gw.lease.acquire
++    r.gw.lease.acquire = lambda: False  # type: ignore[method-assign]
++    r._undo = lambda: setattr(r.gw.lease, "acquire", was)  # type: ignore[attr-defined]
++
++
++REDS: dict[str, tuple[Callable[[Rig], None], str]] = {
++    "root_kill": (_file("control/ROOT", "{}"), "KILL_IN_FORCE"),
++    "engine_kill": (_file("control/options_clone", "{}"), "KILL_IN_FORCE"),
++    "stray_file": (_file("control/stop"), "KILL_IN_FORCE"),
++    "account_down": (_acct_down, "ACCOUNT_UNREADABLE"),
++    "contracts": (_attr(lambda r: r, "contracts_ok", False), "CONTRACT_MISMATCH"),
++    "pager": (_pager, "PAGER_UNVERIFIED"),
++    "position": (_position, "RECONCILE_UNCLEAN"),
++    "eod_block": (_block, "RECONCILE_BLOCK"),
++    "latch": (_latch, "LATCHED"),
++    "lease": (_lease, "LEASE_NOT_HELD"),
++    "journal": (_attr(lambda r: r.gw.j, "healthy", False), "JOURNAL_FAILURE"),
++    "account_changed": (_attr(lambda r: r.b, "account_number", "PA0000000043"), "ACCOUNT_MISMATCH"),
++    "no_calendar": (_attr(lambda r: r.gw, "calendar", None), "CALENDAR_STALE"),
++}
++
++
++@pytest.mark.parametrize("name", REDS)
++def test_each_red_is_refused_and_the_first_refusal_is_final(tmp_path: Path, name: str) -> None:
++    r = rig(tmp_path)
++    if name == "no_calendar":
++        r.market.cal = None
++    make, want = REDS[name]
++    make(r)
++    issue(r)
++    r.gw.poll()
++    assert not r.gw.armed() and want in r.gw.arm_refused, r.gw.arm_refused
++    r._undo()  # type: ignore[attr-defined]
++    for _ in range(4):
++        later(r, 5)
++        r.gw.poll()
++        assert not r.gw.armed()
++    assert arms(r) == 0 and "ARM_REFUSED" in r.pages
++    r.restart()  # nor does a new process inside the 60 s take it
++    for _ in range(3):
++        later(r, 2)
++        r.gw.poll()
++    assert not r.gw.armed() and arms(r) == 0
++
++
++def test_a_holiday_is_refused(tmp_path: Path) -> None:
++    r = rig(tmp_path, now=dt.datetime(2026, 12, 25, 9, 48, tzinfo=ET))
++    issue(r)
++    r.gw.poll()
++    assert not r.gw.armed() and "NO_SESSION_TODAY" in r.gw.arm_refused
++
++
++def test_a_missing_kill_folder_is_refused(tmp_path: Path) -> None:
++    r = rig(tmp_path)
++    r.control.rename(tmp_path / "gone")
++    issue(r)
++    r.gw.poll()
++    assert not r.gw.armed() and "KILL_IN_FORCE" in r.gw.arm_refused
++
++
++# ---- kill set then cleared -----------------------------------------------------------------------------------------
++def _set_clear(r: Rig) -> None:
++    r.kill(1)
++    KillFiles(r.control, r.engines[0], engines=r.engines).clear("root", "host", "HOST", r.clock())
++    touch(r)
++
++
++def test_a_host_kill_set_and_cleared_between_issue_and_the_poll_is_seen(tmp_path: Path) -> None:
++    r = rig(tmp_path)
++    issue(r)
++    later(r, 0.5)
++    _set_clear(r)
++    later(r, 1)
++    r.gw.poll()
++    assert not r.gw.armed() and "KILL_SINCE_ISSUE" in r.gw.arm_refused
++
++
++def test_a_kill_after_acceptance_ends_the_automatic_arming_for_good(tmp_path: Path) -> None:
++    r = rig(tmp_path)
++    issue(r)
++    r.gw.poll()
++    assert r.gw.armed()
++    later(r, 10)
++    r.kill(1)
++    touch(r)
++    r.gw.poll()
++    assert not r.gw.armed() and [d["reason_code"] for d in r.disarm_reports] == ["OWNER"]
++    KillFiles(r.control, r.engines[0], engines=r.engines).clear("root", "host", "HOST", r.clock())
++    later(r, 10)
++    r.beat()
++    r.gw.poll()
++    r.quotes.set("ABC", "19.99", "20.01")
++    assert "DISARMED_OWNER" in r.submit(r.intent()).codes
++
++
++def test_a_kill_set_and_cleared_between_two_polls_stops_the_next_entry(tmp_path: Path) -> None:
++    r = rig(tmp_path)
++    issue(r)
++    r.gw.poll()
++    later(r, 0.5)
++    _set_clear(r)
++    r.beat()
++    r.quotes.set("ABC", "19.99", "20.01")
++    res = r.submit(r.intent())
++    assert res.status == "refused" and "DISARMED_OWNER" in res.codes
++
++
++# ---- restarts ------------------------------------------------------------------------------------------------------
++def test_a_restart_after_acceptance_is_never_restored_and_leaves_no_marker(tmp_path: Path) -> None:
++    r = rig(tmp_path)
++    issue(r)
++    r.gw.poll()
++    assert r.gw.armed()
++    later(r, 5)
++    r.restart()
++    for _ in range(4):
++        later(r, 2)
++        r.gw.poll()
++        assert not r.gw.armed() and not (r.data / "armed").exists()
++    assert arms(r) == 1 and r.gw.arm_refused == ["AUTO_RESTART"]
++
++
++def test_a_restart_with_a_trade_open_still_protects_it(tmp_path: Path) -> None:
++    r = rig(tmp_path)
++    issue(r)
++    r.gw.poll()
++    doc, t = r.entered()
++    r.restart()
++    r.gw.poll()
++    r.gw.poll()
++    assert not r.gw.armed() and r.trade(doc).held == t.held > 0
++    assert any(x.side == "sell" for x in r.b.working("ABC"))
++
++
++def test_a_restart_before_the_first_poll_does_not_arm(tmp_path: Path) -> None:
++    r = rig(tmp_path)
++    issue(r)
++    r.restart()
++    for _ in range(4):
++        later(r, 2)
++        r.gw.poll()
++    assert not r.gw.armed() and arms(r) == 0
++
++
++def test_a_crash_between_the_mark_and_the_journal_does_not_arm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    r = rig(tmp_path)
++    issue(r)
++
++    def boom(*_a: Any) -> Any:
++        raise KeyboardInterrupt
++
++    monkeypatch.setattr(r.gw, "pre_arm_codes", boom)
++    with pytest.raises(KeyboardInterrupt):
++        r.gw.poll()
++    r.restart()
++    for _ in range(4):
++        later(r, 2)
++        r.gw.poll()
++    assert not r.gw.armed() and arms(r) == 0
++
++
++def test_a_mark_that_cannot_be_written_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    r = rig(tmp_path)
++    issue(r)
++
++    def full(*_a: Any) -> None:
++        raise OSError("disk full")
++
++    monkeypatch.setattr(auto_arm, "durable_write", full)
++    r.gw.poll()
++    assert not r.gw.armed() and "AUTO_MARK_UNWRITABLE" in r.gw.arm_refused
++
++
++def test_a_second_automatic_record_the_same_day_is_refused(tmp_path: Path) -> None:
++    r = rig(tmp_path)
++    issue(r)
++    r.gw.poll()
++    r.arm_record = None
++    later(r, 5)
++    r.gw.poll()
++    issue(r)
++    r.gw.poll()
++    assert not r.gw.armed() and r.gw.arm_refused == ["AUTO_SECOND_TODAY"]
++
++
++def test_the_owner_can_still_arm_by_hand_after_an_automatic_refusal(tmp_path: Path) -> None:
++    r = rig(tmp_path)
++    issue(r, issued_at=(r.clock() - dt.timedelta(minutes=5)).isoformat())
++    r.gw.poll()
++    assert not r.gw.armed()
++    later(r, 60)
++    r.arm(env="paper", issued_at=r.clock().isoformat())
++    assert r.gw.armed()
++    r.restart()  # and his arming is restored after a restart, as before
++    r.gw.poll()
++    r.gw.poll()
++    assert r.gw.armed()
++
++
++# ---- the request job (P3's file, P4's one send) --------------------------------------------------------------------
++class Api:
++    """The api as the job sees it: counts the sends, and can lose an answer after the effect."""
++
++    def __init__(self, answer: str = "ok", taken: bool = True) -> None:
++        self.sends, self.reads, self.answer, self.taken = 0, 0, answer, taken
++
++    def __call__(self, q: httpx.Request) -> httpx.Response:
++        if q.method == "POST":
++            self.sends += 1
++            if self.answer == "lost":
++                raise httpx.ReadTimeout("lost")
++            return httpx.Response({"ok": 200, "refused": 422}.get(self.answer, 500), json={"error": "ARM_REFUSED"})
++        self.reads += 1
++        rec = {"actor": "auto.standing", "issued_at": T.isoformat()}
++        return httpx.Response(200, json={"arms": [{"account_ref": "live-main", "armed": self.taken, "record": rec}]})
++
++
++def decision(**over: Any) -> dict[str, Any]:
++    doc = {"ny_date": "2026-12-01", "ts": (T - dt.timedelta(minutes=8)).isoformat(), "figures_sha256": "a" * 64}
++    return {**doc, "items": dict.fromkeys(auto_arm.ITEMS, True), **over}
++
++
++def run(tmp: Path, api: Api, doc: Any, now: dt.datetime = T) -> str:
++    c = ApiClient("http://api", "auto-arm", SecretStr("k"), transport=httpx.MockTransport(api))
++    p = tmp / "decision.json"
++    if doc is not None:
++        p.write_text(doc if isinstance(doc, str) else json.dumps(doc))
++    return auto_arm.request_once(c, "live-main", p, tmp / "sent.json", now)
++
++
++def test_the_job_sends_once_and_never_again(tmp_path: Path) -> None:
++    api = Api()
++    assert run(tmp_path, api, decision()) == "armed"
++    assert run(tmp_path, api, decision()) == "already_sent" and api.sends == 1
++
++
++@pytest.mark.parametrize("item", auto_arm.ITEMS)
++@pytest.mark.parametrize("value", [False, None, "true", 1, "absent"])
++def test_each_item_not_exactly_true_sends_nothing(tmp_path: Path, item: str, value: Any) -> None:
++    doc, api = decision(), Api()
++    doc["items"][item] = value
++    if value == "absent":
++        del doc["items"][item]
++    assert run(tmp_path, api, doc) == "red" and api.sends == 0
++
++
++@pytest.mark.parametrize("doc", [None, "", "{", "[]", decision(ny_date="2026-11-30"),
++                                 decision(ts=(T - dt.timedelta(minutes=16)).isoformat()),
++                                 decision(ts=(T + dt.timedelta(minutes=1)).isoformat()), decision(items=[])])  # fmt: skip
++def test_a_missing_stale_or_broken_decision_sends_nothing(tmp_path: Path, doc: Any) -> None:
++    api = Api()
++    assert run(tmp_path, api, doc) == "red" and api.sends == 0
++
++
++@pytest.mark.parametrize("hms", [(9, 47, 59), (9, 55, 1), (12, 0, 0)])
++def test_the_job_is_silent_outside_the_window(tmp_path: Path, hms: tuple[int, int, int]) -> None:
++    now, api = T.replace(hour=hms[0], minute=hms[1], second=hms[2]), Api()
++    assert run(tmp_path, api, decision(ts=now.isoformat()), now) == "window" and api.sends == 0
++
++
++@pytest.mark.parametrize(("taken", "want"), [(True, "armed"), (False, "unclear")])
++def test_a_lost_answer_is_read_back_and_never_resent(tmp_path: Path, taken: bool, want: str) -> None:
++    api = Api("lost", taken)
++    assert run(tmp_path, api, decision()) == want and (api.sends, api.reads) == (1, 1)
++    assert run(tmp_path, api, decision()) == "already_sent" and api.sends == 1
++
++
++def test_a_refusal_is_final_for_the_job(tmp_path: Path) -> None:
++    api = Api("refused")
++    assert run(tmp_path, api, decision()) == "refused"
++    assert run(tmp_path, api, decision()) == "already_sent" and api.sends == 1

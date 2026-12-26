@@ -35,7 +35,7 @@ while the record is `ACCEPTED`, with the figures in its front matter.
 
 Sessions are scored in order, once each. A later evening is refused while an earlier full session has no result.
 The command prints PASS, FAIL, INSUFFICIENT or CLOSED only when research's result file holds that verdict; anything
-else prints `ERROR: exit <n>, no verdict`.
+else prints `ERROR: exit <n>, no verdict`. A PASS says beside it what the scorer does not judge: how long an exit was held.
 
 ### Run every evening: the calendar cannot be had later
 
@@ -116,9 +116,14 @@ read. It stages that evening's fresh calendar alone, and research then:
 
 It is refused when nothing conflicts. Results already written are never changed.
 
-## The armed paper sessions (QD-EXP-0004): your figures stay private
+## The armed paper sessions (QD-EXP-0004, from 28 December 2026 QD-EXP-0005): your figures stay private
 
-The arming figures and the paper balance are yours, so no repository holds them. Before you accept QD-EXP-0004:
+A session up to 27 December belongs to QD-EXP-0004, one from Monday 28 December on to QD-EXP-0005; the command names the
+record by the day. While QD-EXP-0005 is not accepted, research refuses such a session: `ERROR: exit 2, no verdict`, no
+result written, and it is never scored under QD-EXP-0004 instead. Once the record is accepted and the research release that
+holds it runs, run the command for that day again.
+
+The arming figures and the paper balance are yours, so no repository holds them. Before you accept the record:
 
 1. Write them into `/srv/quantdesk/policy/paper-figures.json`, owned by root with mode 0600. Infra
    `docs/design/paper-account.md` section 11 lists the fields.
@@ -157,3 +162,45 @@ of `arm` is compared with the same field of every arm record in execution's jour
 
 The evening command also tolerates a torn last line in execution's or the clone's journal (a write cut short): it
 skips that line and says so. A line that is not JSON anywhere else stops the evening, and nothing is staged.
+
+## What a night the system armed by itself adds
+
+You do nothing different on such a night. The command stages these as well, and research judges the night from them:
+
+| Staged file | Field | What it holds |
+|---|---|---|
+| `execution-evidence.json` | `auto_first_night` | the order service's mark of the first automatic night: `state` and `ts`. `null` when there is no mark yet. `"unreadable"` when there is one that cannot be read, or when its folder cannot be looked into |
+| `execution-evidence.json` | `eod.not_flat` | `true` when the end-of-day run says the night did not end flat, `false` when its code is `OK`, `null` when the run does not say |
+| `execution-evidence.json` | `eod.eod_previous_ran_at` | the time of the newest end-of-day run of an earlier day, a half day's included. `null` when there is none or its file cannot be read |
+| `execution-orders.jsonl` | `qty` | the number of contracts an entry was sent for, on its `sent` row. `null` when it cannot be read, and on every other row |
+| `api-audit.jsonl` | `account_ref` | whose the row is, as a token made for this run only, never the account's label. `null` on a row the api writes with no account, such as a kill |
+
+The first four are staged every evening. The audit rows of a night you armed by hand have the same six fields as before.
+
+More to know when you read the staged files:
+
+- **An earlier night's arm.** The api can record a withdrawal after the night it belongs to. When a withdrawal or a
+  take report names an automatic arm made before this session's span, that arm is staged too, with its grant and
+  whatever ended that grant since. Your own arms from before the span are not.
+- **Pages sent without sound.** They are staged as the ordinary page of the same code. If both kinds were sent for one
+  code and day, and one of them reached no channel, every row of that code and day says `accepted: false`. One page
+  that arrived never hides one that was lost.
+- **A page whose condition ended.** The pager then forgets which channel took it. For an urgent page (priority 5) the
+  page ledger still proves that it was sent, and the row says `accepted: true`. Without that proof it says
+  `accepted: null`, not known, for that page only. For a page research judges the night by (a disarm, a latch, a missing
+  stop) the whole folder is then `unreadable`: the night is not known, and never reads as a lost page.
+- **An action the command does not know.** It is staged by its name, or as `null` when the name has an odd form, and
+  research then does not judge the night. Six known actions say nothing about the arming and are left out:
+  `arm_refused`, `grant_refused`, `kill_clear_refused`, `step_up_used`, `step_up_failed` and `close_delivery`.
+- **The earlier arm's grant.** It is staged with that arm, although research judges only the arm of the session's own
+  day by its grant.
+- **A refusal for an account the api does not know.** Its row has no account, so research reads the night as one with
+  rows of another account and does not judge it.
+- **A second account.** Any staged row of another account since the grant, such as its own grant, disarm or arm, has the
+  same effect, on every such night.
+- **A night you armed by hand.** Withdrawals, take reports and unknown actions are not staged, so research's rules about
+  them do not apply to it.
+- **A withdrawal written after the close.** It belongs to the next session, and is staged with that one.
+
+A mark that cannot be read does not stop the evening, but research then does not judge the night. The command prints
+a line that says so. An account label of an unexpected shape does stop it, and nothing is staged.

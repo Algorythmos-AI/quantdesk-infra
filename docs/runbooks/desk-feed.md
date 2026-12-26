@@ -18,7 +18,8 @@ Deploy in this order, so no reader ever sees a document it would refuse:
 ```bash
 sudoedit /srv/quantdesk/api/config/scopes.json
 ```
-In `keys.console.read`, add `"readiness", "calendar", "deliveries", "decisions"` (quantdesk-api
+Only once the api release that serves these reads runs (step 1 of "Order"): an older api does not know the words and refuses
+the whole file, so every machine call answers 503. In `keys.console.read`, add `"readiness", "calendar", "deliveries", "decisions"` (quantdesk-api
 `config/scopes.example.json` shows the full entry). The api re-reads the file per call; a file that does not parse
 refuses every machine call with 503 until it is fixed, so check it:
 ```bash

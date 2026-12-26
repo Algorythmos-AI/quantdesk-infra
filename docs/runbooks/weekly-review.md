@@ -68,7 +68,7 @@ Names only; the values are in Secret Manager and the owner's password manager. T
 | `qd-market-data-r2-key-id`, `qd-market-data-r2-secret-key`, the `qd-host-r2-*` names | yearly |
 | `qd-r2-account-id` | no rule recorded (an id, not a credential) |
 | `qd-db-admin-password`, `qd-db-api-password`, `qd-db-execution-password` | yearly |
-| `qd-execution-publish-key`, `qd-market-data-publish-key`, `qd-gap-hunter-publish-key`, `qd-options-clone-publish-key`, `qd-console-key`, `qd-execution-engine-keys`, `qd-api-ingest-keys` | yearly |
+| `qd-execution-publish-key`, `qd-execution-auto-arm-key`, `qd-market-data-publish-key`, `qd-gap-hunter-publish-key`, `qd-options-clone-publish-key`, `qd-console-key`, `qd-execution-engine-keys`, `qd-api-ingest-keys` | yearly |
 | `qd-api-totp-secret` | no rule recorded |
 | `qd-hc-ping-key`, `qd-telegram-bot-token`, `qd-telegram-chat-id` | when exposed |
 | the remaining `qd-host-*` names (the restic repository and password, the R2 endpoint) | no rule recorded |

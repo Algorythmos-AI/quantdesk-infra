@@ -18,7 +18,7 @@ setup() {
   unset STUB_BAD_REFS STUB_PULL_FAIL STUB_DATE_FAIL STUB_LOCKED STUB_RUNNING_JOB STUB_PS_FAIL STUB_GHCR_FAIL STUB_TZ \
         STUB_TIMEOUT_EXPIRE STUB_CACHED STUB_IMAGE_DIGESTS STUB_HEADS STUB_DUMP_FAIL STUB_DUMP_EMPTY STUB_STEPDOWN_RC \
         STUB_ARM_ON_READ STUB_STOP_FAIL STUB_JOB_ON_READ STUB_HUP_ON_STEPDOWN STUB_ARM_ON_PULL STUB_NOW_ON_PULL STUB_JOB_ON_PULL STUB_PULL_TIMEOUT STUB_DOCKER_INACTIVE STUB_ACTIVE_UNITS STUB_COMPOSE_PULL_FAIL STUB_HUP_ON_UP STUB_JOB_ON_UP \
-        STUB_GROUP_SIG_ON_UP STUB_GROUP_SIG_ON_DUMP
+        STUB_GROUP_SIG_ON_UP STUB_GROUP_SIG_ON_DUMP STUB_CONFIG_FAIL STUB_CONFIG_OK_FIRST STUB_CONFIG_SLOW
   mkdir -p "$QD_ROOT/execution" "$QD_ROOT/infra/compose" "$QD_RUN/secrets/host" "$STUB_GHCR"
   printf 'QD_TELEGRAM_BOT_TOKEN=4242:fake-token-for-tests-only_x\nQD_TELEGRAM_CHAT_ID=-1007\n' > "$QD_PAGING"
   printf 'ghcr-reader\n' > "$T/ghcr-user"                                   # next to the paging file
@@ -236,6 +236,106 @@ check "base while armed, inside the window: refused even with the override, noth
   test "$rc" = 2 -a ! -s "$STUB_LOG" -a "$(recorded window-override)" = 0 -a ! -s "$STUB_PAGES"
 setup; rc=$(run "$BIN/qd-deploy" base --allow-non-main)
 check "base takes no --allow-non-main" test "$rc" = 2
+
+# ---- the configuration is asked for before anything is stopped or changed (compose refuses a whole project over one line)
+Q=owner/quiet-hours.env
+untouched() { ! grep -qE 'compose .* (up|stop|run|rm|down|pull)( |$)|docker (pull|stop|rm) ' "$STUB_LOG"; }
+quiet_line() { mkdir -p "$QD_ROOT/owner"; printf '%b' "$1" > "$QD_ROOT/$Q"; }
+for app in execution market-data api console; do
+  setup; run dep "$app" "$A" >/dev/null; run dep "$app" "$B" >/dev/null; : > "$STUB_LOG"
+  export STUB_CONFIG_FAIL="failed to read $QD_ROOT/$Q: line 2: unterminated quoted value \"SECRET-TEXT"
+  rc=$(run dep "$app" "$C")
+  check "$app, a line compose cannot read: refused (2), nothing pulled, stopped or started" test "$rc" = 2 -a "$(untouched; echo $?)" = 0
+  check "...it names the file and the undo, never the file's text" \
+    bash -c "grep -q 'compose cannot read $QD_ROOT/$Q.*rm -r $QD_ROOT/$Q' '$T/out' && ! grep -q SECRET-TEXT '$T/out' '$STUB_PAGES'"
+  check "...the release files are as they were" test "$(rel "$app")" = "$REG/quantdesk-$app@$B" -a "$(prev "$app")" = "$REG/quantdesk-$app@$A"
+  rc=$(run "$BIN/qd-rollback" "$app")
+  check "$app rollback, the same line: refused (2), nothing touched" test "$rc" = 2 -a "$(untouched; echo $?)" = 0 -a "$(rel "$app")" = "$REG/quantdesk-$app@$B"
+  check "...no page: what runs is left alone" test ! -s "$STUB_PAGES"
+done
+setup; export STUB_CONFIG_FAIL="failed to read $QD_ROOT/$Q: is a directory"; rc=$(run "$BIN/qd-deploy" base)
+check "base, a line compose cannot read: refused (2), nothing pulled or started" test "$rc" = 2 -a "$(untouched; echo $?)" = 0
+setup; two_releases execution; export STUB_NOW="3 1000" STUB_CONFIG_FAIL="failed to read $QD_ROOT/$Q: x"
+for cmd in "$BIN/qd-deploy base" "dep execution $C" "$BIN/qd-rollback execution"; do
+  # shellcheck disable=SC2086
+  rc=$(run $cmd --override-window BROKER_API_CHANGE)
+  check "with the override, a line compose cannot read (${cmd##*/}): refused (2), no override recorded or paged" \
+    test "$rc" = 2 -a "$(recorded window-override)" = 0 -a ! -s "$STUB_PAGES" -a "$(untouched; echo $?)" = 0
+done
+setup; export STUB_CONFIG_FAIL="failed to read $QD_ROOT/$Q: x" STUB_CONFIG_OK_FIRST=1; rc=$(run "$BIN/qd-deploy" base)
+check "base, the line spoilt during the pull: refused (2), nothing started, recorded" \
+  bash -c "test $rc = 2 && ! grep -q 'compose.* up' '$STUB_LOG' && test '$(last_result)' = refused-after-pull"
+setup; run dep execution "$A" >/dev/null; export STUB_CONFIG_FAIL="failed to read $QD_ROOT/$Q: x" STUB_CONFIG_OK_FIRST=1; : > "$STUB_LOG"; rm -f "$T/config-asked"
+rc=$(run dep execution "$B")
+check "deploy, the line spoilt during the pull: refused (2), the service runs on, recorded" \
+  bash -c "test $rc = 2 && ! grep -qE 'compose .*(up|stop)( |\$)' '$STUB_LOG' && test '$(last_result)' = refused-after-pull && test '$(rel execution)' = '$REG/quantdesk-execution@$A'"
+setup; two_releases api; export STUB_HEADS="$A=0002:0002,0001 $B=0003:0003,0002,0001" STUB_CONFIG_FAIL="failed to read $QD_ROOT/$Q: x"
+rc=$(run "$BIN/qd-rollback" api)
+check "api rollback with a schema step-down: refused before the dump and the stop" \
+  bash -c "test $rc = 2 && ! grep -q -e ' stop ' -e pg_dump -e downgrade '$STUB_LOG'"
+setup; export STUB_CONFIG_FAIL="failed to read $QD_ROOT/owner/execution/account.env: line 1: x"; rc=$(run dep execution "$A")
+check "another file compose cannot read: it is named, and the quiet hours are not blamed" \
+  bash -c "test $rc = 2 && grep -q 'compose cannot read $QD_ROOT/owner/execution/account.env' '$T/out' && ! grep -q 'quiet' '$T/out'"
+setup; run dep api "$A" >/dev/null; export STUB_CONFIG_FAIL="failed to read $QD_ROOT/releases/api.env: line 1: SECRET-TEXT"
+for cmd in "dep console $A" "dep api $B" "$BIN/qd-deploy base"; do
+  # shellcheck disable=SC2086
+  rc=$(run $cmd)
+  check "a damaged release file (${cmd##*/}): refused (2), and it says what the file holds and how to write it again" \
+    bash -c "test $rc = 2 && grep -q 'compose cannot read $QD_ROOT/releases/api.env.*docker ps --no-trunc.*QD_IMAGE_API=.*tee $QD_ROOT/releases/api.env' '$T/out' && ! grep -q SECRET-TEXT '$T/out'"
+done
+# The image to write back, found with the command it prints: qd-up's line and --allow-non-main's do not count.
+setup; run dep api "$A" >/dev/null; run dep api "$B" --allow-non-main >/dev/null
+export STUB_HEADS="$A=0002:0002,0001 $B=0002:0002,0001"; run "$BIN/qd-rollback" api >/dev/null
+jq -cn --arg r "$REG/quantdesk-api@$C" '{app:"api",action:"allow-non-main",result:"ok",to:$r}, {app:"api",action:"start",result:"ok",to:""}, {app:"console",action:"deploy",result:"ok",to:"other"}' >> "$QD_ROOT/deploy/deploys.jsonl"
+export STUB_CONFIG_FAIL="failed to read $QD_ROOT/releases/api.env: line 1: x"; rc=$(run dep api "$C")
+cure=$(sed -n "s/.*: sudo \(jq -r .* | tail -n 1\)\. .*/\1/p" "$T/out")
+check "a damaged release file: the printed command finds the image of the last deploy or rollback that went well" \
+  test "$rc" = 2 -a -n "$cure" -a "$(bash -c "$cure")" = "$REG/quantdesk-api@$A"
+setup; export STUB_CONFIG_FAIL="some other words"; rc=$(run dep execution "$A")
+check "no file named: refused, with the command that says why" bash -c "test $rc = 2 && grep -q 'docker compose -p qd-execution .*config -q' '$T/out'"
+setup; export STUB_CONFIG_SLOW=1; rc=$(run dep execution "$A")
+check "no answer in time: it goes on as before (0), and says so" bash -c "test $rc = 0 && grep -q 'did not say in time' '$T/out'"
+setup; rc=$(run dep execution "$A")
+check "no quiet file, no owner folder, no auto-arm folder: deployed (0)" test "$rc" = 0 -a ! -e "$QD_ROOT/owner" -a ! -e "$QD_ROOT/auto-arm"
+for line in 'QD_QUIET_HOURS=\"22:00-07:00 Europe/London\"\n' 'QD_QUIET_HOURS=22:00-07:00 Europe/London # night\n' \
+    'export QD_QUIET_HOURS=22:00-07:00 Europe/London\n' 'QD_QUIET_HOURS=22:00-07:00 Europe/London \n' \
+    'QD_QUIET_HOURS=22:00-07:00 Europe/London\r\n' 'QD_QUIET_HOURS=22:00-07:00 Europe/London\nQD_QUIET_HOURS=22:00-07:00 Europe/London\n'; do
+  setup; run dep execution "$A" >/dev/null; : > "$STUB_LOG"; quiet_line "$line"; rc=$(run dep execution "$B")
+  check "a line compose cleans and the host cannot use ($line): refused (2), untouched" test "$rc" = 2 -a "$(untouched; echo $?)" = 0
+  check "...and it says so" grep -q "the host cannot use the line in $QD_ROOT/$Q" "$T/out"
+  rc=$(run dep console "$A")
+  check "...the console, which is not handed the file, is deployed (0)" test "$rc" = 0
+  setup; two_releases execution; quiet_line "$line"; rc=$(run "$BIN/qd-rollback" execution)
+  check "...a rollback is the way back, so it goes on (0) and says it once" \
+    test "$rc" = 0 -a "$(rel execution)" = "$REG/quantdesk-execution@$A" -a "$(grep -c "the host cannot use the line in $QD_ROOT/$Q" "$T/out")" = 1
+done
+setup; quiet_line 'QD_QUIET_HOURS=22:00-07:00 Europe/London\n'; rc=$(run dep execution "$A"); rc2=$(run dep api "$A"); rc3=$(run dep market-data "$A")
+check "a good line: execution, api and market-data are deployed (0)" test "$rc$rc2$rc3" = 000
+rc=$(run "$BIN/qd-deploy" base)
+check "a good line: base too (0)" test "$rc" = 0
+setup; quiet_line 'x\n'; rc=$(run "$BIN/qd-deploy" base)
+check "a line only the host cannot use does not hold back base, which is not handed it (0)" test "$rc" = 0
+unset STUB_CONFIG_FAIL STUB_CONFIG_OK_FIRST STUB_CONFIG_SLOW
+
+# ---- the scopes file before an api rollback: said, never refused
+scopes() { mkdir -p "$QD_ROOT/api/config"; printf '%s\n' "$1" > "$QD_ROOT/api/config/scopes.json"; }
+same() { export STUB_HEADS="$A=0002:0002,0001 $B=0002:0002,0001"; }     # both images on one schema
+says() { grep -c "$1" "$T/out"; }
+for w in auto_arm arm_taken auto_suspended; do
+  setup; two_releases api; same; scopes "{\"keys\":{\"x\":{\"ingest\":[\"$w\"]}}}"; rc=$(run "$BIN/qd-rollback" api)
+  check "api rollback with $w in the scopes: one warning that names the runbook, before the switch, and it goes on (0)" \
+    test "$rc" = 0 -a "$(says 'warning: .*scopes.json.*503.*rollback-drill.md')" = 1 -a "$(rel api)" = "$REG/quantdesk-api@$A" \
+      -a "$(grep -n 'warning: ' "$T/out" | cut -d: -f1)" -lt "$(grep -n 'rolling api back' "$T/out" | head -1 | cut -d: -f1)"
+done
+setup; two_releases api; same; scopes '{"keys":{"x":{"ingest":["alerts"],"read":["control"]}}}'; rc=$(run "$BIN/qd-rollback" api)
+check "api rollback without those words: no warning" test "$rc" = 0 -a "$(says 'warning: ')" = 0
+setup; two_releases api; same; rc=$(run "$BIN/qd-rollback" api)
+check "api rollback, no scopes file to read: it says so and goes on (0)" test "$rc" = 0 -a "$(says 'warning: cannot read .*scopes.json')" = 1
+setup; two_releases api; same; mkdir -p "$QD_ROOT/api/config/scopes.json"; rc=$(run "$BIN/qd-rollback" api)
+check "api rollback, a folder of that name: it says so and goes on (0)" test "$rc" = 0 -a "$(says 'warning: cannot read .*scopes.json')" = 1
+setup; two_releases execution; scopes '{"keys":{"x":{"ingest":["arm_taken"]}}}'; rc=$(run "$BIN/qd-rollback" execution)
+check "a rollback of another app says nothing about the scopes" test "$rc" = 0 -a "$(says 'warning: ')" = 0
+unset STUB_HEADS
 
 # ---- the override: logged, recorded, paged; the window only ------------------------------------------------------------
 setup; export STUB_NOW="3 1000"; rc=$(run dep execution "$A" --override-window BROKER_API_CHANGE)

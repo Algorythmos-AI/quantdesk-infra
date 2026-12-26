@@ -131,7 +131,14 @@ case "$1" in
       ps) { [[ "$*" == *postgres* || -e "$STUB_STATE/running" ]] && echo cid0123; } || true
           { [[ "$*" == *execution* && -n "${STUB_EXEC_STARTED:-}" ]] && echo cid-exec; } || true; exit 0 ;;   # a stopped service lists nothing
       stop) [[ "${STUB_STOP_FAIL:-}" == 1 ]] || rm -f "$STUB_STATE/running"; exit 0 ;;   # STUB_STOP_FAIL: stop does nothing
-      config) exit 0 ;;
+      config)   # STUB_CONFIG_FAIL=<text>: compose cannot read the configuration and says so; with STUB_CONFIG_OK_FIRST=1
+                # only from the second question on. STUB_CONFIG_SLOW=1: no answer in time (the limit's own exit code).
+        [[ "${STUB_CONFIG_SLOW:-}" != 1 ]] || exit 124
+        if [[ -n "${STUB_CONFIG_FAIL:-}" ]]; then
+          if [[ "${STUB_CONFIG_OK_FIRST:-}" == 1 && ! -e "$STUB_STATE/config-asked" ]]; then touch "$STUB_STATE/config-asked"; exit 0; fi
+          printf '%s\n' "$STUB_CONFIG_FAIL" >&2; exit 1
+        fi
+        exit 0 ;;
       pull)   # the base images: the same slow-pull doubles as `docker pull`
         [[ -n "${STUB_ARM_ON_PULL:-}" ]] && touch "$STUB_ARM_ON_PULL"
         [[ -n "${STUB_NOW_ON_PULL:-}" ]] && echo "$STUB_NOW_ON_PULL" > "$STUB_STATE/now"

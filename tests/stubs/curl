@@ -11,8 +11,15 @@
 #   * api.pushover.net: recorded as "<title> | <message> | priority=<p> retry=<r> expire=<e>" in $STUB_PAGES.pushover,
 #     never with the config read on stdin (it holds the app token and user key); answered {"status":1,...} unless
 #     STUB_PO_ANSWER says otherwise (STUB_CURL_ANSWER never answers it); STUB_PO_EXIT is curl's exit status after it.
+#   * a look through the egress proxy (-x http://172.30.0.2:3128): recorded in $STUB_PAGES.proxy; it prints the proxy's
+#     answer to the CONNECT, STUB_PROXY (default 403: the host is none of its clients), and as the real curl it fails on
+#     anything but a 200. 000 is a proxy that is gone, or that takes the connection and never answers.
 # Every call that is not to ghcr.io also appends the host it went to, alone, to $STUB_PAGES.hosts.
 printf '%s\n' "$*" >> "$STUB_PAGES.argv"
+if [[ " $* " == *" -x http://172.30.0.2:3128 "* ]]; then
+  printf '%s\n' "$*" >> "$STUB_PAGES.proxy"; printf '%s' "${STUB_PROXY:-403}"
+  case "${STUB_PROXY:-403}" in 200) exit 0 ;; 000) exit 7 ;; *) exit 56 ;; esac
+fi
 cfg=$(cat)
 url=$(printf '%s\n' "$cfg" | sed -n 's/^url = "\(.*\)"$/\1/p' | head -1)
 

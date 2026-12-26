@@ -1,0 +1,13 @@
+[Unit]
+Description=QuantDesk: the night's automatic paper arming, 09:40 New York on weekdays
+
+[Timer]
+OnCalendar=Mon..Fri 09:40:00 America/New_York
+AccuracySec=1s
+# A start missed while the host was down is NOT made up for after the reboot: the night is then not armed, and the
+# outside check alarms on the silence.
+Persistent=false
+Unit=qd-auto-arm.service
+
+[Install]
+WantedBy=timers.target

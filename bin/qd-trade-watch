@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# Twice a minute, all week (qd-trade-watch.timer): the outside check for a dead server or a dead order service while a
+# trade is open (docs/runbooks/quiet-hours.md). Nobody inside can tell that the inside is dead, so the check lives at
+# healthchecks.io, slug qd-trade-open, and it rings on SILENCE AFTER "started":
+#   a trade is open, or it cannot be told, and the order service is alive   "started", at every run
+#   flat                                                                    "done", once, and again every hour
+#   the order service is not alive, or alive but not to be heard, and not flat   nothing: the silence rings after the grace.
+#       Only when the last word was "done" (it died right after a new trade), "started" once, to start the clock
+# So a dead server and a dead order service ring alike while a trade is open, and while flat neither rings anyone.
+# As a second way, when the server lives and the order service has shown no life for DOWN_S, this pages by itself; when
+# its life sign cannot be read at all, at the second look in a row.
+#
+# Two more ways of being down, with a life sign and a trade open:
+#   it cannot speak     it does not see the broker AND its alarms do not go out, for DOWN_S. Either alone is not for the
+#                       host: a broker outage it tells itself. That its alarms do not go out is seen in two ways: the
+#                       egress proxy does not answer the host, or the order service lost an urgent page since it last saw
+#                       the broker and none went out after it. (Its own check `pager` is not enough: once a page was
+#                       lost it stays turned for the day, and when the broker's page had gone out before, it turns only
+#                       at the next urgent page, minutes later.)
+#   it starts again and again   a new process for the LOOP_N-th time within LOOP_S: each life long enough for one life
+#                       sign, and none for a trade.
+#
+# It only READS small files and the end of the journal, without a lock, from the folder the order service writes (the
+# qd_trade_state and qd_life_* functions of qd-lib.sh). It asks the order service nothing, starts no container and takes no
+# lock, so it cannot hold up an order. The ping goes straight from the host, not through the proxy; the proxy is asked
+# only while the order service does not see the broker, once a run, without a key.
+set -uo pipefail
+QD_PROG=qd-trade-watch
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+[[ $# -eq 0 ]] || qd_die "usage: qd-trade-watch"
+# Beside the qd-lib.sh of an older release (an undo that left this unit on, or a new checkout before its install) every
+# answer below would be empty, and empty reads as "the order service is down". Then nothing is sent at all.
+for f in qd_trade_state qd_life_age qd_life_checks qd_life_lost qd_life_name qd_proxy_answers \
+    qd_hc qd_page_sure qd_pushover_state; do
+  declare -F "$f" >/dev/null || qd_die "refused: the qd-lib.sh beside this program is of another release (no $f). Run sudo /srv/quantdesk/infra/bin/qd-install-units, or switch qd-trade-watch.timer off."
+done
+
+SLUG=qd-trade-open
+GAP_S=150        # a "started" older than this: the check may be down by now (its grace is 5 minutes)
+LOST_S=60        # an urgent page that no channel took for this long is lost (the order service's own rule)
+AGAIN_S=3600     # flat is said again this often, so that a check made or changed meanwhile learns it
+DOWN_S=300       # without a life sign for this long, the host pages too: as long as the check's grace
+LOOP_N=3         # this many new processes ...
+LOOP_S=600       # ... within this long are a restart loop (a deploy that fails and goes back makes two)
+last="$QD_ROOT/trade-watch/last"      # the last word the check accepted: "start <epoch>" or "done <epoch>"
+mute="$QD_ROOT/trade-watch/mute"      # "<no broker since> <cannot speak since, or 0> <last look>", while it sees no broker
+lives="$QD_ROOT/trade-watch/lives"    # "<first seen> <name>", a line for each of the last processes; the first ever is 0
+blank="$QD_ROOT/trade-watch/blank"    # when a look found no life sign it could read; gone once one is read
+stamp="$QD_RUN/alert/order-service-down"
+install -d -m 0700 "$QD_ROOT/trade-watch" "$QD_RUN/alert" 2>/dev/null || true
+
+now=$(date +%s 2>/dev/null) || now=""
+[[ "$now" =~ ^[0-9]{9,11}$ ]] || { qd_log "the time cannot be read"; exit 1; }
+word=none; since=0
+if [[ -f "$last" && "$(cat "$last" 2>/dev/null)" =~ ^(start|done)\ ([0-9]{9,11})$ ]]; then
+  word="${BASH_REMATCH[1]}"; since="${BASH_REMATCH[2]}"
+fi
+old=$(( now - since ))
+if (( old < 0 )); then word=none; fi       # the clock went back: nothing on record is believed
+
+# put <file> <text>: writes it, whole or not at all.
+put() { { printf '%s\n' "$2" > "$1.tmp" && mv -f "$1.tmp" "$1"; } 2>/dev/null; }
+# keep <word> <epoch>: puts the check's last word on record.
+keep() { put "$last" "$1 $2"; }
+# say <done|start>: one ping; it goes on record only when it was accepted. Fails when it was not.
+say() {
+  if [[ "$1" == start ]]; then qd_hc "$SLUG" start; else qd_hc "$SLUG"; fi
+  [[ "$QD_HC_SENT" == yes ]] || { qd_log "healthchecks.io did not take \"$1\" for $SLUG"; return 1; }
+  keep "$1" "$now" || qd_log "the last word cannot be written"
+}
+
+state=$(qd_trade_state)
+life=$(qd_life_age)
+alive=no
+if [[ -n "$life" ]] && (( life <= QD_LIFE_S )); then alive=yes; fi
+
+# No life sign that can be read: missing, torn, or of a time still to come (a clock step). One such look says nothing yet:
+# the file is written every few seconds. The second in a row does. That the first cannot be written down is no reason to wait.
+twice=no
+if [[ -n "$life" ]]; then
+  rm -f "$blank" 2>/dev/null || true
+else
+  if [[ -f "$blank" && "$(cat "$blank" 2>/dev/null)" =~ ^([0-9]{9,11})$ ]] \
+      && (( now >= BASH_REMATCH[1] && now - BASH_REMATCH[1] <= GAP_S )); then twice=yes; fi
+  put "$blank" "$now" || twice=yes
+fi
+
+# Can it speak? The clock of "cannot" runs on while there is no life sign either, and starts anew after a gap in the
+# looks: what happened in between was not seen.
+dark=0; dumb=0
+if [[ -f "$mute" && "$(cat "$mute" 2>/dev/null)" =~ ^([0-9]{9,11})\ (0|[0-9]{9,11})\ ([0-9]{9,11})$ ]] \
+    && (( now >= BASH_REMATCH[3] && now - BASH_REMATCH[3] <= GAP_S )); then
+  dark="${BASH_REMATCH[1]}"; dumb="${BASH_REMATCH[2]}"
+fi
+if [[ "$state" == flat ]]; then
+  dark=0; dumb=0
+elif [[ "$alive" == yes ]]; then
+  read -r broker pager <<<"$(qd_life_checks)"
+  if [[ "$broker" != bad ]]; then
+    dark=0; dumb=0
+  else
+    (( dark > 0 )) || dark="$now"
+    from=0
+    if [[ "$pager" == off ]] || ! qd_proxy_answers; then
+      from="$now"
+    elif [[ "$pager" == bad ]]; then
+      lost=$(qd_life_lost)
+      if [[ "$lost" == unknown ]]; then from="$now"
+      elif [[ -n "$lost" ]] && (( lost >= dark )); then
+        from=$(( lost - LOST_S )); (( from >= dark )) || from="$dark"   # the page was raised that long before it was lost
+      fi
+    fi
+    if (( from == 0 )); then dumb=0; elif (( dumb == 0 )); then dumb="$from"; fi
+  fi
+fi
+if (( dark > 0 )); then put "$mute" "$dark $dumb $now" || qd_log "what was seen of the order service cannot be written"
+else rm -f "$mute" 2>/dev/null || true; fi
+
+# Is it a new process, and how many were there lately? The first one ever seen is nobody's restart.
+loop=no
+name=$(qd_life_name)
+seen=$(grep -E '^[0-9]+ [A-Za-z0-9._-]+$' "$lives" 2>/dev/null) || seen=""
+if [[ -n "$name" && "$(tail -n 1 <<<"$seen")" != *" $name" ]]; then
+  if [[ -z "$seen" ]]; then seen="0 $name"; else seen="$seen"$'\n'"$now $name"; fi
+  put "$lives" "$(tail -n 20 <<<"$seen")" || qd_log "the order service's starts cannot be written"
+fi
+# A loop: the last LOOP_N starts lie within LOOP_S, and it lasts until no new process came for LOOP_S.
+if awk -v now="$now" -v s="$LOOP_S" -v n="$LOOP_N" '$1 > 0 && $1 <= now {t[++k] = $1}
+    END {exit !(k >= n && now - t[k] < s && t[k] - t[k-n+1] < s)}' <<<"$seen"; then loop=yes; fi
+
+unheard=no
+if (( dumb > 0 )); then unheard=yes; fi
+if [[ "$unheard" == yes || "$loop" == yes ]]; then alive=no; fi     # for the check and for the page: as good as dead
+
+if [[ "$state" == flat ]]; then
+  if [[ "$word" != "done" ]] || (( old >= AGAIN_S )); then say "done"; fi
+elif [[ "$alive" == yes ]]; then
+  # A check that is down stays down at a "started", and one that is down never rings again. So after a gap, or with
+  # nothing on record, "done" goes first and brings it back.
+  if [[ "$word" == none ]] || [[ "$word" == start && "$old" -gt "$GAP_S" ]]; then say "done"; fi
+  say start
+elif [[ "$word" != start ]]; then
+  # On record before it is sent: a "started" repeated at every run would keep the check from ever ringing.
+  if keep start "$now"; then
+    qd_log "the order service shows no life and a trade may be open: the check's clock is started, once"
+    if ! say start; then
+      if [[ "$word" == "done" ]]; then keep "done" "$since"; else rm -f "$last" 2>/dev/null || true; fi
+    fi
+  fi
+fi
+
+what=""
+if [[ "$twice" == yes ]]; then
+  title="the order service is down and a trade may be open"
+  what="The order service's sign of life is missing or cannot be read, at two looks in a row, and its last word was not that everything is closed."
+elif [[ -n "$life" ]] && (( life >= DOWN_S )); then
+  title="the order service is down and a trade may be open"
+  what="The order service has shown no sign of life for 5 minutes, and its last word was not that everything is closed."
+elif [[ "$loop" == yes ]]; then
+  title="the order service starts again and again and a trade may be open"
+  what="The order service was started three times within 10 minutes, and its last word was not that everything is closed."
+elif [[ "$unheard" == yes ]] && (( now - dumb >= DOWN_S )); then
+  title="the order service cannot be heard and a trade may be open"
+  what="For 5 minutes the order service has not seen the broker and its own alarms cannot leave the server; its last word was not that everything is closed. sudo qd-egress-reset restarts the way out."
+fi
+if [[ "$alive" == yes || "$state" == flat ]]; then
+  rm -f "$stamp".* 2>/dev/null || true
+elif [[ -n "$what" ]]; then
+  # Danger, so it rings in the quiet hours too. Once an hour and channel; a channel that did not take it is tried again
+  # at the next run. Pushover repeats it by itself until it is acknowledged.
+  due=""
+  for ch in telegram pushover; do
+    if [[ "$ch" == pushover && "$(qd_pushover_state)" != ok ]]; then continue; fi
+    if [[ -z "$(find "$stamp.$ch" -mmin -60 2>/dev/null)" ]]; then due="$due $ch"; fi
+  done
+  if [[ -n "$due" ]]; then
+    QD_PAGE_DANGER=order-service-down qd_page_sure "$title" \
+      "$what Look in the broker's app first: is a position open, and does it have its stop? Then kill-and-flatten.md, section 3." 5 "${due# }"
+    if [[ "$QD_PAGE_SENT_TELEGRAM" == yes ]]; then touch "$stamp.telegram" 2>/dev/null || true; fi
+    if [[ "$QD_PAGE_SENT_PUSHOVER" == yes ]]; then touch "$stamp.pushover" 2>/dev/null || true; fi
+  fi
+fi
+exit 0
