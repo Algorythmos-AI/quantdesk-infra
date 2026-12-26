@@ -5,7 +5,7 @@ permissions:
 jobs:
   upgrade:
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 200
     env:
       INFRA_OLD: dc6b8be
       INFRA_NEW: fdace682885b1eb8cb573ca9f3a9c79b6543127d

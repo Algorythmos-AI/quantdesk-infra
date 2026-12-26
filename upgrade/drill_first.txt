@@ -1,1 +1,0 @@
-sudo sh -c 'trap "" HUP INT TERM; c=$(docker compose -p qd-platform ps -q postgres); [ -n "$c" ] || { echo STOP; exit 1; }; docker stop "$c" >/dev/null; sleep 60; docker start "$c" >/dev/null && echo "database started again" || echo STOP'

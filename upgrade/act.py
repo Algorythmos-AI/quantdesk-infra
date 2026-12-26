@@ -54,6 +54,16 @@ def state_line():
 
 
 if __name__ == "__main__":
+    if sys.argv[1] in ("arm", "disarm"):
+        end = (dt.datetime.now(dt.UTC) + dt.timedelta(hours=4)).isoformat()
+        doc = {"account_ref": "live-main"} if sys.argv[1] == "disarm" else {
+            "account_ref": "live-main", "env": "paper", "budgets": [{"engine": "options_clone", "usd": 500}], "per_trade_max_loss_usd": 100,
+            "per_day_max_loss_usd": 200, "per_week_max_loss_usd": 400, "max_positions": 2, "max_gross_usd": 500, "expires_at": end}
+        print(sys.argv[1], *owner("/control/" + sys.argv[1], doc, sys.argv[1] == "arm"))
+    if sys.argv[1] == "record":  # the arming as the order service is served it
+        a = next(x for x in machine("/control/state")[1]["arms"] if x["armed"])
+        print(json.dumps(a["record"]))
+        sys.exit()
     if sys.argv[1] == "past":  # a few acts of the owner on the old control service
         end = (dt.datetime.now(dt.UTC) + dt.timedelta(hours=1)).isoformat()
         arm = {"account_ref": "live-main", "env": "paper", "budgets": [{"engine": "options_clone", "usd": 500}],
