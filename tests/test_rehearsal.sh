@@ -217,6 +217,49 @@ check "before QD-EXP-0003 closes, a day with no paper arming: close-only refuses
   bash -c "test $rc = 0 && grep -q 'close-only' '$STUB_LOG' && grep -qE ' rehearsal --date $D$' '$STUB_LOG' && ! grep -q 'armed --date' '$STUB_LOG'"
 rm -rf "$T"
 
+# The record a day is scored under is named by the day: up to Sunday 27 December QD-EXP-0004, from Monday 28 December
+# QD-EXP-0005 (research refuses, exit 2, while that one is not accepted: no line may promise a score). And no PASS says
+# that a held exit was judged.
+WAS_D="$D"
+for pair in 2026-12-23:QD-EXP-0004:QD-EXP-0005 2026-12-28:QD-EXP-0005:QD-EXP-0004; do
+  IFS=: read -r D record other <<<"$pair"
+  on() {   # a session of $D: its calendar, and with "armed" its paper arming, else QD-EXP-0003's closing report
+    setup
+    CAL=$(jq -c --arg d "$D" '.sessions |= (map(select(.date != $d)) + [{date: $d, open: ($d + "T09:30:00-05:00"),
+      close: ($d + "T16:00:00-05:00"), half_day: false}] | sort_by(.date)) | .start = $d' <<<"$CAL")
+    export STUB_CURL_ANSWER="$CAL"$'\n'200 STUB_RUN_RC="$2"
+    DAY_RESULT="srv/research/research/reports/armed/options_clone/$D.json"
+    if [[ "$1" == armed ]]; then echo "${PAPER_ARM//2026-12-21/$D}" >> "$QD_ROOT/execution/journal/execution.jsonl"; fi
+    printf '%s\n' "{\"ts\":\"${D}T14:25:00+00:00\",\"event\":\"armed\"}" \
+      "{\"ts\":\"${D}T21:05:00+00:00\",\"event\":\"session_end\"}" > "$QD_ROOT/options-clone/journal/options_clone.jsonl"
+    mkdir -p "$T/$REH_DIR"
+    [[ "$1" == armed ]] || echo '{"verdict":"closed","experiment_state":"closed"}' > "$T/$REH_DIR/2026-12-18.json"
+    [[ -z "$3" ]] || export STUB_RUN_WRITES="$T/$DAY_RESULT={\"verdict\":\"$3\"}"
+    run "$LAB" "$D"
+  }
+  for how in armed closed; do
+    on "$how" 0 pass
+    check "$D ($how): the day's record is $record, and PASS says what was not judged" \
+      bash -c "test $rc = 0 && grep -q '$D belongs to $record' '$T/out' && ! grep -q '$other' '$T/out' \
+        && grep -q '$D: PASS.*not judged: how long an exit was held' '$T/out'"
+    rm -rf "$T"
+    on "$how" 2 ""
+    check "$D ($how): research refuses the day (2): $record is named, no score is promised, no verdict" \
+      bash -c "test $rc = 2 && grep -q '$D belongs to $record.*refuses it while that record is not accepted' '$T/out' \
+        && grep -q 'ERROR: exit 2, no verdict' '$T/out' && ! grep -qE 'scores (it|$D)|PASS' '$T/out'"
+    rm -rf "$T"
+  done
+  on armed 7 closed
+  check "$D: a closing report names $record" \
+    bash -c "test $rc = 7 && grep -q '$D: CLOSED. $record is superseded' '$T/out' && ! grep -q '$other' '$T/out'"
+  rm -rf "$T"
+done
+D="$WAS_D"
+setup; export STUB_RUN_RC=0 STUB_RUN_WRITES="$T/$RESULT={\"verdict\":\"pass\"}"; run "$LAB" "$D"
+check "a disarmed day's PASS says what was not judged too" \
+  bash -c "test $rc = 0 && grep -q '$D: PASS.*not judged: how long an exit was held' '$T/out'"
+rm -rf "$T"
+
 setup; echo "$PAPER_ARM" >> "$QD_ROOT/execution/journal/execution.jsonl"; mkdir -p "$(dirname "$T/$ARMED_RESULT")"; echo '{}' > "$T/$ARMED_RESULT"
 run "$LAB" "$D"
 check "a paper-armed day already scored: exit 2, nothing run" bash -c "test $rc = 2 && ! grep -q 'armed --date' '$STUB_LOG'"
@@ -408,6 +451,26 @@ echo '{"trade_id":"2026-12-21-O-1","root":"R1","symbol":"SYMX","side":"call","se
   > "$T/plans/plan_2026-12-21-O-1.json"
 echo '{"bar":"10:02","root":"R1","action":"entered","word":"R1 above","event":"earnings R1","signals":[{"setup":"s","side":"call","gates":{"g":{"value":1,"note":"R1"},"spy_vs_vwap":{"value":"R1 above"},"name_vs_vwap":{"value":1},"remaining_move":{"value":2},"shock":{"value":{"paused_until":"10:30","move":"R1 3%"}},"event":{"value":"earnings R1"}},"contract_miss":{"age_s":3,"reason":"stale-quote","occ":"SYMX261221C00001000"},"reason":"g","failed":["g"],"why":{"codes":["X"],"text":"R1"},"strike":101}]}' >> "$LAB"
 echo '{"bar":"10:02","root":"R1","action":"entered"}' >> "$QD_ROOT/options-clone/state/decisions/$D.jsonl"
+# The clone's quote-not-usable refusals, as it logs them: the nearest contract at the chain (its age and count also in
+# `why`, its codes in the miss only), the chosen contract at the last look (with `halted`), and values no scorer may be
+# handed in clear: codes that are not the stale code (a ticker with an underscore and an option symbol among them) and
+# ages that are not a number.
+QNU='"reason":"quote-not-usable","failed":["contract"]'
+{ printf '{"bar":"11:10","root":"R1","action":"signal-refused","word":"R1 above","signals":['
+  printf '{"setup":"s","side":"call","contract_miss":{"reason":"quote-not-usable","expiry":"2026-12-21","modelled":true,"delta":0.5,"codes":["QUOTE_STALE"],"age_s":7.25,"candidates":3,"occ":"SYMX261221C00001000"},%s,"why":{"age_s":7.25,"candidates":3}},' "$QNU"
+  printf '{"setup":"s","side":"put","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE","QUOTE_LOCKED","QUOTE_STALE"],"age_s":45,"halted":true,"occ":"SYMX261221P00001000"},%s,"why":{}},' "$QNU"
+  printf '{"setup":"t","side":"call","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE"],"age_s":5.5,"halted":false},%s,"why":{}},' "$QNU"
+  printf '{"setup":"t","side":"put","contract_miss":{"reason":"quote-not-usable","codes":null,"age_s":null,"halted":null},%s,"why":{}},' "$QNU"
+  printf '{"setup":"u","side":"call","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE","R1","SYMX261221C00001000",101,null,"quote_stale","X",["QUOTE_STALE"],"R1\\nQUOTE_STALE","BRK_B","SYMX_261221C00001000","FREE_TEXT_R1","QUOTE_STALE_R1","QUOTE_CROSSED","STREAM_GAP"],"age_s":2,"halted":"R1"},%s,"why":{}},' "$QNU"
+  printf '{"setup":"u","side":"put","contract_miss":{"reason":"quote-not-usable","codes":"R1","age_s":2,"halted":1},%s,"why":{}},' "$QNU"
+  printf '{"setup":"v","side":"call","contract_miss":{"reason":"quote-not-usable","codes":{"R1":["QUOTE_STALE"]},"age_s":2,"halted":["R1"]},%s,"why":{}},' "$QNU"
+  printf '{"setup":"w","side":"call","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE"],"age_s":"R1 45","halted":false},%s,"why":{}},' "$QNU"
+  printf '{"setup":"w","side":"put","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE"],"age_s":"45","halted":false},%s,"why":{}},' "$QNU"
+  printf '{"setup":"x","side":"call","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE"],"age_s":true,"halted":false},%s,"why":{}},' "$QNU"
+  printf '{"setup":"x","side":"put","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE"],"age_s":{"R1":45},"halted":false},%s,"why":{}},' "$QNU"
+  printf '{"setup":"y","side":"call","contract_miss":{"reason":"stale-quote","age_s":["R1",45]},%s,"why":{}},' "$QNU"
+  printf '{"setup":"y","side":"put","contract_miss":{"reason":"stale-quote","age_s":12.3},%s,"why":{}}' "$QNU"
+  printf ']}\n'; } >> "$QD_ROOT/options-clone/state/decisions/$D.jsonl"
 # health@1's version is execution's package version, the same on every build: never the build's identity
 echo '{"schema":"quantdesk/health@1","service":"execution","version":"0.1.0","status":"ok"}' > "$QD_ROOT/execution/health.json"
 EXEC_DIGEST="sha256:$(printf '%064d' 48)"
@@ -437,6 +500,36 @@ check "the decision lines: only the fields the scorers read, so no ticker in cle
   bash -c "jq -se '.[-1] == {bar: \"10:02\", root: \"$tok\", action: \"entered\", signals: [{setup: \"s\", side: \"call\",
              gates: {shock: {value: {paused_until: \"10:30\"}}, event: {value: \"other\"}}, contract_miss: {age_s: 3, reason: \"stale-quote\"}, reason: \"g\", failed: [\"g\"], why: {codes: [\"X\"]}}]}' \
        '$STAGE/lab.jsonl' >/dev/null && ! sed 's/$tok//g' '$STAGE/lab.jsonl' '$STAGE/clone-decisions.jsonl' | grep -qE 'R1|SYMX|101'"
+staged_miss() {   # staged_miss <n>...: the staged contract_miss of those signals of the 11:10 line, keys sorted, one a line
+  local n
+  for n in "$@"; do
+    jq -scS --argjson n "$n" '.[-1] | select(.bar == "11:10" and .action == "signal-refused" and (.signals | length) == 13)
+      | .signals[$n] | select(.reason == "quote-not-usable" and .failed == ["contract"]) | .contract_miss' \
+      "$STAGE/clone-decisions.jsonl" 2>/dev/null
+  done
+}
+check "a quote-not-usable refusal at the chain: the staged line keeps market-data's stale code and the quote's age" \
+  test "$(staged_miss 0; jq -sc '.[-1].signals[0].why' "$STAGE/clone-decisions.jsonl" 2>/dev/null)" \
+    = '{"age_s":7.25,"codes":["QUOTE_STALE"],"reason":"quote-not-usable"}'$'\n''{}'
+check "a quote-not-usable refusal at the last look: the stale code in its place, any other code as other, the age, and halted as written (true, false, null)" \
+  test "$(staged_miss 1 2 3)" = '{"age_s":45,"codes":["QUOTE_STALE","other","QUOTE_STALE"],"halted":true,"reason":"quote-not-usable"}
+{"age_s":5.5,"codes":["QUOTE_STALE"],"halted":false,"reason":"quote-not-usable"}
+{"age_s":null,"codes":null,"halted":null,"reason":"quote-not-usable"}'
+check "a code is kept only when it is exactly QUOTE_STALE: every other element (another code, a ticker with an underscore, an option symbol, text) is staged as other in its place, never dropped; so is a code list or a halted that is not one" \
+  test "$(staged_miss 4 5 6)" \
+    = '{"age_s":2,"codes":["QUOTE_STALE","other","other","other","other","other","other","other","other","other","other","other","other","other","other"],"halted":"other","reason":"quote-not-usable"}
+{"age_s":2,"codes":"other","halted":"other","reason":"quote-not-usable"}
+{"age_s":2,"codes":"other","halted":"other","reason":"quote-not-usable"}'
+check "an age is kept only when it is a number or null: text, a boolean, an object or a list is staged as other, for either reason" \
+  test "$(staged_miss 7 8 9 10 11 12)" \
+    = '{"age_s":"other","codes":["QUOTE_STALE"],"halted":false,"reason":"quote-not-usable"}
+{"age_s":"other","codes":["QUOTE_STALE"],"halted":false,"reason":"quote-not-usable"}
+{"age_s":"other","codes":["QUOTE_STALE"],"halted":false,"reason":"quote-not-usable"}
+{"age_s":"other","codes":["QUOTE_STALE"],"halted":false,"reason":"quote-not-usable"}
+{"age_s":"other","reason":"stale-quote"}
+{"age_s":12.3,"reason":"stale-quote"}'
+check "nothing of a refused quote's codes, age or halt reaches the staged line in clear" \
+  test "$(sed "s/$tok//g" "$STAGE/clone-decisions.jsonl" | grep -cE 'R1|SYMX|101|BRK|FREE|CROSSED|LOCKED|GAP|quote_stale')" = 0
 check "the clone's journal: only the rows and fields the scorers read, its roots as this run's tokens" \
   bash -c "jq -se 'map(.event) == [\"armed\",\"names\",\"premarket\",\"session_end\"]
              and .[1] == {ts: \"2026-12-21T14:26:00+00:00\", event: \"names\", names: [\"$tok\"], dropped: {\"$tok\": \"levels_bars_quality\"}}
@@ -621,6 +714,41 @@ setup; export STUB_PSQL_ROWS=''; touch "$T/psql-up"; export QD_EXECUTION_KEY_ID=
 check "an execution key id that is not a key id: refused before any query, nothing staged" \
   bash -c "test $rc = 2 && test ! -e '$STAGE' && ! grep -q 'DROP' '$STUB_LOG'"
 rm -rf "$T"
+# A night the api armed by itself (the automatic paper arming): the scorer also needs the grant the arm names, whatever
+# ended it, and whether the arming was taken or withdrawn, each row with its number in the chain. The query says which
+# night it is (an arm by the automatic actor in the span); any other night's rows keep today's six fields.
+auto_row() {   # auto_row <action> <actor kind> <seq> [<jq change>]: one staged row of such a night
+  jq -nc --arg a "$1" --arg k "$2" --argjson s "$3" '{action: $a, ts: "2026-12-21T14:48:05.734512Z", actor_kind: $k,
+    reason: null, issued_at: null, env: null, seq: $s, grant_seq: null, arm_seq: null, taken: null,
+    account_ref: null}'" | ${4:-.}"
+}
+NIGHT="$(auto_row standing_grant owner 4 '.env = "paper"')
+$(auto_row auto_attempt auto 9)
+$(auto_row arm auto 10 '.env = "paper" | .issued_at = "2026-12-21T14:48:05Z" | .grant_seq = 4')
+$(auto_row arm_taken execution 11 '.arm_seq = 10 | .taken = true')
+$(auto_row auto_withdrawn auto 12 '.arm_seq = 10')
+$(auto_row kill owner 13)"
+setup; export STUB_PSQL_ROWS="$NIGHT"; run "$LAB" "$D"
+check "a night armed by the api itself: the grant, the attempt, the take, a withdrawal and a kill are staged as they came" \
+  bash -c "test $rc = 0 && diff <(jq -cS . <<<'$NIGHT') <(jq -cS . '$STAGE/api-audit.jsonl') \
+    && grep -q \"WHEN actor = 'auto.standing'\" '$STUB_LOG' && grep -q \"payload::json ->> 'via' = 'auto-arm' THEN 'auto'\" '$STUB_LOG'"
+rm -rf "$T"
+for bad in '.grant_seq = "4"' '.taken = "yes"' '.seq = null' '.seq = 1.5' '.action = "arm_refused"' '.actor_kind = "admin"' \
+           '.actor = "label"' 'del(.taken)'; do
+  setup; STUB_PSQL_ROWS=$(auto_row kill owner 13 "$bad"); export STUB_PSQL_ROWS; run "$LAB" "$D"
+  check "an audit row of such a night with $bad: refused, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+  rm -rf "$T"
+done
+setup; export STUB_PSQL_ROWS='{"action":"kill","ts":"2026-12-21T16:00:00Z","actor_kind":"owner","reason":null,"issued_at":null,"env":null}'
+run "$LAB" "$D"
+check "a row of any other action without its number: refused, as before" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+for bad in "x'; DROP TABLE audit; --" access gateway-1; do
+  setup; export STUB_PSQL_ROWS=''; touch "$T/psql-up"; export QD_AUTO_ARM_KEY_ID="$bad"; run "$LAB" "$D"; unset QD_AUTO_ARM_KEY_ID
+  check "the automatic arming's key id '$bad' (no key id, or another's): refused before any query, nothing staged" \
+    bash -c "test $rc = 2 && test ! -e '$STAGE' && ! grep -q 'FROM audit' '$STUB_LOG'"
+  rm -rf "$T"
+done
 setup; export STUB_PSQL_ROWS=''; touch "$T/psql-up"; run "$LAB" "$D"
 check "postgres up, no arm or disarm that day (zero rows): an empty api-audit.jsonl staged, exit 0" \
   bash -c "test $rc = 0 && test -f '$STAGE/api-audit.jsonl' && test ! -s '$STAGE/api-audit.jsonl'"
@@ -676,7 +804,7 @@ echo '{"pushover|latch_unprotected:2026-12-21@987654":{"firing":true,"since":"20
 echo '{"schema":"quantdesk/order_event@1","event":"sent","seq":11,"intent_id":"i1","engine":"options_clone","account_ref":"acct-x","client_order_id":"i1-x1","broker_order_id":"b5","broker_status":"accepted","qty_filled":0,"avg_price":null,"reason_code":null,"raw":"{\"type\":\"limit\",\"limit_price\":\"1.55\",\"symbol\":\"SYMX\"}","ts":"2026-12-21T15:30:00Z"}' >> "$X/journal/execution.jsonl"
 run "$LAB" "$D"
 check "R1-R5: the evidence staged field-filtered, the reconcile block only as present, the span's pages only" \
-  bash -c "test $rc = 0 && jq -e '. == {eod: {date: \"2026-12-21\", ran_at: \"2026-12-21T21:45:02.1Z\", compared: 4, mismatches: 0, orphans: 0, code: \"OK\"},
+  bash -c "test $rc = 0 && jq -e '. == {eod: {date: \"2026-12-21\", ran_at: \"2026-12-21T21:45:02.1Z\", compared: 4, mismatches: 0, orphans: 0, code: \"OK\", eod_previous_ran_at: null, not_flat: false},
              reconcile_block: true, latch_unprotected: {code: \"UNPROTECTED\", at: \"2026-12-21T15:10:00+00:00\"},
              pager_check: {ny_date: \"2026-12-21\", channels: {telegram: \"accepted\", pushover: \"refused\"}},
              pages: [{channel: null, code: \"UNPROTECTED\", event: \"page\", outcome: \"queued\", priority: 5, proc: \"serve\", ts: \"2026-12-21T15:10:01+00:00\"},
@@ -686,13 +814,13 @@ check "R1-R5: the evidence staged field-filtered, the reconcile block only as pr
              deliveries: {serve: [{code: \"LATCH_UNPROTECTED\", channel: \"pushover\", accepted: true, ts: \"2026-12-21T15:10:02+00:00\", date: \"2026-12-21\"},
                                   {code: \"DISARMED_OWNER\", channel: \"telegram\", accepted: true, ts: \"2026-12-20T15:00:00+00:00\", date: \"2026-12-20\"},
                                   {code: \"LATCH_UNPROTECTED\", channel: \"telegram\", accepted: false, ts: \"2026-12-21T15:10:03+00:00\", date: \"2026-12-21\"}], job: null},
-             journal_chain_ok: false}' \
+             journal_chain_ok: false, auto_first_night: null}' \
        '$STAGE/execution-evidence.json' >/dev/null && ! grep -rqE 'SYMX|\"b9\"|\"order\"|acct-x|1\.55' '$STAGE' \
     && jq -se 'map(select(.event == \"sent\"))[0] | .order_type == \"limit\" and .broker_status == \"accepted\"' '$STAGE/execution-orders.jsonl' >/dev/null"
 rm -rf "$T"
 setup; run "$LAB" "$D"
 check "R1-R5: none of execution's evidence files there: each null, the block absent, nothing refused" \
-  bash -c "test $rc = 0 && jq -e '. == {eod: null, reconcile_block: false, latch_unprotected: null, pager_check: null, pages: null, deliveries: {serve: null, job: null}, journal_chain_ok: false}' '$STAGE/execution-evidence.json' >/dev/null"
+  bash -c "test $rc = 0 && jq -e '. == {eod: null, reconcile_block: false, latch_unprotected: null, pager_check: null, pages: null, deliveries: {serve: null, job: null}, journal_chain_ok: false, auto_first_night: null}' '$STAGE/execution-evidence.json' >/dev/null"
 rm -rf "$T"
 setup; X="$QD_ROOT/execution"; mkdir -p "$X/eod"
 echo '{"code":"OK","compared":4,"date":"2026-12-21","mismatches":"none","orphans":0,"ran_at":"2026-12-21T21:45:02Z"}' > "$X/eod/$D.json"
@@ -737,10 +865,441 @@ setup; X="$QD_ROOT/execution"; mkdir -p "$X/latches"; ln -s /etc/hostname "$X/la
 check "R1-R5: an evidence file that is a symbolic link refuses, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
 rm -rf "$T"
 
+# ---- the rules of the automatic nights ----
+# The order service's mark of the first automatic night (its data folder's auto-arm-first-night: state, ny_date, ts),
+# staged as `auto_first_night` with its state and ts only. No file is null (no mark yet: the first night); a file that is
+# there and cannot be read as one, a link included, is "unreadable", never null and never a refused evening.
+# shellcheck disable=SC2317,SC2329  # called by name, through check
+mark_is() {   # mark_is <json>: staged, the key there, and exactly that value
+  [[ "$rc" == 0 ]] && jq -e --argjson w "$1" 'has("auto_first_night") and .auto_first_night == $w' "$STAGE/execution-evidence.json" >/dev/null
+}
+for state in pending passed; do
+  setup; echo '{"ny_date": "2026-12-18", "state": "'$state'", "ts": "2026-12-18T21:45:02.123456+00:00"}' > "$QD_ROOT/execution/auto-arm-first-night"
+  run "$LAB" "$D"
+  check "the first automatic night's mark, $state: its state and ts, nothing else" \
+    mark_is '{"state":"'$state'","ts":"2026-12-18T21:45:02.123456+00:00"}'
+  rm -rf "$T"
+done
+setup; run "$LAB" "$D"
+check "no mark of the first automatic night: the key is staged as null" mark_is null
+rm -rf "$T"
+OK_MARK='{"ny_date": "2026-12-18", "state": "passed", "ts": "2026-12-18T21:45:02+00:00"}'
+for bad in '' 'not json' '[]' '"passed"' '{"state":"passed"}' "$OK_MARK $OK_MARK" "${OK_MARK/passed/done}" "${OK_MARK/\"passed\"/true}" \
+           "${OK_MARK/2026-12-18T21:45:02+00:00/yesterday}" "${OK_MARK/T21:45:02+00:00/T21:45:02}" "${OK_MARK/\"ny_date\": \"2026-12-18\", /}" \
+           "${OK_MARK/\"ny_date\": \"2026-12-18\"/\"ny_date\": \"2026-12-21\"}" "$OK_MARK$(printf '%4096s' '')"; do
+  setup; printf '%s\n' "$bad" > "$QD_ROOT/execution/auto-arm-first-night"; run "$LAB" "$D"
+  check "a mark of another shape (${bad:0:72}): unreadable, the evening goes on" mark_is '"unreadable"'
+  rm -rf "$T"
+done
+setup; echo "$OK_MARK" > "$T/mark"; ln -s "$T/mark" "$QD_ROOT/execution/auto-arm-first-night"; run "$LAB" "$D"
+check "a mark that is a symbolic link, though to a good one: unreadable, never read through" mark_is '"unreadable"'
+rm -rf "$T"
+setup; ln -s "$T/nowhere" "$QD_ROOT/execution/auto-arm-first-night"; run "$LAB" "$D"
+check "a mark that is a dangling link: unreadable, never null" mark_is '"unreadable"'
+rm -rf "$T"
+setup; mkdir "$QD_ROOT/execution/auto-arm-first-night"; run "$LAB" "$D"
+check "a folder where the mark should be: unreadable" mark_is '"unreadable"'
+rm -rf "$T"
+setup; mv "$QD_ROOT/execution" "$T/x"; ln -s "$T/x" "$QD_ROOT/execution"; run "$LAB" "$D"
+check "execution's data folder is a link: whether there is a mark is not known: unreadable, never null" mark_is '"unreadable"'
+rm -rf "$T"
+if [[ "$(/usr/bin/id -u)" != 0 ]]; then   # root reads anything
+  setup; echo "$OK_MARK" > "$QD_ROOT/execution/auto-arm-first-night"; chmod 000 "$QD_ROOT/execution/auto-arm-first-night"; run "$LAB" "$D"
+  check "a mark that may not be read: unreadable" mark_is '"unreadable"'
+  rm -rf "$T"
+  setup; chmod 0311 "$QD_ROOT/execution"; run "$LAB" "$D"
+  check "execution's data folder cannot be listed: unreadable, never null" mark_is '"unreadable"'
+  chmod 0755 "$QD_ROOT/execution"; rm -rf "$T"
+fi
+# The quantity an entry's order was sent for (`qty` of its `sent` row, read from the journaled request): an integer,
+# null when it cannot be read, and null on every other row. Nothing else of the request is staged.
+sent_row() {   # sent_row <client order id> <raw as JSON text> [<event>]
+  jq -nc --arg c "$1" --arg r "$2" --arg e "${3:-sent}" '{schema: "quantdesk/order_event@1", event: $e, seq: 11, intent_id: "i1",
+    engine: "options_clone", account_ref: "acct-x", client_order_id: $c, broker_order_id: "b5", broker_status: null,
+    qty_filled: 3, avg_price: 1.5, reason_code: null, raw: $r, ts: "2026-12-21T15:30:00Z"}' >> "$QD_ROOT/execution/journal/execution.jsonl"
+}
+raw_of() {   # raw_of <qty as JSON>: the request as execution journals it (outbox/store.py request_json)
+  printf '{"asset_class":"option","client_order_id":"i1-e1","kind":"entry","limit_price":"1.55","position_intent":"buy_to_open","qty":%s,"requested_by":null,"side":"buy","stop_loss":null,"stop_price":null,"symbol":"SYMX","tif":"day","type":"limit"}' "$1"
+}
+QTY_WANT=(1 5 1 null null null null null null null null null null null)
+QTY_RAW=("$(raw_of 1)" "$(raw_of 5)" "$(raw_of 1.0)" "$(raw_of '"1"')" "$(raw_of 1.5)" "$(raw_of -1)" "$(raw_of true)" "$(raw_of null)" "$(raw_of '[1]')"
+  "$(raw_of 1)x" 'not json' '' '[1]' '{"kind":"entry"}')
+setup; for r in "${QTY_RAW[@]}"; do sent_row i1-e1 "$r"; done; run "$LAB" "$D"
+check "the quantity of an entry's sent row: an integer, null when it is no whole number or cannot be read" \
+  bash -c "test $rc = 0 && test \"\$(jq -c .qty '$STAGE/execution-orders.jsonl' | tr '\n' ' ')\" = '${QTY_WANT[*]} ' \
+    && jq -se 'all(.[]; has(\"qty\"))' '$STAGE/execution-orders.jsonl' >/dev/null \
+    && ! grep -rqE 'SYMX|1\\.55|acct-x|limit_price|position_intent|\"raw\"' '$STAGE'"
+rm -rf "$T"
+setup; for leg in p1 x1 f1 e; do sent_row "i1-$leg" "$(raw_of 2)"; done; sent_row i1-e1 "$(raw_of 2)" broker_response; sent_row i1-e1 "$(raw_of 2)" fill
+run "$LAB" "$D"
+check "the quantity is an entry's sent row's alone: null on a stop, an exit, a flatten, another id and every other event" \
+  bash -c "test $rc = 0 && jq -se 'length == 6 and all(.[]; has(\"qty\") and .qty == null)
+             and all(.[]; keys == [\"broker_filled_at\",\"broker_status\",\"client_order_id\",\"engine\",\"event\",\"intent_id\",\"order_type\",\"qty\",\"qty_filled\",\"reason_code\",\"reason_codes\",\"seq\",\"ts\"])' \
+    '$STAGE/execution-orders.jsonl' >/dev/null"
+rm -rf "$T"
+# The end-of-day run before this session's own (the newest result file of an earlier day) as `eod_previous_ran_at`, and
+# whether the night ended flat as `not_flat`: true when the run says it did not (its own key, or the code EOD_NOT_FLAT,
+# which it writes without the key), false on a clean run (code OK), null when the run does not say.
+eod_file() {   # eod_file <day> <ran_at> <code> [<jq change>]
+  mkdir -p "$QD_ROOT/execution/eod"
+  jq -nc --arg d "$1" --arg r "$2" --arg c "$3" '{code: $c, compared: 4, date: $d, mismatches: 0, orphans: 0, ran_at: $r}'" | ${4:-.}" \
+    > "$QD_ROOT/execution/eod/$1.json"
+}
+# shellcheck disable=SC2317,SC2329  # called by name, through check
+eod_is() {   # eod_is <jq test on the staged eod>
+  [[ "$rc" == 0 ]] && jq -e ".eod | $1" "$STAGE/execution-evidence.json" >/dev/null
+}
+TONIGHT_RAN=2026-12-21T21:45:02+00:00
+setup; eod_file 2026-12-17 2026-12-17T21:45:02+00:00 OK; eod_file 2026-12-18 2026-12-18T21:45:03.5+00:00 RECONCILE_MISMATCH
+eod_file "$D" "$TONIGHT_RAN" OK; eod_file 2026-12-22 2026-12-22T21:45:02+00:00 OK; run "$LAB" "$D"
+check "the end-of-day result: this run's time and the time of the newest run of an earlier day, never of a later one" \
+  eod_is '. == {date: "2026-12-21", ran_at: "'$TONIGHT_RAN'", compared: 4, mismatches: 0, orphans: 0, code: "OK",
+                eod_previous_ran_at: "2026-12-18T21:45:03.5+00:00", not_flat: false}'
+rm -rf "$T"
+for case in 'OK|.|false' 'RECONCILE_MISMATCH|.not_flat = true|true' 'EOD_NOT_FLAT|.|true' 'RECONCILE_MISMATCH|.|null' \
+            'EOD_POSITIONS_UNREADABLE|.|null' 'OK|.not_flat = true|true' 'OK|.block_unwritten = true|false'; do
+  IFS='|' read -r code change want <<<"$case"
+  setup; eod_file "$D" "$TONIGHT_RAN" "$code" "$change"; run "$LAB" "$D"
+  check "a run with the code $code ($change): not_flat $want, and with no run before it no previous time" \
+    eod_is "has(\"not_flat\") and .not_flat == $want and has(\"eod_previous_ran_at\") and .eod_previous_ran_at == null and (has(\"block_unwritten\") | not)"
+  rm -rf "$T"
+done
+setup; eod_file "$D" "$TONIGHT_RAN" OK '.not_flat = "no"'; run "$LAB" "$D"
+check "a not_flat that is no true or false: the whole result is unreadable, as any other odd field" eod_is '. == "unreadable"'
+rm -rf "$T"
+for change in '.ran_at = "x"' '.date = "2026-12-17"' '.ran_at = "'$TONIGHT_RAN'"' '.ran_at = "2026-12-17T21:45:02+00:00"' 'del(.ran_at)' '[.]'; do
+  setup; eod_file 2026-12-17 2026-12-17T21:45:02+00:00 OK; eod_file 2026-12-18 2026-12-18T21:45:02+00:00 OK "$change"
+  eod_file "$D" "$TONIGHT_RAN" OK; run "$LAB" "$D"
+  check "the run before is not readable ($change): no previous time, never an older run's, and tonight's result stays" \
+    eod_is '.code == "OK" and .ran_at == "'$TONIGHT_RAN'" and .eod_previous_ran_at == null'
+  rm -rf "$T"
+done
+setup; eod_file 2026-12-18 2026-12-18T21:45:02+00:00 OK; run "$LAB" "$D"
+check "no result of this session's own day: null as before, whatever ran before it" eod_is '. == null'
+rm -rf "$T"
+setup; eod_file "$D" "$TONIGHT_RAN" OK; ln -s "$QD_ROOT/execution/eod/$D.json" "$QD_ROOT/execution/eod/2026-12-18.json"; run "$LAB" "$D"
+check "the result of the run before is a symbolic link: refused as every evidence file, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+rm -rf "$T"
+# A page of execution's quiet hours: its key ends in `@quiet` before the delivery ledger's own bucket. It is the same page
+# as the one under the plain key, sent without sound: staged and counted alike. research reads a page of a code and a
+# day as delivered when any row of it says accepted, so where both kinds were written for one code and day and one of
+# them reached no channel, no row of that code and day may say accepted.
+latch_file() {   # latch_file <alerts|alerts-jobs> <key>=<via> ...: core's delivery latches of that folder
+  local dir="$QD_ROOT/execution/$1" kv out='{}'; shift; mkdir -p "$dir"
+  for kv in "$@"; do
+    out=$(jq -c --arg k "${kv%=*}" --arg v "${kv##*=}" '.[$k] = {firing: true, since: "2026-12-21T15:10:02+00:00", via: $v}' <<<"$out")
+  done
+  printf '%s\n' "$out" > "$dir/state.json"
+}
+# shellcheck disable=SC2317,SC2329  # called by name, through check
+delivered_is() {   # delivered_is <serve as "channel code accepted;...">|<job alike>: every staged row, no other field
+  [[ "$rc" == 0 ]] && [[ "$(jq -r '.deliveries | [.serve, .job] | map(if type == "array" then map(
+      if keys == ["accepted", "channel", "code", "date", "ts"] and .date == "2026-12-21" and .ts == "2026-12-21T15:10:02+00:00"
+      then "\(.channel) \(.code) \(.accepted)" else "odd" end) | join(";") else tostring end) | join("|")' \
+    "$STAGE/execution-evidence.json")" == "$1" ]]
+}
+K=no_stop_order_unknown_t1:2026-12-21; N=NO_STOP_ORDER_UNKNOWN_T1
+setup; latch_file alerts "pushover|$K@quiet@987654=sent" "telegram|$K@quiet@987654=spooled"; run "$LAB" "$D"
+check "a page sent without sound is staged as the plain page is, under the plain code" delivered_is "pushover $N true;telegram $N false|null"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@quiet@987654=spooled" "telegram|$K@quiet@987654=spooled"; run "$LAB" "$D"
+check "a page without sound that no channel took is a lost page" delivered_is "pushover $N false;telegram $N false|null"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@quiet@987654=sent" "pushover|$K@987655=sent"; run "$LAB" "$D"
+check "both kinds for one code and day, both delivered: delivered" delivered_is "pushover $N true;pushover $N true|null"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@quiet@987654=sent" "pushover|$K@987655=spooled" "telegram|$K@987655=spooled" \
+  "pushover|disarmed_latch:2026-12-21@987655=sent"; run "$LAB" "$D"
+check "the plain page lost, the one without sound delivered: no row of that code and day says accepted, another code's stays" \
+  delivered_is "pushover DISARMED_LATCH true;pushover $N false;pushover $N false;telegram $N false|null"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@quiet@987654=spooled" "pushover|$K@987655=sent"; run "$LAB" "$D"
+check "the page without sound lost, the plain one delivered: the same" delivered_is "pushover $N false;pushover $N false|null"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@987655=sent"; latch_file alerts-jobs "pushover|$K@quiet@987654=spooled"; run "$LAB" "$D"
+check "one kind delivered by the gateway, the other lost by a job: the loss shows in both folders" \
+  delivered_is "pushover $N false|pushover $N false"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@quiet@987654=spooled" "telegram|$K@quiet@987654=sent" "pushover|$K@987655=sent" "telegram|$K@987655=spooled"
+run "$LAB" "$D"
+check "each kind taken by one channel: neither is lost, every row as it was" \
+  delivered_is "pushover $N false;pushover $N true;telegram $N true;telegram $N false|null"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@987654=spooled" "pushover|$K@987655=sent"; run "$LAB" "$D"
+check "one kind only, in two half hours: as before" delivered_is "pushover $N false;pushover $N true|null"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@loud@987654=sent" "pushover|$K@quiet=sent" "pushover|$K@quiet@quiet@987654=sent"; run "$LAB" "$D"
+check "a key with any other mark is passed over, as before" delivered_is "|null"
+rm -rf "$T"
+# A page that was sent and whose condition then ended: core's `resolve` rewrites its row as {"firing": false, "resolved": ts},
+# without `via` and `since`. The row says only that the channel had latched the page. For priority 5 core latches a page only
+# on a channel that sent it, so the row with the page's own line in the page ledger (which has the priority) proves the
+# delivery. Below 5 a page that only waits in the spool is latched too: nothing proves it, and it is staged with null.
+cleared() {   # cleared <alerts|alerts-jobs> <key> ...: these rows as core leaves them, in the folder's file
+  local f="$QD_ROOT/execution/$1/state.json" k; shift
+  [[ -f "$f" ]] || { mkdir -p "$(dirname "$f")"; echo '{}' > "$f"; }
+  for k in "$@"; do
+    jq -c --arg k "$k" '.[$k] = {firing: false, resolved: "2026-12-21T15:40:00.123456+00:00"}' "$f" > "$f.t" && mv "$f.t" "$f"
+  done
+}
+page_line() {   # page_line <serve|job> <code> <priority> [ts] [event]: one line of the page ledger
+  jq -nc --arg p "$1" --arg c "$2" --argjson n "$3" --arg t "${4:-2026-12-21T15:10:02+00:00}" --arg e "${5:-page}" \
+    '{channel: null, code: $c, event: $e, outcome: "queued", priority: $n, proc: $p, ts: $t}' >> "$QD_ROOT/execution/pages.jsonl"
+}
+E=entitlement_lost:2026-12-21; EN=ENTITLEMENT_LOST
+setup; latch_file alerts "pushover|disarmed_latch:2026-12-21@987655=sent"; cleared alerts "pushover|$E@987654" "telegram|$E@987654"
+page_line serve $EN 5; page_line serve $EN 2 2026-12-21T15:39:59+00:00 resolve; run "$LAB" "$D"
+check "a page sent and later cleared: delivered on the channels that had it, at its ledger time, and the other pages still read" \
+  delivered_is "pushover DISARMED_LATCH true;pushover $EN true;telegram $EN true|null"
+rm -rf "$T"
+setup; cleared alerts "pushover|$E@quiet@987654"; cleared alerts-jobs "telegram|$E@quiet@987654"
+page_line serve $EN 5; page_line job $EN 5; run "$LAB" "$D"
+check "the same for a page sent without sound, in both folders" delivered_is "pushover $EN true|telegram $EN true"
+rm -rf "$T"
+# A Monday with the data feed still off when its New York day starts, and back 45 minutes later. Sunday's page, never cleared,
+# stands beside it.
+setup; mkdir -p "$QD_ROOT/execution/alerts"
+echo '{"pushover|entitlement_lost:2026-12-20@quiet@989900":{"firing":true,"since":"2026-12-20T05:01:36+00:00","via":"sent"},
+  "pushover|entitlement_lost:2026-12-21@quiet@989948":{"firing":false,"resolved":"2026-12-21T05:46:10.5+00:00"},
+  "telegram|entitlement_lost:2026-12-21@quiet@989948":{"firing":false,"resolved":"2026-12-21T05:46:10.5+00:00"}}' > "$QD_ROOT/execution/alerts/state.json"
+page_line serve $EN 5 2026-12-20T05:01:35+00:00; page_line serve $EN 5 2026-12-21T05:01:35+00:00
+page_line serve $EN 2 2026-12-21T05:46:10+00:00 resolve; run "$LAB" "$D"
+check "the data feed's page sent at the start of the New York day and cleared: the folder is read, every page delivered" bash -c "test $rc = 0 && jq -e '.deliveries.serve
+  == [{code: \"$EN\", channel: \"pushover\", accepted: true, ts: \"2026-12-20T05:01:36+00:00\", date: \"2026-12-20\"},
+      {code: \"$EN\", channel: \"pushover\", accepted: true, ts: \"2026-12-21T05:01:35+00:00\", date: \"$D\"},
+      {code: \"$EN\", channel: \"telegram\", accepted: true, ts: \"2026-12-21T05:01:35+00:00\", date: \"$D\"}]' '$STAGE/execution-evidence.json' >/dev/null"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@987654=sent"; cleared alerts "pushover|$E@987654"; run "$LAB" "$D"
+check "cleared, with no page ledger: not known for that page only, never accepted" bash -c "test $rc = 0 && jq -e '.deliveries.serve
+  == [{code: \"$EN\", channel: \"pushover\", accepted: null, ts: null, date: \"$D\"},
+      {code: \"$N\", channel: \"pushover\", accepted: true, ts: \"2026-12-21T15:10:02+00:00\", date: \"$D\"}]' '$STAGE/execution-evidence.json' >/dev/null"
+rm -rf "$T"
+no_proof() {   # no_proof <what>: the one cleared row of the gateway's folder is staged as not known
+  check "cleared, $1: not known" bash -c "test $rc = 0 && jq -e '.deliveries.serve | length == 1 and .[0].accepted == null' '$STAGE/execution-evidence.json' >/dev/null"
+  rm -rf "$T"
+}
+setup; cleared alerts "pushover|$E@987654"; page_line serve $EN 4; run "$LAB" "$D"; no_proof "a page below priority 5 (core latches a spooled one too)"
+setup; cleared alerts "pushover|$E@987654"; page_line job $EN 5; run "$LAB" "$D"; no_proof "with a line of the other process only"
+setup; cleared alerts "pushover|$E@987654"; page_line serve OTHER 5; run "$LAB" "$D"; no_proof "with a line of another code only"
+setup; cleared alerts "pushover|$E@987654"; page_line serve $EN 5 2026-12-21T04:59:59+00:00; run "$LAB" "$D"
+no_proof "with a line of the New York day before only"
+setup; cleared alerts "pushover|$E@987654"; page_line serve $EN 5 2026-12-21T15:41:00+00:00; run "$LAB" "$D"
+no_proof "with a line from after it was cleared only"
+setup; cleared alerts "pushover|$E@987654"; page_line serve $EN 5 2026-12-21T15:10:02+00:00 lapsed; run "$LAB" "$D"
+no_proof "with no line of a page sent"
+setup; cleared alerts "pushover|$E@987654"; page_line serve $EN 5; echo '{"odd":1}' >> "$QD_ROOT/execution/pages.jsonl"; run "$LAB" "$D"
+no_proof "with a page ledger that cannot be read"
+setup; latch_file alerts "pushover|$K@quiet@987654=spooled"; cleared alerts "pushover|$K@987655"; page_line serve $N 5; run "$LAB" "$D"
+check "the plain page sent and cleared, the one without sound lost: the loss still shows" delivered_is "pushover $N false;pushover $N false|null"
+rm -rf "$T"
+setup; cleared alerts "pushover|$K@quiet@987654" "pushover|$K@987655"; page_line serve $N 5; run "$LAB" "$D"
+check "both kinds sent and cleared: delivered" delivered_is "pushover $N true;pushover $N true|null"
+rm -rf "$T"
+setup; latch_file alerts "telegram|$E@987654=spooled"; run "$LAB" "$D"
+check "a page no channel took stays not accepted" delivered_is "telegram $EN false|null"
+rm -rf "$T"
+# research can say "not known" of a page it requires, or judges by being there, only for the whole folder: a null row there
+# would read as a lost page, or as one of this session though its time is not known.
+for code in disarmed_latch latch_unprotected latch_stop_slippage no_stop_order_unknown_t1 protect_missing_t2; do
+  setup; cleared alerts "pushover|$code:$D@987654"; run "$LAB" "$D"
+  check "cleared with no proof, a page research judges ($code): the folder is not read, as before" delivered_is "unreadable|null"
+  rm -rf "$T"
+  setup; cleared alerts "pushover|$code:$D@987654"; page_line serve "$(tr '[:lower:]' '[:upper:]' <<<"$code")" 5; run "$LAB" "$D"
+  check "the same with its ledger line: delivered" delivered_is "pushover $(tr '[:lower:]' '[:upper:]' <<<"$code") true|null"
+  rm -rf "$T"
+done
+for odd in '{"firing":false}' '{"firing":true,"resolved":"2026-12-21T15:40:00+00:00"}' '{"firing":false,"resolved":"soon"}' \
+  '{"firing":false,"resolved":"2026-12-21T15:40:00+00:00","text":"x"}' '{"firing":false,"resolved":"2026-12-21T10:40:00-05:00"}' \
+  '{"firing":false,"resolved":"2026-12-21T15:40:00+00:00","via":"sent"}' 'null' '[]'; do
+  setup; mkdir -p "$QD_ROOT/execution/alerts"; page_line serve $EN 5
+  jq -nc --arg k "pushover|$E@987654" --argjson v "$odd" '{($k): $v}' > "$QD_ROOT/execution/alerts/state.json"; run "$LAB" "$D"
+  check "a row of any other shape is still odd, the folder not read: $odd" delivered_is "unreadable|null"
+  rm -rf "$T"
+done
+# The audit query itself, run over a made-up audit table (tests/fixtures/audit_sql.py: sqlite, not Postgres): the arm
+# that a withdrawal or a take of the span names is staged though it was made before the span, with its grant and
+# whatever ended that grant since; and nothing else of before the span.
+audit_table() {   # audit_table <rows, one JSON object a line>: docker answers the audit query from them
+  printf '%s\n' "$1" > "$T/audit.jsonl"; mkdir -p "$T/bin"
+  cat > "$T/bin/docker" <<EOF
+#!/usr/bin/env bash
+if [[ "\$*" == *"FROM audit"* ]]; then
+  echo "docker \$*" >> "\$STUB_LOG"; exec python3 -I "$HERE/fixtures/audit_sql.py" "$T/audit.jsonl" "\${*: -1}" 2>> "$T/sql.err"
+fi
+exec "$HERE/stubs/docker" "\$@"
+EOF
+  chmod +x "$T/bin/docker"
+}
+table_run() { PATH="$T/bin:$PATH" run "$LAB" "$D"; }
+api_row() {   # api_row <seq> <ts> <actor> <action> <account or -> <payload>: a row as the api writes it (audit.append)
+  jq -nc --argjson s "$1" --arg t "$2" --arg a "$3" --arg n "$4" --arg r "$5" --argjson p "$6" \
+    '{seq: $s, ts: $t, actor: $a, action: $n, account_ref: (if $r == "-" then null else $r end), payload: $p}'
+}
+yes_row() { api_row "$1" "$2" owner standing_grant "${3:-paper-main}" '{"record":{"env":"paper"},"via":"access"}'; }
+arm_row() {   # arm_row <seq> <ts to the second, no zone> <grant seq> [<account>]
+  api_row "$1" "$2.734512Z" auto.standing arm "${4:-paper-main}" '{"record":{"env":"paper","issued_at":"'"$2"'Z"},"via":"auto-arm","auto":{"grant_seq":'"$3"'}}'
+}
+taken_row() { api_row "$1" "$2" gateway-1 arm_taken paper-main '{"record":{"taken":'"$4"'},"via":"gateway-1","arm_seq":'"$3"'}'; }
+gone_row() { api_row "$1" "$2" auto.standing auto_withdrawn paper-main '{"arm_seq":'"$3"',"codes":["TAKE_REFUSED"]}'; }
+kill_row() { api_row "$1" "$2" owner "$3" - '{"via":"access"}'; }
+EARLIER="$(yes_row 1 2026-12-15T15:00:00Z)
+$(arm_row 2 2026-12-16T14:48:05 1)
+$(taken_row 3 2026-12-16T14:49:00Z 2 true)
+$(api_row 4 2026-12-16T20:00:00Z owner disarm paper-main '{"record":{"reason_code":"OWNER","ts":"2026-12-16T20:00:00Z"},"via":"access"}')
+$(yes_row 5 2026-12-17T15:00:00Z)
+$(arm_row 6 2026-12-18T14:48:05 5)
+$(kill_row 7 2026-12-18T15:00:00Z kill)
+$(kill_row 8 2026-12-18T15:10:00Z kill_clear)
+$(api_row 9 2026-12-18T15:20:00Z owner standing_revoke paper-main '{"via":"access"}')
+$(api_row 10 2026-12-18T15:30:00Z owner arm paper-main '{"record":{"env":"paper","issued_at":"2026-12-18T15:30:00Z"},"via":"access"}')
+$(yes_row 11 2026-12-18T20:00:00Z)"
+TONIGHT="$(api_row 13 2026-12-21T14:48:04Z auto.standing auto_attempt paper-main '{"via":"auto-arm"}')
+$(arm_row 14 2026-12-21T14:48:05 11)
+$(taken_row 15 2026-12-21T14:49:00Z 14 true)"
+seqs() { jq -r .seq "$STAGE/api-audit.jsonl" 2>/dev/null | tr '\n' ' '; }
+setup; audit_table "$EARLIER"$'\n'"$TONIGHT"; table_run
+check "the query over a made-up table: tonight's own rows, its grant from before the span and no other earlier row" \
+  test "$rc $(seqs)" = "0 11 13 14 15 "
+rm -rf "$T"
+for case in "gone_row 12 2026-12-21T14:47:00Z 6" "taken_row 12 2026-12-21T14:47:00Z 6 false"; do
+  setup; audit_table "$EARLIER"$'\n'"$($case)"$'\n'"$TONIGHT"; table_run
+  check "an earlier night's arm named in the span (${case%% *}): staged, with its grant and all that followed it, no owner's arm, nothing older" \
+    test "$rc $(seqs)" = "0 5 6 7 8 9 11 12 13 14 15 "
+  check "and that arm in the same fields as tonight's: its grant, its own time, the automatic actor (${case%% *})" \
+    jq -se 'map(select(.seq == 6))[0] | .action == "arm" and .actor_kind == "auto" and .grant_seq == 5 and .env == "paper"
+            and .issued_at == "2026-12-18T14:48:05Z" and .ts == "2026-12-18T14:48:05.734512Z"' "$STAGE/api-audit.jsonl"
+  rm -rf "$T"
+done
+setup; audit_table "$EARLIER"$'\n'"$TONIGHT"$'\n'"$(gone_row 16 2026-12-21T15:00:00Z 99)"; table_run
+check "a withdrawal that names an arm the api does not hold: only the row itself" test "$rc $(seqs)" = "0 11 13 14 15 16 "
+rm -rf "$T"
+setup; audit_table "$EARLIER"$'\n'"$TONIGHT"$'\n'"$(gone_row 16 2026-12-21T21:00:01Z 6)"; table_run
+check "a withdrawal written after this session's close: another session's, nothing is staged for it" test "$rc $(seqs)" = "0 11 13 14 15 "
+rm -rf "$T"
+setup; audit_table "$EARLIER"$'\n'"$(gone_row 12 2026-12-21T14:47:00Z 6)
+$(api_row 13 2026-12-21T14:50:00Z owner arm paper-main '{"record":{"env":"paper","issued_at":"2026-12-21T14:50:00Z"},"via":"access"}')"; table_run
+check "a night armed by hand, an earlier automatic arm withdrawn in its span: its one row in its six fields, as before" \
+  bash -c "test $rc = 0 && jq -se '. == [{action: \"arm\", ts: \"2026-12-21T14:50:00Z\", actor_kind: \"owner\", reason: null, issued_at: \"2026-12-21T14:50:00Z\", env: \"paper\"}]' '$STAGE/api-audit.jsonl'"
+rm -rf "$T"
+# Whose each row of such a night is: `account_ref`, never the label but a token under the run's own random key, the same
+# for the same account within the night, another in every run; null for a row the api writes with no account.
+LIVE_YES=$(yes_row 12 2026-12-18T21:30:00Z live-main)
+setup; audit_table "$EARLIER"$'\n'"$LIVE_YES"$'\n'"$TONIGHT"$'\n'"$(kill_row 16 2026-12-21T20:30:00Z kill)"; table_run
+# shellcheck disable=SC2016  # $m is jq's own variable
+check "each row of an automatic night says whose it is by a token, null for a kill, two accounts two tokens" \
+  jq -se '(map({key: (.seq | tostring), value: .account_ref}) | from_entries) as $m | ($m | keys | length) == 6 and $m["16"] == null
+          and ([$m["11", "13", "14", "15"]] | unique | length) == 1 and $m["11"] != $m["12"]
+          and all($m["11", "12"]; type == "string" and test("^a[0-9a-f]{16}$"))' "$STAGE/api-audit.jsonl"
+check "the account's label is in no staged file, no line printed, no command and nothing else left behind" \
+  bash -c "test $rc = 0 && test -s '$STAGE/api-audit.jsonl' && test \"\$(grep -rlE 'paper-main|live-main' '$T')\" = '$T/audit.jsonl'"
+one=$(jq -r 'select(.seq == 11) | .account_ref' "$STAGE/api-audit.jsonl" 2>/dev/null); rm -rf "$T"
+setup; audit_table "$EARLIER"$'\n'"$TONIGHT"; table_run
+check "another run, another token for the same account" \
+  bash -c "test $rc = 0 && test -n '$one' && test \"\$(jq -r 'select(.seq == 11) | .account_ref' '$STAGE/api-audit.jsonl')\" != '$one'"
+rm -rf "$T"
+for bad in '.account_ref = ""' '.account_ref = "Paper Main"' '.account_ref = 12' '.account_ref = true' '.account_ref = ["paper-main"]' \
+           '.account_ref = "paper-main\npaper-two"' '.account_ref = "a\"b"' 'del(.account_ref)'; do
+  setup; STUB_PSQL_ROWS=$(auto_row kill owner 13 "$bad"); export STUB_PSQL_ROWS; run "$LAB" "$D"
+  check "an audit row of an automatic night with $bad: refused, nothing staged" bash -c "test $rc = 2 && test ! -e '$STAGE'"
+  rm -rf "$T"
+done
+setup; export STUB_PSQL_ROWS='{"action":"arm","ts":"2026-12-21T14:50:00Z","actor_kind":"owner","reason":null,"issued_at":"2026-12-21T14:50:00Z","env":"paper","account_ref":"paper-main"}'
+run "$LAB" "$D"
+check "a row of a night armed by hand with an account: refused, as any other odd field, nothing staged" \
+  bash -c "test $rc = 2 && test ! -e '$STAGE' && ! grep -q paper-main '$T/out'"
+rm -rf "$T"
+# An action the command does not know is staged, not left out: only then can research say that it cannot read the night.
+# The five it knows and does not stage stay out. A name of any other form than the api's own is staged as null.
+FIVE="$(api_row 16 2026-12-21T15:01:00Z owner arm_refused paper-main '{"via":"access"}')
+$(api_row 17 2026-12-21T15:02:00Z owner step_up_failed - '{"via":"access"}')
+$(api_row 18 2026-12-21T15:03:00Z owner step_up_used - '{"via":"access"}')
+$(api_row 19 2026-12-21T15:04:00Z owner close_delivery - '{"via":"access"}')
+$(api_row 20 2026-12-21T15:05:00Z owner grant_refused paper-main '{"via":"access"}')"
+staged_actions() { jq -rs 'map("\(.seq)=\(.action)") | join(" ")' "$STAGE/api-audit.jsonl" 2>/dev/null; }
+setup; audit_table "$EARLIER"$'\n'"$TONIGHT"$'\n'"$FIVE"; table_run
+check "the five actions the command knows and does not stage: left out, as before" test "$rc $(seqs)" = "0 11 13 14 15 "
+rm -rf "$T"
+before=$(api_row 12 2026-12-18T20:30:00Z owner grant_paused paper-main '{"via":"access"}')
+during=$(api_row 21 2026-12-21T15:06:00Z auto.standing auto_suspended paper-main '{"codes":["X"]}')
+after=$(api_row 22 2026-12-21T21:00:01Z owner grant_paused paper-main '{"via":"access"}')
+setup; audit_table "$(printf '%s\n' "$EARLIER" "$before" "$TONIGHT" "$FIVE" "$during" "$after")"; table_run
+check "an unknown action in the span, and one between the grant and the span's start: staged with its name; after the close: not" \
+  test "$rc $(staged_actions)" = "0 11=standing_grant 12=grant_paused 13=auto_attempt 14=arm 15=arm_taken 21=auto_suspended"
+# shellcheck disable=SC2016  # $a is jq's own variable
+check "such a row in the fields of any other row of that night: its account's token, its actor's kind, nothing of its payload" \
+  jq -se '(map(select(.seq == 14))[0].account_ref) as $a | map(select(.seq == 12 or .seq == 21)) | map(.actor_kind) == ["owner", "unknown"]
+          and all(.[]; .account_ref == $a and ([.reason, .issued_at, .env, .grant_seq, .arm_seq, .taken] | all(. == null)) and (keys | length) == 11)' \
+  "$STAGE/api-audit.jsonl"
+rm -rf "$T"
+before=$(api_row 0 2026-12-15T14:00:00Z owner grant_paused paper-main '{"via":"access"}')
+setup; audit_table "$(printf '%s\n' "$before" "$EARLIER" "$TONIGHT")"; table_run
+check "an unknown action before tonight's grant: nothing of tonight's, not staged" test "$rc $(seqs)" = "0 11 13 14 15 "
+rm -rf "$T"
+for odd in 'Grant-Paused' 'grant paused' 'grant_paused2' $'grant_paused\n' 'a_name_longer_than_the_api' ''; do
+  before=$(api_row 12 2026-12-18T20:30:00Z owner "$odd" paper-main '{"via":"access"}')
+  during=$(api_row 16 2026-12-21T15:06:00Z owner "$odd" paper-main '{"via":"access"}')
+  setup; audit_table "$(printf '%s\n' "$EARLIER" "$before" "$TONIGHT" "$during")"; table_run
+  check "an unknown action of another form ($(jq -nc --arg o "$odd" '$o')): both rows staged, the name null and nowhere printed" \
+    bash -c "test '$rc $(staged_actions)' = '0 11=standing_grant 12=null 13=auto_attempt 14=arm 15=arm_taken 16=null' \
+      && ! grep -rqiE 'grant.paused|a_name_longer' '$STAGE' '$T/out'"
+  rm -rf "$T"
+done
+setup; audit_table "$EARLIER"$'\n'"$(api_row 13 2026-12-21T14:50:00Z owner arm paper-main '{"record":{"env":"paper","issued_at":"2026-12-21T14:50:00Z"},"via":"access"}')
+$(api_row 14 2026-12-21T15:06:00Z owner grant_paused paper-main '{"via":"access"}')"; table_run
+check "an unknown action on a night armed by hand: its arm in six fields and nothing more, as before" \
+  bash -c "test $rc = 0 && jq -se 'length == 1 and .[0].action == \"arm\" and (.[0] | keys | length) == 6' '$STAGE/api-audit.jsonl'"
+rm -rf "$T"
+for bad in '.action = "arm_refused"' '.action = "step_up_failed"' '.action = "step_up_used"' '.action = "close_delivery"' '.action = "grant_refused"' '.action = "kill_clear_refused"' \
+           '.action = "Kill"' '.action = "kill\n"' '.action = ""' '.action = "a_name_longer_than_the_api"' '.action = 3' '.action = ["kill"]' 'del(.action)'; do
+  setup; STUB_PSQL_ROWS=$(auto_row kill owner 13 "$bad"); export STUB_PSQL_ROWS; run "$LAB" "$D"
+  check "an audit row of an automatic night that the query never makes, with $bad: refused, nothing staged" \
+    bash -c "test $rc = 2 && test ! -e '$STAGE'"
+  rm -rf "$T"
+done
+# ---- end of the rules of the automatic nights ----
+
 setup; run
 check "no argument: usage, exit 2" bash -c "test $rc = 2 && grep -q usage '$T/out'"
 rm -rf "$T"
 setup; echo 'not json R1' >> "$LAB"; run "$LAB" "$D"
 check "a decision line that is not JSON: exit 2, nothing staged (it could hold a ticker)" bash -c "test $rc = 2 && test ! -e '$STAGE'"
 rm -rf "$T"
+# A line that is not a JSON object refuses wherever it stands, in either desk's file: jq's exit says only how its last
+# input went, so a bad line before the last one must not be skipped. STALE is a refusal the scorer would explain, CUT a
+# crossed-quote refusal cut short before its end: staged without CUT, the night would read as explained.
+STALE='{"bar":"10:06","root":"R1","action":"signal-refused","signals":[{"setup":"s","side":"call","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_STALE"],"age_s":7.5},"reason":"quote-not-usable","failed":["contract"],"why":{}}]}'
+CUT='{"bar":"10:04","root":"R1","action":"signal-refused","signals":[{"setup":"s","side":"call","contract_miss":{"reason":"quote-not-usable","codes":["QUOTE_CROSSED"'
+desk_file() { if [[ "$1" == paper ]]; then printf '%s' "$LAB"; else printf '%s' "$QD_ROOT/options-clone/state/decisions/$D.jsonl"; fi; }
+for desk in paper clone; do
+  while IFS='|' read -r where what bad <&3; do
+    setup; f=$(desk_file "$desk")
+    case "$where" in
+      first) printf '%s\n%s\n%s\n' "$bad" "$STALE" "$STALE" > "$f" ;;
+      middle) printf '%s\n%s\n%s\n' "$STALE" "$bad" "$STALE" > "$f" ;;
+      last) printf '%s\n%s\n%s\n' "$STALE" "$STALE" "$bad" > "$f" ;;
+      next-to-last-before-a-blank) printf '%s\n%s\n\n' "$STALE" "$bad" > "$f" ;;
+      last-with-no-newline) printf '%s\n%s\n%s' "$STALE" "$STALE" "$bad" > "$f" ;;
+    esac
+    run "$LAB" "$D"
+    check "the $desk desk's decisions, $what as the $where line: exit 2, nothing staged" \
+      bash -c "test $rc = 2 && test ! -e '$STAGE' && grep -q 'is not a JSON object' '$T/out'"
+    rm -rf "$T"
+  done 3<<LINES
+first|text that is not JSON|not json R1
+first|a JSON array|["R1"]
+middle|a line cut short|$CUT
+middle|a JSON string|"R1"
+middle|a JSON number|101
+middle|two objects on one line|{"bar":"10:04"} {"root":"R1"}
+next-to-last-before-a-blank|a line cut short|$CUT
+last|a line cut short|$CUT
+last|JSON null|null
+last-with-no-newline|a line cut short|$CUT
+LINES
+  setup; f=$(desk_file "$desk"); if [[ "$desk" == paper ]]; then staged=lab.jsonl; else staged=clone-decisions.jsonl; fi
+  printf '%s\n\n%s\n   \n%s\n' "$STALE" "$STALE" "$STALE" > "$f"; run "$LAB" "$D"
+  check "the $desk desk's decisions, three whole lines with blank lines between: exit 0, the three staged" \
+    bash -c "test $rc = 0 && test \"\$(grep -c QUOTE_STALE '$STAGE/$staged')\" = 3"
+  rm -rf "$T"
+done
 exit "$fails"

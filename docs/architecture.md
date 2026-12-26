@@ -107,7 +107,8 @@ Every service, without exception (checked by `ci/check-compose-hardening.py`):
 a fixed non-root `user`; memory, CPU and pids limits; `logging: local` with rotation (10 MB × 5); a healthcheck
 (the image's own `HEALTHCHECK` test for the app images, explicit for the infra images); no published port; secrets
 as file mounts only (`/run/secrets/<name>`); long-running services `restart: unless-stopped`. The `job` services
-sit behind the `jobs` profile, so `up` never starts them; their memory limit is the job's `memory_max`.
+sit behind the `jobs` profile, so `up` never starts them; their memory limit is the job's `memory_max`. So does
+execution's one-shot `auto-arm`, which only `qd-auto-arm` starts.
 
 ### Networks
 
@@ -115,7 +116,7 @@ sit behind the `jobs` profile, so `up` never starts them; their memory limit is 
 
 | Network | Subnet | Internal | Members (address) |
 |---|---|---|---|
-| `qd-internal` | `<qd-internal subnet>` | yes | fixed addresses: egress-proxy, postgres, api, console, cloudflared, api job, execution, market-data, market-data job, execution job |
+| `qd-internal` | `<qd-internal subnet>` | yes | fixed addresses: egress-proxy, postgres, api, console, cloudflared, api job, execution, market-data, market-data job, execution job, execution's `auto-arm` (in no proxy rule) |
 | `qd-engines` | `<qd-engines subnet>` | yes | fixed addresses: api, execution, market-data; engine jobs and execution's job take any free address |
 | `qd-egress` | `<qd-egress subnet>` | no | fixed addresses: egress-proxy, cloudflared |
 
@@ -170,6 +171,7 @@ fails to start and pages).
 | Account policy | `/data/policy/accounts.json` in execution (= `/srv/quantdesk/policy/accounts.json`, read-only mount; owner-written, root:10020 0640, never in this repository). Shape (core's `AccountPolicy.from_file`): exactly `{"allow": {"<account_ref>": "<ACCOUNT_NUMBER>"}, "deny": ["<ACCOUNT_NUMBER>", ...]}`: `allow` maps the arming record's `account_ref` to the one live account; `deny` lists the paper production's accounts. Missing, unreadable, a number both allowed and denied, or one account under two refs: execution refuses to arm |
 | Engine API | execution on `http://execution:8000` over qd-engines (quantdesk-execution `docs/engine-api.md`): `POST /v1/intents`, `POST /v1/heartbeat` (at least every 10 s; 30 s of silence → kill 1 for that engine), `GET /v1/intents/{id}`, `GET /v1/state/{engine}`, `GET /v1/reconcile/{engine}`; HMAC with the engine's own `qd_publish_key`, verified against execution's `qd_engine_keys`. Execution listens on :8000 on both of its networks |
 | Env names | execution reads `QD_DATA` (/data) and `QD_CONTROL` (/control); its policy path stays at the default `<QD_DATA>/policy/accounts.json`. The api reads `QD_CONTROL_DIR`. gap-hunter reads `QD_ALERT_RELAY_URL` and `QD_GAP_HUNTER_CONFIG`; options-clone takes its relay URL from its own config. Names nobody reads are not set |
+| Quiet hours | `/srv/quantdesk/owner/quiet-hours.env` (root, 0644), one line `QD_QUIET_HOURS=HH:MM-HH:MM Area/City`, read by the host at every page and given as an environment file (not required) to every service that pages: execution, api, market-data and their `job` services. Missing = every page rings; a line that is not exactly this rings on the host, and what it does to the apps, and to a deploy, is in the runbook ([runbooks/quiet-hours.md](runbooks/quiet-hours.md)) |
 | Gap Hunter owner files | `/srv/quantdesk/owner/gap-hunter` (root:10030, 0750) mounted read-only at `/data/owner`: `overlay.yaml` (named by `QD_GAP_HUNTER_CONFIG`; may set only `decision_record` and `paths.{catalyst_rules,shares_file,entries_off_file}`), `shares_outstanding.json` (`{"SYMBOL": shares}`), `catalyst_rules.yaml` (the owner's phrase list, RESTRICTED, never committed). The engine's own state stays in `/data/gap_hunter` (read-write), so the overlay points the two owner files at `/data/owner/...`. An empty `decision_record` means no entries, exits only |
 | Journal init | each journal is created once before first use (core's `ledger.create`; an append refuses a missing file): execution `init`, gap-hunter `init-journal`, options-clone `init-journal`, run as one-off jobs (owner-p1-checklist.md) |
 | Relays to market-data | **execution** serves `GET /calendar?start&end`, `GET /clock`, `GET /option/contracts/<root>` and `GET /assets` on :8000 (read-only relays of the live trading API; no key leaves it). **market-data** reads them over qd-internal: `QD_MD_CALENDAR_URL=http://execution:8000/calendar`, `QD_MD_CONTRACTS_URL=http://execution:8000/option/contracts/{root}` (a template; `{root}` is literal), `QD_MD_ASSETS_URL=http://execution:8000/assets`, `QD_MD_CALENDAR_INTERNAL_HOSTS=execution`. It never reaches the trading host. No weekday fallback anywhere |

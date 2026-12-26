@@ -2,6 +2,8 @@
 # The dead-man ping a rendered job unit sends for itself (qd-render-units, monitoring/healthchecks.md). The engines
 # have no egress and execution's jobs do not ping, so the unit does it from the host:
 #   qd-hc-ping <slug>           success ping
+#   qd-hc-ping <slug> start     "started": the check rings when no success follows within its grace (the owner's test of
+#                               qd-trade-open, docs/runbooks/quiet-hours.md)
 #   qd-hc-ping <slug> result    ExecStopPost: success when systemd's $SERVICE_RESULT is "success", /fail otherwise
 #   qd-hc-ping <slug> exit      ExecStopPost: success only when the unit succeeded AND the job exited 0, /fail
 #                               otherwise; for a job whose "ran, but the check failed" exit is a SuccessExitStatus,
@@ -16,6 +18,7 @@ slug="${1:-}"; mode="${2:-ok}"
 [[ "$slug" =~ ^qd-[a-z0-9-]{1,60}$ ]] || { qd_log "bad slug; no ping"; exit 0; }
 case "$mode" in
   ok) qd_hc "$slug" ;;
+  start) qd_hc "$slug" start ;;
   result) if [[ "${SERVICE_RESULT:-}" == success ]]; then qd_hc "$slug"; else qd_hc "$slug" fail; fi ;;
   exit)
     if [[ "${SERVICE_RESULT:-}" == success && "${EXIT_CODE:-}" == exited && "${EXIT_STATUS:-}" == 0 ]]; then

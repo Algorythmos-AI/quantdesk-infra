@@ -1,12 +1,16 @@
 # Handover: arming the options clone on paper, Wed 23 Dec 2026 (New York)
 
+**Record of 22 to 25 December 2026, not instructions. Run no command from this page.** Current state:
+[state-2026-12-25.md](state-2026-12-25.md). Automatic arming:
+[D-035](../decisions/D-035-automatic-paper-arming.md). Install: [auto-arm.md](../runbooks/auto-arm.md).
+
 Written Tue 22 Dec 2026, about 16:25 New York (Wed 23 Dec, 08:25 Sydney). It is for whoever takes over
 with no memory of the work so far. It holds no dollar figure, no balance and no full account number: the owner has
 those. Accounts are named by their last three characters.
 
 Sydney is 16 hours ahead of New York this week. Every time below gives both.
 
-**The runbook is `docs/handover/deploy-paper-2026-12-22.md` on `main` (ea1768d).** This page says where things stand
+**The runbook is `docs/handover/deploy-paper-2026-12-22.md` on `main` (ea1768d on 23 Dec; dc6b8be since 24 Dec).** This page says where things stand
 and adds only the commands that page lacks. Where the two differ, the runbook wins, except for the items under
 "What the runbook does not say".
 
@@ -46,7 +50,7 @@ checked here. Nothing on the host can be read from outside it.
 | quantdesk-infra | ea1768d | the runbook with #170 (order-events comparison), #171 (the gates), #173 (the account ending Y7I at level 2) |
 | quantdesk-api | a8ae904 | release #42: orders, trades and decisions scoped to the served account |
 | quantdesk-execution | 06194b5 | the paper key pair, the account gate, `position_intent` on every sell |
-| quantdesk-options-clone | 1ca288a | release #44: the clone's own day, week and peak loss stops, scaled to the owner's contract size |
+| quantdesk-options-clone | 7672b80 | release #46: the end-of-day flat check before every `session_end`; release #44: the clone's own day, week and peak loss stops, scaled to the owner's contract size |
 | quantdesk-market-data | 1a4cdf3 | core v0.4.0 contracts |
 | quantdesk-console | 84b48c0 | the environment label |
 | quantdesk-research | b764e6f | records QD-EXP-0004 and QD-DEC-0005 still PROPOSED |
@@ -163,7 +167,7 @@ Points to hold the owner to, all in the runbook:
 - Step 6.3: `accounts.json` allows the account ending JU0 as `paper-main` and does not also deny it; the `jq -e`
   check prints `true`. The other paper accounts and the live account stay on the deny list.
 - Step 6.4: read the Pushover line **before** the deploy, and write down execution's digest. It goes into step H.
-- Step 7: `qd-main-digest options-clone` logs that the image was built from 1ca288a.
+- Step 7: `qd-main-digest options-clone` logs that the image was built from 7672b80 (since 24 Dec; it was 1ca288a).
 - Step 9: health ok, the console shows the environment label, `account-fields` prints numbers, every timer has a
   next run, no `ACCOUNT_*`, `BROKER_KEY_*`, `ENV_*` or `JOURNAL_ACCOUNT` code.
 
@@ -209,7 +213,7 @@ owner's to accept; prepare nothing beyond this list.
 |---|---|
 | `registry/records/experiments/QD-EXP-0004.md` | `status: ACCEPTED`; `paper_figures_sha256: "<the hash of G1>"`; `r1_protect_ceiling_s: <the owner's number>` |
 | `registry/records/decisions/QD-DEC-0005.md` | `status: ACCEPTED` |
-| `registry/records/experiments/QD-EXP-0003.md` | `superseded_by: QD-EXP-0004`; `superseded_from: "2026-12-23"` |
+| `registry/records/experiments/QD-EXP-0003.md` | `superseded_by: QD-EXP-0004`; `superseded_from:` the New York date of the first armed paper session (accepted on 24 Dec as `"2026-12-24"`, research #37) |
 | `tests/test_registry.py` | the two pinned statuses, `PROPOSED` to `ACCEPTED` |
 
 Pass: `make ci` green (registry: 0 issues). What the evening then scores, and a disarmed Wednesday: section 7.
@@ -241,6 +245,9 @@ Fail: gate 7 stays open, no arm.
 
 ### I. Wednesday morning, New York (Thu 24 Dec, Sydney)
 
+**The first armed session moved to Thu 24 Dec New York, a half day.** The times below are those of a full session from
+10:00 on; for the half day use `christmas-eve-2026.md`, part 4.
+
 | New York | Sydney | What | Who and where |
 |---|---|---|---|
 | 08:55 | 00:55 | the clone's pre-open report: the editions feed its names | timer; the owner reads it on the host |
@@ -260,7 +267,7 @@ Exact job names, `journalctl` lines and what each exit means are in the runbook'
 **The stop test (the owner's Mac, folder `~/Code/quantdesk/reviews/p4-exp1`).** It runs on the account ending Y7I,
 never on the one ending JU0.
 
-- The contract: an SPY call that expires **after** Wed 23 Dec, ask 0.30 to 1.00, spread at most 0.10. On 22 Dec a
+- The contract: an SPY call that expires **after the day of the test** (for Thu 24 Dec: Mon 28 Dec or later), ask 0.30 to 1.00, spread at most 0.10. On 22 Dec a
   strike about five points above the share price fitted. Any option quote source will do; the account ending JU0
   will have no connector by then. The symbol's form is `SPY` + `YYMMDD` + `C` + the strike times 1000 in eight
   digits.
@@ -299,7 +306,7 @@ entry with no stop at the broker within 60 seconds is Kill 3.
 | 3 | Deploy finished, health ok, no refusal code | **open** | not started |
 | 4 | Pager check accepted on both channels, 09:05 New York Wed | **open** | Pushover has no value yet (owner) |
 | 5 | Arming check clean, 09:20 New York Wed | **open** | runs only if the timer is enabled, which needs Pushover before step 6.4 |
-| 6 | Figures chosen; the clone's loss stops released and deployed; api ceilings at or above every figure | **open** | Owner: figures chosen. Read: the stops are on the clone's `main` 1ca288a. Open: the figures file, the ceilings (step 4), the clone's deploy (step 7) |
+| 6 | Figures chosen; the clone's loss stops released and deployed; api ceilings at or above every figure | **open** | Owner: figures chosen. Read: the stops are on the clone's `main` 7672b80. Open: the figures file, the ceilings (step 4), the clone's deploy (step 7) |
 | 7 | Records accepted, builds filled, research released and deployed | **open** | Read: records PROPOSED on `integration` e41ee00; the suite passes before and after acceptance. Open: steps G and H |
 | 8 | The paper-applicable lines of `docs/runbooks/go-live-checklist.md` reviewed with the owner | **open** | not started; which lines apply on paper is the owner's reading |
 

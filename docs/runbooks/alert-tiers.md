@@ -32,6 +32,14 @@ section "paging", shows whether Pushover is configured on the host (never a valu
 and the 07:00 digest (the api's `health-digest` job) summarises service health, not the INFO pages of the day; folding
 INFO into the digest is still an owner decision (the last section).
 
+**Quiet hours (owner decision, 2026-12-25; [quiet-hours.md](quiet-hours.md)).** The tier says how serious a page is; it no
+longer says alone whether the phone makes a sound. In the owner's quiet hours a page goes out as the tables say, but
+**without sound on both channels** (Pushover priority -1, Telegram `disable_notification`), unless it is danger: a trade
+is open, or it cannot be told, and the system cannot protect or close it. The setting is one owner-written file, the
+same for the host and the apps; missing or unreadable, everything rings. For the host, danger is only the order service
+being down while a trade is open or not known; those rows say **rings at night** below. Which pages of an app ring is in
+that app's repository, and holds from the release that knows the setting: until then an app's page rings as before.
+
 A dead-man alert from healthchecks.io ([../../monitoring/healthchecks.md](../../monitoring/healthchecks.md)) does not
 carry these words: it is sent by healthchecks.io's own Telegram integration and names the check. Its tier is in the
 second table.
@@ -64,10 +72,11 @@ others'). When an app adds, removes or re-prioritises a page, its row changes he
 | `options bot did not finish its day` | `qd-clone-turnup`, 16:30 (13:30 on a half day, and again at 16:30) | URGENT | Alpaca app: any open position and its stop; then `journalctl -u qd-options-clone-session` |
 | `options bot may have left a trade open` | `qd-clone-turnup`, 16:30 (13:30 on a half day) | URGENT | Alpaca app: is the position open, and does it have its stop? The bot has ended and manages nothing; it had a trade open, or could not tell |
 | `options bot check could not run` (the journal or the New York time cannot be read), `qd-clone-turnup failed` | `qd-clone-turnup`, `qd-alert@` | URGENT | `journalctl -u qd-clone-turnup` and `journalctl -u qd-options-clone-session`: is the bot up? |
-| `<app> is down: deploy and rollback both failed` | `qd-deploy` | URGENT | `sudo qd-status`; anything open at the broker: [kill-and-flatten.md](kill-and-flatten.md) |
-| `<app> is down: rollback failed` | `qd-rollback` | URGENT | the same |
+| `the order service is down and a trade may be open`, `the order service starts again and again and a trade may be open`, `the order service cannot be heard and a trade may be open` | `qd-trade-watch`, once an hour: after 5 minutes without a life sign or at the second look that finds none it can read; at the third start within 10 minutes; after 5 minutes without the broker and without a way out for its alarms | URGENT, **rings at night** | Alpaca app: is a position open, and does it have its stop? Look only: [kill-and-flatten.md](kill-and-flatten.md), "The hand rule" |
+| `<app> is down: deploy and rollback both failed` | `qd-deploy` | URGENT; for execution **rings at night** unless flat | `sudo qd-status`; anything open at the broker: [kill-and-flatten.md](kill-and-flatten.md) |
+| `<app> is down: rollback failed` | `qd-rollback` | URGENT; for execution **rings at night** unless flat | the same |
 | `base services unhealthy after deploy` | `qd-deploy base` | URGENT | `sudo qd-status`, section "base services" |
-| `<app>: deploy stopped part-way`, `<app>: rollback stopped part-way` | `qd-deploy`, `qd-rollback` (record `aborted`) | URGENT | `sudo qd-status`, then `/srv/quantdesk/deploy/switch.log`; [rollback-drill.md](rollback-drill.md) |
+| `<app>: deploy stopped part-way`, `<app>: rollback stopped part-way` | `qd-deploy`, `qd-rollback` (record `aborted`) | URGENT; for execution **rings at night** unless flat | `sudo qd-status`, then `/srv/quantdesk/deploy/switch.log`; [rollback-drill.md](rollback-drill.md) |
 | `<app> is down: rollback step-down failed` | `qd-rollback api` | URGENT | `sudo qd-up`; [rollback-drill.md](rollback-drill.md), api section |
 | `market-data is dropping tape rows` | `qd-md-live` (at most hourly) | WARN | market-data is up but the session's tape is not complete: `journalctl -u qd-md-live` names how many rows; then market-data's `/health` tape check and `docker stats` for its CPU |
 | `market-data dropped counts unreadable` | `qd-md-live` (once per file) | WARN | `journalctl -u qd-md-live` names the file under market-data's `tape/dropped/`; it counts at its last good figure until it reads again |
@@ -75,13 +84,15 @@ others'). When an app adds, removes or re-prioritises a page, its row changes he
 | `qd-… stopped early` (only a job started again after a failure: today `qd-options-clone-session`, once rendered) | `qd-alert --stopped` | WARN | [incident.md](incident.md), "session started again" |
 | `qd-report failed` | `qd-alert@` | WARN | `journalctl -u qd-report` says `a secret's value is in ...`: a secret is in the host's logs or a journal, do not wait. Without that line the run was stopped or was too slow, and nothing leaked. No report was sent either way: [host-report.md](host-report.md), "When no report comes" |
 | `deploy of <app> rolled back` | `qd-deploy` | WARN | nothing now: the previous image runs. Read the deploy record before trying again |
-| `first deploy of <app> failed` | `qd-deploy` | WARN | the app is stopped and has no release: read the container's log, deploy a fixed digest |
+| `first deploy of <app> failed` | `qd-deploy` | WARN; for execution **rings at night** unless flat | the app is stopped and has no release: read the container's log, deploy a fixed digest |
 | `rollback of <app> failed` | `qd-rollback` | WARN | the image from before the rollback runs again; [rollback-drill.md](rollback-drill.md), "What a failure looks like" |
 | `rollback of <app> refused` | `qd-rollback api` | WARN | the schema step-down failed and the current image runs again; [rollback-drill.md](rollback-drill.md), api section |
 | `deploy window overridden` | `qd-deploy`, `qd-rollback`, `qd-install-units` | WARN | confirm it was you; name the reason code in the write-up ([incident-writeup.md](incident-writeup.md)) |
 | `deploy of a build that is not the release` | `qd-deploy --allow-non-main` (execution, market-data, api) | WARN | confirm it was you; return to the `:main` digest at the next release |
 | `Pushover did not accept a page`, `Telegram did not accept a page` (D-031 rule 4) | `qd_page_sure` (`qd-alert@`, `qd-deploy`, `qd-rollback`) and `qd-md-live`, on the channel that took the page, at most once a New York day per failed channel | WARN | until it is fixed, pages may reach you on one channel only. Check the provider (Pushover: app token and user key still valid; Telegram: the bot not blocked), then `sudo qd-status`, section "paging" |
 | `secrets rendered after a failed try` | `qd-secrets-after` | WARN | `sudo qd-status`, then `sudo qd-up` ([reboot.md](reboot.md), section 5) |
+| `automatic arming: did not arm` | `qd-auto-arm`, once a session, from 09:40 New York (NOTICE, Telegram only, no sound in the quiet hours) | WARN | read the reasons in it; nothing was armed. Expected every session morning until all of [auto-arm.md](auto-arm.md), "The install, in this order", is done |
+| `automatic arming: not known` | `qd-auto-arm`, once a session, by 10:03 New York (the same) | WARN | the console's Live page: is it armed? If that is not wanted, disarm there. Then the day's files, as the message says |
 | `root kill state <n> set on the host` | `qd-kill` | WARN | confirm it was you; [kill-and-flatten.md](kill-and-flatten.md), "After any kill" |
 | `root kill cleared on the host` | `qd-kill` | WARN | confirm it was you; name it in the incident (no api audit row is written) |
 | `deploy of <app> finished`, `rollback of <app> finished`, `deploy of base finished` | `qd-deploy`, `qd-rollback` | NOTICE | nothing: the session that started it ended and the run finished (best effort; a failure pages its own row) |
@@ -93,10 +104,17 @@ others'). When an app adds, removes or re-prioritises a page, its row changes he
 Every check of [../../monitoring/healthchecks.md](../../monitoring/healthchecks.md), including the liveness checks
 and job pings added with #57. A check added there gets its row here in the same pull request.
 
+In the quiet hours only `qd-trade-open` may ring, and `qd-api-desk-watch` until `qd-trade-open` is live and has been
+seen to ring (step C2 there): those keep Pushover, and so does `qd-drill`, which is paused and rings only in the
+owner's drill. The others reach Telegram (that chat is
+muted on the phone) and email. That is the owner's own step ([quiet-hours.md](quiet-hours.md), part A); until it is done
+they ring as their tier says.
+
 | Check | Tier | The one first action |
 |---|---|---|
+| `qd-trade-open` | URGENT, **rings at night** | the server or the order service has been silent for 5 to 6 minutes while a trade is open, or it cannot be told. Alpaca app: is the position there, and does it have its stop? Then [kill-and-flatten.md](kill-and-flatten.md), "The hand rule" |
 | `qd-execution` | URGENT | Alpaca app: positions and their stops (the broker-side stops are the backstop); then the host. Once [execution #41](https://github.com/Algorythmos-AI/quantdesk-execution/pull/41) is released, read the reason word in healthchecks.io, the body of the check's last `/fail` ping: the first failing condition of the fit rule (`JOURNAL_FAILURE`, `LEASE_NOT_HELD`, `BROKER_VIEW_STALE`, `RECONCILE_MISMATCH`, `BROKER_CLOCK_STALE`, `CALENDAR_NOT_COVERED`, `TRADE_STREAM_DOWN`, `UNPROTECTED_LATCH`, `POSITION_UNPROTECTED`, `ENTITLEMENT_LOST`, `PAGE_LOST`, `PAGER_UNAVAILABLE`, or `FIT_UNREADABLE`): [../../monitoring/healthchecks.md](../../monitoring/healthchecks.md), "the fit rule" |
-| `qd-api-desk-watch` (created for [api #30](https://github.com/Algorythmos-AI/quantdesk-api/pull/30)) | URGENT | the word is the body of the check's last `/fail` ping, in healthchecks.io. `SNAPSHOT_STALE`: execution's snapshots stopped reaching the api, so treat it as `qd-execution` above; `POSITION_UNPROTECTED`: Alpaca app, is the position protected? If not, [kill-and-flatten.md](kill-and-flatten.md) state 1 at least; `DB_UNREADABLE`: `sudo qd-status`, Postgres |
+| `qd-api-desk-watch` (created for [api #30](https://github.com/Algorythmos-AI/quantdesk-api/pull/30)) | URGENT, **rings at night until `qd-trade-open` was seen to ring**, then Telegram and email only | the word is the body of the check's last `/fail` ping, in healthchecks.io. `SNAPSHOT_STALE`: execution's snapshots stopped reaching the api, so treat it as `qd-execution` above; `POSITION_UNPROTECTED`: Alpaca app, is the position protected? If not, [kill-and-flatten.md](kill-and-flatten.md) state 1 at least; `DB_UNREADABLE`: `sudo qd-status`, Postgres |
 | `qd-api-page-lost` (created for [api #34](https://github.com/Algorythmos-AI/quantdesk-api/pull/34); reaches you by email or SMS from healthchecks.io, not Pushover or Telegram) | URGENT | a priority-5 page reached neither Pushover nor Telegram, so you may have missed an URGENT page. Alpaca app: positions and their stops; then each engine's journal and `sudo docker compose -p qd-platform logs --since 1h api` (`page_lost`) to see what was lost. Then fix the channel ("Pushover did not accept a page" above). `PAGER_UNAVAILABLE` (no loss yet): the api cannot build its pager, so no page can go out; `sudo qd-status`, section "paging". Clear a loss with `sudo qd-job api clear-page-lost job clear-page-lost --through <last_at>`, with `<last_at>` copied exactly as the command without `--through` prints it (`...Z`): [../../monitoring/healthchecks.md](../../monitoring/healthchecks.md), "`qd-api-page-lost`" |
 | `qd-api-clone-heartbeat` (created for api #30) | URGENT | the word as above. `HEARTBEAT_STALE`: the clone's session may have stopped; Alpaca app: positions and their stops, then `journalctl -u qd-options-clone-session`; `DB_UNREADABLE`: as above |
 | `qd-market-data-live` (04:00-19:55 New York) | URGENT | no data means no entries: `sudo qd-status`, then market-data's log |
@@ -112,6 +130,7 @@ and job pings added with #57. A check added there gets its row here in the same 
 | `qd-backup`, `qd-restore-test` | WARN | fix before the next session ([backup-restore.md](backup-restore.md)) |
 | `qd-options-clone-session` | URGENT | the options bot is absent (its own page says how), or the turn-up check did not run: `journalctl -u qd-clone-turnup`, then `journalctl -u qd-options-clone-session` |
 | `qd-execution-expiry-sweep`, `qd-execution-eod-reconcile` (created when their jobs leave `jobs/parked/`) | URGENT | the sweep or the reconcile did not run: [incident.md](incident.md), the row for it |
+| the automatic arming's own check (**not created yet**; the name in `/etc/quantdesk/auto-arm`, [auto-arm.md](auto-arm.md)) | WARN | the night did not end as a run should, or never ran: the console's Live page: is it armed? Then `journalctl -u qd-auto-arm` |
 | `qd-drill` | none | the owner's own drill; paused afterwards |
 
 ## Pages sent by the apps
@@ -135,16 +154,16 @@ says so, and it stays URGENT until the owner decides (the last section).
 | `DISARMED_CONTRACT_MISMATCH` | the contracts bundle inside execution's image does not match its lock; execution disarmed | `sudo qd-status`: which execution release runs; return to the last good one with `qd-rollback`, disarmed and outside the window | |
 | `DISARMED_LATCH` | a loss latch tripped; the session is over for the day | Alpaca app: positions and their stops; no new arming today | |
 | `UNKNOWN_POSITION`, `POSITION_SHORTFALL`, `SHORT_POSITION` | a position finding on two polls in a row; entries off, execution disarmed | [incident.md](incident.md) section 1; compare the Alpaca app with the console's Live page | |
-| `UNKNOWN_ORDER`, `UNKNOWN_LEG_EVIDENCE` | a working order that is not the desk's, or one whose terms differ from what the desk sent; execution disarmed | Alpaca app: the open orders; cancel by hand only what is not the desk's | |
+| `UNKNOWN_ORDER`, `UNKNOWN_LEG_EVIDENCE` | a working order that is not the desk's, or one whose terms differ from what the desk sent; execution disarmed | look at the open orders in the Alpaca app; cancel nothing by hand ([kill-and-flatten.md](kill-and-flatten.md), "The hand rule"); tell the lead | |
 | `STRAY_ORDER_CANCELLED`, `EXCESS_SELLS_CANCELLED` | the desk cancelled one of its own orders it could not account for | execution's log for the trade; nothing to do if the position is protected | WARN |
 | `PROTECT_MISSING`, `UNPROTECTED_NO_ROOM`, `H1_PROTECTION_TIMEOUT`, `PROTECT_FAILED_CLOSING` | a position of the desk has no resting stop at the broker | Alpaca app: is the position protected? If not, [kill-and-flatten.md](kill-and-flatten.md) state 1 at least | |
-| `PROTECTED_SHORTFALL` | the stop covers less than the position | Alpaca app: the position and its stop; flatten the uncovered part by hand if it stays | |
+| `PROTECTED_SHORTFALL` | the stop covers less than the position | Alpaca app: look at the position and its stop; Kill 3 if it stays; nothing by hand ([kill-and-flatten.md](kill-and-flatten.md), "The hand rule") | |
 | `STOP_LIMIT_UNFILLED` | a stop-limit triggered and did not fill; the desk cancels it and exits by its ladder | watch the next page; [kill-and-flatten.md](kill-and-flatten.md) if it stays open | |
 | `LATE_FILL_AFTER_ABSENT` | an entry the desk had given up on filled after all; it is managed as a trade | Alpaca app: the position and its stop | |
-| `EXIT_NO_BID`, `FLATTEN_NO_BID`, `FLATTEN_DEFERRED`, `FLATTEN_LADDER_EXHAUSTED` | an exit or flatten waits: no bid, a halt, or the price ladder ran out | Alpaca app: the position; close by hand only if the desk has stopped trying | |
+| `EXIT_NO_BID`, `FLATTEN_NO_BID`, `FLATTEN_DEFERRED`, `FLATTEN_LADDER_EXHAUSTED` | an exit or flatten waits: no bid, a halt, or the price ladder ran out | Alpaca app: look at the position; nothing by hand ([kill-and-flatten.md](kill-and-flatten.md), "The hand rule") | |
 | `EXIT_POSITION_SHORTFALL`, `SELL_NO_FRESH_POSITION` | the desk could not confirm the position before selling, so it did not sell | Alpaca app: the position; the stop stays in place | |
-| `SELL_REFUSED_REPEATEDLY` | the broker refused the exit three times (`MAX_SELL_REFUSALS`); the desk stopped trying | Alpaca app: why the order is refused; close by hand | |
-| `FLATTEN_FAILED` (or the cause's own code, below) | a flatten of one trade failed; the desk tries again next poll | [kill-and-flatten.md](kill-and-flatten.md), section 3 if it repeats | |
+| `SELL_REFUSED_REPEATEDLY` | the broker refused the exit three times (`MAX_SELL_REFUSALS`); the desk stopped trying | Alpaca app: why the order is refused; nothing by hand ([kill-and-flatten.md](kill-and-flatten.md), "The hand rule"); tell the lead | |
+| `FLATTEN_FAILED` (or the cause's own code, below) | a flatten of one trade failed; the desk tries again next poll | nothing by hand ([kill-and-flatten.md](kill-and-flatten.md), "The hand rule"); tell the lead if it repeats | |
 | `TRADE_SYNC_FAILED` (or the cause's own code, below) | one trade could not be brought up to date this poll | watch for a repeat; execution's log for the trade and the cause | WARN |
 | `LEASE_LOST` | armed, and execution does not hold the one-writer lease (kept in Postgres) | `sudo qd-status`: Postgres healthy? A second execution running? Never two writers | |
 | `BROKER_UNREACHABLE`, `BROKER_VIEW_STALE` | no fresh broker view for over a minute; stops already at the broker stand | Alpaca app: positions and their stops; then the egress proxy's log | |
@@ -154,6 +173,7 @@ says so, and it stays URGENT until the owner decides (the last section).
 | `ARM_REFUSED`, `ARM_SOURCE_UNREACHABLE` | an arming was refused or could not be read | execution's log: the refused checks | WARN |
 | `ARM_WINDOW_NOT_READY` | 09:20: an arming now would be refused (exit 3, so `qd-alert@` pages too); not sent on a day market-data's calendar confirms has no session, when the host skips the job (`qd-session-today`); a half day is checked | the job's log names each reason; fix before arming, or do not arm today | WARN |
 | `ARMED_MARKER_UNWRITABLE` | the armed marker that the host's deploy gate reads could not be written or removed, so the gate may not match the arming | `df -h /srv`; deploy nothing until `sudo qd-status` and the console agree on armed | |
+| `DISARM_FILE_UNREADABLE` | the file with the last disarms was damaged when a new arming was taken; it is written anew, and automatic arming stays suspended if it was | nothing tonight; tell the lead | |
 | `DISARM_FILE_UNWRITABLE`, `DISARM_REPORT_FAILED` | a disarm happened but could not be written to disk, or the api was not told | the console may still say armed: trust the page, then `sudo qd-status` | |
 | `ENTITLEMENT_LOST` | market-data cannot prove its data entitlement; entries off until it can | market-data's page of the same name, below | |
 | `KILL_FILE_UNREADABLE` | a kill file, or a stray file in the kill folder, could not be read; that engine is held at kill 1 (core's `kill.py`) | the `kill:` lines of `sudo qd-status`; then the kill folder | |
@@ -220,9 +240,11 @@ seen without a sound).
 
 | Tier | How to raise one without touching trading |
 |---|---|
-| URGENT | the `qd-drill` check of healthchecks.md (unpause, wait for its alert, pause again) |
+| URGENT | the `qd-drill` check of healthchecks.md (unpause, wait for its alert, pause again); once `qd-trade-open` has its place, [quiet-hours.md](quiet-hours.md), C2 |
 | WARN | `sudo qd-kill 1` then `sudo qd-kill clear`, outside a session with nothing armed (two pages; the clear is kept in `control-audit`) |
 | INFO | the next `release ready` notice or 07:00 digest |
+
+A WARN raised inside the quiet hours arrives without sound: that is a pass there, and a fail by day.
 
 ## Not classified
 

@@ -46,6 +46,8 @@ def test_bad_file_fails_on_every_rule() -> None:
 # /livez), so they disable it; the other three images check only themselves (config, contracts lock, an import).
 JOB_HEALTHCHECK_DISABLED = {"qd-market-data.yaml", "qd-execution.yaml", "qd-platform.yaml"}
 JOB_HEALTHCHECK_INHERITED = {"qd-gap-hunter.yaml", "qd-options-clone.yaml", "qd-research.yaml"}
+# The one other one-shot: the automatic arming's requester, run by qd-auto-arm (tests/test_auto_arm_compose.py).
+OTHER_ONE_SHOTS = {("qd-execution.yaml", "auto-arm")}
 
 
 def test_job_services_do_not_run_the_image_healthcheck() -> None:
@@ -61,6 +63,9 @@ def test_job_services_do_not_run_the_image_healthcheck() -> None:
             assert "healthcheck" not in job, f.name
         for name, svc in services.items():
             if name == "job":
+                continue
+            if (f.name, name) in OTHER_ONE_SHOTS:
+                assert svc["profiles"] == ["jobs"] and svc["healthcheck"] == {"disable": True}, f"{f.name}:{name}"
                 continue
             assert "jobs" not in svc.get("profiles", []), f"{f.name}:{name}"
             assert "disable" not in svc["healthcheck"], f"{f.name}:{name} keeps its healthcheck"
