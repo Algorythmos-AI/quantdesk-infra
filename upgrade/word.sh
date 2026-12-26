@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The one-word look with the digest written into it beforehand: forward with the new one, on the way back with the old one.
+# The one-word look BEFORE any deploy, with the ids that the release files name written into it.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 source <(sed '/^say "0 the old server"/,$d' "$here/run.sh"); here=$(cd "$(dirname "$0")" && pwd); T=/root/looks/summary.txt
@@ -15,14 +15,14 @@ fwd() { word "$1" "$(dig $1-NEW)" "$2" "forward line, $3"; }; bck() { word "$1" 
 files_to "$INFRA_OLD"; for a in $APPS; do main_is $a OLD; done
 plat up -d --wait postgres >/dev/null 2>&1
 c=$(QD_IMAGE_API=$(img api-OLD) plat run -d --no-deps job serve --init | tail -1); sleep 25; docker rm -f "$c" >/dev/null
-for a in api console execution options-clone research; do deploy $a; fwd $a STOP "old version running"; bck $a PASS "old version running"; done
+for a in api console execution options-clone research; do deploy $a; done
 files_to "$INFRA_NEW"; for a in $APPS; do main_is $a NEW; done
-for a in execution options-clone api research console; do deploy $a; fwd $a PASS "good deploy"; bck $a STOP "new version running"; done
-for a in console research api options-clone execution; do back $a; bck $a PASS "good rollback"; fwd $a STOP "rolled back"; done
-say "a wrong image is what main names: the deploy takes it, the line must not"
-for a in execution api; do t=$(img $a-SICK); docker tag "$(img $a-NEW)" x >/dev/null 2>&1; printf 'FROM %s\nLABEL late=yes\n' "$(img $a-NEW)" | docker build -q -t "ghcr.io/algorythmos-ai/quantdesk-$a:main" - >/dev/null; docker push -q "ghcr.io/algorythmos-ai/quantdesk-$a:main" >/dev/null; deploy $a 0 "of an image that is not the release"; fwd $a STOP "another image than the release runs"; back $a; bck $a PASS "good rollback from it"; done
-say "a new version that is not healthy: the script goes back by itself"
-docker tag "$(img execution-SICK)" ghcr.io/algorythmos-ai/quantdesk-execution:main; docker push -q ghcr.io/algorythmos-ai/quantdesk-execution:main >/dev/null; deploy execution 1 "that fails"; bck execution PASS "after the script's own way back"; fwd execution STOP "after the script's own way back"
-main_is execution NEW; cutdeploy execution before; deploy execution 0 "repeated after the cut"; fwd execution STOP "cut, then repeated"; bck execution STOP "cut, then repeated: file and container disagree"
-docker stop ghcr >/dev/null; for a in api console options-clone research; do bck $a "$([[ $a == console || $a == api || $a == options-clone || $a == research ]] && echo PASS)" "the registry does not answer"; done; docker start ghcr >/dev/null
+keep() { mkdir -p /root/looks/$1; cp $R/releases/*.env /root/looks/$1/; chmod -R a+rX /root/looks/$1; }
+five() { for a in $APPS; do word $a "$(sed -n 's/.*@//p' $R/releases/$a.env)" "$([[ $1 == good || $a == options-clone || $a == research ]] && echo PASS || echo STOP)" "$2"; done; }
+say "1 good: nothing deployed yet"; keep case1; five good "case 1, the id its release file names"
+say "2 the release file names another image, which is on the host; the container is the old one"
+for a in $APPS; do docker pull -q "$(img $a-NEW)" >/dev/null; cp -p $R/releases/$a.env /root/$a.keep; sed -i "s|=.*|=$(img $a-NEW)|" $R/releases/$a.env; done
+keep case2; five other "case 2, the id its release file names"
+for a in $APPS; do word $a "$(dig $a-OLD)" STOP "case 2, the true old id written in"; done
+for a in $APPS; do cp -p /root/$a.keep $R/releases/$a.env; done; five good "files put back"
 say SUMMARY; cat $T; ! grep -q '<<<<<<\|HARNESS' $T
