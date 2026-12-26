@@ -48,11 +48,13 @@ hand() {  # an arming by hand, by the owner's own call; taken by the running ord
     docker stop "$(ex)" >/dev/null; docker run --rm --network none --user 10020:10020 -v $X:/data -v /root/record.json:/r.json:ro --entrypoint python "$(img execution-NEW)" -B -c 'import json; from pathlib import Path; from quantdesk_execution.outbox.journal import Journal; Journal(Path("/data/journal/execution.jsonl")).append(json.load(open("/r.json")))' 2>&1 | tail -2; docker start "$(ex)" >/dev/null; sleep 45; fi; }
 sleep 340; docker stop "$(ex)" >/dev/null; cp -a $X /root/clean; docker start "$(ex)" >/dev/null; sleep 160
 N=0; snap() { N=$((N+1)); local d; d=/root/looks/snap/$(printf %02d $N)-$(tr -c 'a-zA-Z0-9\n' - <<<"$1"); mkdir -p "$d"; cp $J $X/pages.jsonl "$d/"; (cd $X && ls -A latches; ls auto-arm-suspended reconcile_block.json disarms.json armed 2>/dev/null) > "$d/left.txt"; ls -A $R/control > "$d/control.txt"; }
+half() {  # the pager sends one page of a code per half hour (UTC): a case begins in a new one
+  local w=$(( 1800 - $(date +%s) % 1800 + 45 )); res "  waiting $w s for a new half hour"; sleep $w; }
 want() { local l; l=$(tail -1 /root/said); [[ "$l" == "$2" ]] && res "  ENDING of $1 as wanted: $l" || res "  <<<<<< ENDING of $1: [$l], wanted [$2]"; }
 DOWN="STOP: THE DATABASE IS STILL DOWN"; ELSE="STOP: the database is back, but something else is not right"; NONE="STOP: nothing was stopped"
 say_line() { snap "before $1"; (cd / && bash "$here/$1" 2>&1) | tee /root/said; sleep 45; snap "after $1 $(tail -1 /root/said)"; }
-snap "before CASE A"; drill "CASE A" final_a.txt 60; snap "after CASE A"; grep -q 'printed: \[PASS\]' $T || res "  <<<<<< CASE A did not say PASS"; short after
-fresh; snap "before CASE B"; drill "CASE B" final_b.txt 200; snap "after CASE B"; [[ $(grep -c 'printed: \[PASS\]' $T) == 2 ]] || res "  <<<<<< CASE B did not say PASS"; short after
+half; snap "before CASE A"; drill "CASE A" final_a.txt 60; snap "after CASE A"; grep -q 'printed: \[PASS\]' $T || res "  <<<<<< CASE A did not say PASS"; short after
+fresh; half; snap "before CASE B"; drill "CASE B" final_b.txt 200; snap "after CASE B"; [[ $(grep "left the server" $T | grep -c "arm_source_unreachable") == 2 ]] || res "  <<<<<< A PAGE DID NOT LEAVE THE SERVER"; [[ $(grep -c 'printed: \[PASS\]' $T) == 2 ]] || res "  <<<<<< CASE B did not say PASS"; short after
 for f in final_a.txt final_b.txt; do for k in "terminal closed" "ctrl-c"; do snap "before $f $k"; pressed "$f" $f "$k"; sleep 60; snap "after $f $k"; done; done
 S=$(docker inspect -f '{{range .Mounts}}{{.Source}}{{"\n"}}{{end}}' "$(pg)" | grep /secrets/ | head -1); [[ -n "$S" ]] || res "HARNESS: no file to take away"
 for f in final_a.txt final_b.txt; do
