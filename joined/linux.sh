@@ -57,4 +57,4 @@ PY
 
 docker pull -q postgres:16
 cd "$here/joined_tests"
-exec "$py" run.py "$work/api" "$work/execution" "$work/infra" --python "$py" --out "$records" --jobs "${JOBS:-1}" --part "$part/$parts" test_d_the_cap.py
+exec "$py" run.py "$work/api" "$work/execution" "$work/infra" --python "$py" --out "$records" --jobs "${JOBS:-1}" --part "$part/$parts" test_e_two_more.py
