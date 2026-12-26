@@ -12,6 +12,9 @@ while the service ran, and waiting longer did not help. Use **Kill 3**, **Kill 1
 - This replaces every "close by hand", "cancel by hand" and "flatten by hand" on this page, the whole card in section 3
   included, and in the other runbooks. The card is kept for the record only. It must be written and tested anew before
   real money.
+- **It holds for every message on the phone too.** `FLATTEN REQUIRED` from the options bot (15:25 New York, 07:25 Sydney)
+  still says "close it by hand in the Alpaca app": do not. The order service closes the trade itself at 15:50 New York.
+  If you are awake and want it closed sooner, use Kill 3.
 - The price of the rule: if the service does not sell before the close, the contract is still held after it, perhaps
   without a stop. The owner accepted that for the paper account.
 - It holds as well while the server or the order service is down: it can come back at any moment and act on what it
@@ -149,8 +152,9 @@ Check the sweep: `sudo journalctl -u qd-execution-expiry-sweep --since today`. A
 
 Each engine posts `POST /v1/heartbeat` to execution at least every 10 seconds while it runs. **30 seconds of
 silence puts that engine into kill 1** (no entries; its working entries are cancelled; its intents are refused with
-`ENGINE_HEARTBEAT_LOST`). Execution does not page it today, and the hold lifts by itself when the heartbeat returns
-(read from quantdesk-execution `120e666`). Execution's health snapshot carries each engine's `heartbeat_age_s`.
+`ENGINE_HEARTBEAT_LOST`), and the hold lifts by itself when the heartbeat returns. **After 10 minutes of silence with a
+trade of that engine open, the order service closes the trade itself, latches, disarms and pages** (in the release with
+automatic arming). Execution's health snapshot carries each engine's `heartbeat_age_s`.
 The api also pings the off-host check `qd-api-clone-heartbeat`; it alarms only when the heartbeat is lost
 while the clone is armed or holds a position in the session. Exits stay managed by execution and the broker-side stops.
 
