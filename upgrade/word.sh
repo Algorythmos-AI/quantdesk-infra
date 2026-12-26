@@ -47,18 +47,19 @@ hand() {  # an arming by hand, by the owner's own call; taken by the running ord
     res "  the order service did not take it ($(docker logs --since 40s "$(ex)" 2>&1 | grep -oE '"codes": \[[^]]*\]|arm_refused[^}]*' | tail -1 | cut -c1-200)): the row is written into its journal while it is stopped"
     docker stop "$(ex)" >/dev/null; docker run --rm --network none --user 10020:10020 -v $X:/data -v /root/record.json:/r.json:ro --entrypoint python "$(img execution-NEW)" -B -c 'import json; from pathlib import Path; from quantdesk_execution.outbox.journal import Journal; Journal(Path("/data/journal/execution.jsonl")).append(json.load(open("/r.json")))' 2>&1 | tail -2; docker start "$(ex)" >/dev/null; sleep 45; fi; }
 sleep 340; docker stop "$(ex)" >/dev/null; cp -a $X /root/clean; docker start "$(ex)" >/dev/null; sleep 160
+N=0; snap() { N=$((N+1)); local d; d=/root/looks/snap/$(printf %02d $N)-$(tr -c 'a-zA-Z0-9\n' - <<<"$1"); mkdir -p "$d"; cp $J $X/pages.jsonl "$d/"; (cd $X && ls -A latches; ls auto-arm-suspended reconcile_block.json disarms.json armed 2>/dev/null) > "$d/left.txt"; ls -A $R/control > "$d/control.txt"; }
 want() { local l; l=$(tail -1 /root/said); [[ "$l" == "$2" ]] && res "  ENDING of $1 as wanted: $l" || res "  <<<<<< ENDING of $1: [$l], wanted [$2]"; }
 DOWN="STOP: THE DATABASE IS STILL DOWN"; ELSE="STOP: the database is back, but something else is not right"; NONE="STOP: nothing was stopped"
-say_line() { (cd / && bash "$here/$1" 2>&1) | tee /root/said; }
-drill "CASE A" final_a.txt 60; grep -q 'printed: \[PASS\]' $T || res "  <<<<<< CASE A did not say PASS"; short after
-fresh; drill "CASE B" final_b.txt 200; [[ $(grep -c 'printed: \[PASS\]' $T) == 2 ]] || res "  <<<<<< CASE B did not say PASS"; short after
-for f in final_a.txt final_b.txt; do pressed "$f" $f "terminal closed"; pressed "$f" $f "ctrl-c"; sleep 60; done
+say_line() { snap "before $1"; (cd / && bash "$here/$1" 2>&1) | tee /root/said; sleep 45; snap "after $1 $(tail -1 /root/said)"; }
+snap "before CASE A"; drill "CASE A" final_a.txt 60; snap "after CASE A"; grep -q 'printed: \[PASS\]' $T || res "  <<<<<< CASE A did not say PASS"; short after
+fresh; snap "before CASE B"; drill "CASE B" final_b.txt 200; snap "after CASE B"; [[ $(grep -c 'printed: \[PASS\]' $T) == 2 ]] || res "  <<<<<< CASE B did not say PASS"; short after
+for f in final_a.txt final_b.txt; do for k in "terminal closed" "ctrl-c"; do snap "before $f $k"; pressed "$f" $f "$k"; sleep 60; snap "after $f $k"; done; done
 S=$(docker inspect -f '{{range .Mounts}}{{.Source}}{{"\n"}}{{end}}' "$(pg)" | grep /secrets/ | head -1); [[ -n "$S" ]] || res "HARNESS: no file to take away"
 for f in final_a.txt final_b.txt; do
   res "== $f: the start fails (a file of the database is not there)"; (sleep 12; mv "$S" "$S.away") & say_line $f; want $f "$DOWN"; res "  $(pgs)"
   say_line final_cure.txt; want "the cure, fault still there" "$DOWN"; mv "$S.away" "$S"; say_line final_cure.txt; want "the cure" PASS; res "  $(pgs)"; sleep 60
   res "== $f: the order service does not come back"; (sleep $([[ $f == final_a.txt ]] && echo 30 || echo 110); docker stop "$(ex)" >/dev/null) & say_line $f; want $f "$ELSE"; res "  $(pgs)"; docker start "$(ex)" >/dev/null; sleep 90
   touch $X/armed; say_line $f; want "$f, armed file present" "$NONE"; rm -f $X/armed; done
-boot "final_a" final_a.txt; say_line final_cure.txt; want "the cure after a reboot" PASS; res "  $(pgs)"
+snap "before reboot"; boot "final_a" final_a.txt; snap "after reboot"; say_line final_cure.txt; want "the cure after a reboot" PASS; res "  $(pgs)"
 sleep 90; short "at the end"; p=$(pg); docker stop "$p" >/dev/null; docker rm "$p" >/dev/null; for f in final_a.txt final_b.txt; do say_line $f; want "$f, no postgres container" "$NONE"; done
 say SUMMARY; cat $T; ! grep -q '<<<<<<\|HARNESS' $T
