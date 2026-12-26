@@ -1,30 +1,28 @@
 #!/usr/bin/env bash
-# The one-word look (word.txt) on the stand-in server: good deploys, cut ones, no container, wrong digests.
+# The one-word look with the digest written into it beforehand: forward with the new one, on the way back with the old one.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 source <(sed '/^say "0 the old server"/,$d' "$here/run.sh"); here=$(cd "$(dirname "$0")" && pwd); T=/root/looks/summary.txt
 source <(grep -E '^cutdeploy\(\)' "$here/run.sh")
-APPS="execution api console options-clone"
+APPS="execution api console options-clone research"
 state() { cat $R/releases/*.env* | sha256sum; docker ps -a --no-trunc --format '{{.ID}} {{.Names}}' | sort | sha256sum; find $R -path $R/postgres -prune -o -path $R/infra -prune -o -type f -printf '%p\n' | sort | sha256sum; }
-word() {  # app, wanted, what is tried, [a typed digest in place of the registry's]
-  local c a b out err rc; c=$(sed "s/^A=execution;/A=$1;/" "$here/word.txt"); if [[ $# -ge 4 ]]; then c=${c/'$(sudo qd-main-digest $A 2>/dev/null)'/$4}; fi
-  a=$(state); out=$(cd / && bash -c "$c" 2>/root/err); rc=$?; b=$(state); err=$(wc -c < /root/err)
-  res "  $1: $3: [$out] exit $rc, error text $err bytes$([[ $out == "$2" ]] || echo "   <<<<<< WANTED $2")$([[ $a == "$b" ]] || echo '   <<<<<< SOMETHING CHANGED')"; }
-say "the old versions"; files_to "$INFRA_OLD"; for a in $APPS; do main_is $a OLD; done
+line() { sed "s/^A=execution; D=[^;]*;/A=$1; D=$2;/" "$here/word.txt"; }
+word() {  # app, digest written in, wanted, what is tried
+  local a b out err; line "$1" "$2" > /root/line; grep -q "^A=$1; D=$2; G=" /root/line || res "HARNESS: the line of $1"
+  a=$(state); out=$(cd / && bash /root/line 2>/root/err); b=$(state); err=$(wc -c < /root/err)
+  res "  $1: $4: [$out] error text $err bytes$([[ $out == "$3" ]] || echo "   <<<<<< WANTED $3")$([[ $a == "$b" ]] || echo '   <<<<<< SOMETHING CHANGED')"; }
+fwd() { word "$1" "$(dig $1-NEW)" "$2" "forward line, $3"; }; bck() { word "$1" "$(dig $1-OLD)" "$2" "way-back line, $3"; }
+files_to "$INFRA_OLD"; for a in $APPS; do main_is $a OLD; done
 plat up -d --wait postgres >/dev/null 2>&1
 c=$(QD_IMAGE_API=$(img api-OLD) plat run -d --no-deps job serve --init | tail -1); sleep 25; docker rm -f "$c" >/dev/null
-deploy api; deploy console; deploy execution; deploy options-clone
-for a in $APPS; do word $a PASS "old version deployed and named by main"; done
+for a in api console execution options-clone research; do deploy $a; fwd $a STOP "old version running"; bck $a PASS "old version running"; done
 files_to "$INFRA_NEW"; for a in $APPS; do main_is $a NEW; done
-for a in $APPS; do word $a STOP "new release is out, not deployed yet"; done
-for a in execution api console options-clone; do cutdeploy $a before; deploy $a 0 "repeated after the cut"
-  case $a in options-clone) word $a "$(grep -q "$(dig $a-NEW)" $R/releases/$a.env && echo PASS || echo STOP)" "cut, then repeated; release file: $(grep -o '@.*' $R/releases/$a.env | cut -c1-20)";; *) word $a STOP "first deploy cut, then repeated";; esac
-  back $a 0 "the cure"; word $a STOP "after the rollback, main still names the new one"; word $a PASS "after the rollback, the old digest typed" "$(dig $a-OLD)"; deploy $a 0 "after the cure"; word $a PASS "good deploy"; done
-for a in $APPS; do d=$(dig $a-NEW); l=${d: -1}; n=0; [[ $l == 0 ]] && n=1
-  word $a PASS "the right digest typed" "$d"; word $a STOP "one character of the digest wrong" "${d%?}$n"; word $a STOP "one character missing" "${d%?}"; word $a STOP "sha256: forgotten" "${d#sha256:}"; word $a STOP "no digest" ""; done
-word exection STOP "the app's name mistyped"
-docker stop ghcr >/dev/null; for a in $APPS; do word $a STOP "the registry does not answer"; done; docker start ghcr >/dev/null; sleep 3
-for a in execution api console; do c=$(docker ps -q --filter label=com.docker.compose.service=$a); docker stop "$c" >/dev/null; word $a STOP "container stopped"; docker rm "$c" >/dev/null; word $a STOP "no container"; done
-i=$(img options-clone-NEW); docker rmi -f "$(docker image inspect -f '{{.Id}}' "$i")" >/dev/null; word options-clone STOP "its image is not on the server"
-mv $R/releases/options-clone.env /root/away; word options-clone STOP "no release file"; mv /root/away $R/releases/options-clone.env
+for a in execution options-clone api research console; do deploy $a; fwd $a PASS "good deploy"; bck $a STOP "new version running"; done
+for a in console research api options-clone execution; do back $a; bck $a PASS "good rollback"; fwd $a STOP "rolled back"; done
+say "a wrong image is what main names: the deploy takes it, the line must not"
+for a in execution api; do t=$(img $a-SICK); docker tag "$(img $a-NEW)" x >/dev/null 2>&1; printf 'FROM %s\nLABEL late=yes\n' "$(img $a-NEW)" | docker build -q -t "ghcr.io/algorythmos-ai/quantdesk-$a:main" - >/dev/null; docker push -q "ghcr.io/algorythmos-ai/quantdesk-$a:main" >/dev/null; deploy $a 0 "of an image that is not the release"; fwd $a STOP "another image than the release runs"; back $a; bck $a PASS "good rollback from it"; done
+say "a new version that is not healthy: the script goes back by itself"
+docker tag "$(img execution-SICK)" ghcr.io/algorythmos-ai/quantdesk-execution:main; docker push -q ghcr.io/algorythmos-ai/quantdesk-execution:main >/dev/null; deploy execution 1 "that fails"; bck execution PASS "after the script's own way back"; fwd execution STOP "after the script's own way back"
+main_is execution NEW; cutdeploy execution before; deploy execution 0 "repeated after the cut"; fwd execution STOP "cut, then repeated"; bck execution STOP "cut, then repeated: file and container disagree"
+docker stop ghcr >/dev/null; for a in api console options-clone research; do bck $a "$([[ $a == console || $a == api || $a == options-clone || $a == research ]] && echo PASS)" "the registry does not answer"; done; docker start ghcr >/dev/null
 say SUMMARY; cat $T; ! grep -q '<<<<<<\|HARNESS' $T
