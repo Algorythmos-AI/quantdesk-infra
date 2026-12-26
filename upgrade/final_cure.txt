@@ -1,0 +1,1 @@
+sudo sh -c 'h() { docker inspect -f "{{.State.Health.Status}}" "$c" 2>/dev/null; }; c=$(docker compose -p qd-platform ps -aq postgres); docker start "$c" >/dev/null; docker update --restart unless-stopped "$c" >/dev/null; n=0; until [ "$(h)" = healthy ] || [ $n -ge 40 ]; do n=$((n+1)); sleep 3; done; [ "$(h)" = healthy ] && echo PASS || echo "STOP: THE DATABASE IS STILL DOWN"'
