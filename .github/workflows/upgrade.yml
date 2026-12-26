@@ -1,4 +1,4 @@
-name: one-word-look
+name: database-drill
 on: [pull_request]
 permissions:
   contents: read
@@ -29,7 +29,7 @@ jobs:
         run: sudo -E env PATH="$PATH" bash upgrade/build.sh
       - name: The stand-in server
         run: sudo -E env PATH="$PATH" bash -c 'bash upgrade/host.sh && bash upgrade/venv.sh'
-      - name: Forward, back, forward again, and cut
+      - name: The database away
         run: sudo -E env PATH="$PATH" bash upgrade/word.sh
       - name: Logs
         if: always()
