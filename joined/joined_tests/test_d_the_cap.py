@@ -106,7 +106,7 @@ def armed_by_the_host(h: Any, day: str) -> None:
     j = h.j
     h.night()
     out = h.outcome()
-    assert out["outcome"] == "armed_confirmed" and out["ny_date"] == day, (out, h.decision())
+    assert out.get("outcome") == "armed_confirmed" and out["ny_date"] == day, (out, h.decision(), h.result.out[-600:])
     j.walk(j.xs_at(10, 5), step=2)
     seen = j.see(f"{day} 10:05")  # no probe: it would be the night's one entry
     assert seen["agree"] and seen["xs"]["armed"] and seen["xs"]["holds"] == "auto.standing" and seen["xs"]["confirmed"], seen
@@ -124,6 +124,7 @@ def the_first_night(h: Any) -> None:
     assert j.grant(per_trade_max_loss_usd=20).status_code == 200  # the test api's own ceiling: two contracts fit
     h._figures()
     assert first_night.state(r.data) == "pending"
+    j.morning(9, 40)
     armed_by_the_host(h, DAY.isoformat())
     j.notes["the first night"] = kept = {"host": j.notes["host"]}
     doc, kept["bought"] = buy(j, FIRST)
