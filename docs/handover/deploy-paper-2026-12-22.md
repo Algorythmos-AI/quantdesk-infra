@@ -1,5 +1,9 @@
 # Deploy runbook: the paper account (D-032), Tue 22 Dec evening / Wed 23 Dec 2026
 
+**Record of 22 to 25 December 2026, not instructions. Run no command from this page.** Current state:
+[state-2026-12-25.md](state-2026-12-25.md). Automatic arming:
+[D-035](../decisions/D-035-automatic-paper-arming.md). Install: [auto-arm.md](../runbooks/auto-arm.md).
+
 The owner runs every command here on the host. Agents never run any of it.
 Design: `docs/design/paper-account.md` (§11 pre-flight, §12 order, §12a rollback). This page is the exact sequence as built,
 and it overrides the design where the two differ (the differences are listed at the end).

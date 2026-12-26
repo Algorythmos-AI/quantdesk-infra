@@ -1,5 +1,9 @@
 # Handover: arming the options clone on paper, Wed 23 Dec 2026 (New York)
 
+**Record of 22 to 25 December 2026, not instructions. Run no command from this page.** Current state:
+[state-2026-12-25.md](state-2026-12-25.md). Automatic arming:
+[D-035](../decisions/D-035-automatic-paper-arming.md). Install: [auto-arm.md](../runbooks/auto-arm.md).
+
 Written Tue 22 Dec 2026, about 16:25 New York (Wed 23 Dec, 08:25 Sydney). It is for whoever takes over
 with no memory of the work so far. It holds no dollar figure, no balance and no full account number: the owner has
 those. Accounts are named by their last three characters.

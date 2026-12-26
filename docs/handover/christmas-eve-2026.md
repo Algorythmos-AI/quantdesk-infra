@@ -1,5 +1,9 @@
 # Christmas Eve full-preparation session, 24 Dec 2026
 
+**Record of 22 to 25 December 2026, not instructions. Run no command from this page.** Current state:
+[state-2026-12-25.md](state-2026-12-25.md). Automatic arming:
+[D-035](../decisions/D-035-automatic-paper-arming.md). Install: [auto-arm.md](../runbooks/auto-arm.md).
+
 Written Thu 24 Dec 2026, about 09:00 Sydney (Wed 23 Dec, 17:00 New York). For the owner, who answers part 2, and for
 the deployment lead, who works through parts 3 to 5.
 
@@ -69,6 +73,8 @@ QD-EXP-0004 counts everything from Wed 16:00 New York in Monday's session.
 - B. No: run tonight disarmed. This removes the arming risks, though an execution fault still counts.
 - Until answered: the lead asks again before arming. Answer: **A**, the owner, Thu 24 Dec 2026, about 11:35 Sydney (in the
   lead's session). The rule stands.
+
+*Q5 to Q9 below were not answered on this page, and merging it decides none of them.*
 
 **Q5. What must paper show before real money?** Your plan is ten clean armed paper sessions. D-032 item 10 says paper does
 not count toward P5's ten clean sessions, which are **live** ones after day one, and QD-EXP-0004 leaves the paper

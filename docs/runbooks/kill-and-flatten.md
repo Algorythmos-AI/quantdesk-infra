@@ -8,7 +8,7 @@ Who: the owner. Agents never arm, kill or place an order. Keep this page on the 
 |---|---|---|
 | **1** | No new entries; working entry orders are cancelled. Protective stops stay; exits keep being managed. | anything looks wrong and positions are protected |
 | **2** | Cancel all working orders except the protective stops of open positions, which stay (execution `kill/controller.py`). | a burst of bad orders, or before stopping an engine |
-| **3** | Flatten: cancel, wait for the confirmation, then close with collared marketable limits. A market order only as a last resort, never into a halt. | you want to be flat now |
+| **3** | Flatten: cancel, wait for the confirmation, then close with collared marketable limits. A market order only for shares, as a last resort, never into a halt. | you want to be flat now |
 
 Kill files are core's (`quantdesk_core.kill`): `/srv/quantdesk/control/ROOT` covers every engine and
 `/srv/quantdesk/control/<engine>` one engine; each holds a JSON record with `state` 1, 2 or 3, and an engine obeys
@@ -25,7 +25,8 @@ Every action is in the audit log.
 
 A kill only goes **up** through those buttons: Kill 1 or Kill 2 over a kill 3 is refused (`KILL_WOULD_LOWER`). The
 way down is **Clear kill…** on the same bar: choose the scope (every engine, or one), give a reason code
-(`[A-Z0-9_]{2,32}`, why it is safe), and either clear it completely or **lower it to kill 1 or 2**. It calls
+(`[A-Z0-9_]{2,32}`, why it is safe) and the one-time code, and either clear it completely or
+**lower it to kill 1 or 2**. It calls
 `POST /control/kill_clear` (with `lower_to` when lowering) and the row is in the audit log. Host fallback when the
 console or the tunnel is down: `sudo qd-kill 1|2|3` only **raises** ROOT (a lower state over a higher one is refused,
 exit 2); to go down, `sudo qd-kill clear && sudo qd-kill <lower state>` on one line, since no kill is in force between
@@ -77,14 +78,16 @@ is the only way to get flat, do it anyway. Still not flat after 5 minutes:
    1. A sell for it already working that you did not place: the desk is still flattening. Do not add a sell; read
       Orders again in a minute. Two exceptions. **Console unreachable and the same position still open after 5
       minutes:** check 2 below first; if there is a bid and no halt, cancel every working order on the contract, then
-      go on to 4. **Execution restarted with
-      the trade open,** Kill 3 on for 60 seconds, and both `RESTARTED_WITH_OPEN_TRADES` and `UNPROTECTED_NO_ROOM`
-      paged: cancel that one sell, add none, and let Kill 3 sell.
+      go on to 4. **Execution restarted with the trade open:** wait until execution is healthy and two minutes past
+      its restart (it may not be able to sell before that), then Kill 3. Only if the position is still open 60 seconds later, both
+      `RESTARTED_WITH_OPEN_TRADES` and `UNPROTECTED_NO_ROOM` were paged, and there is a bid and no halt: cancel that
+      one sell, add none, and let Kill 3 sell. Before that, the sell you see may be the only stop: leave it.
    2. Is there a bid, and is it trading? **No bid, or halted: stop here.** Leave its stop in place; never sell into
       a halt. Look again in a few minutes.
    3. **Cancel its resting stop first.** Wait until Orders shows it cancelled. (A sell sent while the stop still rests
       is refused, or sells twice.) A running execution puts the stop back within 1 to 2 seconds, so the sell can be
-      refused for insufficient quantity: cancel the new stop and send the sell again at once.
+      refused for insufficient quantity: cancel the new stop and send the sell again at once. Do this at most three
+      times. After that execution sells by itself: read Orders before every sell, and never add one beside its sell.
    4. **Sell to close: limit at the bid.**
    5. Not filled in **about 30 seconds**: lower the limit **one step**, wait again, repeat. Change the one order;
       never send a second sell while one is working.
@@ -120,7 +123,7 @@ card.
 | **14:55** (11:55) | **do-not-exercise sweep**: execution's `expiry-sweep` job submits DNE for anything expiring still held | submit DNE in the app before 15:00 (12:00) |
 | evening | the end-of-day reconcile checks exercises and assignments | incident, before the next arming |
 
-Check the sweep: `journalctl -u qd-execution-expiry-sweep --since today`. A failure pages (`qd-alert@`).
+Check the sweep: `sudo journalctl -u qd-execution-expiry-sweep --since today`. A failure pages (`qd-alert@`).
 
 ## Engine heartbeats
 
@@ -128,8 +131,8 @@ Each engine posts `POST /v1/heartbeat` to execution at least every 10 seconds wh
 silence puts that engine into kill 1** (no entries; its working entries are cancelled; its intents are refused with
 `ENGINE_HEARTBEAT_LOST`). Execution does not page it today, and the hold lifts by itself when the heartbeat returns
 (read from quantdesk-execution `120e666`). Execution's health snapshot carries each engine's `heartbeat_age_s`.
-(No off-host check covers an engine yet: monitoring/healthchecks.md, "Wanted"). Exits stay managed by execution and
-the broker-side stops.
+The api also pings the off-host check `qd-api-clone-heartbeat` while the clone's heartbeat is good.
+Exits stay managed by execution and the broker-side stops.
 
 ## After any kill
 
