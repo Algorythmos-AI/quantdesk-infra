@@ -1202,11 +1202,12 @@ qd_arm_state() {
 # The report's other checks (request budget, tape, single routes) cost no night, so its own status is not asked for and
 # HTTP 503 counts like 200: market-data answers 503, with the whole report in the body, when any check is down. Any other
 # HTTP code is unreadable.
-# What it cannot show: a stream that is connected and subscribed but sends nothing is "ok" in that report: a stream's ok
-# means that its socket has not been seen to fail. And market-data stamps `ts` when it is asked, so the age only catches a
-# wrong clock or a stored copy, never old facts: the entitlement is probed about every 10 minutes, the calendar may be up
-# to 24 hours old.
+# A stream's "ok" there means only that its socket has not been seen to fail. So when the report is good, and only then,
+# qd_arm_streams asks whether both streams have really sent something, and its answer is the answer (5 s more at most).
+# market-data stamps `ts` when it is asked, so the age only catches a wrong clock or a stored copy, never old facts: the
+# entitlement is probed about every 10 minutes, the calendar may be up to 24 hours old.
 QD_ARM_DATA_URL=http://172.30.0.21:8081/health     # market-data's fixed address (compose/qd-market-data.yaml)
+QD_ARM_STREAMS_URL=http://172.30.0.21:8081/streams
 QD_ARM_DATA_CHECKS="entitlement stream_sip stream_opra halts calendar"     # halts: the halt feed is subscribed
 qd_arm_market_data() {
   local out
@@ -1230,7 +1231,57 @@ qd_arm_market_data() {
         end
     else "unreadable -" end' --arg names "$QD_ARM_DATA_CHECKS" --argjson now "$QD_NY_EPOCH" \
     --argjson fresh "$QD_ARM_FRESH_S" --argjson ahead "$QD_ARM_AHEAD_S") || out="unreadable -"
-  echo "${out:-unreadable -}"
+  if [[ "$out" == "ready "* ]]; then qd_arm_streams; else echo "${out:-unreadable -}"; fi
+}
+
+# qd_arm_streams: is live data arriving? Asks market-data's /streams and prints a line like qd_arm_market_data's. "ready"
+# only when the answer is at most QD_ARM_FRESH_S old (served_at) and so is the last message of BOTH streams, sip and opra
+# (last_message_at: set by data alone, never by a sign-in or a subscription; null until the first). Otherwise:
+#   stale <age> <stream>_no_data    its last message is older than that
+#   silent - <stream>_no_data       no message since market-data started
+#   missing, unreadable <stream>    the stream, or the time, is not there; not a time, or one ahead of the host's clock
+#   silent, unreadable, stale - streams     no answer within 5 s; not HTTP 200 or not this answer; served_at old or ahead
+# The word is that of the first stream that is not good; the names are all of them. The clock is read after the answer.
+# What it cannot show: WHICH data arrives. The SIP stream also carries every symbol's trading status and price bands, so
+# a fresh sip does not prove quotes or trades. On opra there is nothing but quotes and trades of options.
+qd_arm_streams() {
+  local out
+  out=$(curl -s --max-time 5 -w '\n%{http_code}' "$QD_ARM_STREAMS_URL" 2>/dev/null </dev/null 7>&-) \
+    || { echo "silent - streams"; return; }
+  [[ "${out##*$'\n'}" == 200 ]] || { echo "unreadable - streams"; return; }
+  qd_ny_now || { echo "unreadable - streams"; return; }
+  # shellcheck disable=SC2016  # jq's own variables
+  out=$(printf '%s' "${out%$'\n'*}" | qd_json_one - "$QD_JQ_TIME"'
+    if type != "object" then "unreadable - streams"
+    else
+      . as $doc | (.served_at | qd_epoch) as $t
+      | if $t == null then "unreadable - streams"
+        elif ($now - $t) > $fresh or ($t - $now) > $ahead then "stale - streams"
+        else
+          [("sip", "opra") as $n | $doc[$n]
+           | if . == null then {n: $n, is: "missing"}
+             elif type != "object" then {n: $n, is: "unreadable"}
+             elif has("last_message_at") | not then {n: $n, is: "missing"}
+             elif .last_message_at == null then {n: "\($n)_no_data", is: "silent"}
+             else (.last_message_at | qd_epoch) as $m
+               | if $m == null or ($m - $now) > $ahead then {n: $n, is: "unreadable"}
+                 elif ($now - $m) > $fresh then {n: "\($n)_no_data", is: "stale", age: ($now - $m)}
+                 else empty end
+             end] as $bad
+          | if ($bad | length) == 0 then "ready \([$now - $t, 0] | max)"
+            else "\($bad[0].is) \($bad[0].age // "-") \([$bad[].n] | join(" "))" end
+        end
+    end' --argjson now "$QD_NY_EPOCH" --argjson fresh "$QD_ARM_FRESH_S" --argjson ahead "$QD_ARM_AHEAD_S") \
+    || out="unreadable - streams"
+  echo "${out:-unreadable - streams}"
+}
+
+# qd_arm_data_from <a line of qd_arm_market_data>: what its word is about, for the decision and the owner's message:
+# market_stream when a stream sends no data, market_data for everything else.
+qd_arm_data_from() {
+  local bad
+  read -r _ _ bad _ <<<"$1" || true
+  case "$bad" in *_no_data) echo market_stream ;; *) echo market_data ;; esac
 }
 
 # qd_arm_marker_over <a suspended marker's text> <the api's state, as text>: the ONE rule by which a marker ends

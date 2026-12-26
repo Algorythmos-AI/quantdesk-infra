@@ -88,15 +88,27 @@ and what each reads are listed at the top of `bin/qd-arm-decide`.
 2026-12-26). The decision asks market-data's `/health` at its fixed address, for at most 5 s, and wants a report at most
 60 s old that holds each of `entitlement`, `stream_sip`, `stream_opra`, `halts` and `calendar` exactly once, every one
 `ok`. Its other checks (request budget, tape, single routes) cost no night, also when `/health` answers 503 because of
-one. It is read at 09:40, at 09:47 and once more right before the request; the message then says "live market data not
-ready", with "(no answer)", "(its report is old)", "(a check is missing)" or "(its report is not readable)" when that is
-the cause. The log names the checks.
+one. When that report is good, `/streams` at the same address is asked, for at most 5 s more: the last message of **both**
+streams (`sip` and `opra`, `last_message_at`) must be at most 60 s old by the host's clock and not more than 5 s ahead of
+it, and so must the answer (`served_at`). A stream that is connected and sends nothing does not arm the night (owner
+decision, 2026-12-27); the message then says "no live market data is arriving".
 
-**What this check cannot show.** `ok` for a stream means connected, signed in and subscribed, and that its socket has
-not been seen to fail. A stream that is all of that and sends nothing also reads `ok`, so a night can arm on it. "At
-most 60 s old" says nothing about the age of the facts in the report: market-data stamps the report's time when it is
-asked, so that limit only catches a wrong clock or a stored copy. The entitlement is probed about every 10 minutes, and
-the calendar may be up to 24 hours old. Between the request and the confirmation the report is not read again.
+Both are read at 09:40, at 09:47 and once more right before the request. For any other cause the message says "live
+market data not ready", with "(no answer)", "(its report is old)", "(a check is missing)" or "(its report is not
+readable)" when that is the cause. The log names the checks; for the streams it says `sip_no_data` or `opra_no_data`
+(sends nothing), `sip` or `opra` (its time is not there, or is not one), or `streams` (no good answer from `/streams`).
+
+Only during the session can this be green: with the market closed no option data arrives, so `sudo qd-arm-decide` by
+hand is then red on `gateway_ready`. The same for a market-data that was started, or whose stream was connected again, a moment
+before and has had no message yet. A market-data without `/streams` (before its pull request 41) makes every night red,
+told as "live market data not ready (its report is not readable)".
+
+**What this check cannot show.** Which data arrives. The stock stream (`sip`) also carries every symbol's trading status
+and price bands; these alone keep its time fresh, so a fresh `sip` does not prove stock quotes or trades. The options
+stream (`opra`) carries only quotes and trades. "At most 60 s old" for the report says nothing about the age of its
+facts: market-data stamps the report's time when it is asked, so that limit only catches a wrong clock or a stored copy. The
+entitlement is probed about every 10 minutes, and the calendar may be up to 24 hours old. Between the request and the
+confirmation neither is read again.
 
 **Why `halts` is in the list.** It is `ok` once the SIP stream has acknowledged the subscription to trading halts and
 price bands, on any day, whether or not anything is halted. Without it market-data cannot say that a symbol is trading,
