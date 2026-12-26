@@ -3813,7 +3813,8 @@ def test_a_stream_that_sends_nothing_is_red(w: World, quiet: tuple[str, ...], wa
 @pytest.mark.parametrize("name", ["sip", "opra"])
 @pytest.mark.parametrize("was", [0, 60, -5])
 def test_the_edges_of_a_live_stream_are_green(w: World, name: str, was: int) -> None:
-    w.streams(**{name: was})
+    seconds: dict[str, Any] = {name: was}
+    w.streams(**seconds)
     assert w.decide().rc == 0 and w.decision()["evidence"]["gateway_ready"]["value"] == "ready"
 
 
@@ -3877,7 +3878,7 @@ def test_streams_that_never_answer_cost_five_seconds_a_look(w: World) -> None:
 
 @pytest.mark.parametrize("name", LIVE)
 def test_live_streams_do_not_make_up_for_a_red_report(w: World, name: str) -> None:
-    w.market_data(**{name: "down"})
+    w.market_data(checks=md_rows(**{name: "down"}), code=503)
     data_red(w, "down")
     assert not (w.stub / "at.md-streams").exists(), "not asked: the night is red already"
 
