@@ -1031,6 +1031,77 @@ rm -rf "$T"
 setup; latch_file alerts "pushover|$K@loud@987654=sent" "pushover|$K@quiet=sent" "pushover|$K@quiet@quiet@987654=sent"; run "$LAB" "$D"
 check "a key with any other mark is passed over, as before" delivered_is "|null"
 rm -rf "$T"
+# A page that was sent and whose condition then ended: core's `resolve` rewrites its row as {"firing": false, "resolved": ts},
+# without `via` and `since`. The row says only that the channel had latched the page. For priority 5 core latches a page only
+# on a channel that sent it, so the row with the page's own line in the page ledger (which has the priority) proves the
+# delivery. Below 5 a page that only waits in the spool is latched too: nothing proves it, and it is staged with null.
+cleared() {   # cleared <alerts|alerts-jobs> <key> ...: these rows as core leaves them, in the folder's file
+  local f="$QD_ROOT/execution/$1/state.json" k; shift
+  [[ -f "$f" ]] || { mkdir -p "$(dirname "$f")"; echo '{}' > "$f"; }
+  for k in "$@"; do
+    jq -c --arg k "$k" '.[$k] = {firing: false, resolved: "2026-12-21T15:40:00.123456+00:00"}' "$f" > "$f.t" && mv "$f.t" "$f"
+  done
+}
+page_line() {   # page_line <serve|job> <code> <priority> [ts] [event]: one line of the page ledger
+  jq -nc --arg p "$1" --arg c "$2" --argjson n "$3" --arg t "${4:-2026-12-21T15:10:02+00:00}" --arg e "${5:-page}" \
+    '{channel: null, code: $c, event: $e, outcome: "queued", priority: $n, proc: $p, ts: $t}' >> "$QD_ROOT/execution/pages.jsonl"
+}
+E=entitlement_lost:2026-12-21; EN=ENTITLEMENT_LOST
+setup; latch_file alerts "pushover|disarmed_latch:2026-12-21@987655=sent"; cleared alerts "pushover|$E@987654" "telegram|$E@987654"
+page_line serve $EN 5; page_line serve $EN 2 2026-12-21T15:39:59+00:00 resolve; run "$LAB" "$D"
+check "a page sent and later cleared: delivered on the channels that had it, at its ledger time, and the other pages still read" \
+  delivered_is "pushover DISARMED_LATCH true;pushover $EN true;telegram $EN true|null"
+rm -rf "$T"
+setup; cleared alerts "pushover|$E@quiet@987654"; cleared alerts-jobs "telegram|$E@quiet@987654"
+page_line serve $EN 5; page_line job $EN 5; run "$LAB" "$D"
+check "the same for a page sent without sound, in both folders" delivered_is "pushover $EN true|telegram $EN true"
+rm -rf "$T"
+setup; latch_file alerts "pushover|$K@987654=sent"; cleared alerts "pushover|$E@987654"; run "$LAB" "$D"
+check "cleared, with no page ledger: not known for that page only, never accepted" bash -c "test $rc = 0 && jq -e '.deliveries.serve
+  == [{code: \"$EN\", channel: \"pushover\", accepted: null, ts: null, date: \"$D\"},
+      {code: \"$N\", channel: \"pushover\", accepted: true, ts: \"2026-12-21T15:10:02+00:00\", date: \"$D\"}]' '$STAGE/execution-evidence.json' >/dev/null"
+rm -rf "$T"
+no_proof() {   # no_proof <what>: the one cleared row of the gateway's folder is staged as not known
+  check "cleared, $1: not known" bash -c "test $rc = 0 && jq -e '.deliveries.serve | length == 1 and .[0].accepted == null' '$STAGE/execution-evidence.json' >/dev/null"
+  rm -rf "$T"
+}
+setup; cleared alerts "pushover|$E@987654"; page_line serve $EN 4; run "$LAB" "$D"; no_proof "a page below priority 5 (core latches a spooled one too)"
+setup; cleared alerts "pushover|$E@987654"; page_line job $EN 5; run "$LAB" "$D"; no_proof "with a line of the other process only"
+setup; cleared alerts "pushover|$E@987654"; page_line serve OTHER 5; run "$LAB" "$D"; no_proof "with a line of another code only"
+setup; cleared alerts "pushover|$E@987654"; page_line serve $EN 5 2026-12-21T04:59:59+00:00; run "$LAB" "$D"
+no_proof "with a line of the New York day before only"
+setup; cleared alerts "pushover|$E@987654"; page_line serve $EN 5 2026-12-21T15:41:00+00:00; run "$LAB" "$D"
+no_proof "with a line from after it was cleared only"
+setup; cleared alerts "pushover|$E@987654"; page_line serve $EN 5 2026-12-21T15:10:02+00:00 lapsed; run "$LAB" "$D"
+no_proof "with no line of a page sent"
+setup; cleared alerts "pushover|$E@987654"; page_line serve $EN 5; echo '{"odd":1}' >> "$QD_ROOT/execution/pages.jsonl"; run "$LAB" "$D"
+no_proof "with a page ledger that cannot be read"
+setup; latch_file alerts "pushover|$K@quiet@987654=spooled"; cleared alerts "pushover|$K@987655"; page_line serve $N 5; run "$LAB" "$D"
+check "the plain page sent and cleared, the one without sound lost: the loss still shows" delivered_is "pushover $N false;pushover $N false|null"
+rm -rf "$T"
+setup; cleared alerts "pushover|$K@quiet@987654" "pushover|$K@987655"; page_line serve $N 5; run "$LAB" "$D"
+check "both kinds sent and cleared: delivered" delivered_is "pushover $N true;pushover $N true|null"
+rm -rf "$T"
+setup; latch_file alerts "telegram|$E@987654=spooled"; run "$LAB" "$D"
+check "a page no channel took stays not accepted" delivered_is "telegram $EN false|null"
+rm -rf "$T"
+# research can say "not known" of a page it requires only for the whole folder: a null row there would read as a lost page.
+for code in disarmed_latch latch_unprotected protect_missing_t2; do
+  setup; cleared alerts "pushover|$code:$D@987654"; run "$LAB" "$D"
+  check "cleared with no proof, a page research requires ($code): the folder is not read, as before" delivered_is "unreadable|null"
+  rm -rf "$T"
+  setup; cleared alerts "pushover|$code:$D@987654"; page_line serve "$(tr '[:lower:]' '[:upper:]' <<<"$code")" 5; run "$LAB" "$D"
+  check "the same with its ledger line: delivered" delivered_is "pushover $(tr '[:lower:]' '[:upper:]' <<<"$code") true|null"
+  rm -rf "$T"
+done
+for odd in '{"firing":false}' '{"firing":true,"resolved":"2026-12-21T15:40:00+00:00"}' '{"firing":false,"resolved":"soon"}' \
+  '{"firing":false,"resolved":"2026-12-21T15:40:00+00:00","text":"x"}' '{"firing":false,"resolved":"2026-12-21T10:40:00-05:00"}' \
+  '{"firing":false,"resolved":"2026-12-21T15:40:00+00:00","via":"sent"}' 'null' '[]'; do
+  setup; mkdir -p "$QD_ROOT/execution/alerts"; page_line serve $EN 5
+  jq -nc --arg k "pushover|$E@987654" --argjson v "$odd" '{($k): $v}' > "$QD_ROOT/execution/alerts/state.json"; run "$LAB" "$D"
+  check "a row of any other shape is still odd, the folder not read: $odd" delivered_is "unreadable|null"
+  rm -rf "$T"
+done
 # The audit query itself, run over a made-up audit table (tests/fixtures/audit_sql.py: sqlite, not Postgres): the arm
 # that a withdrawal or a take of the span names is staged though it was made before the span, with its grant and
 # whatever ended that grant since; and nothing else of before the span.
