@@ -170,6 +170,7 @@ You do nothing different on such a night. The command stages these as well, and 
 | Staged file | Field | What it holds |
 |---|---|---|
 | `execution-evidence.json` | `auto_first_night` | the order service's mark of the first automatic night: `state` and `ts`. `null` when there is no mark yet. `"unreadable"` when there is one that cannot be read, or when its folder cannot be looked into |
+| `execution-evidence.json` | `auto_night` | the order service's record of its newest automatic arming: `ny_date`, `status`, `issued_at` and `capped` (whether that night was held to one entry and one contract). `capped` is `null` when the record does not say. The whole is `null` when there is no record, and `"unreadable"` when there is one that cannot be read. **The next automatic arming writes over it: stage a session before the next one is armed** |
 | `execution-evidence.json` | `eod.not_flat` | `true` when the end-of-day run says the night did not end flat, `false` when its code is `OK`, `null` when the run does not say |
 | `execution-evidence.json` | `eod.eod_previous_ran_at` | the time of the newest end-of-day run of an earlier day, a half day's included. `null` when there is none or its file cannot be read |
 | `execution-orders.jsonl` | `qty` | the number of contracts an entry was sent for, on its `sent` row. `null` when it cannot be read, and on every other row |
