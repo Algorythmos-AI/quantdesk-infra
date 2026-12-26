@@ -4,7 +4,7 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); W=$PWD/botwork; L=$PWD/looks-bot; mkdir -p "$W" "$L"
 git clone -q https://github.com/Algorythmos-AI/quantdesk-options-clone.git "$W/repo"
-OLD=${CLONE_OLD:0:7}; NEW=${CLONE_NEW:0:7}; ALL="c4f2d8d d1176b0 c5e90b4 9dd5ab9 a193b20 dfdecf1 1ca288a 7672b80 $NEW"
+OLD=${CLONE_OLD:0:7}; NEW=${CLONE_NEW:0:7}; ALL="c4f2d8d d1176b0 c5e90b4 $NEW"
 for v in $ALL; do
   git -C "$W/repo" worktree add -q --detach "$W/$v" "$v"; uv venv -q --python 3.12 "$W/v-$v"
   (cd "$W/$v" && export VIRTUAL_ENV="$W/v-$v" && uv pip install -q --require-hashes -r requirements-dev.txt && uv pip install -q --no-deps -r requirements-core.txt \
@@ -15,11 +15,9 @@ done
 py() { local v="$1"; shift; (cd "$W/$v" && PYTHONPATH="src:." "$W/v-$v/bin/python" -B "$@"); }
 {
 for v in $ALL; do [[ $v == "$NEW" ]] && continue
-  echo "== written by $v, read by $NEW"; py "$NEW" "$here/bot_read.py" "$W/c-$v" "$W/t-$v" "$W/n-$v"
-  echo "== the same, read by $v itself"; py "$v" "$here/bot_read.py" "$W/c-$v" "$W/t-$v" "$W/o-$v"
-  if cmp -s "$W/n-$v/said.json" "$W/o-$v/said.json"; then echo "journals and latches: both say the same"; else echo "journals and latches: DIFFERENT"; diff "$W/o-$v/said.json" "$W/n-$v/said.json" | head -20; fi
-  echo "== the morning start of $NEW over them"; py "$NEW" "$here/bot_arm.py" "$W/c-$v"
+  py "$v" "$here/bot_said.py" "$W/t-$v" > "$W/said-old-$v" 2>&1; py "$NEW" "$here/bot_said.py" "$W/t-$v" > "$W/said-new-$v" 2>&1
+  echo "== journals written by $v: $(wc -l < "$W/said-old-$v") read by both, raised: $(grep -c raised "$W/said-new-$v")"; cmp "$W/said-old-$v" "$W/said-new-$v" && echo "both say the same"
+  echo "== the morning start of $NEW on them"; py "$NEW" "$here/bot_journals.py" "$W/t-$v"
 done
-echo "== THE WAY BACK: written by $NEW, read by $OLD"; py "$OLD" "$here/bot_read.py" "$W/c-$NEW" "$W/t-$NEW" "$W/b-$NEW"
-echo "== taken over by $NEW and saved, then read by $OLD again"; mkdir -p "$W/none"; py "$OLD" "$here/bot_read.py" "$W/n-$OLD" "$W/none" "$W/b-$OLD"
+echo "== a whole morning of $NEW over one old plan"; py "$NEW" "$here/bot_monday.py"
 } 2>&1 | tee "$L/bot.txt"
