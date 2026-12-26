@@ -34,6 +34,17 @@ bot() { docker run --rm --network none --user 10031:10031 -v $R/options-clone:/d
 bot_reads() { res "    the bot's $1 image reads: $(bot "$1" 'from pathlib import Path; from quantdesk_options_clone.plan import PlanStore; s = PlanStore(Path("/data/state/plans")); print([(p.trade_id, p.state, p.exit_fill, p.recorded) for p in s.load_all()], "damaged", getattr(s, "damaged", "no such word"))')"; }
 bot_writes() { res "    the bot's $1 image writes: $(bot "$1" 'from pathlib import Path; from quantdesk_options_clone.plan import OptionPlan, PlanStore; PlanStore(Path("/data/state/plans")).save(OptionPlan("'"$2"'-O-1", "'"$2"'", "ABC", "ABC261224C00020000", "call", "retest", "PDH", 20.0, 19.0, None, 2.0, 2.0, 1.0, "09:50", state="closed", seq=2, fill=2.0, exit_fill=2.4, recorded=True)); print("ok")')"; }
 
+# the owner's look at the bot's plan files with the new image, word for word as he pastes it (plan_look.txt); it must change nothing
+plan_look() { local d=$R/options-clone/state a b out
+  a=$(cd $R/options-clone && find . -printf '%p %m %u %s %T@\n' | sort | sha256sum; find $R/options-clone -type f -exec sha256sum {} + | sort | sha256sum); out=$(cd / && bash "$here/plan_look.txt" 2>&1 | cut -c1-500)
+  b=$(cd $R/options-clone && find . -printf '%p %m %u %s %T@\n' | sort | sha256sum; find $R/options-clone -type f -exec sha256sum {} + | sort | sha256sum)
+  res "    the look at the plan files ($1): $out"; [[ "$a" == "$b" ]] && res "      nothing changed on the disk" || res "      <<<<<< THE FOLDER CHANGED"; }
+plan_looks() { local d=$R/options-clone/state/plans
+  plan_look "a finished trade"
+  printf '{"trade_id": "2026-12-21-O-1"' > $d/plan_2026-12-21-O-1.json; chown 10031:10031 $d/plan_2026-12-21-O-1.json; plan_look "one file cut short"; rm -f $d/plan_2026-12-21-O-1.json
+  sed 's/"closed"/"open"/; s/12-22-O-1/12-22-O-2/' $d/plan_2026-12-22-O-1.json > $d/plan_2026-12-22-O-2.json; chown 10031:10031 $d/plan_2026-12-22-O-2.json; plan_look "one trade still open"; rm -f $d/plan_2026-12-22-O-2.json
+  mv $d $d.away; plan_look "no such folder"; mv $d.away $d; }
+
 say "0 the old server"
 files_to "$INFRA_OLD"
 for a in execution api options-clone; do main_is $a OLD; done
@@ -51,7 +62,7 @@ echo 'QD_QUIET_HOURS=22:00-07:00 Australia/Sydney' > $R/owner/quiet-hours.env
 
 say "2 order service"
 for a in execution api options-clone; do main_is $a NEW; done
-deploy execution; owner_look execution "5a, after step 5"; look "2 new order service, old control service" "TRADE_STREAM_DOWN" 150; status; events 3m; apicodes 3m
+deploy execution; owner_look execution "5a, after step 5"; plan_looks; look "2 new order service, old control service" "TRADE_STREAM_DOWN" 150; status; events 3m; apicodes 3m
 say "3 bot at once"
 deploy options-clone; bot_reads NEW; bot_writes NEW 2026-12-23; look "3 new bot" "TRADE_STREAM_DOWN" 5
 say "4 control service"
