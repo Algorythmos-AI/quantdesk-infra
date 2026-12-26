@@ -349,8 +349,10 @@ switch.
 - After a Disarm or a Withdraw in the night, do not arm by hand again in the same night.
 - "Suspended" is not "off": a new yes lifts it. Only Withdraw or a Stop is sure.
 - After a fault, switch automatic arming on again only once its cause is fixed.
-- The morning page says "entry outcome unknown" and nothing is held: the order service is restarted, disarmed, before the
-  next arming. Clearing the latch alone leaves the bot blocked without a page.
+- The morning page says "entry outcome unknown": tell the lead first. Only when nothing is held, no order works and the
+  desk is disarmed is the order service restarted, before the next arming. Not after `DATABASE_LOST_NOT_LATCHED` or
+  `LATCH_UNREADABLE`, and a plan that is `unresolved` is not changed by it. Clearing the latch alone leaves the bot
+  blocked without a page.
 
 ## Suspended: two markers, one rule
 
