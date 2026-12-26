@@ -3,8 +3,8 @@ on: [pull_request]
 permissions:
   contents: read
 env:  # the heads of this run: whole commit ids, each pushed before the run
-  API_SHA: 86fe84b26c5163f40f1d3d059f0bc54f6de9dbd4
-  EXECUTION_SHA: 442ec4c3dcae7daad83b7298f2c663f4c19d25e5
+  API_SHA: 0924a67993ef4f7c3c7e43d9906318f653d0e52b
+  EXECUTION_SHA: bcc2d5593a7c215c2f6c03efecda859186f0dc85
   INFRA_SHA: dcf234a22bed0770760ebf393454127204cf61b9
   CORE_SHA: db5e66423dca270d1eaa9dfe43797cf0a27661e0
 jobs:
