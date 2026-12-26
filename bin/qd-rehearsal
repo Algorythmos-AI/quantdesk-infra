@@ -695,8 +695,10 @@ fi
 # only once that channel sent it (alerts.py `_run`, `_flush_channel`), never for a copy that waits in the spool. So the
 # row, with a line of the page ledger that says this process paged this code that New York day, before it was cleared, at
 # priority 5, is a page the channel sent. Without that proof (a lower priority, no such line, no ledger) the row is staged
-# with `accepted` null, not known: research counts it as not delivered and misses it only where it requires that page. For
-# those pages a null would read as a lost one, so there the folder stays unreadable, which research reads as UNKNOWN.
+# with `accepted` null, not known: research counts it as not delivered. Two kinds of page a null row would misreport: one research
+# requires (a disarm, the unprotected latch, a missing stop) would read as lost, and one it judges by being there (a latch,
+# a held position with no stop) would count in this session though its time is not known. Without proof the folder stays
+# unreadable for those, which research reads as UNKNOWN.
 # A cleared row's `ts` is the ledger's (the last such line before it was cleared), null when there is none.
 deliv() {   # deliv <folder> <the ledger's name of its process>
   evid "$xd/$1/state.json" "$xd/$1" "$1.state" "[inputs] | join(\"\n\") | fromjson
@@ -711,7 +713,7 @@ deliv() {   # deliv <folder> <the ledger's name of its process>
             then .resolved as \$end | (\$k.code | ascii_upcase) as \$code
               | [\$sent[0][] | select(.proc == \"$2\" and .code == \$code and .date == \$k.date and .ts[0:19] <= \$end[0:19])] as \$lines
               | ((\$lines | length) > 0 and (\$lines | all(.[]; .priority == 5))) as \$proved
-              | if (\$proved | not) and (\$code | test(\"^(DISARMED_.*|LATCH_UNPROTECTED|PROTECT_MISSING_T[0-9]+)$\")) then error(\"not known\")
+              | if (\$proved | not) and (\$code | test(\"^(DISARMED_.*|LATCH_.*|NO_STOP_ORDER_UNKNOWN(_T[0-9]+)?|PROTECT_MISSING_T[0-9]+)$\")) then error(\"not known\")
                 else {code: \$code, channel: \$k.ch, accepted: (if \$proved then true else null end), ts: (\$lines | map(.ts) | max),
                       date: \$k.date, q: ((\$k.q // \"\") != \"\")} end
             else error(\"odd\") end)

@@ -1085,10 +1085,11 @@ rm -rf "$T"
 setup; latch_file alerts "telegram|$E@987654=spooled"; run "$LAB" "$D"
 check "a page no channel took stays not accepted" delivered_is "telegram $EN false|null"
 rm -rf "$T"
-# research can say "not known" of a page it requires only for the whole folder: a null row there would read as a lost page.
-for code in disarmed_latch latch_unprotected protect_missing_t2; do
+# research can say "not known" of a page it requires, or judges by being there, only for the whole folder: a null row there
+# would read as a lost page, or as one of this session though its time is not known.
+for code in disarmed_latch latch_unprotected latch_stop_slippage no_stop_order_unknown_t1 protect_missing_t2; do
   setup; cleared alerts "pushover|$code:$D@987654"; run "$LAB" "$D"
-  check "cleared with no proof, a page research requires ($code): the folder is not read, as before" delivered_is "unreadable|null"
+  check "cleared with no proof, a page research judges ($code): the folder is not read, as before" delivered_is "unreadable|null"
   rm -rf "$T"
   setup; cleared alerts "pushover|$code:$D@987654"; page_line serve "$(tr '[:lower:]' '[:upper:]' <<<"$code")" 5; run "$LAB" "$D"
   check "the same with its ledger line: delivered" delivered_is "pushover $(tr '[:lower:]' '[:upper:]' <<<"$code") true|null"

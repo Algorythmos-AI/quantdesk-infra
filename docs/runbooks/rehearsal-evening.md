@@ -187,8 +187,8 @@ More to know when you read the staged files:
   that arrived never hides one that was lost.
 - **A page whose condition ended.** The pager then forgets which channel took it. For an urgent page (priority 5) the
   page ledger still proves that it was sent, and the row says `accepted: true`. Without that proof it says
-  `accepted: null`, not known, for that page only. For a page research requires (a disarm, the unprotected latch, a
-  missing stop) the whole folder is then `unreadable`, so that the night is not known and never reads as a lost page.
+  `accepted: null`, not known, for that page only. For a page research judges the night by (a disarm, a latch, a missing
+  stop) the whole folder is then `unreadable`: the night is not known, and never reads as a lost page.
 - **An action the command does not know.** It is staged by its name, or as `null` when the name has an odd form, and
   research then does not judge the night. Six known actions say nothing about the arming and are left out:
   `arm_refused`, `grant_refused`, `kill_clear_refused`, `step_up_used`, `step_up_failed` and `close_delivery`.
