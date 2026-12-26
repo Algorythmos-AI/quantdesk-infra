@@ -403,8 +403,9 @@ existing switch gives this (the arming holds no entry count, core `src/quantdesk
 counts entries, clone `limits.py:114`). It is new code in execution that counts from execution's own durable trade
 files. Its refusal code goes onto the scorer's registered list before it ships. The cap may not take the form of a
 disarm, because decision 4 would then stop the later nights. The scoring record has to say how the canary night is
-scored. Later nights follow the normal rules if that night was clean; what "clean" means is his answer in "Open for the
-owner", line h.
+scored. **Changed by the owner on 26 December 2026:** later nights do not follow the normal rules by themselves. Every
+automatic night makes one purchase of one contract at most, until he lifts it with his own file `policy/auto-arm-cap`
+(D-035 item 7). What "clean" means is his answer in "Open for the owner", line h.
 
 **Never:** a second sell for the same lots, a short position, a market order on an option, an automatic Kill 2. (The
 resting option stop is a plain stop order. What it becomes at the broker once triggered is under "Not checked by
@@ -659,7 +660,9 @@ standing yes.
 - **g. Decided by the owner, 26 Dec 2026: struck.** Said "one of the 20 outside checks is freed for the outcome ping".
   No outside alarm is taken from an existing job. The night's result gets its own, additional alarm. This is must-hold
   item F11: without that alarm there is no standing yes.
-- **h. Answered by the owner, 25 Dec 2026: what counts as a clean first night.** His rule: if the first night is clean, later nights use the
+- **h. Answered by the owner, 25 Dec 2026: what counts as a clean first night.** (The part "later nights use the normal
+  rules" was replaced by him on 26 Dec 2026: one purchase of one contract every automatic night until he lifts it, D-035
+  item 7.) His rule: if the first night is clean, later nights use the
   normal rules; if it is not, the system stays off until he switches it on again. Clean means, as he confirmed: the night
   ended flat, the end-of-day reconcile is clean, a stop was resting at the broker before any exit, no disarm, no kill,
   no lost page. A night with no trade is neither, as he confirmed: the one-contract mode stays on for the next night,

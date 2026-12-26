@@ -2,6 +2,22 @@
 
 Who: the owner. Agents never arm, kill or place an order. Keep this page on the phone.
 
+## The hand rule (paper account; decided by the owner, 26 December 2026)
+
+**While the order service runs, never buy, sell or cancel anything by hand in the paper account.** Not after a page, and
+not when a trade is still open after 15:50 New York. The order service puts its stop back by itself, so its stop and a
+sell by hand can both fill, and the account is then short. In 3,360 simulated hand sales no order of steps was safe
+while the service ran, and waiting longer did not help. Use **Kill 3**, **Kill 1** or **Disarm**, and tell the lead.
+
+- This replaces every "close by hand", "cancel by hand" and "flatten by hand" on this page, the whole card in section 3
+  included, and in the other runbooks. The card is kept for the record only. It must be written and tested anew before
+  real money.
+- The price of the rule: if the service does not sell before the close, the contract is still held after it, perhaps
+  without a stop. The owner accepted that for the paper account.
+- It holds as well while the server or the order service is down: it can come back at any moment and act on what it
+  last knew. The stop at the broker is then the only protection, until the close.
+- Do-not-exercise is no order. Sending it by hand before the deadline stays allowed.
+
 ## The three kill states (execution, plan section 4)
 
 | State | What execution does | Use when |
@@ -19,7 +35,7 @@ the higher of the two. A file that cannot be read counts as state 1. Caps never 
 Console → Live page → kill controls (behind Cloudflare Access plus a step-up). Choose 1, 2 or 3, confirm, and watch
 the Live page: working orders go to zero (2, 3), and the positions execution's own trades hold go to zero (3), each
 with its "protected at broker" badge until the end. Execution never sells a position it does not know: a stray one
-(`UNKNOWN_POSITION`, paged, and it disarms) stays open through kill 3 and is closed by hand at the broker. Stock
+(`UNKNOWN_POSITION`, paged, and it disarms) stays open through kill 3 and is not touched by hand either ("The hand rule"): tell the lead. Stock
 delivered by an option exercise or assignment also stays open through kill 3 and is closed with `close_delivery`.
 Every action is in the audit log.
 
@@ -54,7 +70,9 @@ sudo systemctl stop qd-gap-hunter-gap-hunter-session.timer       # so it does no
 ```
 Stopping options-clone by hand can send an URGENT `qd-options-clone-session failed` page: acknowledge it.
 
-## 3. Manual fallback: the flatten card (Alpaca app)
+## 3. Manual fallback: the flatten card (Alpaca app). NOT IN USE on the paper account
+
+**Do not use this card on the paper account: see "The hand rule" at the top.**
 
 For an URGENT page in the night (in December a regular session is about 01:30 to 08:00 Sydney time, a half day 01:30
 to 05:00), when the console, the host or execution cannot be reached. A resting broker-side stop protects a position
@@ -105,14 +123,14 @@ is the only way to get flat, do it anyway. Still not flat after 5 minutes:
 
 | | Regular day (16:00 close) | Half day (13:00 close) |
 |---|---|---|
-| close by hand, if still open | **before 14:45** | **before 11:45** |
+| still open: Kill 3, never a sell by hand | **before 14:45** | **before 11:45** |
 | the desk sends do-not-exercise (close minus 65 minutes) | 14:55 | 11:55 |
 | do-not-exercise in by hand at the latest | **before 15:00** (Alpaca's deadline) | **before 12:00** |
 
 An in-the-money contract left open at expiry is exercised automatically. If anything expiring is still held after the
 desk's do-not-exercise time, submit do-not-exercise by hand before the deadline. On any day the desk is flat on
-every trade 10 minutes before the close (15:50; 12:50 on a half day): one still open after that is for this
-card.
+every trade 10 minutes before the close (15:50; 12:50 on a half day). One still open after that is not sold by hand
+("The hand rule").
 - Taps to confirm (owner): where do-not-exercise is in the app (if the app has none, Alpaca support); whether
   Alpaca's half-day deadline is 12:00 New York.
 
@@ -121,7 +139,7 @@ card.
 | Time (half day) | What the desk does by itself | If it did not |
 |---|---|---|
 | 14:30 (11:30) | no openings on contracts expiring today | kill 1 for options-clone (`sudo qd-kill 1` covers every engine) |
-| **14:45** (11:45) | **flat** on every contract expiring today (collared exits) | close by hand in the Alpaca app |
+| **14:45** (11:45) | **flat** on every contract expiring today (collared exits) | Kill 3; nothing by hand ("The hand rule") |
 | **14:55** (11:55) | **do-not-exercise sweep**: execution's `expiry-sweep` job submits DNE for anything expiring still held | submit DNE in the app before 15:00 (12:00) |
 | evening | the end-of-day reconcile checks exercises and assignments | incident, before the next arming |
 

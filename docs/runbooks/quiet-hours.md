@@ -171,7 +171,9 @@ Do the next step only when the last one passed. Flat, nothing armed, outside the
    choice; proposed: a plan that holds at least 22 checks, for the **same** project, since the server has one ping key and
    a check in another project would never hear it. The first paid plan may hold only 20 too: look before paying.
    *Pass:* the account's page shows a limit of 22 checks or more, and the project still lists all 20.
-2. **Make the check.** A new one, name and slug `qd-trade-open`, kind Simple, period **365 days**, grace **5 minutes**, not
+2. **Make the check, but only after the order service that writes `flat-view.json` has been deployed,** not before the
+   install: until then the watch can never say that all is closed, and the check could only ring falsely. Made
+   afterwards it turns green by itself within two minutes. A new one, name and slug `qd-trade-open`, kind Simple, period **365 days**, grace **5 minutes**, not
    paused.
    *Pass:* the project shows `qd-trade-open` with "365 days" and "5 minutes", and 21 checks in all (22 if the arming
    night's is made already).
