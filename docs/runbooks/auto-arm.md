@@ -1,9 +1,11 @@
 # The night's automatic paper arming: the host side
 
-**State: built, not installed, never run on the host.** The owner accepted D-035: on 26 December 2026 he had it
-merged on his written instruction, after the design. It takes effect when it reaches `main`. No released api or execution
-provides its side yet ("What the other services must provide", below). Until both are there, every night this unit runs
-ends "did not arm", with its one message.
+**State, Mon 28 Dec 2026: released, installed on the host, and drilled; it has not armed a night yet.** The host side
+was installed on 27 December (`b6322d09`), with the api (5dc89103) and execution (30b4d4c4) that provide the other side.
+The drill below was run on 28 December and passed: "did not arm", one message on the phone, the outside check pinged. The
+owner's standing yes has not been given. What is still open, and today's state: [../handover/state-2026-12-28.md](../handover/state-2026-12-28.md).
+Steps marked "Untried" below were written before the install; that page says what has run since. D-035 is accepted and on
+`main`.
 
 **Installed before the rest is there it does no harm.** While the api, execution's program, the key, the standing yes
 or the outside check is missing, a night is red: no request, one message at normal priority with the reasons, exit 0,
@@ -21,6 +23,8 @@ Paper account only. The host never arms anything: it decides whether the night i
 container once, confirms, and tells the outcome. The api and execution check the night again on their side.
 
 ## The order of the one install (the same in auto-arm.md and quiet-hours.md)
+
+**Done on 27 December 2026. Do not run it again;** it is kept as the record and for a new host.
 
 The owner's steps, one at a time, while disarmed and flat. "Step" below is a step of "The install, in this order".
 
@@ -99,8 +103,9 @@ readable)" when that is the cause. The log names the checks; for the streams it 
 (sends nothing), `sip` or `opra` (its time is not there, or is not one), or `streams` (no good answer from `/streams`).
 
 Only during the session can this be green: with the market closed no option data arrives, so `sudo qd-arm-decide` by
-hand is then red on `gateway_ready`. The same for a market-data that was started, or whose stream was connected again, a moment
-before and has had no message yet. A market-data without `/streams` (before its pull request 41) makes every night red,
+hand is then red on `gateway_ready`. The same for a market-data that was started a moment
+before and has had no message yet. **A stream that dropped, or was connected again, less than 60 s ago still counts as
+live:** only the time of its last message is read, not its state. A market-data without `/streams` (before its pull request 41) makes every night red,
 told as "live market data not ready (its report is not readable)".
 
 **What this check cannot show.** Which data arrives. The stock stream (`sip`) also carries every symbol's trading status
@@ -219,6 +224,8 @@ container cannot start, and that night does not arm. The command does not show w
 
 ## The install, in this order
 
+**Done on 27 December 2026. Do not run these steps again on the host that has them.**
+
 **The scopes come after the new api, never before.** The api refuses its whole scopes file when it holds one word it does
 not know, and answers 503 to every machine: the order service, market-data, the bot and the console. The api that runs
 before this release does not know `auto_arm`, `arm_taken` and `auto_suspended`.
@@ -306,6 +313,9 @@ stopped by hand and is enabled again may run its service at once; for this one, 
 day, that run requests nothing.
 
 ## A drill, on a day without a session
+
+**Never from 16:00 Sydney (midnight New York) before a session:** a red decision made by hand is final for that night.
+Run on 28 December 2026, before that hour, and passed.
 
 For a weekend or a holiday, by New York's date, with nothing armed. It proves that the programs start, that the host's
 calendar is read, and that a closed day sends nothing. It does not prove a request, a confirmation or a message. Every

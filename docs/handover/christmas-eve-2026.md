@@ -1,7 +1,7 @@
 # Christmas Eve full-preparation session, 24 Dec 2026
 
 **Record of 22 to 25 December 2026, not instructions. Run no command from this page.** Current state:
-[state-2026-12-25.md](state-2026-12-25.md). Automatic arming:
+[state-2026-12-28.md](state-2026-12-28.md). Automatic arming:
 [D-035](../decisions/D-035-automatic-paper-arming.md). Install: [auto-arm.md](../runbooks/auto-arm.md).
 
 Written Thu 24 Dec 2026, about 09:00 Sydney (Wed 23 Dec, 17:00 New York). For the owner, who answers part 2, and for
