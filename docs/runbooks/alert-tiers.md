@@ -130,7 +130,7 @@ they ring as their tier says.
 | `qd-backup`, `qd-restore-test` | WARN | fix before the next session ([backup-restore.md](backup-restore.md)) |
 | `qd-options-clone-session` | URGENT | the options bot is absent (its own page says how), or the turn-up check did not run: `journalctl -u qd-clone-turnup`, then `journalctl -u qd-options-clone-session` |
 | `qd-execution-expiry-sweep`, `qd-execution-eod-reconcile` (created when their jobs leave `jobs/parked/`) | URGENT | the sweep or the reconcile did not run: [incident.md](incident.md), the row for it |
-| the automatic arming's own check (**not created yet**; the name in `/etc/quantdesk/auto-arm`, [auto-arm.md](auto-arm.md)) | WARN | the night did not end as a run should, or never ran: the console's Live page: is it armed? Then `journalctl -u qd-auto-arm` |
+| the automatic arming's own check (created 27 December 2026; the name in `/etc/quantdesk/auto-arm`, [auto-arm.md](auto-arm.md)) | WARN | the night did not end as a run should, or never ran: the console's Live page: is it armed? Then `journalctl -u qd-auto-arm` |
 | `qd-drill` | none | the owner's own drill; paused afterwards |
 
 ## Pages sent by the apps
