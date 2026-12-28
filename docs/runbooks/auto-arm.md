@@ -199,6 +199,9 @@ research writes once for every full session, when the evening command (`sudo qd-
 - Half days are never scored, so none is waited for. **A half day that armed is judged by nobody here.**
 - `never_scored` cannot be approved, for there is no result to name. The way in is a session the owner arms by hand, and
   its score.
+- The records whose results are known are a fixed list (`QD_ARM_SCORE_RECORDS` in `bin/qd-lib.sh`). **A new experiment, or
+  a change to the shape of research's result, needs a change here first:** until then its results are `unreadable`, no
+  night arms by itself, and no approval is possible.
 - The lock is only for the automatic arming. Arming by hand in the console is as it was.
 
 **Approving one night.** Only the owner, on the host, before 09:40 New York of that night. **Untried.**

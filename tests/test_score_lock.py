@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import stat
 from pathlib import Path
 from typing import Any
@@ -223,6 +224,17 @@ def test_a_result_that_is_not_whole_or_not_what_it_says_is_red_and_never_walked_
     assert "ZZZQ" not in w.decision_path.read_text() + r.out, "nothing of the file is copied"
 
 
+def test_a_result_that_changes_while_it_is_judged_is_red(w: World) -> None:
+    """The bytes that were judged are the bytes that were hashed: the file is another one after the first sum."""
+    f = w.srv / SCORES / f"{LAST}.json"
+    real = shutil.which("sha256sum")
+    double = w.bin / "sha256sum"
+    double.write_text(f"#!/usr/bin/env bash\n'{real}' \"$@\"\nprintf ' ' >> '{f}'\n")
+    double.chmod(0o755)
+    got = looked(w)
+    assert (got["ok"], got["value"]) == (False, "unreadable")
+
+
 def test_a_result_under_a_day_the_calendar_calls_no_full_session_is_judged_all_the_same(w: World) -> None:
     w.score("2026-12-24", "fail")
     assert looked(w)["of"] == "2026-12-24"
@@ -293,7 +305,6 @@ def test_an_approval_by_name_turns_this_one_item_green_for_that_night(w: World, 
         "verdict": verdict,
         "result_sha256": sha(result),
         "approved_at": iso(epoch(DAY, "08:00:00")),
-        "by": "the-owner",
     }
     assert stat.S_IMODE(record(w).stat().st_mode) == 0o600
     assert stat.S_IMODE(record(w).parent.stat().st_mode) == 0o700
@@ -355,6 +366,7 @@ def test_an_approval_that_does_not_name_the_night_and_the_result_is_refused(w: W
     [
         ("2026-12-25", SESSIONS, "has no session on 2026-12-25"),
         ("2026-12-29", ["2026-12-23", "2026-12-24", "2026-12-29"], "to 4 days ahead"),
+        ("2026-12-23", SESSIONS, "is not from today"),
         ("2026-12-28", SESSIONS, ""),
     ],
 )
@@ -446,6 +458,15 @@ def test_a_result_that_is_no_longer_the_one_approved_ends_it(w: World) -> None:
     assert approve(w, DAY, LAST, "fail").rc == 0
     w.score(LAST, "fail", notes=["another"])
     assert (looked(w)["ok"], looked(w)["from"]) == (False, "approval_void")
+
+
+def test_a_result_that_cannot_be_read_is_not_approved_by_a_record_that_names_nothing(w: World) -> None:
+    """Root's own record, whole but for an empty verdict and no hash, for a session with no readable result."""
+    w.score(LAST, "fail")
+    assert approve(w, DAY, LAST, "fail").rc == 0
+    _rec(verdict="", result_sha256="-")(w)
+    w.put(f"{SCORES}/{LAST}.json", "{")
+    assert (looked(w)["ok"], looked(w)["value"]) == (False, "unreadable")
 
 
 def _rec(**over: Any) -> Any:

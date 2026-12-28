@@ -425,7 +425,9 @@ message_kept() {
 
 # tell_armed: the one quiet message of a night that armed (INFO, Telegram only, without sound at any hour). Sent when the
 # outcome is written and the ping is sent, in a shell of its own whose end nobody asks for: nothing of the night waits for
-# it or depends on it. A run killed before it leaves the night without the message; it is never sent twice.
+# it or depends on it. This run ends, and lets go of the night's lock, only when the one send is over: 5 s at most (curl's
+# limit in qd_page), and nothing that disarms, and no off switch, waits for either. A run killed before the message leaves
+# the night without it; it is never sent twice.
 tell_armed() {
   local body score=""
   if ! message_marked; then
@@ -522,7 +524,7 @@ finish() {
     ping=unwritten
   fi
   qd_log "$day: $outcome${*:+ ($*)}; message $message; ping $ping${note:+; $note}"
-  if [[ "$outcome" == armed_confirmed ]]; then ( tell_armed ) 7>&- || true; fi
+  if [[ "$outcome" == armed_confirmed ]]; then ( tell_armed ) || true; fi
   [[ "$ping" == ok || "$ping" == not_set_up ]] && exit 0
   exit 1
 }

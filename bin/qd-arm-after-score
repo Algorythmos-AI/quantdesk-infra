@@ -9,7 +9,8 @@
 #                                                         with that verdict: both must be what the result file says
 #
 # It arms nothing, starts nothing and sends nothing. It writes one record, root's alone,
-# $QD_ROOT/auto-arm/approvals/<night>.json, and one line in the deploy record. The record names the night, the session, its
+# $QD_ROOT/auto-arm/approvals/<night>.json, and one line in the deploy record, which
+# also says who did it. The record names the night, the session, its
 # verdict and the sha256 of the result, so it can only be made after that result, and it counts for no other night and no
 # other result: a later session's score, or a changed file, ends it. It turns that one item green and no other.
 # The night must be a session of the calendar, today (before 09:40 New York, while no decision of today is written: a red
@@ -80,8 +81,8 @@ tmp="$QD_ARM_APPROVALS/.$night.json.tmp"
 rm -f "$tmp"
 # shellcheck disable=SC2016
 if ! jq -nc --arg n "$night" --arg s "$session" --arg v "$verdict" --arg h "$sum" --argjson t "$QD_NY_EPOCH" \
-    --arg by "${SUDO_USER:-root}" '{schema: "quantdesk-infra/arm-approval@1", night: $n, session: $s, verdict: $v,
-      result_sha256: $h, approved_at: ($t | strftime("%Y-%m-%dT%H:%M:%S+00:00")), by: $by}' > "$tmp" \
+    '{schema: "quantdesk-infra/arm-approval@1", night: $n, session: $s, verdict: $v,
+      result_sha256: $h, approved_at: ($t | strftime("%Y-%m-%dT%H:%M:%S+00:00"))}' > "$tmp" \
     || ! chmod 0600 "$tmp"; then
   rm -f "$tmp"; qd_die "the record cannot be written: nothing approved"
 fi

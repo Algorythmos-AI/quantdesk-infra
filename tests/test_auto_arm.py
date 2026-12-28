@@ -2110,7 +2110,7 @@ def test_the_message_names_the_red_items_in_fixed_words_and_nothing_else(w: Worl
 
 
 def test_every_red_item_has_its_own_fixed_words(w: World) -> None:
-    """Twenty items red at once is still one message, and it fits."""
+    """Every item red at once is still one message, and it fits."""
     cases = "eod-missing block latch-day kill-root off-file suspended pager-missing health-missing bot-no-line-today"
     cases += " window-check-failed pipeline-check-failed flat-view-missing figures-changed image-differs deploy-running"
     for case in (*cases.split(), "disk-low", "clock-off"):
@@ -4176,10 +4176,10 @@ def test_the_unit_takes_no_other_argument_and_has_no_switch(w: World) -> None:
 
 
 def test_nothing_that_ships_has_a_dry_run_a_test_switch_or_a_setting_from_the_environment() -> None:
-    """Hard rule 1. Every QD_ name the two helpers read is set by the library, which ignores the environment on the
+    """Hard rule 1. Every QD_ name the three helpers read is set by the library, which ignores the environment on the
     host; the one setting is a file beside the paging file."""
     lib = (ROOT / "bin" / "qd-lib.sh").read_text()
-    for script in ("qd-arm-decide", "qd-auto-arm"):
+    for script in ("qd-arm-decide", "qd-auto-arm", "qd-arm-after-score"):
         text = (ROOT / "bin" / script).read_text()
         code = "\n".join(x for x in text.splitlines() if not x.lstrip().startswith("#"))
         assert not re.search(r"dry.?run|simulat|shadow|QD_TEST|STUB_|fixture|--force|--skip", code, re.I), script
