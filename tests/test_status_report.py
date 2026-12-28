@@ -342,6 +342,13 @@ def test_a_screen_too_long_is_refused_and_never_cut(rep: ModuleType, monkeypatch
     assert sends(rep, monkeypatch, screen(rep).replace(row, row * 2000)) == (75, [])
 
 
+@pytest.mark.parametrize("odd", ["3\u00b5s ago", "3s\u00a0ago", "3s ago\t", "3s ago\r", "\u25cf 3s ago"])
+def test_a_character_the_reader_refuses_is_not_sent(rep: ModuleType, monkeypatch: pytest.MonkeyPatch, odd: str) -> None:
+    said = screen(rep)
+    assert "3s ago" in said
+    assert sends(rep, monkeypatch, said.replace("3s ago", odd, 1)) == (75, [])
+
+
 def test_the_kill_folder_is_no_way_to_send_much(rep: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     """A container may write files there: ten kill lines at most, or nothing is sent."""
     row = "kill:         ROOT state 1\n"
@@ -479,7 +486,7 @@ def test_a_clock_change_moves_no_due_time(rep: ModuleType) -> None:
         eve = dt.datetime.combine(day - dt.timedelta(1), dt.time(18, 30), SYDNEY)
         due = rep.next_due(eve.astimezone(dt.UTC))
         assert due.astimezone(SYDNEY).strftime("%F %H:%M") == f"{day} 08:50"
-        assert (due - eve.astimezone(dt.UTC)).total_seconds() / 3600 in (13.5, 15.5)
+        assert (due - eve.astimezone(dt.UTC)).total_seconds() / 60 in (800, 920)  # 13 h 20 min or 15 h 20 min
         for a, b in (("08:50", "11:30"), ("11:30", "16:00"), ("16:00", "18:30")):
             at = dt.datetime.combine(day, dt.time.fromisoformat(a), SYDNEY).astimezone(dt.UTC)
             assert rep.next_due(at).astimezone(SYDNEY).strftime("%F %H:%M") == f"{day} {b}"

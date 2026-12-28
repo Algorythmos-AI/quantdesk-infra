@@ -4,7 +4,7 @@ Description=QuantDesk: the host status report four times a day, when the owner h
 [Timer]
 # By the clock in Sydney, the owner's: systemd follows its clock changes. The same four times are DUE in bin/qd-report,
 # which writes into each report from when on it is STALE. A missed time is not made up for: its reader sees STALE.
-OnCalendar=*-*-* 09:00:00 Australia/Sydney
+OnCalendar=*-*-* 08:50:00 Australia/Sydney
 OnCalendar=*-*-* 11:30:00 Australia/Sydney
 OnCalendar=*-*-* 16:00:00 Australia/Sydney
 OnCalendar=*-*-* 18:30:00 Australia/Sydney

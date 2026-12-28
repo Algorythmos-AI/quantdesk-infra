@@ -22,7 +22,7 @@ SYDNEY = r" \([A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} \d{4} \d\d:\d\d Sydney\)"
 TIME = r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"
 HEAD = re.compile(rf"QuantDesk host status report\nmade: {TIME}{SYDNEY}\nSTALE from: {TIME}{SYDNEY}\n", re.ASCII)
 UTC = dt.timezone.utc  # noqa: UP017 - runs on the Python 3.9 of macOS too
-LONGEST = dt.timedelta(hours=16)  # from 18:30 to 09:00, with the hour of a clock change and some room
+LONGEST = dt.timedelta(hours=16)  # from 18:30 to 08:50, with the hour of a clock change and some room
 
 
 def moment(text: str) -> dt.datetime:

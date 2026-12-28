@@ -106,7 +106,7 @@ NOT_SENT = 75
 
 # When the report is sent, by the clock in Sydney: the four times of systemd/qd-report.timer.
 SYDNEY = "Australia/Sydney"
-DUE = (dt.time(9), dt.time(11, 30), dt.time(16), dt.time(18, 30))
+DUE = (dt.time(8, 50), dt.time(11, 30), dt.time(16), dt.time(18, 30))
 APPS = ("api", "console", "execution", "market-data", "gap-hunter", "options-clone", "research")  # QD_APPS, qd-lib.sh
 KILL_LINES = 10  # the apps' containers can write in the kill folder: no way to send much through the lines about it
 SCREEN_AGE_S = 300  # qd-status may take 90 s; a screen of another time is not this report's

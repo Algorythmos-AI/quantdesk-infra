@@ -4,7 +4,7 @@
 is installed. **The version before it sends logs and journals and has open leaks. It starts with another file,
 `/etc/quantdesk/report-bucket`: never write that one.** Step 1 of "Turn it on" tells the two versions apart.
 
-`qd-report` sends what `qd-status --no-tape` says, and the time it was made, to a private bucket at 09:00, 11:30, 16:00
+`qd-report` sends what `qd-status --no-tape` says, and the time it was made, to a private bucket at 08:50, 11:30, 16:00
 and 18:30 in Sydney, every day, whatever the clock change. A reader reads the bucket with an account that can do nothing
 else. It needs no login on `quantdesk-host` and no `sudo`, and nothing can come back in through it.
 
@@ -102,7 +102,7 @@ answer, and stop at the first that is not as written.
    ```bash
    systemctl list-timers qd-report.timer --no-pager
    ```
-   NEXT must be the next of the four times (in UTC; 22:00, 00:30, 05:00 and 07:30 while Sydney is on summer time).
+   NEXT must be the next of the four times (in UTC; 21:50, 00:30, 05:00 and 07:30 while Sydney is on summer time).
 2. **The reader: a Google account that has no role on the project.** One the owner already has will do. It is one
    sign-in on the reader's machine, and it opens this bucket and nothing else of the project. 2-step verification on.
    **No service account key**: it is a password in a file that never expires. If the project belongs to an organisation,
