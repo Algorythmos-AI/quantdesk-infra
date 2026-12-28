@@ -28,6 +28,8 @@
 #   armed_confirmed   the api serves the arming as armed and taken after 09:59, its switch is on, the order service left
 #                     no "suspended" marker, AND root's confirmation was written in time. A yes the owner withdrew after
 #                     the take does not end the night by rule: confirmed too, with a note that later nights do not run.
+#                     ONE message, at the lowest priority (INFO: Telegram only, never a sound), after everything else is
+#                     done; whether it leaves changes nothing.
 #   closed_day        the calendar has no session today
 #   did_not_arm       with its reasons: the decision's red items, or the window passed, the request refused, the arming
 #                     not taken by 09:59, or taken and let go again before the check, ... ONE message goes to the
@@ -191,6 +193,16 @@ item_words() {
     "previous_reconcile_ok before_close "*) echo "previous session's reconcile not OK (it ran before the close)" ;;
     "previous_reconcile_ok missing "*) echo "previous session's reconcile result missing" ;;
     "previous_reconcile_ok unreadable "*) echo "previous session's reconcile result not readable" ;;
+    "last_score_ok "*" approval_void"*)
+      echo "$(item_words "$1" "$2") (the approval on the server does not count for tonight)" ;;
+    "last_score_ok fail "*) echo "the last armed session's score was FAIL" ;;
+    "last_score_ok insufficient "*) echo "the last armed session's score was INSUFFICIENT" ;;
+    "last_score_ok closed "*) echo "the last session has a closing report in place of a score" ;;
+    "last_score_ok not_scored "*) echo "a full session has no score yet" ;;
+    "last_score_ok never_scored "*) echo "no armed session has ever been scored" ;;
+    "last_score_ok too_old "*) echo "the last armed session's score is over a week old" ;;
+    "last_score_ok unreadable calendar"*) echo "the last session's score not known: market calendar not readable" ;;
+    "last_score_ok unreadable "*) echo "the last session's score is not readable" ;;
     "no_reconcile_block present "*) echo "reconcile block present" ;;
     "no_reconcile_block unreadable "*) echo "reconcile block not readable" ;;
     "no_latch in_force unprotected") echo "a latch in force: a position was not protected" ;;
@@ -281,6 +293,7 @@ item_words() {
     "clock_ok unreadable "*) echo "clock state not readable" ;;
     "session_today "*) echo "market calendar not known" ;;
     "previous_reconcile_ok "*) echo "previous session's reconcile not known" ;;
+    "last_score_ok "*) echo "the last session's score not known" ;;
     "no_reconcile_block "*) echo "reconcile block not known" ;;
     "no_latch "*) echo "loss latches not known" ;;
     "no_kill "*) echo "kill switch not known" ;;
@@ -394,11 +407,51 @@ not_armed_words() {
   esac
 }
 
+# message_marked: makes the night's one message mark, before anything is sent. Fails when it is there or cannot be made.
+message_marked() {
+  local mark="$QD_ARM_STATE/$day.message"
+  ( set -o noclobber; printf 'sending\n' > "$mark" ) 2>/dev/null || return 1
+  sync "$mark" "$QD_ARM_STATE" 2>/dev/null || sync 2>/dev/null || true
+}
+# message_kept <accepted|not_accepted>: what became of the message, in that mark.
+message_kept() {
+  local mark="$QD_ARM_STATE/$day.message" tmp="$QD_ARM_STATE/.$day.message.tmp"
+  if printf '%s\n' "$1" > "$tmp" 2>/dev/null && mv -f "$tmp" "$mark" 2>/dev/null; then
+    sync "$mark" "$QD_ARM_STATE" 2>/dev/null || sync 2>/dev/null || true
+  else
+    rm -f "$tmp" 2>/dev/null || true
+  fi
+}
+
+# tell_armed: the one quiet message of a night that armed (INFO, Telegram only, without sound at any hour). Sent when the
+# outcome is written and the ping is sent, in a shell of its own whose end nobody asks for: nothing of the night waits for
+# it or depends on it. A run killed before it leaves the night without the message; it is never sent twice.
+tell_armed() {
+  local body score=""
+  if ! message_marked; then
+    qd_log "$day: the message of an armed night is not sent: one was sent before, or its mark cannot be written"
+    return 0
+  fi
+  # shellcheck disable=SC2016
+  score=$(qd_json_one "$QD_ARM_DECISIONS/$day.json" '.evidence.last_score_ok
+    | if .value == "pass" then "PASS"
+      elif .value == "approved" and (.verdict | IN("fail", "insufficient", "closed", "pass"))
+      then (.verdict | ascii_upcase) + "; you approved this night by name"
+      else error("not known") end') || score="not known"
+  body="$day: armed by itself, under your standing yes. The last armed session's score was $score.${note:+ Note: $note.}"
+  qd_page "automatic arming: armed" "$body" 2 telegram
+  if [[ "$QD_PAGE_SENT_TELEGRAM" == yes ]]; then message_kept accepted
+  else
+    message_kept not_accepted
+    qd_log "$day: the message of an armed night was not accepted: nothing else changes"
+  fi
+}
+
 # tell <did not arm|not known> <reasons...>: sets message to accepted or not_accepted. The mark is made first (never overwritten: a mark that
 # is there means the message may have left, and it is not sent again), then the message goes out once.
 message=none
 tell() {
-  local mark="$QD_ARM_STATE/$day.message" title="automatic arming: $1" body sep="" r tmp
+  local mark="$QD_ARM_STATE/$day.message" title="automatic arming: $1" body sep="" r
   shift
   message=not_accepted
   if [[ -e "$mark" || -L "$mark" ]]; then
@@ -406,11 +459,10 @@ tell() {
     qd_log "$day: the night's message was handed to the pager by an earlier run ($message); not sent again"
     return 0
   fi
-  if ! ( set -o noclobber; printf 'sending\n' > "$mark" ) 2>/dev/null; then
+  if ! message_marked; then
     qd_log "$day: the message's mark cannot be written; the message is not sent"
     return 0
   fi
-  sync "$mark" "$QD_ARM_STATE" 2>/dev/null || sync 2>/dev/null || true
   body="$day: "
   for r in "$@"; do
     case "$r" in
@@ -423,12 +475,7 @@ tell() {
   body+=". Details: the day's decision and outcome files on the server."
   qd_page "$title" "$body" 3 telegram
   [[ "$QD_PAGE_SENT_TELEGRAM" == yes ]] && message=accepted
-  tmp="$QD_ARM_STATE/.$day.message.tmp"
-  if printf '%s\n' "$message" > "$tmp" 2>/dev/null && mv -f "$tmp" "$mark" 2>/dev/null; then
-    sync "$mark" "$QD_ARM_STATE" 2>/dev/null || sync 2>/dev/null || true
-  else
-    rm -f "$tmp" 2>/dev/null || true
-  fi
+  message_kept "$message"
   return 0
 }
 
@@ -475,6 +522,7 @@ finish() {
     ping=unwritten
   fi
   qd_log "$day: $outcome${*:+ ($*)}; message $message; ping $ping${note:+; $note}"
+  if [[ "$outcome" == armed_confirmed ]]; then ( tell_armed ) 7>&- || true; fi
   [[ "$ping" == ok || "$ping" == not_set_up ]] && exit 0
   exit 1
 }

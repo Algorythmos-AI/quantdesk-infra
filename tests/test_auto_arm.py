@@ -441,7 +441,7 @@ class World:
             f"Result={result}\nExecMainCode=1\nExecMainStatus={status}\nExecMainExitTimestamp={when}\n"
         )
 
-    def score(self, day: str, verdict: str = "pass", **over: Any) -> Path:
+    def score(self, day: str, verdict: Any = "pass", /, **over: Any) -> Path:
         """The result research writes of one full session (its rehearsal/armed_job.py), once."""
         armed = {"not_armed": "none", "insufficient": "partial"}.get(verdict, "armed")
         doc: dict[str, Any] = {"experiment": "QD-EXP-0005", "day": day, "armed": armed, "verdict": verdict}
@@ -1742,10 +1742,16 @@ def test_the_decision_takes_no_argument_and_has_no_switch(w: World) -> None:
 ARMED = {"attempted": True, "armed": True, "taken": True, "judged": True}
 WITHDRAWN = {"attempted": True, "armed": False, "taken": False, "judged": True}
 REFUSED = {"attempted": True, "refused": True, "armed": False, "taken": False, "judged": True}
+ARMED_TOLD = "QuantDesk INFO: automatic arming: armed | "
 DID_NOT_ARM = "QuantDesk NOTICE: automatic arming: did not arm |"
 NOT_KNOWN = "QuantDesk NOTICE: automatic arming: not known |"
 NOT_READ = "the control service could not be read after 09:59"
 Night = dict[str, Any]
+
+
+def told_armed(r: Result) -> bool:
+    """The one message of a night that armed: quiet, on Telegram alone, and nothing beside it."""
+    return len(r.telegram) == 1 and r.telegram[0].startswith(ARMED_TOLD) and r.telegram[0].endswith("silent=true")
 
 
 def green_night(w: World, late: Night | None = None, sent: Night | None = None) -> None:
@@ -1767,7 +1773,7 @@ def test_a_green_night_arms_once_and_is_confirmed_from_the_api_after_its_deadlin
     assert doc["schema"] == "quantdesk-infra/arm-outcome@1" and doc["ny_date"] == DAY
     assert (doc["outcome"], doc["reasons"], doc["confirmed"]) == ("armed_confirmed", [], True)
     assert (doc["request"], doc["message"], doc["ping"]) == ("requested", "none", "ok")
-    assert (r.ok, r.fail) == (1, 0) and not r.telegram and not r.pushover, "no message on a night that armed"
+    assert (r.ok, r.fail) == (1, 0) and told_armed(r) and not r.pushover, "one quiet message, and no other"
     assert w.decision()["green"] is True and w.decision()["ts"] == iso(epoch(DAY, "09:47:00"))
 
 
@@ -2646,7 +2652,7 @@ def test_whatever_the_requester_answered_an_arming_served_and_taken_after_0959_i
     green_night(w)
     w.answer(word, None, "SETTINGS_CHANGED", "ZZZQ 123.45")
     r = w.night()
-    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0) and not r.telegram
+    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0) and told_armed(r)
     assert w.calls("auto-arm-request") == 1 and "ZZZQ" not in json.dumps(w.outcome())
     assert w.outcome()["request_codes"] == ["SETTINGS_CHANGED"], "kept, and it decides nothing either"
     assert w.outcome()["request"] == word, "its own word is kept for the record, and decides nothing"
@@ -2752,7 +2758,7 @@ def test_the_states_own_attempt_code_decides_nothing(w: World, told: str | None)
     green_night(w)
     w.state("late", night=ARMED, attempt_code=told)
     r = w.night()
-    assert w.outcome()["outcome"] == "armed_confirmed" and not r.telegram
+    assert w.outcome()["outcome"] == "armed_confirmed" and told_armed(r)
 
 
 CODE_SOURCES: dict[str, tuple[str, ...]] = {
@@ -3156,7 +3162,7 @@ def test_a_yes_the_owner_withdrew_after_the_take_lets_tonight_run(w: World) -> N
     assert (w.outcome()["outcome"], w.outcome()["reasons"]) == ("armed_confirmed", [])
     assert w.outcome()["note"] == "the standing yes was withdrawn: tonight still runs, later nights do not"
     assert w.outcome()["note"] in r.out
-    assert (r.rc, r.ok, r.fail) == (0, 1, 0) and not r.telegram
+    assert (r.rc, r.ok, r.fail) == (0, 1, 0) and told_armed(r)
 
 
 def test_a_good_night_has_no_note(w: World) -> None:
@@ -3439,7 +3445,7 @@ def test_a_second_start_after_the_night_is_done_does_nothing_more(w: World) -> N
     w.clock("10:05:00")
     b = w.night()
     assert w.calls("auto-arm-request") == 1 and w.calls("auto-arm-state") == 4
-    assert (b.ok, b.fail) == (a.ok, a.fail) == (1, 0) and not b.telegram and b.rc == 0
+    assert (b.ok, b.fail) == (a.ok, a.fail) == (1, 0) and told_armed(b) and b.rc == 0
 
 
 def test_a_second_start_after_a_red_night_sends_no_second_message_even_when_all_is_green_again(w: World) -> None:
@@ -4037,7 +4043,7 @@ def test_a_run_started_by_hand_while_the_night_waits_leaves_the_night_as_it_is(w
     r = w.night()
     assert "rc 0" in out.read_text() and w.calls("auto-arm-request") == 1
     assert w.started_at("auto-arm-state")[:2] == ["09:40:00", "09:47:00"], "measured by the first run alone"
-    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0) and not r.telegram
+    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0) and told_armed(r)
 
 
 def test_a_decision_made_by_hand_during_a_run_removes_and_writes_nothing(w: World) -> None:
@@ -4075,7 +4081,7 @@ def test_a_lock_held_at_the_start_by_a_command_that_is_not_the_night_is_waited_f
         finally:
             stop.set()
             t.join()
-    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0) and not r.telegram
+    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0) and told_armed(r)
     looks = w.started_at("auto-arm-state")[:2]
     assert looks[0] >= until and looks[1] == "09:47:00" and w.calls("auto-arm-request") == 1
     assert (w.run_dir / "auto-arm.lock").read_text().splitlines()[1:] == ["qd-auto-arm"], (

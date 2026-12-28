@@ -15,13 +15,13 @@ from typing import Any
 import pytest
 from test_auto_arm import (
     ARMED,
+    ARMED_TOLD,
     CLOSED,
     DAY,
     DID_NOT_ARM,
     ITEMS,
     OFF,
     RED,
-    ROOT,
     SCORES,
     SESSIONS,
     Result,
@@ -32,12 +32,12 @@ from test_auto_arm import (
     iso,
     reds,
 )
+from test_host_commands import ROOT
 
 LAST = "2026-12-23"  # the full session before DAY: the 24th was a half day, the 25th had none
 NEXT = "2026-12-29"
 APPROVE = "qd-arm-after-score"
 APPROVALS = "auto-arm/approvals"
-ARMED_TOLD = "QuantDesk INFO: automatic arming: armed | "
 
 
 @pytest.fixture
@@ -132,7 +132,7 @@ def _raw(text: str) -> Any:
     return lambda w: w.put(f"{SCORES}/{LAST}.json", text)
 
 
-def _over(verdict: str = "pass", **over: Any) -> Any:
+def _over(verdict: Any = "pass", **over: Any) -> Any:
     return lambda w: w.score(LAST, verdict, **over)
 
 
@@ -648,7 +648,9 @@ def test_nothing_is_told_as_armed_on_any_other_outcome(w: World) -> None:
 
 def test_the_path_is_the_one_the_evening_command_writes() -> None:
     text = (ROOT / "bin" / "qd-rehearsal").read_text()
-    assert 'result="$data/reports/armed/options_clone/$day.json"' in text and 'data="$QD_ROOT/research/research"' in text
+    assert (
+        'result="$data/reports/armed/options_clone/$day.json"' in text and 'data="$QD_ROOT/research/research"' in text
+    )
     lib = (ROOT / "bin" / "qd-lib.sh").read_text()
     assert f'QD_ARM_SCORES="$QD_ROOT/{SCORES}"' in lib and "last_score_ok" in ITEMS
 
