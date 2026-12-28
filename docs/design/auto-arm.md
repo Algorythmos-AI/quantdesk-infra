@@ -1,5 +1,8 @@
 # Automatic paper arming and unattended sessions: design and evidence
 
+**The design, with its history. Built, released and installed on 27 December 2026; today's state is in
+[../handover/state-2026-12-28.md](../handover/state-2026-12-28.md).** The notes below keep the state of their own date.
+
 Draft for the owner, Fri 25 Dec 2026. The owner accepted D-035: on 26 December 2026 he had it merged on
 his written instruction, after the design. It takes effect when it reaches `main`. What is built already is said in the
 notes "Code, 26 Dec". Times are New York unless they say Sydney (New York + 16 hours until 13 March 2027). Findings come from code, simulations and

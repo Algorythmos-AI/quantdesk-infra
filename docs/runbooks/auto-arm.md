@@ -1,9 +1,11 @@
 # The night's automatic paper arming: the host side
 
-**State: built, not installed, never run on the host.** The owner accepted D-035: on 26 December 2026 he had it
-merged on his written instruction, after the design. It takes effect when it reaches `main`. No released api or execution
-provides its side yet ("What the other services must provide", below). Until both are there, every night this unit runs
-ends "did not arm", with its one message.
+**State, Mon 28 Dec 2026: released, installed on the host, and drilled; it has not armed a night yet.** The host side
+was installed on 27 December (`b6322d09`), with the api (5dc89103) and execution (30b4d4c4) that provide the other side.
+The drill below was run on 28 December and passed: "did not arm", one message on the phone, the outside check pinged. The
+owner's standing yes has not been given. What is still open, and today's state: [../handover/state-2026-12-28.md](../handover/state-2026-12-28.md).
+Steps marked "Untried" below were written before the install; that page says what has run since. D-035 is accepted and on
+`main`.
 
 **Installed before the rest is there it does no harm.** While the api, execution's program, the key, the standing yes
 or the outside check is missing, a night is red: no request, one message at normal priority with the reasons, exit 0,

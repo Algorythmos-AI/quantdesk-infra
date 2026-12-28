@@ -4,7 +4,10 @@
 is open and the system cannot protect or close it. Every other alarm is still sent, without sound, and read in the
 morning. Outside the quiet hours nothing changes.
 
-No command on this page has been run on the server yet. Each is marked **untried** until its first run is recorded.
+**State, 28 December 2026:** no quiet hours are set; in the first automatic nights every alarm rings (owner decision,
+27 December). The outside check for an open trade is installed and has rung the phone. Current state:
+[../handover/state-2026-12-28.md](../handover/state-2026-12-28.md). The steps below keep the mark **untried** until their own first run is
+recorded here.
 
 ## The order of the one install (the same in auto-arm.md and quiet-hours.md)
 
