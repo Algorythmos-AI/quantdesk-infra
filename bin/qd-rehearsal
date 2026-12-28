@@ -438,7 +438,8 @@ if [[ "$mode" == normal ]]; then
 #                            order type from `raw`, e.g. limit: R2), qty (the contracts an entry's `sent` row was sent
 #                            for, a whole number from `raw`; null when it holds none, and on every other row), and
 #                            broker_filled_at (the broker's own fill time, read from `raw` on a fill or
-#                            partial_fill; null when raw does not parse or holds none)
+#                            partial_fill; null when raw does not parse or holds none), and `lost` (on the last closing fill
+#                            of a trade of the clone bought that day: "yes", "no" or "unknown"; null on every other row)
 #   execution-evidence.json  R1-R5's inputs from execution #47 (design 19.0), one object: `eod` (eod/<day>.json:
 #                            date, ran_at, compared, mismatches, orphans, code; `not_flat`: true when the run says the
 #                            night did not end flat, false when its code is OK, null when it does not say; and
@@ -464,7 +465,39 @@ if [[ "$mode" == normal ]]; then
 #                            folder (var/options/plans), one line each; not staged when that folder is absent
 # A plan line holds trade_id, root (this run's token, never the ticker), side, setup, signal_bar, state, filled (fill is not null), filled_at, exit_reason,
 # exit_at, expiry (the contract's expiry date read from its OCC name, never the name itself; null if it is not one), and the clone's entry_id, exit_ids and protect_id or the paper desk's broker_stop.
-clean "$exec_journal" | jq -c --arg from "$ny_from" --arg to "$ny_to" "$inday"'
+# Whether each trade lost, by the order service's own fills: the word alone, held in memory with the row it goes on, never a
+# price or an amount. `qty_filled` and `avg_price` are running totals per order, so one row counts for each order: the one
+# with the largest quantity, and of those the last written (a price that came late or was corrected). "yes": sold for no
+# more than it cost (at the same price the fees make it a loss, as the bot counts it). "no": sold for a cent or more above
+# it, which is more than any fee the bot counts (research checks that against the bot's config). "unknown": all else, or
+# anything missing, of another shape, or not the same in the broker's own order. A trade bought on another day has no word.
+lost_words=$(clean "$exec_journal" | jq -c --arg from "$ny_from" --arg to "$ny_to" "$inday"'
+    select(.schema == "quantdesk/order_event@1" and .engine == "options_clone" and (.event == "fill" or .event == "partial_fill"))
+    | (.intent_id | tostring) as $i | (.client_order_id // "" | tostring) as $c
+    | (if ($c | startswith($i + "-")) then ($c[($i | length) + 1:] | (match("^([epxf])[0-9]+$").captures[0].string) // null)
+       else null end) as $leg
+    | ((.raw // "") | try fromjson catch null | if type == "object" then . else {} end) as $b
+    | def num: if type == "number" then . elif type == "string" then (try tonumber catch null) else null end;
+      {i: $i, c: $c, leg: $leg, seq, day: (.ts | inday), q: .qty_filled, p: .avg_price,
+       ok: ((.qty_filled | type == "number" and . > 0 and . == floor) and (.avg_price | type == "number" and . > 0)
+            and (.seq | type == "number") and ($b.filled_qty | num) == .qty_filled and ($b.filled_avg_price | num) == .avg_price)}' 2>/dev/null \
+  | jq -sc 'def worth: map(.q * .p) | add;
+    def lots: map(.q) | add;
+    group_by(.i) | map(
+      . as $all
+      | (map(select(.leg != "e" and .leg != null and .day and (.seq | type == "number"))) | max_by(.seq)) as $on
+      | select($on != null and (any($all[]; .leg == "e" and (.day | not)) | not))
+      | (if any($all[]; .leg == null or (.day | not) or (.q | type) != "number" or (.seq | type) != "number") then "unknown"
+         else ($all | group_by(.c) | map(max_by([.q, .seq]))) as $last
+         | ($last | map(select(.leg == "e"))) as $in | ($last | map(select(.leg != "e"))) as $out
+         | if ($last | all(.ok) | not) or ($in | length) == 0 or ($in | lots) != ($out | lots) then "unknown"
+           else ((($out | worth) - ($in | worth)) / ($in | lots) * 1000000 | round) as $gain
+           | if $gain <= 0 then "yes" elif $gain >= 10000 then "no" else "unknown" end end end) as $word
+      | {key: ($on.c + " " + ($on.seq | tostring)), value: $word}) | from_entries' 2>/dev/null) && [[ -n "$lost_words" ]] || {
+  qd_log "whether the day's trades lost could not be read from the order service's fills: staged without that word"
+  lost_words='{}'
+}
+clean "$exec_journal" | jq -c --argjson lost "$lost_words" --arg from "$ny_from" --arg to "$ny_to" "$inday"'
     select(.schema == "quantdesk/order_event@1" and (.ts | inday))
     | {event, seq, intent_id, engine, client_order_id, qty_filled, reason_code, reason_codes, ts,
        broker_status: (.broker_status | if type == "string" and test("^[a-z_]{1,32}$") then . else null end),
@@ -474,7 +507,9 @@ clean "$exec_journal" | jq -c --arg from "$ny_from" --arg to "$ny_to" "$inday"'
              then ((.raw // "") | try (fromjson | .qty) catch null
                    | if type == "number" and . >= 0 and . == floor then floor else null end) else null end),
        broker_filled_at: (if (.event == "fill" or .event == "partial_fill")
-                          then ((.raw // "") | try (fromjson | .filled_at // null) catch null) else null end)}
+                          then ((.raw // "") | try (fromjson | .filled_at // null) catch null) else null end),
+       lost: (if .event == "fill" or .event == "partial_fill"
+              then $lost[(.client_order_id | tostring) + " " + (.seq | tostring)] else null end)}
     | with_entries(if .value == "" then .value = null else . end)' \
   > "$new/execution-orders.jsonl" 2>/dev/null || qd_die "execution's order events could not be read: nothing staged"
 clean "$exec_journal" | jq -c --arg from "$ny_from" --arg to "$ny_to" "$inday"'

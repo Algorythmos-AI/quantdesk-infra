@@ -1276,4 +1276,54 @@ LINES
     bash -c "test $rc = 0 && test \"\$(grep -c QUOTE_STALE '$STAGE/$staged')\" = 3"
   rm -rf "$T"
 done
+# Whether each trade of ours lost, as one word (`lost`) on the last closing fill row of the trade, worked out from the order
+# service's own fills. Every price here is invented, and none of them, nor any amount, may reach the staged folder.
+# shellcheck disable=SC2317,SC2329  # called by name, through check
+leg() {   # leg <seq> <order> <filled so far> <price> [<change of the row>] [<change of the broker's order>]
+  jq -nc --argjson seq "$1" --arg leg "$2" --argjson q "$3" --argjson px "$4" '
+    ({filled_qty: ($q | tostring), filled_avg_price: ($px | tostring), filled_at: "2026-12-21T15:30:00Z", symbol: "SYMX"} | '"${6:-.}"') as $raw
+    | {schema: "quantdesk/order_event@1", event: "fill", seq: $seq, intent_id: "i1", engine: "options_clone", account_ref: "acct-x",
+       client_order_id: (if $leg == "none" then null else "i1-" + $leg end), broker_order_id: ("b" + $leg), broker_status: "filled",
+       qty_filled: $q, avg_price: $px, reason_code: null, raw: ($raw | tojson), ts: "2026-12-21T15:30:01Z"} | '"${5:-.}"
+}
+# shellcheck disable=SC2317,SC2329  # called by name, through check
+lost_is() {   # lost_is <json list>: staged, the key on every order row, and these [seq, word] pairs where it is not null
+  [[ "$rc" == 0 ]] && jq -se --argjson w "$1" 'all(.[]; has("lost")) and (map(select(.lost != null) | [.seq, .lost]) == $w)' \
+      "$STAGE/execution-orders.jsonl" >/dev/null \
+    && ! grep -rqE '7[.]3[0-9]|avg_price|filled_avg|SYMX|acct-x|"raw"' "$STAGE"
+}
+trade() {   # trade <name> <json list> <row>...: one evening with these fill rows
+  local name="$1" want="$2"; shift 2
+  setup; printf '%s\n' "$@" >> "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
+  check "a trade of ours, $name" lost_is "$want"; rm -rf "$T"
+}
+BUY=$(leg 21 e1 1 7.35)
+trade "sold for less than it cost: lost" '[[22,"yes"]]' "$BUY" "$(leg 22 x1 1 7.32)"
+trade "sold at the price paid: lost, by the fees alone, as the bot counts it" '[[22,"yes"]]' "$BUY" "$(leg 22 x1 1 7.35)"
+trade "sold for one cent more: not lost" '[[22,"no"]]' "$BUY" "$(leg 22 x1 1 7.36)"
+trade "sold for less than a cent more: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.3502)"
+trade "sold by its stop: lost" '[[22,"yes"]]' "$BUY" "$(leg 22 p1 1 7.31)"
+trade "closed by a flatten: not lost" '[[22,"no"]]' "$BUY" "$(leg 22 f1 1 7.39)"
+trade "still open: no word" '[]' "$BUY"
+trade "a later total on the same order counts alone, never the sum" '[[24,"no"]]' \
+  "$(leg 21 e1 1 7.30 '.event = "partial_fill"')" "$(leg 22 e1 2 7.32)" "$(leg 23 x1 1 7.31 '.event = "partial_fill"')" "$(leg 24 x1 2 7.34)"
+trade "the same rows in another order in the file" '[[24,"no"]]' \
+  "$(leg 24 x1 2 7.34)" "$(leg 22 e1 2 7.32)" "$(leg 23 x1 1 7.31 '.event = "partial_fill"')" "$(leg 21 e1 1 7.30 '.event = "partial_fill"')"
+trade "a later row that corrects the price of the same quantity counts" '[[23,"yes"]]' "$BUY" "$(leg 22 x1 1 7.39)" "$(leg 23 x1 1 7.33)"
+trade "a corrected price that stands first in the file still counts" '[[23,"yes"]]' "$(leg 23 x1 1 7.33)" "$BUY" "$(leg 22 x1 1 7.39)"
+trade "part sold by one order and the rest by another" '[[23,"no"]]' "$(leg 21 e1 2 7.33)" "$(leg 22 p1 1 7.32)" "$(leg 23 x1 1 7.38)"
+trade "less sold than bought: unknown" '[[22,"unknown"]]' "$(leg 21 e1 2 7.35)" "$(leg 22 x1 1 7.39)"
+trade "sold with no purchase on record: unknown" '[[22,"unknown"]]' "$(leg 22 x1 1 7.39)"
+trade "a fill that names no order: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.39)" "$(leg 23 none 1 7.39)"
+trade "an order that is not the trade's own: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.39)" "$(leg 23 q1 1 7.39)"
+trade "no price on the row: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.39 '.avg_price = null')"
+trade "a price that is a text: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.39 '.avg_price = "7.39"')"
+trade "a quantity that is no whole number: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.39 '.qty_filled = 0.5')"
+trade "an earlier row with no quantity: unknown" '[[23,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.31 '.qty_filled = null')" "$(leg 23 x1 1 7.39)"
+trade "the broker's own price differs from the row's: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.39 . '.filled_avg_price = "7.31"')"
+trade "the broker's order holds no price: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.39 . '.filled_avg_price = null')"
+trade "the broker's order cannot be read: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.39 '.raw = "not json"')"
+trade "bought on another day: left out" '[]' "$(leg 21 e1 1 7.35 '.ts = "2026-12-18T15:30:01Z"')" "$(leg 22 x1 1 7.39)"
+trade "part sold on another day: unknown" '[[22,"unknown"]]' "$(leg 21 e1 2 7.35)" "$(leg 22 x1 1 7.39)" "$(leg 23 x2 1 7.39 '.ts = "2026-12-22T15:30:01Z"')"
+trade "of another engine: no word" '[]' "$(leg 21 e1 1 7.35 '.engine = "gap_hunter"')" "$(leg 22 x1 1 7.31 '.engine = "gap_hunter"')"
 exit "$fails"
