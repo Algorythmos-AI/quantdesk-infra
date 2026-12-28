@@ -24,6 +24,8 @@ container once, confirms, and tells the outcome. The api and execution check the
 
 ## The order of the one install (the same in auto-arm.md and quiet-hours.md)
 
+**Done on 27 December 2026. Do not run it again;** it is kept as the record and for a new host.
+
 The owner's steps, one at a time, while disarmed and flat. "Step" below is a step of "The install, in this order".
 
 1. [quiet-hours.md](quiet-hours.md), part A; and the secret: "Before the checkout".
@@ -101,8 +103,9 @@ readable)" when that is the cause. The log names the checks; for the streams it 
 (sends nothing), `sip` or `opra` (its time is not there, or is not one), or `streams` (no good answer from `/streams`).
 
 Only during the session can this be green: with the market closed no option data arrives, so `sudo qd-arm-decide` by
-hand is then red on `gateway_ready`. The same for a market-data that was started, or whose stream was connected again, a moment
-before and has had no message yet. A market-data without `/streams` (before its pull request 41) makes every night red,
+hand is then red on `gateway_ready`. The same for a market-data that was started a moment
+before and has had no message yet. **A stream that dropped, or was connected again, less than 60 s ago still counts as
+live:** only the time of its last message is read, not its state. A market-data without `/streams` (before its pull request 41) makes every night red,
 told as "live market data not ready (its report is not readable)".
 
 **What this check cannot show.** Which data arrives. The stock stream (`sip`) also carries every symbol's trading status
@@ -221,6 +224,8 @@ container cannot start, and that night does not arm. The command does not show w
 
 ## The install, in this order
 
+**Done on 27 December 2026. Do not run these steps again on the host that has them.**
+
 **The scopes come after the new api, never before.** The api refuses its whole scopes file when it holds one word it does
 not know, and answers 503 to every machine: the order service, market-data, the bot and the console. The api that runs
 before this release does not know `auto_arm`, `arm_taken` and `auto_suspended`.
@@ -308,6 +313,9 @@ stopped by hand and is enabled again may run its service at once; for this one, 
 day, that run requests nothing.
 
 ## A drill, on a day without a session
+
+**Never from 16:00 Sydney (midnight New York) before a session:** a red decision made by hand is final for that night.
+Run on 28 December 2026, before that hour, and passed.
 
 For a weekend or a holiday, by New York's date, with nothing armed. It proves that the programs start, that the host's
 calendar is read, and that a closed day sends nothing. It does not prove a request, a confirmation or a message. Every

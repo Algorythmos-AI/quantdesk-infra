@@ -11,6 +11,8 @@ recorded here.
 
 ## The order of the one install (the same in auto-arm.md and quiet-hours.md)
 
+**Done on 27 December 2026, without the quiet-hours setting. Do not run it again.**
+
 The owner's steps, one at a time, while disarmed and flat. "Step" below is a step of [auto-arm.md](auto-arm.md), "The install, in this order".
 
 1. Part A; and the secret: [auto-arm.md](auto-arm.md), "Before the checkout".
