@@ -2,6 +2,7 @@
   "timeZone": "Australia/Sydney",
   "runtimeVersion": "V8",
   "exceptionLogging": "NONE",
+  "urlFetchWhitelist": ["https://storage.googleapis.com/storage/v1/b/"],
   "oauthScopes": [
     "https://www.googleapis.com/auth/devstorage.read_only",
     "https://www.googleapis.com/auth/script.external_request",

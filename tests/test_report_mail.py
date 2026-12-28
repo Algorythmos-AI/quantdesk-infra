@@ -39,7 +39,7 @@ const box = {
     const a = url.includes("alt=media") ? w.media : w.list;
     return {getResponseCode: () => a[0], getContentText: () => a[1]};
   }},
-  MailApp: {sendEmail(m) { out.mails.push(m); }},
+  MailApp: {sendEmail(m) { if (w.mailfails) throw new Error("no mail"); out.mails.push(m); }},
 };
 vm.createContext(box);
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), box);
@@ -88,9 +88,12 @@ def test_the_newest_report_is_mailed_whole_and_once(tmp_path: Path) -> None:
 
 def test_it_only_reads_that_one_bucket(tmp_path: Path) -> None:
     urls = run(tmp_path)["urls"]
-    assert len(urls) == 2
-    for url, options in urls:
-        assert url.startswith("https://storage.googleapis.com/storage/v1/b/test-reports/o")
+    base = "https://storage.googleapis.com/storage/v1/b/test-reports/o"
+    assert [u for u, _ in urls] == [
+        f"{base}?prefix=reports%2F&fields=items(name),nextPageToken",
+        f"{base}/reports%2F2026-01-05T215004Z.txt?alt=media",
+    ]
+    for _, options in urls:
         assert options["method"] == "get" and options["followRedirects"] is False
         assert options["headers"] == {"Authorization": "Bearer TOKEN"}
 
@@ -123,6 +126,9 @@ def test_it_only_reads_that_one_bucket(tmp_path: Path) -> None:
         {"list": names("reports/wall-test.txt")},
         {"props": {**PROPS, "BUCKET": "a/b"}},
         {"props": {**PROPS, "TO": ""}},
+        {"props": {**PROPS, "TO": "somebody@example.com,other@example.com"}},
+        {"props": {**PROPS, "WORD": "two words here"}},
+        {"mailfails": True},
         {"props": {k: v for k, v in PROPS.items() if k != "WORD"}},
         {"now": "2026-01-05T21:40:00Z"},
     ],

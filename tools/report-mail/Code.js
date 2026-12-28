@@ -8,6 +8,7 @@ const HEAD =
   /^QuantDesk host status report\nmade: (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) \([A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} \d{4} \d\d:\d\d Sydney\)\nSTALE from: (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) \([A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} \d{4} \d\d:\d\d Sydney\)\n/;
 const NAME = /^reports\/\d{4}-\d\d-\d\dT\d{6}Z\.txt$/;
 const LONGEST = 64000;
+const HOURS_16 = 16 * 3600 * 1000; // no two reports are further apart: the same rule as in tools/host-status
 
 function mailNewestReport() {
   const lock = LockService.getScriptLock();
@@ -16,7 +17,7 @@ function mailNewestReport() {
     const props = PropertiesService.getScriptProperties();
     const bucket = property_(props, "BUCKET", /^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/);
     const to = property_(props, "TO", /^[^\s@,;<>]+@[^\s@,;<>]+$/);
-    const word = property_(props, "WORD", /^[A-Za-z0-9-]{4,40}$/);
+    const word = property_(props, "WORD", /^[A-Za-z0-9-]{12,40}$/);
     const base = "https://storage.googleapis.com/storage/v1/b/" + bucket + "/o";
 
     const list = JSON.parse(get_(base + "?prefix=reports%2F&fields=items(name),nextPageToken"));
@@ -31,8 +32,11 @@ function mailNewestReport() {
     if (!head || text.length > LONGEST || !/^[\n -~]*$/.test(text)) throw new Error("not a report");
     if (name !== "reports/" + head[1].replace(/:/g, "") + ".txt") throw new Error("the name and the time do not fit");
     const now = Date.now();
-    if (Date.parse(head[1]) > now + 120000) throw new Error("a report from the future");
-    if (now >= Date.parse(head[2])) return; // STALE: the reader sees that by the mail it has
+    const made = Date.parse(head[1]);
+    const stale = Date.parse(head[2]);
+    // written so that a time that does not exist (NaN) fails too
+    if (!(made <= now + 120000 && made < stale && stale <= made + HOURS_16)) throw new Error("times that cannot be");
+    if (now >= stale) return; // STALE: the reader sees that by the mail it has
 
     MailApp.sendEmail({ to: to, subject: "QuantDesk host status " + head[1] + " " + word, body: text });
     props.setProperty("LAST", name);
