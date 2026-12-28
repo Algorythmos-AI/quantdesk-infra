@@ -3,16 +3,15 @@
 One page for the whole: what tells the owner that something is wrong, what lets an agent look, and what stays in the
 owner's hands. The details are in the pages it links to.
 
-**State on 24 December 2026.** The two alerts may go on the host today, before the first armed paper session, by the
-owner's hand. The host report comes with them switched off, and nobody has scheduled the daily check: both wait until that
-session is over. What is really there: `systemctl list-timers 'qd-*'` on the host shows `qd-clone-turnup.timer` or not.
+**State on 28 December 2026.** The two alerts are on the host. The host report is there in its first version, switched off;
+its status-only version is not installed yet. The daily check stays off. What is really there: `systemctl list-timers 'qd-*'` on the host shows `qd-clone-turnup.timer` or not.
 
 ```mermaid
 flowchart LR
   subgraph host["The server"]
     turnup["Turn-up check<br/>is the bot there, did it finish?"]
     failure["Failure alert<br/>a job ended badly"]
-    report["Host report<br/>every 10 minutes, read only"]
+    report["Host report<br/>four times a day, the status screen"]
   end
   phone["The owner's phone"]
   hc["Dead-man check<br/>outside the server"]

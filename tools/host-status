@@ -18,9 +18,15 @@ import subprocess
 import sys
 
 BUCKET = re.compile(r"[a-z0-9][a-z0-9_-]{1,61}[a-z0-9]")
+SYDNEY = r" \([A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} \d{4} \d\d:\d\d Sydney\)"
 TIME = r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"
-HEAD = re.compile(rf"QuantDesk host status report\nmade: {TIME} \([^\n]*\)\nSTALE from: {TIME} \([^\n]*\)\n", re.ASCII)
+HEAD = re.compile(rf"QuantDesk host status report\nmade: {TIME}{SYDNEY}\nSTALE from: {TIME}{SYDNEY}\n", re.ASCII)
+UTC = dt.timezone.utc  # noqa: UP017 - runs on the Python 3.9 of macOS too
 LONGEST = dt.timedelta(hours=16)  # from 18:30 to 09:00, with the hour of a clock change and some room
+
+
+def moment(text: str) -> dt.datetime:
+    return dt.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
 
 
 def gcloud(*args: str) -> str:
@@ -30,10 +36,12 @@ def gcloud(*args: str) -> str:
 
 
 def verdict(name: str, text: str, now: dt.datetime) -> str:
+    if re.fullmatch(r"[\n -~]*", text) is None:
+        return "NOT CHECKED: the newest report holds characters that no report has"
     m = HEAD.match(text)
     if m is None:
         return "NOT CHECKED: the newest object is not a host status report"
-    made, stale = (dt.datetime.fromisoformat(t) for t in m.groups())
+    made, stale = (moment(t) for t in m.groups())
     if not name.endswith(f"/{made:%Y-%m-%dT%H%M%SZ}.txt") or not made < stale <= made + LONGEST:
         return "NOT CHECKED: the report's times do not fit together"
     if made > now + dt.timedelta(minutes=2):
@@ -57,8 +65,8 @@ def main() -> int:
             print("NOT CHECKED: there is no report")
             return 2
         text = gcloud("cat", found[-1])
-        said = verdict(found[-1], text, dt.datetime.now(dt.UTC))
-    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        said = verdict(found[-1], text, dt.datetime.now(UTC))
+    except Exception as e:  # a crash would end with 1, which here means STALE
         print(f"NOT CHECKED: {e.__class__.__name__}")
         return 2
     if said.startswith("NOT CHECKED"):

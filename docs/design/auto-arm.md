@@ -68,7 +68,7 @@ without seeing them first. "One reading" below means nobody confirmed it a secon
 | Trap 6 | corrected | an arming runs for 6.2 hours or more; the ceiling on the host is not known |
 | Trap 7 | struck | the arming always ends at 16:00 New York; no calendar is read on the arm path |
 | Trap 8 | corrected | the hash of the figures is a tripwire and no secret |
-| Trap 9 | kept | the host report stays off |
+| Trap 9 | kept | the host report stays off (the full one; the owner asked on 28 December for the status screen alone: [host-report.md](../runbooks/host-report.md)) |
 | Trap 10 | kept | three limits, not two; not changed this weekend |
 | Section 8 | corrected | the full run: 129 changes, 64 not caught |
 | Section 9, items 3 and 5 | corrected, narrowed | only 24 Dec, through the replay, if the owner fetches the files; one drill widened |

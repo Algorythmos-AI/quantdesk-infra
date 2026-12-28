@@ -28,7 +28,7 @@ armed:        no
 deploy window: outside (Mon-Fri 04:00-20:00 America/New_York): deploys allowed
 kill:         ROOT state 1
 kill:         options_clone UNREADABLE (counts as state 1)
-kill clears:  ROOT.cleared-2026-01-02T031500Z,ROOT.cleared-2026-01-03T031500Z (in @/control-audit)
+kill clears:  ROOT.cleared-2026-01-02T031500+0000,ROOT.cleared-2026-01-03T031500+0000 (in @/control-audit)
 
 == failed units
 qd-backup.service loaded failed failed QuantDesk: the nightly backup
@@ -220,6 +220,7 @@ def test_no_example_of_an_open_leak_leaves_on_any_line(
     rep: ModuleType, monkeypatch: pytest.MonkeyPatch, leak: str
 ) -> None:
     """On a line of its own, before, after and inside each line of the screen: refused, or cut out."""
+    assert sends(rep, monkeypatch, screen(rep))[0] == 0, "the clean screen goes, or a refusal below proves nothing"
     lines = screen(rep).removesuffix("\n").split("\n")
     tried = 0
     for n, line in enumerate(lines):
@@ -254,7 +255,8 @@ def test_a_kill_file_s_name_does_not_leave(rep: ModuleType, monkeypatch: pytest.
         "UNREADABLE: qd-status: exit 1\n" + SCREEN,
         SCREEN.partition("== timers")[0],
         SCREEN.partition("== disk")[0] + "== timers\n" + SCREEN.partition("== timers\n")[2],
-        SCREEN.replace("none           none           jobs only\n", "none           none           jobs only\n" * 2),
+        re.sub(r"(?m)^(gap-hunter .*\n)", r"\1\1", SCREEN),
+        re.sub(r"(?m)^(armed: .*\n)", r"\1\1", SCREEN),
         re.sub(r"(?m)^execution +0a.*\n", "", SCREEN),
         re.sub(r"(?m)^postgres .*\n", "", SCREEN),
         re.sub(r"(?m)^armed: .*\n", "", SCREEN),
@@ -353,7 +355,9 @@ def test_every_deploy_record_of_the_helpers_is_known(rep: ModuleType, monkeypatc
     subjects = set(re.findall(r"qd_window_gate ([a-z][a-z-]*) \|\|", text)) | {"api"}
     assert {"units", "base"} <= subjects
     pairs = set(re.findall(r'qd_record (?:"[^"]*"|[a-z]+) ([a-z-]+) ([a-z-]+)', text))
-    assert {("deploy", "ok"), ("rollback", "ok"), ("start", "failed"), ("deploy", "failed")} <= pairs and len(pairs) > 15
+    assert {("deploy", "ok"), ("rollback", "ok"), ("start", "failed"), ("deploy", "failed")} <= pairs and len(
+        pairs
+    ) > 15
     rows = [f"{w}  {a}  {b}" for w in subjects for a, b in pairs | {("deploy", "aborted"), ("rollback", "aborted")}]
     rows += [f"{w}  window-override  BROKER_API_CHANGE" for w in subjects]
     for row in rows:
@@ -374,9 +378,7 @@ def test_the_real_status_command_speaks_only_known_lines(rep: ModuleType, tmp_pa
     root = rep.ROOT
     for d in ("control", "control-audit", "infra/compose", "deploy", "releases"):
         (root / d).mkdir(parents=True, exist_ok=True)
-    (root / "control/ROOT").write_text('{"type":"kill","state":2}')
     (root / "control/zzz_other").write_text("{}")
-    (root / "control-audit/ROOT.cleared-2026-01-02T031500Z").write_text("")
     lib = (ROOT / "bin" / "qd-lib.sh").read_text()
     log = re.search(
         r'QD_DEPLOY_LOG="?\$\{QD_DEPLOY_LOG:-\$QD_ROOT/([\w/-]+)\}|QD_DEPLOY_LOG="\$QD_ROOT/([\w/-]+)"', lib
@@ -402,9 +404,13 @@ def test_the_real_status_command_speaks_only_known_lines(rep: ModuleType, tmp_pa
         "STUB_FAILED_UNITS": "qd-anchor.service loaded failed failed QuantDesk: anchor",
         "PATH": f"{tmp_path}:{ROOT / 'tests/stubs'}:{os.environ['PATH']}",
     }
+    for word in ("2", "clear", "2"):  # the real command names the file of a cleared kill
+        k = subprocess.run([str(ROOT / "bin/qd-kill"), word], env=env, capture_output=True, text=True, check=False)
+        assert k.returncode == 0, k.stderr
     p = subprocess.run([str(ROOT / "bin/qd-status"), "--no-tape"], env=env, capture_output=True, text=True, check=False)
     made = re.match(r"== QuantDesk host status \((.*)Z\)", p.stdout)
     assert made is not None, p.stdout + p.stderr
+    assert "kill clears:  ROOT.cleared-" in p.stdout
     said = p.stdout + "\n0 timers listed.\n"  # the double prints the table's head alone
     out = rep.known(said, dt.datetime.fromisoformat(made[1] + "+00:00"))
     assert "kill:         (another engine) UNREADABLE" in out and "zzz_other" not in out
@@ -426,7 +432,12 @@ def test_the_timer_and_the_report_have_the_same_four_times(rep: ModuleType) -> N
     lines = re.findall(r"(?m)^OnCalendar=(.*)$", timer)
     assert lines == [f"*-*-* {t}:00 Australia/Sydney" for t in DUE]
     assert [f"{t:%H:%M}" for t in rep.DUE] == DUE
-    assert "Persistent=true" not in timer  # a report made late would look like one made on time
+    rules = [
+        x
+        for x in timer.partition("[Timer]\n")[2].partition("\n\n")[0].split("\n")
+        if x[:3] not in ("# B", "# w", "OnC")
+    ]
+    assert rules == ["AccuracySec=1s", "Unit=qd-report.service"]  # no other trigger, and a missed time is not made up
 
 
 @pytest.mark.parametrize(
@@ -538,6 +549,34 @@ def test_a_report_the_reader_cannot_trust_is_not_checked(reader: ModuleType, tex
     assert reader.verdict(NAME, text, now).startswith("NOT CHECKED:")
 
 
+def test_the_reader_wants_the_name_and_the_time_to_fit(reader: ModuleType) -> None:
+    now = dt.datetime(2026, 1, 5, 22, 1, tzinfo=dt.UTC)
+    other = NAME.replace("220004Z", "220005Z")
+    assert reader.verdict(NAME, REPORT, now).startswith("CURRENT:")
+    assert reader.verdict(other, REPORT, now).startswith("NOT CHECKED:")
+
+
+def test_the_reader_never_ends_on_a_crash(tmp_path: Path) -> None:
+    """A crash of Python ends with 1, which here means STALE."""
+    p = read(tmp_path, "\\xff\\n", "test-reports")
+    assert p.returncode == 2 and p.stdout == "NOT CHECKED: UnicodeDecodeError\n" and "Traceback" not in p.stderr
+
+
+def test_the_old_version_s_switch_is_not_this_one_s(rep: ModuleType) -> None:
+    """The first version, with its open leaks, is on the host and starts with /etc/quantdesk/report-bucket."""
+    for f in ("bin/qd-report", "systemd/qd-report.service", "docs/runbooks/host-report.md"):
+        text = (ROOT / f).read_text()
+        assert "/etc/quantdesk/status-report-bucket" in text and "tee /etc/quantdesk/report-bucket" not in text
+    assert load(ROOT / "bin/qd-report", "q").SWITCH == Path("/etc/quantdesk/status-report-bucket")
+
+
+@pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="no system Python")
+def test_the_reader_runs_on_an_old_python(tmp_path: Path) -> None:
+    """macOS brings 3.9."""
+    p = read(tmp_path, NAME + "\\n", "test-reports", FIRST="/usr/bin/python3")
+    assert p.returncode == 1 and p.stdout.startswith("STALE: ")
+
+
 GCLOUD = """#!/usr/bin/env bash
 printf '%s|%s\\n' "$CLOUDSDK_ACTIVE_CONFIG_NAME" "$*" >> "$LOG"
 case "$*" in
@@ -553,8 +592,9 @@ def read(tmp_path: Path, listed: str, *args: str, **more: str) -> subprocess.Com
     (tmp_path / "body").write_text(REPORT)
     env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "LOG": str(tmp_path / "log"), "LISTED": listed}
     env |= {"BODY": str(tmp_path / "body"), "CLOUDSDK_ACTIVE_CONFIG_NAME": "somebody-else", **more}
+    first = [more["FIRST"]] if "FIRST" in more else []
     return subprocess.run(
-        [str(ROOT / "tools/host-status"), *args], capture_output=True, text=True, env=env, check=False
+        [*first, str(ROOT / "tools/host-status"), *args], capture_output=True, text=True, env=env, check=False
     )
 
 

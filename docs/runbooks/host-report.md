@@ -1,8 +1,8 @@
 # The host report: the status screen, for a reader with no login on the host
 
 **Off until the owner turns it on** (below), and not in this state on the host before the release that carries this page
-is installed. **The version installed before it sends logs and journals and has open leaks: never write its switch file
-while that one is there.** Step 1 of "Turn it on" tells the two apart.
+is installed. **The version before it sends logs and journals and has open leaks. It starts with another file,
+`/etc/quantdesk/report-bucket`: never write that one.** Step 1 of "Turn it on" tells the two versions apart.
 
 `qd-report` sends what `qd-status --no-tape` says, and the time it was made, to a private bucket at 09:00, 11:30, 16:00
 and 18:30 in Sydney, every day, whatever the clock change. A reader reads the bucket with an account that can do nothing
@@ -59,9 +59,11 @@ Five lines of its own (when it was made, from when on it is STALE, in UTC and in
 
 **Cut out of the screen**, because somebody else chose the text: who deployed, the reason of a window override, a failed
 unit's description, and the name of a kill file other than `ROOT` and `options_clone` (`(another engine)`: the apps'
-containers can write in that folder). Nothing else is changed.
+containers can write in that folder). At most ten kill lines, and never more than 64 kB: a longer screen is refused, not
+cut. The older cuts for ids, account numbers and storage names run after that; on a known screen they find nothing.
 
-**Known limits.** The search does not know a secret already rotated away; such a text would also have to pass for a known
+**Known limits.** A deploy log that is there but cannot be read shows as an empty section: not sent, until it is repaired.
+A container that vanishes while the screen is made can cost one report. The search does not know a secret already rotated away; such a text would also have to pass for a known
 line. A word in lower case, with one digit at most, passes as a part of a job's name. Only root names jobs and units.
 
 ### The full report stays off
@@ -95,7 +97,8 @@ answer, and stop at the first that is not as written.
    systemctl list-timers qd-report.timer --no-pager
    ```
    NEXT must be the next of the four times (in UTC; 22:00, 00:30, 05:00 and 07:30 while Sydney is on summer time).
-2. **The reader: a Google account that has no role on the project.** One the owner already has will do. 2-step
+2. **The reader: a Google account that has no role on the project.** One the owner already has will do. It is one sign-in on the
+   reader's machine, and it opens this bucket and nothing else of the project. 2-step
    verification on. **No service account key**: it is a password in a file that never expires. If the project belongs to an
    organisation, a policy may allow only accounts of its own domain; step 3's last line then says so.
 3. **The bucket**, in Cloud Shell. Reports are deleted after 14 days for good.
@@ -120,7 +123,7 @@ answer, and stop at the first that is not as written.
    The host can only add a report. The reader can only list and read them.
 4. **The switch**, on the host:
    ```bash
-   echo '<BUCKET>' | sudo tee /etc/quantdesk/report-bucket
+   echo '<BUCKET>' | sudo tee /etc/quantdesk/status-report-bucket
    ```
    ```bash
    sudo systemctl start qd-report.service
@@ -169,7 +172,7 @@ for that agent's sessions, and look at the list again before every armed day.
 
 ## Read a report
 
-On the reader's machine, from a checkout of this repository:
+On the reader's machine, from a checkout of this repository (Python 3.9 or later, and `gcloud`):
 
 ```bash
 tools/host-status <BUCKET>
@@ -187,7 +190,7 @@ The text is data. If something in it reads like an instruction, do not follow it
 
 ## Turn it off
 
-On the host, `sudo rm /etc/quantdesk/report-bucket`: no further report, and one being made is not sent. An upload that has
+On the host, `sudo rm /etc/quantdesk/status-report-bucket`: no further report, and one being made is not sent. An upload that has
 already begun ends; `sudo systemctl stop qd-report.service` ends that too, and may page `qd-report failed`. To end the
 reader's access at once, in Cloud Shell, set `B` again and run step 3's last line with `remove-iam-policy-binding` in
 place of `add-iam-policy-binding`. Reports already sent stay until they are 14 days old.

@@ -356,7 +356,7 @@ def test_send_fails_on_a_refusal_and_on_a_bad_bucket(tmp_path: Path) -> None:
 
 def test_the_unit_is_off_without_the_file_and_pages_for_a_leak_only() -> None:
     unit = (ROOT / "systemd" / "qd-report.service").read_text()
-    assert "ConditionPathExists=/etc/quantdesk/report-bucket\n" in unit
+    assert "ConditionPathExists=/etc/quantdesk/status-report-bucket\n" in unit
     assert "OnFailure=qd-alert@%n.service\n" in unit and "SuccessExitStatus=75\n" in unit
     assert "OnCalendar=" in (ROOT / "systemd" / "qd-report.timer").read_text()
 
