@@ -207,9 +207,10 @@ def test_a_line_that_is_not_known_stops_the_report_and_is_not_printed(
 
 
 # The examples of the full report's open leaks (F1 to F4 of the runbook), and a few more of the same kinds.
-LEAKS = """2026-01-05T09:00$9,999.00|Bearer abcd1234efgh|balance $9,999|token=abcd1234|$-9999|$.75
+LEAK_TEXT = """2026-01-05T09:00$9,999.00|Bearer abcd1234efgh|balance $9,999|token=abcd1234|$-9999|$.75
 9,999.00 USD|USD 9,999|Bearer=abcd1234|bearer: abcd1234|2001:db8::1|USD9999|10-0-0-1|10:0:0:1|192.0.2.7|ZZZQ
-x-api-key: abcd1234|https://user:pass@example.com/|somebody@example.com|DU1234567|999999""".replace("\n", "|").split("|")
+x-api-key: abcd1234|https://user:pass@example.com/|somebody@example.com|DU1234567|999999"""
+LEAKS = LEAK_TEXT.replace("\n", "|").split("|")
 
 
 @pytest.mark.parametrize("leak", LEAKS)
