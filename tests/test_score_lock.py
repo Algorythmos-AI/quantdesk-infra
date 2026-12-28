@@ -350,6 +350,24 @@ def test_an_approval_that_does_not_name_the_night_and_the_result_is_refused(w: W
     assert r.rc == 2 and not (w.srv / APPROVALS).exists() and not log(w), r.out
 
 
+@pytest.mark.parametrize(
+    ("night", "sessions", "why"),
+    [
+        ("2026-12-25", SESSIONS, "has no session on 2026-12-25"),
+        ("2026-12-29", ["2026-12-23", "2026-12-24", "2026-12-29"], "to 4 days ahead"),
+        ("2026-12-28", SESSIONS, ""),
+    ],
+)
+def test_only_a_session_at_most_four_days_ahead_can_be_approved(
+    w: World, night: str, sessions: list[str], why: str
+) -> None:
+    """On the 24th, with every session before the night scored, so that nothing else refuses it."""
+    w.score(LAST, "fail")
+    w.env["STUB_CURL_ANSWER"] = calendar_answer("2026-12-24", sessions)
+    r = approve(w, night, LAST, "fail", at="12:00:00", day="2026-12-24")
+    assert (r.rc == 0, record(w, night).exists()) == (why == "", why == "") and why in r.out, r.out
+
+
 @pytest.mark.parametrize("case", ["pass", "not-scored", "never-scored", "unreadable", "no-calendar"])
 def test_nothing_to_approve_or_nothing_to_name_is_refused(w: World, case: str) -> None:
     env = {}
