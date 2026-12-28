@@ -1,8 +1,10 @@
 # The daily check: an agent reads the host report twice a day
 
-**State on 24 December 2026: not scheduled. Nothing to do here before the host report is on.**
+**Do not schedule it.** It needs the full host report, every 10 minutes, with logs and journals. That report is off, and
+the host can only send the status screen, four times a day ([host-report.md](host-report.md)). What follows is kept for
+the day the full report comes back.
 
-**Needs the host report on** ([host-report.md](host-report.md)), and the owner to schedule it. It reads the newest report
+**Needs the full host report on**, and the owner to schedule it. It reads the newest report
 at 09:28 and 17:08 New York and tells the owner only what is wrong.
 
 **It is not the safety net.** It runs on the owner's Mac, which can be asleep, offline or signed out, and then says

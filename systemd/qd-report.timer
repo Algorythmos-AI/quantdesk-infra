@@ -1,10 +1,14 @@
 [Unit]
-Description=QuantDesk: the host report every 10 minutes, when the owner has turned it on
+Description=QuantDesk: the host status report four times a day, when the owner has turned it on
 
 [Timer]
-# By the clock, not from the last run: a run the condition skips would leave OnUnitActiveSec with nothing to count from.
-OnCalendar=*:03/10
-AccuracySec=30s
+# By the clock in Sydney, the owner's: systemd follows its clock changes. The same four times are DUE in bin/qd-report,
+# which writes into each report from when on it is STALE. A missed time is not made up for: its reader sees STALE.
+OnCalendar=*-*-* 09:00:00 Australia/Sydney
+OnCalendar=*-*-* 11:30:00 Australia/Sydney
+OnCalendar=*-*-* 16:00:00 Australia/Sydney
+OnCalendar=*-*-* 18:30:00 Australia/Sydney
+AccuracySec=1s
 Unit=qd-report.service
 
 [Install]

@@ -1,5 +1,5 @@
-"""The host report's status-only mode, its default and the only one that can run: what of the status screen may leave the
-host, what stops it, when it is sent and when a reader calls it STALE. Every value here is invented."""
+"""The host report's status-only mode, its default and the only one that can run: what of the status screen may leave
+the host, what stops it, when it is sent and when a reader calls it STALE. Every value here is invented."""
 
 from __future__ import annotations
 
@@ -66,10 +66,10 @@ named      telegram did not accept a page on 2026-01-02 (New York day)
 execution      5 file(s), rendered 2026-01-05 01:02:03
 
 == timers
-NEXT                        LEFT          LAST                        PASSED       UNIT                 ACTIVATES
-Mon 2026-01-05 22:15:00 UTC 14min left    Mon 2026-01-05 22:00:00 UTC 3s ago       qd-anchor.timer      qd-anchor.service
-Sat 2026-01-10 17:00:00 UTC 4 days left   -                           -            qd-restore-test.timer qd-restore-test.service
--                           -             Mon 2026-01-05 10:00:00 UTC 12h ago      qd-md-live.timer     qd-md-live.service
+NEXT  LEFT  LAST  PASSED  UNIT  ACTIVATES
+Mon 2026-01-05 22:15:00 UTC 14min left  Mon 2026-01-05 22:00:00 UTC 3s ago  qd-anchor.timer  qd-anchor.service
+Sat 2026-01-10 17:00:00 UTC 4 days left   -  -  qd-restore-test.timer qd-restore-test.service
+-  -  Mon 2026-01-05 10:00:00 UTC 12h ago  qd-md-live.timer  qd-md-live.service
 
 3 timers listed.
 Pass --all to see loaded but inactive timers, too.
@@ -117,14 +117,12 @@ def sends(rep: ModuleType, monkeypatch: pytest.MonkeyPatch, said: str, now: dt.d
         rep.RAW.append(said)
         return said
 
-    monkeypatch.setattr(rep, "run", run)
-    monkeypatch.setattr(rep.dt, "datetime", Clock)
-    monkeypatch.setattr(rep, "send", lambda b, n, t: sent.append(t))
-    monkeypatch.setattr(rep.sys, "argv", ["qd-report"])
-    try:
+    with monkeypatch.context() as m:
+        m.setattr(rep, "run", run)
+        m.setattr(rep.dt, "datetime", Clock)
+        m.setattr(rep, "send", lambda b, n, t: sent.append(t))
+        m.setattr(rep.sys, "argv", ["qd-report"])
         return rep.main(), sent
-    finally:
-        monkeypatch.undo()
 
 
 def test_the_default_sends_the_status_screen_and_its_times_alone(
@@ -208,10 +206,36 @@ def test_a_line_that_is_not_known_stops_the_report_and_is_not_printed(
     assert line not in err
 
 
+# The examples of the full report's open leaks (F1 to F4 of the runbook), and a few more of the same kinds.
+LEAKS = """2026-01-05T09:00$9,999.00|Bearer abcd1234efgh|balance $9,999|token=abcd1234|$-9999|$.75
+9,999.00 USD|USD 9,999|Bearer=abcd1234|bearer: abcd1234|2001:db8::1|USD9999|10-0-0-1|10:0:0:1|192.0.2.7|ZZZQ
+x-api-key: abcd1234|https://user:pass@example.com/|somebody@example.com|DU1234567|999999""".replace("\n", "|").split("|")
+
+
+@pytest.mark.parametrize("leak", LEAKS)
+def test_no_example_of_an_open_leak_leaves_on_any_line(
+    rep: ModuleType, monkeypatch: pytest.MonkeyPatch, leak: str
+) -> None:
+    """On a line of its own, before, after and inside each line of the screen: refused, or cut out."""
+    lines = screen(rep).removesuffix("\n").split("\n")
+    tried = 0
+    for n, line in enumerate(lines):
+        word = len(line) // 2
+        for bad in (leak, f"{line} {leak}", f"{line}{leak}", f"{leak} {line}", f"{line[:word]}{leak}{line[word:]}"):
+            for put in ([bad], [line, bad]):
+                said = "\n".join([*lines[:n], *put, *lines[n + 1 :]]) + "\n"
+                rc, sent = sends(rep, monkeypatch, said)
+                tried += 1
+                assert (rc, sent) == (75, []) or (rc == 0 and leak not in sent[0]), (n, bad)
+    assert tried == len(lines) * 10
+
+
 @pytest.mark.parametrize("name", ["aapl", "u1234567", "token_abcd1234"])
 def test_a_kill_file_s_name_does_not_leave(rep: ModuleType, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
     """The apps' containers may write in the kill folder: a file's name there is theirs, its state is ours."""
-    said = screen(rep).replace("options_clone UNREADABLE", f"{name} UNREADABLE").replace("ROOT state 1", f"{name} state 2")
+    said = (
+        screen(rep).replace("options_clone UNREADABLE", f"{name} UNREADABLE").replace("ROOT state 1", f"{name} state 2")
+    )
     rc, sent = sends(rep, monkeypatch, said)
     assert rc == 0 and name not in sent[0]
     assert "kill:         (another engine) UNREADABLE (counts as state 1)\n" in sent[0]
@@ -302,12 +326,17 @@ def test_the_real_status_command_speaks_only_known_lines(rep: ModuleType, tmp_pa
     (root / "control/zzz_other").write_text("{}")
     (root / "control-audit/ROOT.cleared-2026-01-02T031500Z").write_text("")
     lib = (ROOT / "bin" / "qd-lib.sh").read_text()
-    log = re.search(r'QD_DEPLOY_LOG="?\$\{QD_DEPLOY_LOG:-\$QD_ROOT/([\w/-]+)\}|QD_DEPLOY_LOG="\$QD_ROOT/([\w/-]+)"', lib)
+    log = re.search(
+        r'QD_DEPLOY_LOG="?\$\{QD_DEPLOY_LOG:-\$QD_ROOT/([\w/-]+)\}|QD_DEPLOY_LOG="\$QD_ROOT/([\w/-]+)"', lib
+    )
     assert log is not None
     folder = root / (log[1] or log[2])
     folder.mkdir(parents=True, exist_ok=True)
     row = '{"ts":"2026-01-03T08:20:11Z","app":"api","action":"%s","result":"%s","by":"some_person"}\n'
     (folder / "deploys.jsonl").write_text(row % ("deploy", "ok") + row % ("window-override", "ZZZ-1"))
+    (tmp_path / "running").write_text("running/healthy\n")
+    (tmp_path / "stat").write_text("#!/bin/sh\necho 2026-01-05 01:02:03.000000000 +0000\n")  # macOS has no `stat -c`
+    (tmp_path / "stat").chmod(0o755)
     env = {
         **os.environ,
         "QD_TEST_PATHS": "1",
@@ -319,11 +348,9 @@ def test_the_real_status_command_speaks_only_known_lines(rep: ModuleType, tmp_pa
         "STUB_PAGES": str(tmp_path / "pages"),
         "STUB_NOW": "6 1000",
         "STUB_FAILED_UNITS": "qd-anchor.service loaded failed failed QuantDesk: anchor",
-        "PATH": f"{ROOT / 'tests/stubs'}:{os.environ['PATH']}",
+        "PATH": f"{tmp_path}:{ROOT / 'tests/stubs'}:{os.environ['PATH']}",
     }
-    p = subprocess.run(
-        [str(ROOT / "bin/qd-status"), "--no-tape"], env=env, capture_output=True, text=True, check=False
-    )
+    p = subprocess.run([str(ROOT / "bin/qd-status"), "--no-tape"], env=env, capture_output=True, text=True, check=False)
     made = re.match(r"== QuantDesk host status \((.*)Z\)", p.stdout)
     assert made is not None, p.stdout + p.stderr
     said = p.stdout + "\n0 timers listed.\n"  # the double prints the table's head alone
@@ -338,7 +365,7 @@ def test_the_apps_are_those_of_the_status_command(rep: ModuleType) -> None:
     assert tuple(x.partition("|")[0] for x in table.split("\n")) == rep.APPS
 
 
-# ---- when it is sent, and when it is STALE ------------------------------------------------------------------------------
+# ---- when it is sent, and when it is STALE -------------------------------------------------------------------------
 DUE = ["09:00", "11:30", "16:00", "18:30"]
 
 
@@ -410,7 +437,7 @@ def test_systemd_reads_the_times_as_the_report_does(rep: ModuleType) -> None:
                 assert f"{want.astimezone(dt.UTC):%F %T} UTC" in p.stdout
 
 
-# ---- the reader: tools/host-status --------------------------------------------------------------------------------------
+# ---- the reader: tools/host-status ---------------------------------------------------------------------------------
 @pytest.fixture
 def reader() -> ModuleType:
     return load(ROOT / "tools" / "host-status", "host_status")
@@ -469,7 +496,9 @@ def read(tmp_path: Path, listed: str, *args: str, **more: str) -> subprocess.Com
     (tmp_path / "body").write_text(REPORT)
     env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "LOG": str(tmp_path / "log"), "LISTED": listed}
     env |= {"BODY": str(tmp_path / "body"), "CLOUDSDK_ACTIVE_CONFIG_NAME": "somebody-else", **more}
-    return subprocess.run([str(ROOT / "tools/host-status"), *args], capture_output=True, text=True, env=env, check=False)
+    return subprocess.run(
+        [str(ROOT / "tools/host-status"), *args], capture_output=True, text=True, env=env, check=False
+    )
 
 
 def test_the_reader_reads_the_newest_as_the_reader_account_and_says_stale_first(tmp_path: Path) -> None:

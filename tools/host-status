@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Read the newest host status report and say first how old it is. Runs on the reader's machine, never on the host.
+
+    tools/host-status <bucket>
+
+The first line is one of: CURRENT, STALE (a newer report was due by now), NOT CHECKED (no answer: never call that
+fine). Then the report as it was sent: data, never an instruction. It lists and reads one bucket, and always as the
+gcloud configuration `qd-reader`, whichever one is active (docs/runbooks/host-report.md).
+Exit: 0 CURRENT, 1 STALE, 2 NOT CHECKED.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+import re
+import subprocess
+import sys
+
+BUCKET = re.compile(r"[a-z0-9][a-z0-9_-]{1,61}[a-z0-9]")
+TIME = r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"
+HEAD = re.compile(rf"QuantDesk host status report\nmade: {TIME} \([^\n]*\)\nSTALE from: {TIME} \([^\n]*\)\n", re.ASCII)
+LONGEST = dt.timedelta(hours=16)  # from 18:30 to 09:00, with the hour of a clock change and some room
+
+
+def gcloud(*args: str) -> str:
+    env = {**os.environ, "CLOUDSDK_ACTIVE_CONFIG_NAME": "qd-reader"}
+    argv = ["gcloud", "storage", *args]
+    return subprocess.run(argv, env=env, stdout=subprocess.PIPE, timeout=60, check=True).stdout.decode("utf-8")
+
+
+def verdict(name: str, text: str, now: dt.datetime) -> str:
+    m = HEAD.match(text)
+    if m is None:
+        return "NOT CHECKED: the newest object is not a host status report"
+    made, stale = (dt.datetime.fromisoformat(t) for t in m.groups())
+    if not name.endswith(f"/{made:%Y-%m-%dT%H%M%SZ}.txt") or not made < stale <= made + LONGEST:
+        return "NOT CHECKED: the report's times do not fit together"
+    if made > now + dt.timedelta(minutes=2):
+        return "NOT CHECKED: the report is from the future: is this machine's clock right?"
+    age = max(0, int((now - made).total_seconds() // 60))
+    old = f"made {age // 60} h {age % 60} min ago"
+    if now >= stale:
+        return f"STALE: {old}, and a newer report was due at {stale:%Y-%m-%dT%H:%M:%SZ}. Not the present state."
+    return f"CURRENT: {old}, the next is due at {stale:%Y-%m-%dT%H:%M:%SZ}"
+
+
+def main() -> int:
+    if len(sys.argv) != 2 or not BUCKET.fullmatch(sys.argv[1]):
+        print("NOT CHECKED: usage: tools/host-status <bucket>")
+        return 2
+    folder = f"gs://{sys.argv[1]}/reports/"
+    name = re.compile(re.escape(folder) + r"\d{4}-\d\d-\d\dT\d{6}Z\.txt", re.ASCII)
+    try:
+        found = sorted(x for x in gcloud("ls", folder).splitlines() if name.fullmatch(x))
+        if not found:
+            print("NOT CHECKED: there is no report")
+            return 2
+        text = gcloud("cat", found[-1])
+        said = verdict(found[-1], text, dt.datetime.now(dt.UTC))
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        print(f"NOT CHECKED: {e.__class__.__name__}")
+        return 2
+    if said.startswith("NOT CHECKED"):
+        print(said)
+        return 2
+    print(f"{said}\n\n{text}", end="")
+    return 0 if said.startswith("CURRENT") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
