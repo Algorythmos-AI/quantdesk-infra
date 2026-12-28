@@ -4,7 +4,8 @@ One page for the whole: what tells the owner that something is wrong, what lets 
 owner's hands. The details are in the pages it links to.
 
 **State on 28 December 2026.** The two alerts are on the host. The host report is there in its first version, switched off;
-its status-only version is not installed yet. The daily check stays off. What is really there: `systemctl list-timers 'qd-*'` on the host shows `qd-clone-turnup.timer` or not.
+its status-only version is not installed yet. The daily check stays off. What is
+really there: `systemctl list-timers 'qd-*'` on the host shows `qd-clone-turnup.timer` or not.
 
 ```mermaid
 flowchart LR

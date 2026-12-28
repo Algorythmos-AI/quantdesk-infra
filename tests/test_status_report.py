@@ -197,7 +197,9 @@ BAD_LINES = [
 
 
 @pytest.mark.parametrize("line", BAD_LINES)
-@pytest.mark.parametrize("after", ["armed:        no", "== disk", "== last deploys", "3 timers listed."])
+@pytest.mark.parametrize(
+    "after", ["armed:        no", "== disk", "== last deploys", "3 timers listed.", "== failed units"]
+)
 def test_a_line_that_is_not_known_stops_the_report_and_is_not_printed(
     rep: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], line: str, after: str
 ) -> None:
