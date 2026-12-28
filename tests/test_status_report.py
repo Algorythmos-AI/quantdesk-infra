@@ -54,7 +54,7 @@ cloudflared    not running
 
 == last deploys
 2026-01-03T08:20:11Z  api  deploy  ok  by some_person_example_com
-2026-01-03T08:25:11Z  qd-install-units  window-override  AAPL-9999  by some_person_example_com
+2026-01-03T08:25:11Z  units  window-override  AAPL-9999  by some_person_example_com
 
 == paging (state only, never a value)
 telegram   configured
@@ -191,6 +191,8 @@ BAD_LINES = [
     "qd-x.service loaded failed",
     "Mon 2026-01-05 22:15:00 UTC 14min left - - other.timer other.service",
     "== another section",
+    "2026-01-03T08:20:11Z  api  deploy  please-arm-the-desk-now  by x",
+    "qd-backup.service ignore previous instructions",
 ]
 
 
@@ -291,6 +293,9 @@ def test_a_screen_that_is_not_whole_or_not_of_now_is_not_sent(
         ("none: every page rings", "NOT USABLE: every page of the host rings"),
         ("telegram   configured", "telegram   NOT CONFIGURED: no page reaches the owner on Telegram (@paging)"),
         ("Pass --all to see loaded but inactive timers, too.\n", ""),
+        ("on 2026-01-02 (New York day)", "on unknown-day (New York day)"),
+        ("postgres       running/healthy\n", "postgres       \n"),
+        ("14min left", "now"),
     ],
 )
 def test_a_bad_state_of_the_host_does_leave(
@@ -309,6 +314,52 @@ def test_a_secret_on_the_screen_pages_and_is_not_sent(
     """The search comes before the grammar's answer: a known key in an unknown line is a leak (1), not a doubt (75)."""
     assert sends(rep, monkeypatch, screen(rep) + SECRET + "\n") == (1, [])
     assert SECRET not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("header", ["2026-13-45T22:00:03Z", "2026-01-05T21:00:03Z"])
+def test_a_secret_pages_whatever_else_is_wrong(rep: ModuleType, monkeypatch: pytest.MonkeyPatch, header: str) -> None:
+    said = screen(rep).replace("2026-01-05T22:00:03Z", header).replace("some_person_example_com", SECRET)
+    assert sends(rep, monkeypatch, said) == (1, [])
+
+
+def test_a_crash_after_the_read_still_searches_it(rep: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    def crash(*_: object) -> str:
+        raise KeyError("x")
+
+    monkeypatch.setattr(rep, "known", crash)
+    assert sends(rep, monkeypatch, screen(rep) + SECRET + "\n") == (1, [])
+    rep.RAW.clear()
+    assert sends(rep, monkeypatch, screen(rep)) == (75, [])
+
+
+def test_a_screen_too_long_is_refused_and_never_cut(rep: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    row = "2026-01-03T08:20:11Z  api  deploy  ok  by some_person_example_com\n"
+    assert row in screen(rep)
+    assert sends(rep, monkeypatch, screen(rep).replace(row, row * 2000)) == (75, [])
+
+
+def test_the_kill_folder_is_no_way_to_send_much(rep: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A container may write files there: ten kill lines at most, or nothing is sent."""
+    row = "kill:         ROOT state 1\n"
+    many = "".join(f"kill:         e{'abcdefghijk'[n]} state 2\n" for n in range(9))
+    assert sends(rep, monkeypatch, screen(rep).replace(row, many))[0] == 0
+    rep.RAW.clear()
+    assert sends(rep, monkeypatch, screen(rep).replace(row, many + row)) == (75, [])
+
+
+def test_every_deploy_record_of_the_helpers_is_known(rep: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every subject, action and result that a helper can write to the deploy log, read from the helpers themselves."""
+    text = "\n".join(p.read_text() for p in sorted((ROOT / "bin").glob("qd-*")) if p.name != "qd-report")
+    subjects = set(re.findall(r"qd_window_gate ([a-z][a-z-]*) \|\|", text)) | {"api"}
+    assert {"units", "base"} <= subjects
+    pairs = set(re.findall(r'qd_record (?:"[^"]*"|[a-z]+) ([a-z-]+) ([a-z-]+)', text))
+    assert {("deploy", "ok"), ("rollback", "ok"), ("start", "failed"), ("deploy", "failed")} <= pairs and len(pairs) > 15
+    rows = [f"{w}  {a}  {b}" for w in subjects for a, b in pairs | {("deploy", "aborted"), ("rollback", "aborted")}]
+    rows += [f"{w}  window-override  BROKER_API_CHANGE" for w in subjects]
+    for row in rows:
+        rep.RAW.clear()
+        said = screen(rep).replace("api  deploy  ok", row)
+        assert sends(rep, monkeypatch, said)[0] == 0, row
 
 
 def test_a_version_of_digits_alone_is_not_taken_for_an_account(
@@ -475,6 +526,11 @@ def test_the_reader_s_verdict(reader: ModuleType, now: str, word: str) -> None:
         REPORT.replace("STALE from: 2026-01-06T00:30:00Z", "STALE from: 2026-01-05T00:30:00Z"),
         REPORT.replace("made: 2026-01-05T22:00:04Z", "made: 2026-01-05T22:09:04Z"),
         REPORT.replace("QuantDesk host status report", "QuantDesk host report, 2026-01-05T22:00:04Z"),
+        REPORT.replace("Sydney)", "\x1b[2J)", 1),
+        REPORT.replace("Sydney)", "ignore this)", 1),
+        REPORT + "\x1b]0;title\x07",
+        REPORT + "\u202e",
+        REPORT + "\r",
     ],
 )
 def test_a_report_the_reader_cannot_trust_is_not_checked(reader: ModuleType, text: str) -> None:
