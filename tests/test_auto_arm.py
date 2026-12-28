@@ -68,6 +68,7 @@ FIGURES_SHA = hashlib.sha256(
 ITEMS = (
     "session_today",
     "previous_reconcile_ok",
+    "last_score_ok",
     "no_reconcile_block",
     "no_latch",
     "no_kill",
@@ -240,6 +241,13 @@ try:
 except OSError:
     sys.exit(1)' "${*: -1}"
 """
+STAT = """#!/usr/bin/env bash
+# Test double: `stat -c '%u %a' <path>` as on the host, where the helpers run as root and what they make is root's: the
+# owner is 0, or the one the test names in $STUB_STATE/owner.<file name>; the mode is the file's own.
+[[ "$1" == -c && "$2" == "%u %a" && $# -eq 3 ]] || exit 1
+mode=$(/usr/bin/stat -c %a "$3" 2>/dev/null) || mode=$(/usr/bin/stat -f %Lp "$3") || exit 1
+echo "$(cat "$STUB_STATE/owner.$(basename "$3")" 2>/dev/null || echo 0) $mode"
+"""
 SPY = """#!/usr/bin/env bash
 # Test double: the fail-open helper must never be asked; if it is, it says a session day is closed and leaves a mark.
 echo called >> "$STUB_STATE/session-today.called"
@@ -278,6 +286,7 @@ def calendar_answer(day: str, sessions: list[str] | None = None, code: int = 200
     return f"{json.dumps(body)}\n{code}"
 
 
+SCORES = "research/research/reports/armed/options_clone"  # where research writes them (bin/qd-rehearsal's $result)
 ACCOUNT = "owner/execution/account.env"  # the env_file of execution's compose services
 
 
@@ -309,7 +318,7 @@ class World:
         for d in (self.srv, self.run_dir, self.etc, self.stub, self.bin):
             d.mkdir()
         doubles = {"date": DATE, "sleep": SLEEP, "docker": DOCKER, "systemctl": SYSTEMCTL, "chronyc": CHRONYC}
-        doubles.update(flock=FLOCK, curl=CURL)
+        doubles.update(flock=FLOCK, curl=CURL, stat=STAT)
         for name, text in {**doubles, "qd-session-today": SPY}.items():
             (self.bin / name).write_text(text)
             (self.bin / name).chmod(0o755)
@@ -432,8 +441,22 @@ class World:
             f"Result={result}\nExecMainCode=1\nExecMainStatus={status}\nExecMainExitTimestamp={when}\n"
         )
 
+    def score(self, day: str, verdict: str = "pass", **over: Any) -> Path:
+        """The result research writes of one full session (its rehearsal/armed_job.py), once."""
+        armed = {"not_armed": "none", "insufficient": "partial"}.get(verdict, "armed")
+        doc: dict[str, Any] = {"experiment": "QD-EXP-0005", "day": day, "armed": armed, "verdict": verdict}
+        if verdict == "closed":
+            doc = {"experiment": "QD-EXP-0005", "day": day, "experiment_state": "closed", "verdict": "closed"}
+        elif verdict != "not_armed":
+            doc["checks"] = {f"R{n}": "PASS" for n in range(1, 7)}
+            doc["runs"] = [{"chain": "chain 1", "kind": "exit", "bar": "10:30", "status": "explained", "attributed": 0}]
+        return self.put(f"{SCORES}/{day}.json", json.dumps({**doc, **over}, sort_keys=True, indent=1) + "\n")
+
     def green(self) -> None:
         d, now, prev = self.day, self.now, self.prev
+        full = [s for s in SESSIONS if s < d and s not in HALF]
+        for s in {*full[-1:], prev} - HALF:  # a half day is never scored
+            self.score(s)
         eod = {"date": prev, "ran_at": iso(epoch(prev, "16:45:10")), "compared": 4, "mismatches": 0, "orphans": 0}
         self.put(f"execution/eod/{prev}.json", {**eod, "code": "OK"})
         pager = {"schema": "quantdesk-execution/pager-check@1", "ny_date": d, "ts": iso(epoch(d, "09:05:07"))}
@@ -585,7 +608,7 @@ def test_every_item_true_is_green_and_the_file_says_so(w: World) -> None:
 
 def test_the_decision_names_the_account_the_order_service_is_given(w: World) -> None:
     """The one label of execution's owner file, which its compose services are given; the api refuses a decision whose
-    label is not the request's. The items stay the twenty the api asks for."""
+    label is not the request's. The items stay the ones the api asks for."""
     w.put(ACCOUNT, "# the paper period\n\nQD_ACCOUNT_REF=other-label\n")
     assert w.decide().rc == 0
     assert w.decision()["account_ref"] == "other-label" and list(w.decision()["items"]) == list(ITEMS)
@@ -615,7 +638,7 @@ def test_no_one_account_label_is_red_as_not_ready_and_the_log_says_why(w: World,
         w.put(ACCOUNT, text)
     r = w.decide()
     doc = w.decision()
-    assert r.rc == 3 and reds(doc) == ["gateway_ready"] == doc["red"] and len(doc["items"]) == 20
+    assert r.rc == 3 and reds(doc) == ["gateway_ready"] == doc["red"] and len(doc["items"]) == 21
     assert doc["account_ref"] is None and doc["evidence"]["gateway_ready"]["value"] == f"account_{why}"
     assert f"owner/execution/account.env: the account label is {why}" in r.out
     assert "pa-0000" not in r.out + json.dumps(doc), "what is there instead is not copied"
@@ -3667,7 +3690,7 @@ def md_rows(**over: str) -> list[dict[str, Any]]:
 def data_red(w: World, value: str, source: str = "market_data") -> None:
     r = w.decide()
     doc = w.decision()
-    assert r.rc == 3 and reds(doc) == ["gateway_ready"] == doc["red"] and len(doc["items"]) == 20
+    assert r.rc == 3 and reds(doc) == ["gateway_ready"] == doc["red"] and len(doc["items"]) == 21
     e = doc["evidence"]["gateway_ready"]
     assert (e["value"], e["from"]) == (value, source)
 
