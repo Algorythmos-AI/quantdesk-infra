@@ -46,7 +46,7 @@ vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), box);
 try { vm.runInContext("mailNewestReport()", box); } catch (e) { out.error = String(e.message); }
 console.log(JSON.stringify(out));
 """
-PROPS = {"BUCKET": "test-reports", "TO": "somebody@example.com", "WORD": "heron"}
+PROPS = {"BUCKET": "test-reports", "TO": "somebody@example.com", "WORD": "Heron7Lantern2"}
 
 
 def names(*n: str) -> list[Any]:
@@ -75,7 +75,11 @@ def test_the_newest_report_is_mailed_whole_and_once(tmp_path: Path) -> None:
     got = run(tmp_path, list=names(NAME, "reports/2026-01-05T073004Z.txt"))
     assert got["error"] is None
     assert got["mails"] == [
-        {"to": "somebody@example.com", "subject": "QuantDesk host status 2026-01-05T21:50:04Z heron", "body": REPORT}
+        {
+            "to": "somebody@example.com",
+            "subject": "QuantDesk host status 2026-01-05T21:50:04Z Heron7Lantern2",
+            "body": REPORT,
+        }
     ]
     assert got["props"]["LAST"] == NAME
     again = run(tmp_path, props=got["props"])
@@ -97,6 +101,18 @@ def test_it_only_reads_that_one_bucket(tmp_path: Path) -> None:
         {"media": [200, REPORT.replace("QuantDesk host status report", "QuantDesk host report")]},
         {"media": [200, REPORT.replace("STALE from: 2026", "STALE from: soon 2026")]},
         {"media": [200, REPORT.replace("21:50:04Z (", "21:50:05Z (")]},
+        {"media": [200, REPORT.replace("STALE from: 2026", "STALE from: 2099")]},
+        {"media": [200, REPORT.replace("2026-01-06T00:30:00Z", "2026-99-99T99:99:99Z")]},
+        {"media": [200, REPORT.replace("2026-01-06T00:30:00Z", "2026-01-05T21:50:04Z")]},
+        {
+            "list": names("reports/2026-99-99T999999Z.txt"),
+            "media": [200, REPORT.replace("2026-01-05T21:50:04Z", "2026-99-99T99:99:99Z")],
+        },
+        {
+            "list": names("reports/2020-01-05T215004Z.txt"),
+            "media": [200, REPORT.replace("made: 2026", "made: 2020")],
+        },
+        {"props": {**PROPS, "WORD": "heron"}},
         {"media": [200, REPORT + "\u202e"]},
         {"media": [200, REPORT + "\x1b[2J"]},
         {"media": [200, REPORT + "x" * 64_000]},
@@ -139,4 +155,5 @@ def test_the_rights_are_the_three_it_needs() -> None:
         "https://www.googleapis.com/auth/script.external_request",
         "https://www.googleapis.com/auth/script.send_mail",
     ]
+    assert manifest["urlFetchWhitelist"] == ["https://storage.googleapis.com/storage/v1/b/"]
     assert "webapp" not in manifest and "executionApi" not in manifest
