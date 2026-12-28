@@ -426,7 +426,7 @@ def test_the_apps_are_those_of_the_status_command(rep: ModuleType) -> None:
 
 
 # ---- when it is sent, and when it is STALE -------------------------------------------------------------------------
-DUE = ["09:00", "11:30", "16:00", "18:30"]
+DUE = ["08:50", "11:30", "16:00", "18:30"]
 
 
 def test_the_timer_and_the_report_have_the_same_four_times(rep: ModuleType) -> None:
@@ -445,11 +445,13 @@ def test_the_timer_and_the_report_have_the_same_four_times(rep: ModuleType) -> N
 @pytest.mark.parametrize(
     ("made", "due"),
     [
+        ("2026-01-06 08:50", "2026-01-06 11:30"),
+        ("2026-01-06 08:49", "2026-01-06 08:50"),
         ("2026-01-06 09:00", "2026-01-06 11:30"),
         ("2026-01-06 11:30", "2026-01-06 16:00"),
         ("2026-01-06 16:00", "2026-01-06 18:30"),
-        ("2026-01-06 18:30", "2026-01-07 09:00"),
-        ("2026-01-06 03:12", "2026-01-06 09:00"),
+        ("2026-01-06 18:30", "2026-01-07 08:50"),
+        ("2026-01-06 03:12", "2026-01-06 08:50"),
         ("2026-01-06 10:59", "2026-01-06 11:30"),
     ],
 )
@@ -476,9 +478,9 @@ def test_a_clock_change_moves_no_due_time(rep: ModuleType) -> None:
     for day in days:
         eve = dt.datetime.combine(day - dt.timedelta(1), dt.time(18, 30), SYDNEY)
         due = rep.next_due(eve.astimezone(dt.UTC))
-        assert due.astimezone(SYDNEY).strftime("%F %H:%M") == f"{day} 09:00"
+        assert due.astimezone(SYDNEY).strftime("%F %H:%M") == f"{day} 08:50"
         assert (due - eve.astimezone(dt.UTC)).total_seconds() / 3600 in (13.5, 15.5)
-        for a, b in (("09:00", "11:30"), ("11:30", "16:00"), ("16:00", "18:30")):
+        for a, b in (("08:50", "11:30"), ("11:30", "16:00"), ("16:00", "18:30")):
             at = dt.datetime.combine(day, dt.time.fromisoformat(a), SYDNEY).astimezone(dt.UTC)
             assert rep.next_due(at).astimezone(SYDNEY).strftime("%F %H:%M") == f"{day} {b}"
 
