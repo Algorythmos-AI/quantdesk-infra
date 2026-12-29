@@ -235,6 +235,73 @@ def test_a_result_that_changes_while_it_is_judged_is_red(w: World) -> None:
     assert (got["ok"], got["value"]) == (False, "unreadable")
 
 
+def _arm(day: str = "2026-12-24", at: str = "09:48:10", until: str = "13:00:00", **over: Any) -> dict[str, Any]:
+    rec = {"schema": "quantdesk/control@1", "type": "arm", "account_ref": "paper-main", "env": "paper"}
+    return {**rec, "issued_at": iso(epoch(day, at)), "expires_at": iso(epoch(day, until)), **over}
+
+
+HALF_DAY: dict[str, tuple[Any, str]] = {
+    "armed-that-morning": (lambda w: w.exec_journal(_arm()), "half_day_armed"),
+    "armed-the-day-before-and-into-it": (
+        lambda w: w.exec_journal(_arm("2026-12-23", expires_at=iso(epoch("2026-12-24", "10:00:00")))),
+        "half_day_armed",
+    ),
+    "armed-with-no-time-to-read": (lambda w: w.exec_journal(_arm(issued_at=None)), "half_day_armed"),
+    "armed-with-no-end-to-read": (lambda w: w.exec_journal(_arm(expires_at="soon")), "half_day_armed"),
+    "no-journal": (lambda w: w.exec_journal().unlink(), "unreadable"),
+    "an-empty-journal": (lambda w: w.exec_journal().write_text(""), "unreadable"),
+    "a-journal-begun-that-day": (
+        lambda w: w.exec_journal().write_text(json.dumps({"ts": iso(epoch("2026-12-24", "09:00:00"))}) + "\n"),
+        "unreadable",
+    ),
+    "a-line-that-is-no-json": (lambda w: _torn(w, "{\n{}\n"), "unreadable"),
+    "a-torn-end": (lambda w: _torn(w, '{"schema": "quantdesk/con'), "unreadable"),
+    "a-link": (lambda w: _journal_link(w), "unreadable"),
+}
+
+
+def _torn(w: World, more: str) -> None:
+    with w.exec_journal().open("a") as f:
+        f.write(more)
+
+
+def _journal_link(w: World) -> None:
+    p = w.exec_journal()
+    p.symlink_to(p.rename(w.tmp / "journal"))
+
+
+@pytest.mark.parametrize("case", HALF_DAY)
+def test_a_half_day_that_was_armed_or_may_have_been_is_never_walked_past(w: World, case: str) -> None:
+    """The 23rd passed. The 24th, a half day, is never scored: nobody judged what an arming of it did."""
+    change, value = HALF_DAY[case]
+    change(w)
+    got = looked(w)
+    assert (got["ok"], got["value"], got["of"]) == (False, value, "2026-12-24")
+    for word in ("pass", "fail", value):
+        assert approve(w, DAY, "2026-12-24", word).rc == 2 and not record(w).exists(), "there is no result to name"
+
+
+@pytest.mark.parametrize("day", ["2026-12-22", "2026-12-28"])
+def test_an_arming_of_another_day_says_nothing_of_the_half_day(w: World, day: str) -> None:
+    w.exec_journal(_arm(day, until="16:00:00"))
+    assert looked(w)["ok"] is True
+
+
+def test_an_armed_half_day_is_told_in_plain_words(w: World) -> None:
+    w.exec_journal(_arm())
+    assert f"{DAY}: a half day that was armed has no score. Details" in w.night().telegram[0]
+
+
+@pytest.mark.parametrize("day", ["2026-12-27", "2026-12-25"])
+@pytest.mark.parametrize("verdict", ["pass", "not_armed", "fail"])
+def test_a_result_of_a_day_with_no_session_is_red_and_hides_nothing(w: World, day: str, verdict: str) -> None:
+    """A Sunday and a holiday: research writes none there, so nobody knows what this file is."""
+    w.score(LAST, "fail")
+    w.score(day, verdict)
+    got = looked(w)
+    assert (got["ok"], got["value"], got["of"]) == (False, "unreadable", day)
+
+
 def test_a_result_under_a_day_the_calendar_calls_no_full_session_is_judged_all_the_same(w: World) -> None:
     w.score("2026-12-24", "fail")
     assert looked(w)["of"] == "2026-12-24"

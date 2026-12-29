@@ -452,6 +452,12 @@ class World:
             doc["runs"] = [{"chain": "chain 1", "kind": "exit", "bar": "10:30", "status": "explained", "attributed": 0}]
         return self.put(f"{SCORES}/{day}.json", json.dumps({**doc, **over}, sort_keys=True, indent=1) + "\n")
 
+    def exec_journal(self, *rows: dict[str, Any]) -> Path:
+        """Execution's journal, begun long before the days the calendar shows, with no arming but those given."""
+        lease = {"schema": "quantdesk/control@1", "type": "lease", "account_ref": "paper-main", "holder": "execution"}
+        first = {**lease, "token": 1, "expires_at": "2026-11-02T14:31:00+00:00", "ts": "2026-11-02T14:30:00+00:00"}
+        return self.put("execution/journal/execution.jsonl", "".join(json.dumps(x) + "\n" for x in (first, *rows)))
+
     def green(self) -> None:
         d, now, prev = self.day, self.now, self.prev
         full = [s for s in SESSIONS if s < d and s not in HALF]
@@ -460,6 +466,7 @@ class World:
         eod = {"date": prev, "ran_at": iso(epoch(prev, "16:45:10")), "compared": 4, "mismatches": 0, "orphans": 0}
         self.put(f"execution/eod/{prev}.json", {**eod, "code": "OK"})
         pager = {"schema": "quantdesk-execution/pager-check@1", "ny_date": d, "ts": iso(epoch(d, "09:05:07"))}
+        self.exec_journal()
         self.put("execution/pager-check.json", {**pager, "channels": {"pushover": "accepted", "telegram": "accepted"}})
         self.health()
         self.market_data()
