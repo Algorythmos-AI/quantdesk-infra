@@ -970,10 +970,10 @@ qd_api_step_down() {
 # ---- the night's automatic arming (qd-arm-decide, qd-auto-arm) ----------------------------------------------------
 # The decision's items, in the order they are written. Green is every one of them true, exactly; an item that was not
 # measured is red. One list for the step that writes the decision and the unit that reads it back.
-QD_ARM_ITEMS="session_today previous_reconcile_ok no_reconcile_block no_latch no_kill no_off_file not_suspended pager_passed_today gateway_ready reconcile_clean bot_running arm_window_check_passed pipeline_check_passed account_flat no_working_order figures_match images_approved deploy_lock_free disk_ok clock_ok"
+QD_ARM_ITEMS="session_today previous_reconcile_ok last_score_ok no_reconcile_block no_latch no_kill no_off_file not_suspended pager_passed_today gateway_ready reconcile_clean bot_running arm_window_check_passed pipeline_check_passed account_flat no_working_order figures_match images_approved deploy_lock_free disk_ok clock_ok"
 # Every code the api, core and the order service can refuse an arming with; tests/fixtures/arm-codes.json says where each
 # comes from. Only these are ever shown or stored: a symbol or an account number has the shape of a code too.
-QD_ARM_CODES="ACCOUNT_DENYLISTED ACCOUNT_IS_PAPER ACCOUNT_MISMATCH ACCOUNT_NOT_PAPER ACCOUNT_POLICY_INVALID ACCOUNT_POLICY_UNREADABLE ACCOUNT_REF_NOT_ALLOWED ACCOUNT_UNREADABLE AHEAD_OF_CLOCK ALREADY_ARMED ALREADY_ATTEMPTED ARM_AFTER_1630_ET ARM_EXPIRED ARM_INVALID ARM_NOT_SAME_NY_DAY ARM_NOT_STARTED ARM_REFUSED ARM_TAKE_REPORT_FAILED ARM_TAKE_REPORT_REFUSED ARM_TOO_LONG ARM_ZERO_LIMIT ATTEMPT_AHEAD ATTEMPT_UNREADABLE AUDIT_BROKEN AUDIT_UNAVAILABLE AUTO_ACTOR_UNKNOWN AUTO_ENV_NOT_ALLOWED AUTO_FIGURES_DIFFER AUTO_FIRST_NIGHT_ONE_ENTRY AUTO_ISSUED_BEFORE_STOP AUTO_ISSUED_BEFORE_YES AUTO_MARK_UNREADABLE AUTO_MARK_UNWRITABLE AUTO_NIGHT_NOT_CLEAN AUTO_NIGHT_UNREADABLE AUTO_NIGHT_UNWRITABLE AUTO_NOT_GRANTED AUTO_NOT_PAPER AUTO_NOT_SERVING AUTO_NOT_TODAY AUTO_NOT_WIRED AUTO_PAST_DEADLINE AUTO_RESTART AUTO_SECOND_TODAY AUTO_STATE_UNREADABLE AUTO_SUSPENDED AUTO_SUSPEND_UNWRITTEN AUTO_TAKE_UNREPORTED AUTO_UNCONFIRMED AUTO_UNREADABLE AUTO_WINDOW BAD_DATE BAD_RANGE BUDGET_ABOVE_CEILING CALENDAR_NOT_COVERED CALENDAR_UNAVAILABLE CLOCK_NAIVE CLOCK_SKEW CONTRACT_MISMATCH DECISION_ACCOUNT_DIFFERS DECISION_FIGURES_DIFFER DECISION_NOT_TODAY DECISION_RED DECISION_SESSION_DIFFERS DECISION_STALE DISARMED DUPLICATE_ENGINE ENTITLEMENT_LOST ENV_MISMATCH EXPIRES_IN_PAST FALLBACK_JOURNAL_MISSING FIGURES_CHANGED GRANT_INVALID GRANT_REFUSED GRANT_STOPPED GROSS_ABOVE_CEILING INTERNAL INVALID JOURNAL_FAILURE JOURNAL_UNREADABLE KEYS_UNAVAILABLE KEY_SCOPE KILL KILL_CLEAR_FAILED KILL_CLEAR_REFUSED KILL_IN_FORCE KILL_NOT_LOWER KILL_SINCE_GRANT KILL_SINCE_ISSUE KILL_SINCE_LAST_POLL KILL_UNREADABLE KILL_WOULD_LOWER KILL_WRITE_FAILED LATCH LEASE_NOT_HELD LIVE_FLAG_INVALID MACHINE_KEY_REFUSED MARKET_DATA_UNREACHABLE NIGHT_NOT_ENDED NIGHT_UNREADABLE NOT_ARMED NOT_FLAT NOT_SEEN_TO_ITS_END NOT_TAKEN_BY_DEADLINE NO_DECISION NO_GRANT NO_READINESS NO_SESSION_TODAY NO_SNAPSHOT OWNER OWNER_DISARMED PAGE_LOSS_NOT_KNOWN PAGE_LOST PER_DAY_LOSS_ABOVE_CEILING PER_TRADE_LOSS_ABOVE_CEILING PER_WEEK_LOSS_ABOVE_CEILING POSITIONS_ABOVE_CEILING POSITIONS_UNREADABLE PROTECT_MISSING READINESS_INVALID RECONCILE_MISMATCH RECONCILE_NOT_CLEAN RECORD_INVALID SCOPES_UNAVAILABLE SETTINGS_CHANGED STEP_UP_INVALID STEP_UP_LOCKED STEP_UP_MISSING STEP_UP_REFUSED STEP_UP_REUSED STEP_UP_SPENT STEP_UP_UNAVAILABLE STOP_NOT_BEFORE_EXIT STOP_SINCE_REQUEST SUSPENDED TAKE_REFUSED TOO_LARGE TOTAL_BUDGET_ABOVE_CEILING UNAUTHORIZED UNKNOWN_ACCOUNT_REF UNKNOWN_ENGINE UPSTREAM_SHAPE"
+QD_ARM_CODES="ACCOUNT_DENYLISTED ACCOUNT_IS_PAPER ACCOUNT_MISMATCH ACCOUNT_NOT_PAPER ACCOUNT_POLICY_INVALID ACCOUNT_POLICY_UNREADABLE ACCOUNT_REF_NOT_ALLOWED ACCOUNT_UNREADABLE AHEAD_OF_CLOCK ALREADY_ARMED ALREADY_ATTEMPTED ARM_AFTER_1630_ET ARM_EXPIRED ARM_INVALID ARM_NOT_SAME_NY_DAY ARM_NOT_STARTED ARM_REFUSED ARM_TAKE_REPORT_FAILED ARM_TAKE_REPORT_REFUSED ARM_TOO_LONG ARM_ZERO_LIMIT ATTEMPT_AHEAD ATTEMPT_UNREADABLE AUDIT_BROKEN AUDIT_UNAVAILABLE AUTO_ACTOR_UNKNOWN AUTO_ENV_NOT_ALLOWED AUTO_FIGURES_DIFFER AUTO_FIRST_NIGHT_ONE_ENTRY AUTO_ISSUED_BEFORE_STOP AUTO_ISSUED_BEFORE_YES AUTO_MARK_UNREADABLE AUTO_MARK_UNWRITABLE AUTO_NIGHT_NOT_CLEAN AUTO_NIGHT_UNREADABLE AUTO_NIGHT_UNWRITABLE AUTO_NOT_GRANTED AUTO_NOT_PAPER AUTO_NOT_SERVING AUTO_NOT_TODAY AUTO_NOT_WIRED AUTO_PAST_DEADLINE AUTO_RESTART AUTO_SECOND_TODAY AUTO_STATE_UNREADABLE AUTO_SUSPENDED AUTO_SUSPEND_UNWRITTEN AUTO_TAKE_UNREPORTED AUTO_UNCONFIRMED AUTO_UNREADABLE AUTO_WINDOW BAD_DATE BAD_RANGE BUDGET_ABOVE_CEILING CALENDAR_NOT_COVERED CALENDAR_UNAVAILABLE CLOCK_NAIVE CLOCK_SKEW CONTRACT_MISMATCH DECISION_ACCOUNT_DIFFERS DECISION_FIGURES_DIFFER DECISION_NOT_TODAY DECISION_RED DECISION_SESSION_DIFFERS DECISION_STALE DISARMED DUPLICATE_ENGINE ENTITLEMENT_LOST ENV_MISMATCH EXPIRES_IN_PAST FALLBACK_JOURNAL_MISSING FIGURES_CHANGED GRANT_INVALID GRANT_REFUSED GRANT_STOPPED GROSS_ABOVE_CEILING INTERNAL INVALID JOURNAL_FAILURE JOURNAL_UNREADABLE KEYS_UNAVAILABLE KEY_SCOPE KILL KILL_CHANGED KILL_CLEAR_FAILED KILL_CLEAR_REFUSED KILL_IN_FORCE KILL_NOT_LOWER KILL_NOT_NAMED KILL_SINCE_GRANT KILL_SINCE_ISSUE KILL_SINCE_LAST_POLL KILL_UNREADABLE KILL_WOULD_LOWER KILL_WRITE_FAILED LATCH LEASE_NOT_HELD LIVE_FLAG_INVALID MACHINE_KEY_REFUSED MARKET_DATA_UNREACHABLE NIGHT_NOT_ENDED NIGHT_UNREADABLE NOT_ARMED NOT_FLAT NOT_SEEN_TO_ITS_END NOT_TAKEN_BY_DEADLINE NO_DECISION NO_GRANT NO_READINESS NO_SESSION_TODAY NO_SNAPSHOT OWNER OWNER_DISARMED PAGE_LOSS_NOT_KNOWN PAGE_LOST PER_DAY_LOSS_ABOVE_CEILING PER_TRADE_LOSS_ABOVE_CEILING PER_WEEK_LOSS_ABOVE_CEILING POSITIONS_ABOVE_CEILING POSITIONS_UNREADABLE PROTECT_MISSING READINESS_INVALID RECONCILE_MISMATCH RECONCILE_NOT_CLEAN RECORD_INVALID RESULT_UNKNOWN SCOPES_UNAVAILABLE SETTINGS_CHANGED STEP_UP_INVALID STEP_UP_LOCKED STEP_UP_MISSING STEP_UP_REFUSED STEP_UP_REUSED STEP_UP_SPENT STEP_UP_UNAVAILABLE STOP_NOT_BEFORE_EXIT STOP_SINCE_REQUEST SUSPENDED TAKE_REFUSED TOO_LARGE TOTAL_BUDGET_ABOVE_CEILING UNAUTHORIZED UNKNOWN_ACCOUNT_REF UNKNOWN_ENGINE UPSTREAM_SHAPE"
 QD_ARM_DIR="$QD_ROOT/auto-arm"
 QD_ARM_DECISIONS="$QD_ARM_DIR/decisions"     # root's; 0755 and files 0644: other accounts read it, none writes it
 QD_ARM_STATE="$QD_ARM_DIR/state"             # root's alone (0700): the once-a-night marks. On the data disk, not in
@@ -1050,6 +1050,219 @@ qd_json_one() {
   program='(if length == 1 then .[0] else error("not one document") end) | '"$program"
   if [[ "$file" == - ]]; then TZ=America/New_York timeout -k 2 10 jq -rs "$@" "$program" 2>/dev/null
   else TZ=America/New_York timeout -k 2 10 jq -rs "$@" "$program" "$file" 2>/dev/null; fi
+}
+
+QD_DAY_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+QD_ARM_CALENDAR_URL=http://172.30.0.21:8081/calendar     # market-data's fixed address (compose/qd-market-data.yaml)
+# qd_arm_calendar <day>: prints {"word": closed|half|full|unknown|silent, "close": ..., "prev": ...}. closed, half and full
+# only from a whole, valid answer: the asked range echoed, covers reaching today, every row dated, rows BEFORE today
+# (and after it, for closed: a calendar whose rows stop short of today shows no row today as well). half and full
+# need exactly one row today, with a boolean half_day and a close that is a time with an offset, on today's New York
+# date and not later than 16:00 New York (the api ends the arming at that close and refuses any other); close_at is
+# that close in seconds. 12 s: market-data asks execution
+# for the broker's time first, and gives it 10 s.
+# For closed, half and full also "days", every session of the answer, "full", those that were not half days, and "since",
+# the first day the answer covers: null, all three, when a row does not say which it was.
+qd_arm_calendar() {
+  local day="$1" range from to out
+  range=$(jq -nr --arg d "$day" '$d | strptime("%Y-%m-%d") | mktime | (. - 604800, . + 604800)
+                                 | strftime("%Y-%m-%d")' 2>/dev/null) || { echo '{"word":"unknown"}'; return; }
+  from=$(sed -n 1p <<<"$range"); to=$(sed -n 2p <<<"$range")
+  [[ "$from" =~ $QD_DAY_RE && "$to" =~ $QD_DAY_RE ]] || { echo '{"word":"unknown"}'; return; }
+  out=$(curl -s --max-time 12 -w '\n%{http_code}' "$QD_ARM_CALENDAR_URL?start=$from&end=$to" 2>/dev/null </dev/null) \
+    || { echo '{"word":"silent"}'; return; }
+  [[ "${out##*$'\n'}" == 200 ]] || { echo '{"word":"silent"}'; return; }
+  # shellcheck disable=SC2016  # jq's own variables
+  printf '%s' "${out%$'\n'*}" | qd_json_one - "$QD_JQ_TIME"'
+    def isdate: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+    if type == "object" and .start == $s and .end == $e
+       and (.covers | type) == "object" and (.covers.start | isdate) and (.covers.end | isdate)
+       and .covers.start <= $d and $d <= .covers.end
+       and (.sessions | type) == "array" and all(.sessions[]; type == "object" and (.date | isdate))
+    then .sessions as $all | .covers.start as $since
+      | [.sessions[] | select(.date == $d)] as $today
+      | ([.sessions[] | select(.date < $d) | .date] | max) as $prev
+      | (if $prev == null then {word: "unknown"}
+        elif ($today | length) == 0 then
+          (if any(.sessions[]; .date > $d) then {word: "closed"} else {word: "unknown"} end)
+        elif ($today | length) == 1 and ($today[0].half_day | type) == "boolean" then
+          ($today[0].close | qd_epoch) as $at
+          | if $at != null and ($at | qd_nyday) == $d and ($at | strflocaltime("%H%M%S")) <= "160000"
+            then {word: (if $today[0].half_day then "half" else "full" end), close: $today[0].close, close_at: $at,
+                  prev: $prev}
+            else {word: "unknown"} end
+        else {word: "unknown"} end)
+      | if .word != "unknown" and all($all[]; (.half_day | type) == "boolean")
+        then . + {days: [$all[].date], full: [$all[] | select(.half_day | not) | .date], since: ([$s, $since] | max)}
+        else . end
+    else {word: "unknown"} end' -c --arg d "$day" --arg s "$from" --arg e "$to" || echo '{"word":"unknown"}'
+}
+
+# ---- the score lock: the last armed session's result, and the owner's approval of one night after it.
+# Research writes one result a full session, once (its rehearsal/armed_job.py; the evening's qd-rehearsal runs it), with
+# one of five verdicts. The folder is research's own: a link is refused at every level below $QD_ROOT, never followed.
+QD_ARM_SCORES="$QD_ROOT/research/research/reports/armed/options_clone"
+QD_ARM_SCORE_RECORDS="QD-EXP-0004 QD-EXP-0005"   # the records whose verdicts are known here; another's is not readable
+QD_ARM_SCORE_MAX=1000000                         # bytes; a larger file is not read
+QD_ARM_SCORES_BACK=60                            # results looked through, newest first
+QD_ARM_APPROVALS="$QD_ARM_DIR/approvals"         # root's alone (0700): the owner's records, one a night
+QD_ARM_APPROVAL_DAYS=4                           # an approval is given at most this many days before its night: the longest
+                                                 # stretch from one session to the next
+
+# qd_arm_scores_seen: ok, missing (not made yet) or unreadable, for the folder of the results.
+qd_arm_scores_seen() {
+  local d="$QD_ROOT" part
+  for part in research research reports armed options_clone; do
+    d="$d/$part"
+    [[ ! -L "$d" ]] || { echo unreadable; return 0; }
+    [[ -e "$d" ]] || { echo missing; return 0; }
+    [[ -d "$d" && -r "$d" && -x "$d" ]] || { echo unreadable; return 0; }
+  done
+  echo ok
+}
+
+# qd_arm_score <session>: prints "<pass|fail|insufficient|not_armed|closed> <sha256 of the file>", "missing" or
+# "unreadable". A word of the file is never copied. A verdict counts only in a document that is that session's, of a
+# record known here, and that does not contradict itself: a pass was armed all through, with every check R1 to R6 PASS and
+# nothing unexplained; not_armed had no arming. The bytes that were judged are the bytes that were hashed.
+qd_arm_score() {
+  local f="$QD_ARM_SCORES/$1.json" size was now word
+  if [[ -L "$f" ]]; then echo unreadable; return 0; fi
+  [[ -e "$f" ]] || { echo missing; return 0; }
+  [[ -f "$f" && -r "$f" ]] || { echo unreadable; return 0; }
+  size=$(wc -c < "$f" 2>/dev/null | tr -d ' ') || size=""
+  if [[ ! "$size" =~ ^[0-9]{1,7}$ ]] || (( size > QD_ARM_SCORE_MAX )); then echo unreadable; return 0; fi
+  was=$(timeout -k 2 10 sha256sum < "$f" 2>/dev/null) || was=""
+  # shellcheck disable=SC2016  # jq's own variables
+  word=$(qd_json_one "$f" '
+    ($records | split(" ")) as $known
+    | if type != "object" or .day != $d or (.experiment | IN($known[]) | not) then "unreadable"
+      elif .verdict == "closed" then "closed"
+      elif has("experiment_state") then "unreadable"
+      elif .verdict == "not_armed" and .armed == "none" then "not_armed"
+      elif .verdict == "fail" or .verdict == "insufficient" then .verdict
+      elif .verdict == "pass" and .armed == "armed" and (has("disarm") or has("insufficient") | not)
+           and (.checks | type) == "object" and ([.checks["R1", "R2", "R3", "R4", "R5", "R6"]] | all(. == "PASS"))
+           and (.runs | type) == "array" and all(.runs[]; type == "object" and .status == "explained") then "pass"
+      else "unreadable" end' --arg d "$1" --arg records "$QD_ARM_SCORE_RECORDS") || word=unreadable
+  now=$(timeout -k 2 10 sha256sum < "$f" 2>/dev/null) || now=""
+  was="${was%% *}" now="${now%% *}"
+  [[ "$was" =~ ^[0-9a-f]{64}$ && "$was" == "$now" ]] || word=unreadable
+  case "$word" in
+    pass|fail|insufficient|not_armed|closed) echo "$word $was" ;;
+    *) echo unreadable ;;
+  esac
+}
+
+# qd_arm_half_day <half day>: did an arming of execution's touch that New York day? A half day is never scored, so an
+# armed one has nobody's verdict. Prints quiet, armed or unreadable, from execution's own journal, the authority on it
+# (qd-rehearsal reads the same rows): an `arm` record of any env, from issued_at to expires_at. One whose times cannot be
+# read may be that day's: armed. The whole journal must be whole, and begin before that day. 20 s at most.
+qd_arm_half_day() {
+  local dir="$QD_ROOT/execution/journal" got
+  local f="$dir/execution.jsonl"
+  if [[ -L "$QD_ROOT/execution" || -L "$dir" || -L "$f" || ! -f "$f" || ! -r "$f" ]]; then echo unreadable; return 0; fi
+  # shellcheck disable=SC2016  # jq's own variables
+  got=$(TZ=America/New_York timeout -k 2 20 jq -Rnr --arg d "$1" "$QD_JQ_TIME"'
+    reduce (inputs | (fromjson? // null)) as $r ({n: 0, bad: false, armed: false};
+      .n += 1
+      | if ($r | type) != "object" then .bad = true else . end
+      | if .n == 1 and .bad == false then
+          (($r.ts | qd_epoch) as $t | if $t == null or ($t | qd_nyday) >= $d then .bad = true else . end) else . end
+      | if .bad == false and $r.schema == "quantdesk/control@1" and $r.type == "arm" then
+          ($r.issued_at | qd_epoch) as $from | ($r.expires_at | qd_epoch) as $to
+          | if $from == null or $to == null or (($from | qd_nyday) <= $d and ($to | qd_nyday) >= $d) then .armed = true
+            else . end
+        else . end)
+    | if .n == 0 or .bad then "unreadable" elif .armed then "armed" else "quiet" end' "$f" 2>/dev/null) || got=unreadable
+  case "$got" in quiet|armed) echo "$got" ;; *) echo unreadable ;; esac
+}
+
+# qd_arm_last_score <night> <qd_arm_calendar's answer>: which result that night rests on. Prints "<word> <session, or ->
+# <sha256, or ->":
+#   pass, fail, insufficient, closed   the newest session before the night that is not `not_armed`
+#   not_scored    a full session with no result comes first: nobody knows how it went
+#   half_day_armed  a half day that execution was armed on comes first: it is never scored, so nobody judged it
+#   unreadable    a result that is not whole, or of a day with no session, comes first, or a half day of which execution's
+#                 journal does not say whether it was armed, or the folder or (session "calendar") the calendar cannot be read
+#   too_old       a pass from before the days the calendar covers: whether a session since then has no result cannot be seen
+#   never_scored  no armed session has a result
+# not_armed is walked past: it neither blocks nor clears what is before it. `closed` is not: the closing report stands in
+# the place of that day's one result and is written before the day is looked at, so the session may have been armed. A half
+# day that was not armed is walked past; a result filed under one is judged all the same. Before the days the calendar
+# covers nothing can be checked, and nothing there is green.
+qd_arm_last_score() {
+  local night="$1" since full days found names="" f d got word sha n=0
+  full=$(jq -r --arg n "$night" '.full | if type == "array" then ([.[] | select(. < $n)] | join(" ")) else error("no days") end' \
+    <<<"$2" 2>/dev/null) || { echo "unreadable calendar -"; return 0; }
+  days=$(jq -r --arg n "$night" '[.days[] | select(. < $n)] | join(" ")' <<<"$2" 2>/dev/null) \
+    || { echo "unreadable calendar -"; return 0; }
+  since=$(jq -r '.since // ""' <<<"$2" 2>/dev/null) || since=""
+  [[ "$since" =~ $QD_DAY_RE ]] || { echo "unreadable calendar -"; return 0; }
+  found=$(qd_arm_scores_seen)
+  [[ "$found" != unreadable ]] || { echo "unreadable - -"; return 0; }
+  if [[ "$found" == ok ]]; then
+    for f in "$QD_ARM_SCORES"/*.json; do
+      [[ -e "$f" || -L "$f" ]] || continue
+      d="${f##*/}"; d="${d%.json}"
+      [[ "$d" =~ $QD_DAY_RE && "$d" < "$night" ]] && names+=" $d"
+    done
+  fi
+  [[ -n "$names" ]] || { echo "never_scored - -"; return 0; }
+  # shellcheck disable=SC2086  # dates, one word each
+  while read -r d; do
+    (( ++n <= QD_ARM_SCORES_BACK )) || break
+    if [[ ! "$d" < "$since" && " $days " != *" $d "* ]]; then echo "unreadable $d -"; return 0; fi
+    got=$(qd_arm_score "$d")
+    read -r word sha <<<"$got" || true
+    case "$word" in
+      not_armed) continue ;;
+      missing)
+        [[ " $full " != *" $d "* ]] || { echo "not_scored $d -"; return 0; }
+        case "$(qd_arm_half_day "$d")" in
+          quiet) continue ;;
+          armed) echo "half_day_armed $d -"; return 0 ;;
+          *) echo "unreadable $d -"; return 0 ;;
+        esac ;;
+      pass) [[ ! "$d" < "$since" ]] || word=too_old
+            echo "$word $d $sha"; return 0 ;;
+      fail|insufficient|closed) echo "$word $d $sha"; return 0 ;;
+      *) echo "unreadable $d -"; return 0 ;;
+    esac
+  done < <(printf '%s\n' $days $names | sort -ru)
+  echo "never_scored - -"
+}
+
+# qd_arm_root_only <path>: is it root's, with no right to write for anybody else?
+qd_arm_root_only() {
+  local got
+  got=$(stat -c '%u %a' "$1" 2>/dev/null) || return 1
+  [[ "$got" =~ ^0\ [0-7]*[0-7][0145][0145]$ ]]
+}
+
+# qd_arm_approved <night> <session> <verdict> <sha256>: does the owner's record allow this one night after exactly this
+# result? Prints yes, none (there is no record) or void: a record that is not whole, not root's, of another night, of
+# another result, given ahead of the clock or more than QD_ARM_APPROVAL_DAYS days before the night. Reads QD_NY_EPOCH.
+# It ends by itself: no other night reads it, and that night's one request is all it can lead to.
+qd_arm_approved() {
+  local f="$QD_ARM_APPROVALS/$1.json" got
+  if [[ -L "$QD_ARM_DIR" || -L "$QD_ARM_APPROVALS" || -L "$f" ]]; then echo void; return 0; fi
+  [[ -e "$f" ]] || { echo none; return 0; }
+  if [[ ! -f "$f" ]] || ! qd_arm_root_only "$QD_ARM_APPROVALS" || ! qd_arm_root_only "$f"; then echo void; return 0; fi
+  # shellcheck disable=SC2016  # jq's own variables
+  got=$(qd_json_one "$f" "$QD_JQ_TIME"'
+    def day_number: strptime("%Y-%m-%d") | mktime / 86400;
+    if type == "object" and .schema == "quantdesk-infra/arm-approval@1" and .night == $n and .session == $s
+       and .verdict == $v and .result_sha256 == $h then
+      (.approved_at | qd_epoch) as $t
+      | $t != null and ($t - $now) <= $ahead and (($n | day_number) - ($t | qd_nyday | day_number) | . >= 0 and . <= $days)
+    else false end' --arg n "$1" --arg s "$2" --arg v "$3" --arg h "$4" --argjson now "$QD_NY_EPOCH" \
+    --argjson ahead "$QD_ARM_AHEAD_S" --argjson days "$QD_ARM_APPROVAL_DAYS") || got=false
+  if [[ "$got" == true ]]; then echo yes; else echo void; fi
+}
+# qd_arm_verdict_of <word>: the verdict as it stands in the result file; nothing for a word that names no result.
+qd_arm_verdict_of() {
+  case "$1" in fail|insufficient|closed) echo "$1" ;; pass|too_old) echo pass ;; esac
 }
 
 # ---- the off switches: what stops automatic arming by being there. Read by the decision, and by qd-auto-arm again right

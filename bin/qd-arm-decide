@@ -21,6 +21,11 @@
 #                            after 16:00 New York on that session's own date, or on a later date. The job runs at 16:45
 #                            on every weekday, half days too, so 16:00 holds for them as well. An earlier run says
 #                            nothing about the day: red, `before_close`, whatever its result. Missing is red.
+#   last_score_ok            the score lock: the newest armed session before today has a whole result of research's with the
+#                            verdict `pass`; or the owner approved this one night by name, after exactly that result
+#                            (qd-arm-after-score). `not_armed` is walked past and clears nothing. fail, insufficient,
+#                            closed, no result yet, an armed half day (never scored), unreadable, a pass older than the calendar's week, never scored: red
+#                            (qd_arm_last_score, qd_arm_approved).
 #   no_reconcile_block, no_latch, no_kill, no_off_file
 #                            execution's block file, its loss and standing latches (its own rule: a dated latch ends
 #                            with its day or week, a standing one never, an unreadable one is in force; a file with a
@@ -82,7 +87,6 @@ umask 022
 [[ $# -eq 0 ]] || qd_die "usage: qd-arm-decide"
 [[ "$(id -u)" -eq 0 ]] || qd_die "run as root"
 
-CALENDAR_URL=http://172.30.0.21:8081/calendar     # market-data's fixed address (compose/qd-market-data.yaml)
 EXEC="$QD_ROOT/execution"
 CLONE="$QD_ROOT/options-clone"
 SESSION_UNIT=qd-options-clone-session.service
@@ -93,7 +97,6 @@ CLOCK_LIMIT_S=0.100                               # qd-clock-check's limit
 CLOCK_UPDATE_MAX_S=7200                           # chrony's last measurement of its source may be this old: it goes on
                                                   # saying "Normal" long after its source stopped answering
 CHECK_FROM=091500                                 # an arm-window check of today that ended before this does not count
-DAY_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
 
 undecided() { qd_log "$1: no decision"; exit 5; }
 
@@ -124,44 +127,6 @@ plain() {
   return 0
 }
 
-# calendar <day>: prints {"word": closed|half|full|unknown|silent, "close": ..., "prev": ...}. closed, half and full
-# only from a whole, valid answer: the asked range echoed, covers reaching today, every row dated, rows BEFORE today
-# (and after it, for closed: a calendar whose rows stop short of today shows no row today as well). half and full
-# need exactly one row today, with a boolean half_day and a close that is a time with an offset, on today's New York
-# date and not later than 16:00 New York (the api ends the arming at that close and refuses any other); close_at is
-# that close in seconds. 12 s: market-data asks execution
-# for the broker's time first, and gives it 10 s.
-calendar() {
-  local day="$1" range from to out
-  range=$(jq -nr --arg d "$day" '$d | strptime("%Y-%m-%d") | mktime | (. - 604800, . + 604800)
-                                 | strftime("%Y-%m-%d")' 2>/dev/null) || { echo '{"word":"unknown"}'; return; }
-  from=$(sed -n 1p <<<"$range"); to=$(sed -n 2p <<<"$range")
-  [[ "$from" =~ $DAY_RE && "$to" =~ $DAY_RE ]] || { echo '{"word":"unknown"}'; return; }
-  out=$(curl -s --max-time 12 -w '\n%{http_code}' "$CALENDAR_URL?start=$from&end=$to" 2>/dev/null </dev/null) \
-    || { echo '{"word":"silent"}'; return; }
-  [[ "${out##*$'\n'}" == 200 ]] || { echo '{"word":"silent"}'; return; }
-  # shellcheck disable=SC2016  # jq's own variables
-  printf '%s' "${out%$'\n'*}" | qd_json_one - "$QD_JQ_TIME"'
-    def isdate: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
-    if type == "object" and .start == $s and .end == $e
-       and (.covers | type) == "object" and (.covers.start | isdate) and (.covers.end | isdate)
-       and .covers.start <= $d and $d <= .covers.end
-       and (.sessions | type) == "array" and all(.sessions[]; type == "object" and (.date | isdate))
-    then [.sessions[] | select(.date == $d)] as $today
-      | ([.sessions[] | select(.date < $d) | .date] | max) as $prev
-      | if $prev == null then {word: "unknown"}
-        elif ($today | length) == 0 then
-          (if any(.sessions[]; .date > $d) then {word: "closed"} else {word: "unknown"} end)
-        elif ($today | length) == 1 and ($today[0].half_day | type) == "boolean" then
-          ($today[0].close | qd_epoch) as $at
-          | if $at != null and ($at | qd_nyday) == $d and ($at | strflocaltime("%H%M%S")) <= "160000"
-            then {word: (if $today[0].half_day then "half" else "full" end), close: $today[0].close, close_at: $at,
-                  prev: $prev}
-            else {word: "unknown"} end
-        else {word: "unknown"} end
-    else {word: "unknown"} end' -c --arg d "$day" --arg s "$from" --arg e "$to" || echo '{"word":"unknown"}'
-}
-
 # chrony_ref <chronyc's reference time>: as seconds. chronyc prints it in UTC as "Sat Dec 26 00:52:31 2026" (its own
 # format, "%a %b %d %T %Y"). Fails for anything else.
 chrony_ref() {
@@ -188,7 +153,7 @@ day="$QD_NY_DAY"
 out_file="$QD_ARM_DECISIONS/$day.json"
 rm -f "$out_file" 2>/dev/null || true       # nothing of an earlier run stands while this one measures
 
-cal=$(calendar "$day")
+cal=$(qd_arm_calendar "$day")
 word=$(jq -r '.word // "unknown"' <<<"$cal" 2>/dev/null) || word=unknown
 kind=""; close=""; close_at=""; prev=""
 case "$word" in
@@ -200,7 +165,7 @@ case "$word" in
     prev=$(jq -r '.prev // ""' <<<"$cal" 2>/dev/null) || prev=""
     close=$(jq -r '.close // ""' <<<"$cal" 2>/dev/null) || close=""
     close_at=$(jq -r '.close_at // ""' <<<"$cal" 2>/dev/null) || close_at=""
-    if [[ "$prev" =~ $DAY_RE && "$prev" < "$day" && -n "$close" && "$close_at" =~ ^[0-9]{9,11}$ ]]; then
+    if [[ "$prev" =~ $QD_DAY_RE && "$prev" < "$day" && -n "$close" && "$close_at" =~ ^[0-9]{9,11}$ ]]; then
       kind="$word"     # the item is written below, once the time is read again: a session that is over is red
     else
       kind=""; close=""; close_at=""; prev=""
@@ -256,6 +221,26 @@ else
         *) put previous_reconcile_ok false unreadable "$src" "" "$of" ;;
       esac ;;
   esac
+fi
+
+# ---- the last armed session's score, or the owner's approval of this one night after it
+src="research's result of the last armed session"
+read -r score of sum <<<"$(qd_arm_last_score "$day" "$cal")" || true
+if [[ ! "$of" =~ $QD_DAY_RE ]]; then
+  [[ "$of" == calendar ]] && more='{"from":"calendar"}' || more=""
+  put last_score_ok false "$score" "$src" "" "$more"
+else
+  verdict=$(qd_arm_verdict_of "$score")
+  more=$(jq -nc --arg of "$of" --arg v "$verdict" '{of: $of} + (if $v == "" then {} else {verdict: $v} end)')
+  if [[ "$score" == pass ]]; then put last_score_ok true pass "$src" 0 "$more"
+  elif [[ -z "$verdict" ]]; then put last_score_ok false "$score" "$src" "" "$more"
+  else
+    case "$(qd_arm_approved "$day" "$of" "$verdict" "$sum")" in
+      yes) put last_score_ok true approved "$src, and the owner's approval of this night" 0 "$more" ;;
+      none) put last_score_ok false "$score" "$src" 0 "$more" ;;
+      *) put last_score_ok false "$score" "$src" 0 "$(jq -c '. + {from: "approval_void"}' <<<"$more")" ;;
+    esac
+  fi
 fi
 
 # ---- block, latch, kill, off-file, suspended

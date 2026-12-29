@@ -1,5 +1,8 @@
 # Automatic paper arming and unattended sessions: design and evidence
 
+**The design, with its history. Built, released and installed on 27 December 2026; today's state is in
+[../handover/state-2026-12-28.md](../handover/state-2026-12-28.md).** The notes below keep the state of their own date.
+
 Draft for the owner, Fri 25 Dec 2026. The owner accepted D-035: on 26 December 2026 he had it merged on
 his written instruction, after the design. It takes effect when it reaches `main`. What is built already is said in the
 notes "Code, 26 Dec". Times are New York unless they say Sydney (New York + 16 hours until 13 March 2027). Findings come from code, simulations and
@@ -191,6 +194,11 @@ and price bands, and those alone keep it fresh, so it does not prove stock quote
 only quotes and trades. The 60 s on the report say nothing about the age of its facts: market-data stamps it (`ts`) when
 it is asked, so that limit only catches a wrong clock or a stored copy. The access is probed about every 10 minutes, and
 the calendar may be up to 24 hours old.
+
+**The last armed session passed** (the score lock, 29 Dec, built and not installed): research's result of the newest full
+session that was armed says `pass`, or the owner approved this one night by name after exactly that result
+(`qd-arm-after-score`). Until then the decision never looked at the score, and a night could arm after a `fail`. The rules,
+the words and the install order: [../runbooks/auto-arm.md](../runbooks/auto-arm.md), "After a night that did not pass".
 
 The decision file carries today's session kind and its close, from the calendar, and the account's label. On a closed
 day no decision is written.
