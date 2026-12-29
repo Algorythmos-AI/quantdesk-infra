@@ -2771,12 +2771,21 @@ OWNERS_ASK = {
     "STOP_SINCE_REQUEST": "the owner's own arm, yes or Clear was overtaken by a stop",
     "KILL_CLEAR_REFUSED": "the owner's own Clear was refused",
     "KILL_CLEAR_FAILED": "the owner's own Clear could not be written",
+    "KILL_CHANGED": "another kill is there than the one the owner's own Clear named",
+    "KILL_NOT_NAMED": "the owner's own Clear came from a page too old to name the kill it showed",
     "STEP_UP_SPENT": "second to the two above, or to a stop: the code from the owner's app was used up all the same",
 }
-OWNERS_ASK_USED_IN = {"control.arm", "control._clear_overtaken", "control.kill_clear", "standing.grant"}
-# Where the api makes them, and the one function that may use those places.
+OWNERS_ASK_USED_IN = {
+    "control.arm",
+    "control._clear_overtaken",
+    "control._clear_overtaken_late",  # the same refusal once the code is spent
+    "control.kill_clear",
+    "standing.grant",
+}
+# Where the api makes them, and the functions that may use those places: the owner's own Stop, and the owner's own Clear
+# that was refused because another kill is there (it says which). The test below holds that both serve the owner alone.
 OWNERS_STOP_MADE_IN = {"kill_there", "_disarm_instead", "STILL_THERE"}
-OWNERS_STOP_USED_IN = {"kill"}
+OWNERS_STOP_USED_IN = {"kill", "kill_clear"}
 
 
 def codes_in(root: Path, patterns: tuple[str, ...]) -> set[str]:
