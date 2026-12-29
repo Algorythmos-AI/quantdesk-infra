@@ -472,7 +472,7 @@ if [[ "$mode" == normal ]]; then
 # more than it cost (at the same price the fees make it a loss, as the bot counts it). "no": sold for a cent or more above
 # it, which is more than any fee the bot counts (research checks that against the bot's config). "unknown": all else, or
 # anything missing, of another shape, or not the same in the broker's own order. A trade bought on another day has no word.
-lost_words=$(clean "$exec_journal" | jq -c --arg from "$ny_from" --arg to "$ny_to" "$inday"'
+if ! lost_words=$(clean "$exec_journal" | jq -c --arg from "$ny_from" --arg to "$ny_to" "$inday"'
     select(.schema == "quantdesk/order_event@1" and .engine == "options_clone" and (.event == "fill" or .event == "partial_fill"))
     | (.intent_id | tostring) as $i | (.client_order_id // "" | tostring) as $c
     | (if ($c | startswith($i + "-")) then ($c[($i | length) + 1:] | (match("^([epxf])[0-9]+$").captures[0].string) // null)
@@ -494,10 +494,10 @@ lost_words=$(clean "$exec_journal" | jq -c --arg from "$ny_from" --arg to "$ny_t
          | if ($last | all(.ok) | not) or ($in | length) == 0 or ($in | lots) != ($out | lots) then "unknown"
            else ((($out | worth) - ($in | worth)) / ($in | lots) * 1000000 | round) as $gain
            | if $gain <= 0 then "yes" elif $gain >= 10000 then "no" else "unknown" end end end) as $word
-      | {key: ($on.c + " " + ($on.seq | tostring)), value: $word}) | from_entries' 2>/dev/null) && [[ -n "$lost_words" ]] || {
+      | {key: ($on.c + " " + ($on.seq | tostring)), value: $word}) | from_entries' 2>/dev/null) || [[ -z "$lost_words" ]]; then
   qd_log "whether the day's trades lost could not be read from the order service's fills: staged without that word"
   lost_words='{}'
-}
+fi
 clean "$exec_journal" | jq -c --argjson lost "$lost_words" --arg from "$ny_from" --arg to "$ny_to" "$inday"'
     select(.schema == "quantdesk/order_event@1" and (.ts | inday))
     | {event, seq, intent_id, engine, client_order_id, qty_filled, reason_code, reason_codes, ts,
