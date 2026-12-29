@@ -814,13 +814,13 @@ check "R1-R5: the evidence staged field-filtered, the reconcile block only as pr
              deliveries: {serve: [{code: \"LATCH_UNPROTECTED\", channel: \"pushover\", accepted: true, ts: \"2026-12-21T15:10:02+00:00\", date: \"2026-12-21\"},
                                   {code: \"DISARMED_OWNER\", channel: \"telegram\", accepted: true, ts: \"2026-12-20T15:00:00+00:00\", date: \"2026-12-20\"},
                                   {code: \"LATCH_UNPROTECTED\", channel: \"telegram\", accepted: false, ts: \"2026-12-21T15:10:03+00:00\", date: \"2026-12-21\"}], job: null},
-             journal_chain_ok: false, auto_first_night: null}' \
+             journal_chain_ok: false, auto_first_night: null, auto_night: null}' \
        '$STAGE/execution-evidence.json' >/dev/null && ! grep -rqE 'SYMX|\"b9\"|\"order\"|acct-x|1\.55' '$STAGE' \
     && jq -se 'map(select(.event == \"sent\"))[0] | .order_type == \"limit\" and .broker_status == \"accepted\"' '$STAGE/execution-orders.jsonl' >/dev/null"
 rm -rf "$T"
 setup; run "$LAB" "$D"
 check "R1-R5: none of execution's evidence files there: each null, the block absent, nothing refused" \
-  bash -c "test $rc = 0 && jq -e '. == {eod: null, reconcile_block: false, latch_unprotected: null, pager_check: null, pages: null, deliveries: {serve: null, job: null}, journal_chain_ok: false, auto_first_night: null}' '$STAGE/execution-evidence.json' >/dev/null"
+  bash -c "test $rc = 0 && jq -e '. == {eod: null, reconcile_block: false, latch_unprotected: null, pager_check: null, pages: null, deliveries: {serve: null, job: null}, journal_chain_ok: false, auto_first_night: null, auto_night: null}' '$STAGE/execution-evidence.json' >/dev/null"
 rm -rf "$T"
 setup; X="$QD_ROOT/execution"; mkdir -p "$X/eod"
 echo '{"code":"OK","compared":4,"date":"2026-12-21","mismatches":"none","orphans":0,"ran_at":"2026-12-21T21:45:02Z"}' > "$X/eod/$D.json"
@@ -911,6 +911,65 @@ if [[ "$(/usr/bin/id -u)" != 0 ]]; then   # root reads anything
   check "execution's data folder cannot be listed: unreadable, never null" mark_is '"unreadable"'
   chmod 0755 "$QD_ROOT/execution"; rm -rf "$T"
 fi
+# The order service's record of the night's own automatic arming (its data folder's auto-arm-night), staged as `auto_night`
+# with ny_date, status, issued_at and capped only. `capped` is a real true or false, or null: a record without it never
+# says that the night was capped. No file is null; one that is there and cannot be read as a record is "unreadable".
+# shellcheck disable=SC2317,SC2329  # called by name, through check
+night_is() {   # night_is <json>: staged, the key there, and exactly that value
+  [[ "$rc" == 0 ]] && jq -e --argjson w "$1" 'has("auto_night") and .auto_night == $w' "$STAGE/execution-evidence.json" >/dev/null
+}
+night_of() {   # night_of <jq change>: a record as the order service writes it, changed
+  jq -nc '{ny_date: "2026-12-21", status: "taken", issued_at: "2026-12-21T14:00:00Z", figures_sha256: "f00d", confirmed: true,
+    codes: ["SOME_CODE"], until: "2026-12-21T21:00:00Z", untold: false, suspended: false, seen_out: false,
+    owner_disarmed: false, capped: true, ts: "2026-12-21T14:00:03+00:00"} | '"$1"
+}
+NIGHT_WANT='{"ny_date":"2026-12-21","status":"taken","issued_at":"2026-12-21T14:00:00Z","capped":true}'
+for change in 'del(.capped)' '.capped = null' '.capped = "true"' '.capped = 1' '.capped = [true]'; do
+  setup; night_of "$change" > "$QD_ROOT/execution/auto-arm-night"; run "$LAB" "$D"
+  check "the night's record, $change: capped is null, never true" night_is "$(jq -c '.capped = null' <<<"$NIGHT_WANT")"
+  rm -rf "$T"
+done
+for change in '.' '.capped = false' '.status = "judging"' '.status = "refused"' '.status = "dropped"' '.status = "ended"' \
+              '.ny_date = "2026-12-22"' '.issued_at = null' '.issued_at = "2026-12-21T09:00:00-05:00"'; do
+  setup; night_of "$change" > "$QD_ROOT/execution/auto-arm-night"; run "$LAB" "$D"
+  check "the night's record, $change: its four fields as they are, nothing else" night_is "$(jq -c "$change" <<<"$NIGHT_WANT")"
+  rm -rf "$T"
+done
+setup; run "$LAB" "$D"
+check "no record of an automatic night: the key is staged as null" night_is null
+rm -rf "$T"
+for change in 'del(.ny_date)' '.ny_date = "tonight"' '.ny_date = 20261221' 'del(.status)' '.status = "capped"' '.status = true' \
+              '.issued_at = "this morning"' '.issued_at = "2026-12-21T14:00:00"' '.issued_at = 5' '[.]' '"taken"' \
+              '.codes = ("x" * 16400)'; do
+  setup; night_of "$change" > "$QD_ROOT/execution/auto-arm-night"; run "$LAB" "$D"
+  check "a night's record of another shape (${change:0:48}): unreadable, the evening goes on" night_is '"unreadable"'
+  rm -rf "$T"
+done
+setup; { night_of .; night_of .; } > "$QD_ROOT/execution/auto-arm-night"; run "$LAB" "$D"
+check "two records in the night's file: unreadable" night_is '"unreadable"'
+rm -rf "$T"
+setup; echo 'not json' > "$QD_ROOT/execution/auto-arm-night"; run "$LAB" "$D"
+check "a night's file that is not JSON: unreadable" night_is '"unreadable"'
+rm -rf "$T"
+setup; night_of '.codes = ("x" * 8000)' > "$QD_ROOT/execution/auto-arm-night"; run "$LAB" "$D"
+check "a night's record longer than a mark may be and within its own limit is read" night_is "$NIGHT_WANT"
+rm -rf "$T"
+setup; night_of . > "$T/night"; ln -s "$T/night" "$QD_ROOT/execution/auto-arm-night"; run "$LAB" "$D"
+check "a night's record that is a symbolic link: unreadable, never read through" night_is '"unreadable"'
+rm -rf "$T"
+setup; mkdir "$QD_ROOT/execution/auto-arm-night"; run "$LAB" "$D"
+check "a folder where the night's record should be: unreadable" night_is '"unreadable"'
+rm -rf "$T"
+setup; night_of . > "$QD_ROOT/execution/auto-arm-night"; echo "$OK_MARK" > "$QD_ROOT/execution/auto-arm-first-night"; run "$LAB" "$D"
+check "the mark and the night's record are staged side by side" \
+  bash -c "test $rc = 0 && jq -e '.auto_first_night.state == \"passed\" and .auto_night.capped == true' '$STAGE/execution-evidence.json' >/dev/null \
+    && ! grep -rqE 'f00d|SOME_CODE|figures_sha256|owner_disarmed' '$STAGE/execution-evidence.json'"
+rm -rf "$T"
+if [[ "$(/usr/bin/id -u)" != 0 ]]; then   # root reads anything
+  setup; night_of . > "$QD_ROOT/execution/auto-arm-night"; chmod 000 "$QD_ROOT/execution/auto-arm-night"; run "$LAB" "$D"
+  check "a night's record that may not be read: unreadable, never null" night_is '"unreadable"'
+  rm -rf "$T"
+fi
 # The quantity an entry's order was sent for (`qty` of its `sent` row, read from the journaled request): an integer,
 # null when it cannot be read, and null on every other row. Nothing else of the request is staged.
 sent_row() {   # sent_row <client order id> <raw as JSON text> [<event>]
@@ -933,8 +992,8 @@ rm -rf "$T"
 setup; for leg in p1 x1 f1 e; do sent_row "i1-$leg" "$(raw_of 2)"; done; sent_row i1-e1 "$(raw_of 2)" broker_response; sent_row i1-e1 "$(raw_of 2)" fill
 run "$LAB" "$D"
 check "the quantity is an entry's sent row's alone: null on a stop, an exit, a flatten, another id and every other event" \
-  bash -c "test $rc = 0 && jq -se 'length == 6 and all(.[]; has(\"qty\") and .qty == null)
-             and all(.[]; keys == [\"broker_filled_at\",\"broker_status\",\"client_order_id\",\"engine\",\"event\",\"intent_id\",\"order_type\",\"qty\",\"qty_filled\",\"reason_code\",\"reason_codes\",\"seq\",\"ts\"])' \
+  bash -c "test $rc = 0 && jq -se 'length == 6 and all(.[]; has(\"qty\") and .qty == null and .lost == null)
+             and all(.[]; keys == [\"broker_filled_at\",\"broker_status\",\"client_order_id\",\"engine\",\"event\",\"intent_id\",\"lost\",\"order_type\",\"qty\",\"qty_filled\",\"reason_code\",\"reason_codes\",\"seq\",\"ts\"])' \
     '$STAGE/execution-orders.jsonl' >/dev/null"
 rm -rf "$T"
 # The end-of-day run before this session's own (the newest result file of an earlier day) as `eod_previous_ran_at`, and
@@ -1302,4 +1361,54 @@ LINES
     bash -c "test $rc = 0 && test \"\$(grep -c QUOTE_STALE '$STAGE/$staged')\" = 3"
   rm -rf "$T"
 done
+# Whether each trade of ours lost, as one word (`lost`) on the last closing fill row of the trade, worked out from the order
+# service's own fills. Every price here is invented, and none of them, nor any amount, may reach the staged folder.
+# shellcheck disable=SC2317,SC2329  # called by name, through check
+leg() {   # leg <seq> <order> <filled so far> <price> [<change of the row>] [<change of the broker's order>]
+  jq -nc --argjson seq "$1" --arg leg "$2" --argjson q "$3" --argjson px "$4" '
+    ({filled_qty: ($q | tostring), filled_avg_price: ($px | tostring), filled_at: "2026-12-21T15:30:00Z", symbol: "SYMX"} | '"${6:-.}"') as $raw
+    | {schema: "quantdesk/order_event@1", event: "fill", seq: $seq, intent_id: "i1", engine: "options_clone", account_ref: "acct-x",
+       client_order_id: (if $leg == "none" then null else "i1-" + $leg end), broker_order_id: ("b" + $leg), broker_status: "filled",
+       qty_filled: $q, avg_price: $px, reason_code: null, raw: ($raw | tojson), ts: "2026-12-21T15:30:01Z"} | '"${5:-.}"
+}
+# shellcheck disable=SC2317,SC2329  # called by name, through check
+lost_is() {   # lost_is <json list>: staged, the key on every order row, and these [seq, word] pairs where it is not null
+  [[ "$rc" == 0 ]] && jq -se --argjson w "$1" 'all(.[]; has("lost")) and (map(select(.lost != null) | [.seq, .lost]) == $w)' \
+      "$STAGE/execution-orders.jsonl" >/dev/null \
+    && ! grep -rqE '7[.]3[0-9]|avg_price|filled_avg|SYMX|acct-x|"raw"' "$STAGE"
+}
+trade() {   # trade <name> <json list> <row>...: one evening with these fill rows
+  local name="$1" want="$2"; shift 2
+  setup; printf '%s\n' "$@" >> "$QD_ROOT/execution/journal/execution.jsonl"; run "$LAB" "$D"
+  check "a trade of ours, $name" lost_is "$want"; rm -rf "$T"
+}
+BUY=$(leg 21 e1 1 7.35)
+trade "sold for less than it cost: lost" '[[22,"yes"]]' "$BUY" "$(leg 22 x1 1 7.32)"
+trade "sold at the price paid: lost, by the fees alone, as the bot counts it" '[[22,"yes"]]' "$BUY" "$(leg 22 x1 1 7.35)"
+trade "sold for one cent more: not lost" '[[22,"no"]]' "$BUY" "$(leg 22 x1 1 7.36)"
+trade "sold for less than a cent more: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.3502)"
+trade "sold by its stop: lost" '[[22,"yes"]]' "$BUY" "$(leg 22 p1 1 7.31)"
+trade "closed by a flatten: not lost" '[[22,"no"]]' "$BUY" "$(leg 22 f1 1 7.39)"
+trade "still open: no word" '[]' "$BUY"
+trade "a later total on the same order counts alone, never the sum" '[[24,"no"]]' \
+  "$(leg 21 e1 1 7.30 '.event = "partial_fill"')" "$(leg 22 e1 2 7.32)" "$(leg 23 x1 1 7.31 '.event = "partial_fill"')" "$(leg 24 x1 2 7.34)"
+trade "the same rows in another order in the file" '[[24,"no"]]' \
+  "$(leg 24 x1 2 7.34)" "$(leg 22 e1 2 7.32)" "$(leg 23 x1 1 7.31 '.event = "partial_fill"')" "$(leg 21 e1 1 7.30 '.event = "partial_fill"')"
+trade "a later row that corrects the price of the same quantity counts" '[[23,"yes"]]' "$BUY" "$(leg 22 x1 1 7.39)" "$(leg 23 x1 1 7.33)"
+trade "a corrected price that stands first in the file still counts" '[[23,"yes"]]' "$(leg 23 x1 1 7.33)" "$BUY" "$(leg 22 x1 1 7.39)"
+trade "part sold by one order and the rest by another" '[[23,"no"]]' "$(leg 21 e1 2 7.33)" "$(leg 22 p1 1 7.32)" "$(leg 23 x1 1 7.38)"
+trade "less sold than bought: unknown" '[[22,"unknown"]]' "$(leg 21 e1 2 7.35)" "$(leg 22 x1 1 7.39)"
+trade "sold with no purchase on record: unknown" '[[22,"unknown"]]' "$(leg 22 x1 1 7.39)"
+trade "a fill that names no order: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.39)" "$(leg 23 none 1 7.39)"
+trade "an order that is not the trade's own: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.39)" "$(leg 23 q1 1 7.39)"
+trade "no price on the row: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.39 '.avg_price = null')"
+trade "a price that is a text: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.39 '.avg_price = "7.39"')"
+trade "a quantity that is no whole number: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.39 '.qty_filled = 0.5')"
+trade "an earlier row with no quantity: unknown" '[[23,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.31 '.qty_filled = null')" "$(leg 23 x1 1 7.39)"
+trade "the broker's own price differs from the row's: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.39 . '.filled_avg_price = "7.31"')"
+trade "the broker's order holds no price: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.39 . '.filled_avg_price = null')"
+trade "the broker's order cannot be read: unknown" '[[22,"unknown"]]' "$BUY" "$(leg 22 x1 1 7.39 '.raw = "not json"')"
+trade "bought on another day: left out" '[]' "$(leg 21 e1 1 7.35 '.ts = "2026-12-18T15:30:01Z"')" "$(leg 22 x1 1 7.39)"
+trade "part sold on another day: unknown" '[[22,"unknown"]]' "$(leg 21 e1 2 7.35)" "$(leg 22 x1 1 7.39)" "$(leg 23 x2 1 7.39 '.ts = "2026-12-22T15:30:01Z"')"
+trade "of another engine: no word" '[]' "$(leg 21 e1 1 7.35 '.engine = "gap_hunter"')" "$(leg 22 x1 1 7.31 '.engine = "gap_hunter"')"
 exit "$fails"
