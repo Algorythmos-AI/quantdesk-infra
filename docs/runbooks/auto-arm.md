@@ -48,7 +48,7 @@ one program (`bin/qd-auto-arm`); no step has a timer of its own.
 
 | Time | Step |
 |---|---|
-| 09:40:00 | **decide**: `qd-arm-decide` measures the host and writes `/srv/quantdesk/auto-arm/decisions/<day>.json`. A day without a session: no decision, outcome "closed day". Red: outcome "did not arm", told at once |
+| 09:40:00 | **decide**: `qd-arm-decide` measures the host and writes `/srv/quantdesk/auto-arm/decisions/<day>.json`. A day without a session: no decision, outcome "closed day". A half day has a session and is red. Red: outcome "did not arm", told at once |
 | 09:47:00 | **look once more**: measured again, the file replaced; red now is "did not arm" |
 | 09:48:05 | **request, once**: the requester's container is started (09:48:05 to 09:54:00 only). A mark on the data disk is written first; with it no request is started again that day, after any restart or reboot. Right before the mark live market data and every off switch are read again |
 | to 09:58:30 | **confirm**: once the api serves tonight's arming as taken by execution, `<day>.confirm.json` is written beside the decision, after every off switch is read again. The clock is read again once the file is in place: at or after 09:59:00, or when the api's answer is by then more than 60 s old, it is taken away and the night is not confirmed. If execution saw the file in that moment, it keeps the arming; it refuses every entry while the file is gone |
@@ -84,7 +84,7 @@ The folder is made with the first file in it: none yet is no latch, as long as `
 
 Green is every one of twenty-one items true, each measured at that moment from a file dated today or a live read. An item
 that is false, stale, missing or unreadable is red. The file gives every item its value, its source and its age, the
-session's kind and close from the calendar, the account label (`account_ref`) and the sha256 of the owner's figures. The
+session's kind and close from the calendar (`null` while `session_today` is red), the account label (`account_ref`) and the sha256 of the owner's figures. The
 label is the one `QD_ACCOUNT_REF` line of `/srv/quantdesk/owner/execution/account.env`, the file execution takes it from;
 missing, empty, or named twice, the item `gateway_ready` is red and the log says why. The api refuses a decision whose
 label is not the request's. The file never holds a figure, a secret, an account number, a symbol or a price. The items
@@ -126,6 +126,19 @@ until a release with it runs. Every release of market-data so far has it.
 `previous_reconcile_ok` counts only a reconcile that ran at or after 16:00 New York on the previous session's own date,
 or on a later date. The job runs at 16:45 on every weekday, half days too. A run by hand before that is red with the
 value `before_close`, also when it said OK: it knows nothing of the rest of the day.
+
+`session_today` is green on a full session only: the calendar says that it is no half day, and that it closes at 16:00 New
+York. When the two do not agree the item is red, `unreadable` ("market calendar not readable"). When only today's own row
+is bad, the session before it is looked at as on any day: a reconcile result that is missing suspends the automatic arming
+("suspended", below). The calendar is read when the decision is made, at 09:40 and at 09:47, as market-data holds it at that
+moment.
+
+**On a half day the system does not arm by itself:** the item is red with the value `half_day`, and the night ends as "did
+not arm" with one message, "half day: the system does not arm by itself". It is never told as a closed day, and that night
+cannot be approved (`qd-arm-after-score` refuses it). The next full session is decided as usual, on the last armed
+session's score. Arming by hand in the console is as it was. **A half day armed by hand has no score, so the next full
+session does not arm by itself and cannot be approved;** the way on is a full session the owner arms by hand, and its score
+("After a night that did not pass", below).
 
 `last_score_ok` is the score lock: "After a night that did not pass", below.
 
@@ -197,8 +210,9 @@ research writes once for every full session, when the evening command (`sudo qd-
 - `not_armed` neither blocks nor clears: a `fail` stays in force until an armed session after it passes.
 - `closed` is the closing report of a superseded experiment. It takes the place of that day's one result and is written
   before anything of the day is looked at, so that session may have been armed and gone wrong: red.
-- Half days are never scored. One that was not armed is walked past. **One that was armed blocks, and cannot be
-  approved:** the way on is a full session the owner arms by hand, and its score.
+- Half days are never scored; for a past day the calendar's half-day mark alone says which it was. One that was not
+  armed is walked past. **One that was armed blocks, and cannot be approved:** the way on is a full session the owner
+  arms by hand, and its score.
 - `never_scored` cannot be approved, for there is no result to name. The way in is a session the owner arms by hand, and
   its score.
 - The records whose results are known are a fixed list (`QD_ARM_SCORE_RECORDS` in `bin/qd-lib.sh`). **A new experiment, or
@@ -230,7 +244,8 @@ For the session of 29 December after the result of 28 December: before 01:40 Syd
    *Pass:* `approved: the night of <night>, once, ...`, exit 0. Anything else: nothing was approved, and the line says why.
 
 It arms nothing by itself: every other item must be green and the standing yes in force. It counts for that night alone and
-after that result alone, and can be given at most four days ahead. The record is root's,
+after that result alone, and can be given at most four days ahead. A day that the calendar marks as a half day is refused;
+the closing time of a later day is judged by that night's own decision. The record is root's,
 `/srv/quantdesk/auto-arm/approvals/<night>.json`; the act is a line in `/srv/quantdesk/deploy/deploys.jsonl`
 (`arm-after-score`). A record that is not root's, not whole, of another night or another result, or too old is void: the
 night is red and the message adds "the approval on the server does not count for tonight". A session with no readable
@@ -464,7 +479,8 @@ switch.
 
 No host command clears a marker; `sudo qd-kill clear` does not. A marker is over when the owner switches automatic
 arming on again, which is a new standing yes: the api's state then shows `granted_at` later than the marker's time, and
-the marker's owner removes it (the host's at the next decision, once its session is no longer the previous one).
+the marker's owner removes it (the host's at the next decision, once its session is no longer the previous one; on a day
+whose own calendar row is bad it stays until a later decision).
 
 A marker that is empty or cannot be read is never over by that rule: it has no time to compare. It stays, and the
 night stays red, until the owner removes it on the host, after reading why it is there:

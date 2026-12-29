@@ -18,6 +18,7 @@ import pytest
 from test_auto_arm import (
     ARMED,
     ARMED_TOLD,
+    CAL_BAD,
     CLOSED,
     DAY,
     DID_NOT_ARM,
@@ -292,6 +293,56 @@ def test_an_arming_of_another_day_says_nothing_of_the_half_day(w: World, day: st
 def test_an_armed_half_day_is_told_in_plain_words(w: World) -> None:
     w.exec_journal(_arm())
     assert f"{DAY}: a half day that was armed has no score. Details" in w.night().telegram[0]
+
+
+def test_after_a_half_day_the_system_left_alone_the_next_session_may_arm(tmp_path: Path) -> None:
+    """The 23rd passed; the 24th, a half day, ended with no arming; Monday rests on the 23rd."""
+    half = World(tmp_path / "half", day="2026-12-24", prev=LAST)
+    green_night(half)
+    half.night()
+    assert half.outcome()["outcome"] == "did_not_arm" and half.calls("auto-arm-request") == 0
+    nxt = World(tmp_path / "next")
+    shutil.copytree(half.srv / "auto-arm", nxt.srv / "auto-arm")
+    green_night(nxt)
+    r = nxt.night()
+    got = nxt.decision()["evidence"]["last_score_ok"]
+    assert (got["value"], got["of"]) == ("pass", LAST), r.out
+    assert nxt.outcome()["outcome"] == "armed_confirmed" and nxt.calls("auto-arm-request") == 1
+
+
+def test_an_approval_on_the_disk_does_not_make_a_half_day_arm(tmp_path: Path) -> None:
+    """A whole record, root's, for that very night and that very result: it turns its one item green and no other."""
+    w = World(tmp_path, day="2026-12-24", prev=LAST)
+    doc = {"schema": "quantdesk-infra/arm-approval@1", "night": "2026-12-24", "session": LAST, "verdict": "fail"}
+    doc.update(result_sha256=sha(w.score(LAST, "fail")), approved_at=iso(epoch("2026-12-24", "08:00:00")))
+    w.put(f"{APPROVALS}/2026-12-24.json", doc).chmod(0o600)
+    record(w, "2026-12-24").parent.chmod(0o700)
+    green_night(w)
+    r = w.night()
+    got = w.decision()
+    assert got["evidence"]["last_score_ok"]["value"] == "approved", r.out
+    assert reds(got) == ["session_today"] and got["evidence"]["session_today"]["value"] == "half_day"
+    assert w.outcome()["outcome"] == "did_not_arm" and w.calls("auto-arm-request") == 0
+
+
+@pytest.mark.parametrize("asked_on", ["2026-12-23", "2026-12-24"])
+@pytest.mark.parametrize("named", [(), (LAST, "fail")], ids=["the-night-alone", "the-whole-command"])
+def test_a_half_day_cannot_be_approved(tmp_path: Path, asked_on: str, named: tuple[str, ...]) -> None:
+    w = World(tmp_path, day="2026-12-24", prev=LAST)
+    w.score(LAST, "fail")
+    w.env["STUB_CURL_ANSWER"] = calendar_answer(asked_on)
+    r = approve(w, "2026-12-24", *named, day=asked_on)
+    assert r.rc == 2 and "2026-12-24 is a half day" in r.out and "sudo qd-arm-after-score" not in r.out, r.out
+    assert not (w.srv / APPROVALS).exists() and not log(w)
+
+
+@pytest.mark.parametrize("night", [DAY, NEXT])
+def test_nothing_is_approved_on_a_day_whose_own_row_is_bad(w: World, night: str) -> None:
+    w.score(LAST, "fail")
+    w.env.update(CAL_BAD["today-a-full-day-closing-at-1300"])
+    r = approve(w, night, LAST, "fail", day=DAY)
+    assert r.rc == 2 and "the market calendar cannot be read" in r.out, r.out
+    assert not (w.srv / APPROVALS).exists() and not log(w)
 
 
 @pytest.mark.parametrize("day", ["2026-12-27", "2026-12-25"])
