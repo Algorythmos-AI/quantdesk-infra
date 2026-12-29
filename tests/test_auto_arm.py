@@ -38,6 +38,7 @@ HOLIDAY_FILE_DAY = "2026-12-25"  # the reconcile job writes a file on a holiday 
 CLOSED = "2027-01-01"
 SESSIONS = [f"2026-12-{d}" for d in (21, 22, 23, 24, 28, 29, 30, 31)] + [f"2027-01-0{d}" for d in (4, 5, 6, 7, 8)]
 HALF = {"2026-12-24"}
+LAST_FULL = "2026-12-23"  # the full session before DAY: the 24th was a half day
 SLUG = "qd-auto-arm-outcome"
 KEY = "fake-ping-key-for-tests"
 PAGING = (
@@ -68,6 +69,7 @@ FIGURES_SHA = hashlib.sha256(
 ITEMS = (
     "session_today",
     "previous_reconcile_ok",
+    "last_score_ok",
     "no_reconcile_block",
     "no_latch",
     "no_kill",
@@ -240,6 +242,13 @@ try:
 except OSError:
     sys.exit(1)' "${*: -1}"
 """
+STAT = """#!/usr/bin/env bash
+# Test double: `stat -c '%u %a' <path>` as on the host, where the helpers run as root and what they make is root's: the
+# owner is 0, or the one the test names in $STUB_STATE/owner.<file name>; the mode is the file's own.
+[[ "$1" == -c && "$2" == "%u %a" && $# -eq 3 ]] || exit 1
+mode=$(/usr/bin/stat -c %a "$3" 2>/dev/null) || mode=$(/usr/bin/stat -f %Lp "$3") || exit 1
+echo "$(cat "$STUB_STATE/owner.$(basename "$3")" 2>/dev/null || echo 0) $mode"
+"""
 SPY = """#!/usr/bin/env bash
 # Test double: the fail-open helper must never be asked; if it is, it says a session day is closed and leaves a mark.
 echo called >> "$STUB_STATE/session-today.called"
@@ -278,6 +287,7 @@ def calendar_answer(day: str, sessions: list[str] | None = None, code: int = 200
     return f"{json.dumps(body)}\n{code}"
 
 
+SCORES = "research/research/reports/armed/options_clone"  # where research writes them (bin/qd-rehearsal's $result)
 ACCOUNT = "owner/execution/account.env"  # the env_file of execution's compose services
 
 
@@ -309,7 +319,7 @@ class World:
         for d in (self.srv, self.run_dir, self.etc, self.stub, self.bin):
             d.mkdir()
         doubles = {"date": DATE, "sleep": SLEEP, "docker": DOCKER, "systemctl": SYSTEMCTL, "chronyc": CHRONYC}
-        doubles.update(flock=FLOCK, curl=CURL)
+        doubles.update(flock=FLOCK, curl=CURL, stat=STAT)
         for name, text in {**doubles, "qd-session-today": SPY}.items():
             (self.bin / name).write_text(text)
             (self.bin / name).chmod(0o755)
@@ -432,11 +442,32 @@ class World:
             f"Result={result}\nExecMainCode=1\nExecMainStatus={status}\nExecMainExitTimestamp={when}\n"
         )
 
+    def score(self, day: str, verdict: Any = "pass", /, **over: Any) -> Path:
+        """The result research writes of one full session (its rehearsal/armed_job.py), once."""
+        armed = {"not_armed": "none", "insufficient": "partial"}.get(verdict, "armed")
+        doc: dict[str, Any] = {"experiment": "QD-EXP-0005", "day": day, "armed": armed, "verdict": verdict}
+        if verdict == "closed":
+            doc = {"experiment": "QD-EXP-0005", "day": day, "experiment_state": "closed", "verdict": "closed"}
+        elif verdict != "not_armed":
+            doc["checks"] = {f"R{n}": "PASS" for n in range(1, 7)}
+            doc["runs"] = [{"chain": "chain 1", "kind": "exit", "bar": "10:30", "status": "explained", "attributed": 0}]
+        return self.put(f"{SCORES}/{day}.json", json.dumps({**doc, **over}, sort_keys=True, indent=1) + "\n")
+
+    def exec_journal(self, *rows: dict[str, Any]) -> Path:
+        """Execution's journal, begun long before the days the calendar shows, with no arming but those given."""
+        lease = {"schema": "quantdesk/control@1", "type": "lease", "account_ref": "paper-main", "holder": "execution"}
+        first = {**lease, "token": 1, "expires_at": "2026-11-02T14:31:00+00:00", "ts": "2026-11-02T14:30:00+00:00"}
+        return self.put("execution/journal/execution.jsonl", "".join(json.dumps(x) + "\n" for x in (first, *rows)))
+
     def green(self) -> None:
         d, now, prev = self.day, self.now, self.prev
+        full = [s for s in SESSIONS if s < d and s not in HALF]
+        for s in {*full[-1:], prev} - HALF:  # a half day is never scored
+            self.score(s)
         eod = {"date": prev, "ran_at": iso(epoch(prev, "16:45:10")), "compared": 4, "mismatches": 0, "orphans": 0}
         self.put(f"execution/eod/{prev}.json", {**eod, "code": "OK"})
         pager = {"schema": "quantdesk-execution/pager-check@1", "ny_date": d, "ts": iso(epoch(d, "09:05:07"))}
+        self.exec_journal()
         self.put("execution/pager-check.json", {**pager, "channels": {"pushover": "accepted", "telegram": "accepted"}})
         self.health()
         self.market_data()
@@ -585,7 +616,7 @@ def test_every_item_true_is_green_and_the_file_says_so(w: World) -> None:
 
 def test_the_decision_names_the_account_the_order_service_is_given(w: World) -> None:
     """The one label of execution's owner file, which its compose services are given; the api refuses a decision whose
-    label is not the request's. The items stay the twenty the api asks for."""
+    label is not the request's. The items stay the ones the api asks for."""
     w.put(ACCOUNT, "# the paper period\n\nQD_ACCOUNT_REF=other-label\n")
     assert w.decide().rc == 0
     assert w.decision()["account_ref"] == "other-label" and list(w.decision()["items"]) == list(ITEMS)
@@ -615,7 +646,7 @@ def test_no_one_account_label_is_red_as_not_ready_and_the_log_says_why(w: World,
         w.put(ACCOUNT, text)
     r = w.decide()
     doc = w.decision()
-    assert r.rc == 3 and reds(doc) == ["gateway_ready"] == doc["red"] and len(doc["items"]) == 20
+    assert r.rc == 3 and reds(doc) == ["gateway_ready"] == doc["red"] and len(doc["items"]) == 21
     assert doc["account_ref"] is None and doc["evidence"]["gateway_ready"]["value"] == f"account_{why}"
     assert f"owner/execution/account.env: the account label is {why}" in r.out
     assert "pa-0000" not in r.out + json.dumps(doc), "what is there instead is not copied"
@@ -779,6 +810,10 @@ T_0856_PREV = iso(epoch(PREV, "08:56:30"))
 # (the item that must turn red, the value the file must give it, what was changed): one item false, stale, missing or
 # unreadable at a time; every other item stays true.
 RED: dict[str, tuple[str, str, Change]] = {
+    # the last armed session's score (test_score_lock.py has the rest of them)
+    "score-fail": ("last_score_ok", "fail", lambda w: w.score(LAST_FULL, "fail")),
+    "score-missing": ("last_score_ok", "never_scored", _rm(f"{SCORES}/{LAST_FULL}.json")),
+    "score-unreadable": ("last_score_ok", "unreadable", lambda w: w.put(f"{SCORES}/{LAST_FULL}.json", "{")),
     # the previous session's reconcile
     "eod-missing": ("previous_reconcile_ok", "missing", _rm(EOD)),
     "eod-mismatch": ("previous_reconcile_ok", "not_ok", _edit(EOD, code="RECONCILE_MISMATCH")),
@@ -1719,10 +1754,16 @@ def test_the_decision_takes_no_argument_and_has_no_switch(w: World) -> None:
 ARMED = {"attempted": True, "armed": True, "taken": True, "judged": True}
 WITHDRAWN = {"attempted": True, "armed": False, "taken": False, "judged": True}
 REFUSED = {"attempted": True, "refused": True, "armed": False, "taken": False, "judged": True}
+ARMED_TOLD = "QuantDesk INFO: automatic arming: armed | "
 DID_NOT_ARM = "QuantDesk NOTICE: automatic arming: did not arm |"
 NOT_KNOWN = "QuantDesk NOTICE: automatic arming: not known |"
 NOT_READ = "the control service could not be read after 09:59"
 Night = dict[str, Any]
+
+
+def told_armed(r: Result) -> bool:
+    """The one message of a night that armed: quiet, on Telegram alone, and nothing beside it."""
+    return len(r.telegram) == 1 and r.telegram[0].startswith(ARMED_TOLD) and r.telegram[0].endswith("silent=true")
 
 
 def green_night(w: World, late: Night | None = None, sent: Night | None = None) -> None:
@@ -1744,7 +1785,7 @@ def test_a_green_night_arms_once_and_is_confirmed_from_the_api_after_its_deadlin
     assert doc["schema"] == "quantdesk-infra/arm-outcome@1" and doc["ny_date"] == DAY
     assert (doc["outcome"], doc["reasons"], doc["confirmed"]) == ("armed_confirmed", [], True)
     assert (doc["request"], doc["message"], doc["ping"]) == ("requested", "none", "ok")
-    assert (r.ok, r.fail) == (1, 0) and not r.telegram and not r.pushover, "no message on a night that armed"
+    assert (r.ok, r.fail) == (1, 0) and told_armed(r) and not r.pushover, "one quiet message, and no other"
     assert w.decision()["green"] is True and w.decision()["ts"] == iso(epoch(DAY, "09:47:00"))
 
 
@@ -1893,6 +1934,19 @@ MEASURED: dict[str, dict[str, str]] = {
         "before_close": "previous session's reconcile not OK (it ran before the close)",
         "missing": "previous session's reconcile result missing",
         "unreadable": "previous session's reconcile result not readable",
+    },
+    "last_score_ok": {
+        "fail": "the last armed session's score was FAIL",
+        "fail approval_void": "the last armed session's score was FAIL"
+        " (the approval on the server does not count for tonight)",
+        "insufficient": "the last armed session's score was INSUFFICIENT",
+        "closed": "the last session has a closing report in place of a score",
+        "not_scored": "a full session has no score yet",
+        "half_day_armed": "a half day that was armed has no score",
+        "never_scored": "no armed session has ever been scored",
+        "too_old": "the last armed session's score is over a week old",
+        "unreadable": "the last session's score is not readable",
+        "unreadable calendar": "the last session's score not known: market calendar not readable",
     },
     "no_reconcile_block": {"present": "reconcile block present", "unreadable": "reconcile block not readable"},
     "no_latch": {
@@ -2081,7 +2135,7 @@ def test_the_message_names_the_red_items_in_fixed_words_and_nothing_else(w: Worl
 
 
 def test_every_red_item_has_its_own_fixed_words(w: World) -> None:
-    """Twenty items red at once is still one message, and it fits."""
+    """Every item red at once is still one message, and it fits."""
     cases = "eod-missing block latch-day kill-root off-file suspended pager-missing health-missing bot-no-line-today"
     cases += " window-check-failed pipeline-check-failed flat-view-missing figures-changed image-differs deploy-running"
     for case in (*cases.split(), "disk-low", "clock-off"):
@@ -2194,6 +2248,7 @@ def _confirm_answer_old(w: World) -> None:
 ITEM_WORDS = {
     "calendar": ("session_today", "market calendar not readable"),
     "eod-mismatch": ("previous_reconcile_ok", "previous session's reconcile not OK"),
+    "score-fail": ("last_score_ok", "the last armed session's score was FAIL"),
     "block": ("no_reconcile_block", "reconcile block present"),
     "latch-day": ("no_latch", "a loss latch in force"),
     "kill-root": ("no_kill", "kill switch in force"),
@@ -2623,7 +2678,7 @@ def test_whatever_the_requester_answered_an_arming_served_and_taken_after_0959_i
     green_night(w)
     w.answer(word, None, "SETTINGS_CHANGED", "ZZZQ 123.45")
     r = w.night()
-    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0) and not r.telegram
+    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0) and told_armed(r)
     assert w.calls("auto-arm-request") == 1 and "ZZZQ" not in json.dumps(w.outcome())
     assert w.outcome()["request_codes"] == ["SETTINGS_CHANGED"], "kept, and it decides nothing either"
     assert w.outcome()["request"] == word, "its own word is kept for the record, and decides nothing"
@@ -2729,7 +2784,7 @@ def test_the_states_own_attempt_code_decides_nothing(w: World, told: str | None)
     green_night(w)
     w.state("late", night=ARMED, attempt_code=told)
     r = w.night()
-    assert w.outcome()["outcome"] == "armed_confirmed" and not r.telegram
+    assert w.outcome()["outcome"] == "armed_confirmed" and told_armed(r)
 
 
 CODE_SOURCES: dict[str, tuple[str, ...]] = {
@@ -3142,7 +3197,7 @@ def test_a_yes_the_owner_withdrew_after_the_take_lets_tonight_run(w: World) -> N
     assert (w.outcome()["outcome"], w.outcome()["reasons"]) == ("armed_confirmed", [])
     assert w.outcome()["note"] == "the standing yes was withdrawn: tonight still runs, later nights do not"
     assert w.outcome()["note"] in r.out
-    assert (r.rc, r.ok, r.fail) == (0, 1, 0) and not r.telegram
+    assert (r.rc, r.ok, r.fail) == (0, 1, 0) and told_armed(r)
 
 
 def test_a_good_night_has_no_note(w: World) -> None:
@@ -3425,7 +3480,7 @@ def test_a_second_start_after_the_night_is_done_does_nothing_more(w: World) -> N
     w.clock("10:05:00")
     b = w.night()
     assert w.calls("auto-arm-request") == 1 and w.calls("auto-arm-state") == 4
-    assert (b.ok, b.fail) == (a.ok, a.fail) == (1, 0) and not b.telegram and b.rc == 0
+    assert (b.ok, b.fail) == (a.ok, a.fail) == (1, 0) and told_armed(b) and b.rc == 0
 
 
 def test_a_second_start_after_a_red_night_sends_no_second_message_even_when_all_is_green_again(w: World) -> None:
@@ -3676,7 +3731,7 @@ def md_rows(**over: str) -> list[dict[str, Any]]:
 def data_red(w: World, value: str, source: str = "market_data") -> None:
     r = w.decide()
     doc = w.decision()
-    assert r.rc == 3 and reds(doc) == ["gateway_ready"] == doc["red"] and len(doc["items"]) == 20
+    assert r.rc == 3 and reds(doc) == ["gateway_ready"] == doc["red"] and len(doc["items"]) == 21
     e = doc["evidence"]["gateway_ready"]
     assert (e["value"], e["from"]) == (value, source)
 
@@ -4023,7 +4078,7 @@ def test_a_run_started_by_hand_while_the_night_waits_leaves_the_night_as_it_is(w
     r = w.night()
     assert "rc 0" in out.read_text() and w.calls("auto-arm-request") == 1
     assert w.started_at("auto-arm-state")[:2] == ["09:40:00", "09:47:00"], "measured by the first run alone"
-    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0) and not r.telegram
+    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0) and told_armed(r)
 
 
 def test_a_decision_made_by_hand_during_a_run_removes_and_writes_nothing(w: World) -> None:
@@ -4061,7 +4116,7 @@ def test_a_lock_held_at_the_start_by_a_command_that_is_not_the_night_is_waited_f
         finally:
             stop.set()
             t.join()
-    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0) and not r.telegram
+    assert w.outcome()["outcome"] == "armed_confirmed" and (r.rc, r.ok, r.fail) == (0, 1, 0) and told_armed(r)
     looks = w.started_at("auto-arm-state")[:2]
     assert looks[0] >= until and looks[1] == "09:47:00" and w.calls("auto-arm-request") == 1
     assert (w.run_dir / "auto-arm.lock").read_text().splitlines()[1:] == ["qd-auto-arm"], (
@@ -4156,10 +4211,10 @@ def test_the_unit_takes_no_other_argument_and_has_no_switch(w: World) -> None:
 
 
 def test_nothing_that_ships_has_a_dry_run_a_test_switch_or_a_setting_from_the_environment() -> None:
-    """Hard rule 1. Every QD_ name the two helpers read is set by the library, which ignores the environment on the
+    """Hard rule 1. Every QD_ name the three helpers read is set by the library, which ignores the environment on the
     host; the one setting is a file beside the paging file."""
     lib = (ROOT / "bin" / "qd-lib.sh").read_text()
-    for script in ("qd-arm-decide", "qd-auto-arm"):
+    for script in ("qd-arm-decide", "qd-auto-arm", "qd-arm-after-score"):
         text = (ROOT / "bin" / script).read_text()
         code = "\n".join(x for x in text.splitlines() if not x.lstrip().startswith("#"))
         assert not re.search(r"dry.?run|simulat|shadow|QD_TEST|STUB_|fixture|--force|--skip", code, re.I), script
