@@ -4,9 +4,14 @@
 is open and the system cannot protect or close it. Every other alarm is still sent, without sound, and read in the
 morning. Outside the quiet hours nothing changes.
 
-No command on this page has been run on the server yet. Each is marked **untried** until its first run is recorded.
+**State, 28 December 2026:** no quiet hours are set; in the first automatic nights every alarm rings (owner decision,
+27 December). The outside check for an open trade is installed and has rung the phone. Current state:
+[../handover/state-2026-12-28.md](../handover/state-2026-12-28.md). The steps below keep the mark **untried** until their own first run is
+recorded here.
 
 ## The order of the one install (the same in auto-arm.md and quiet-hours.md)
+
+**Done on 27 December 2026, without the quiet-hours setting. Do not run it again.**
 
 The owner's steps, one at a time, while disarmed and flat. "Step" below is a step of [auto-arm.md](auto-arm.md), "The install, in this order".
 
@@ -171,7 +176,9 @@ Do the next step only when the last one passed. Flat, nothing armed, outside the
    choice; proposed: a plan that holds at least 22 checks, for the **same** project, since the server has one ping key and
    a check in another project would never hear it. The first paid plan may hold only 20 too: look before paying.
    *Pass:* the account's page shows a limit of 22 checks or more, and the project still lists all 20.
-2. **Make the check.** A new one, name and slug `qd-trade-open`, kind Simple, period **365 days**, grace **5 minutes**, not
+2. **Make the check, but only after the order service that writes `flat-view.json` has been deployed,** not before the
+   install: until then the watch can never say that all is closed, and the check could only ring falsely. Made
+   afterwards it turns green by itself within two minutes. A new one, name and slug `qd-trade-open`, kind Simple, period **365 days**, grace **5 minutes**, not
    paused.
    *Pass:* the project shows `qd-trade-open` with "365 days" and "5 minutes", and 21 checks in all (22 if the arming
    night's is made already).

@@ -1,9 +1,11 @@
 # The night's automatic paper arming: the host side
 
-**State: built, not installed, never run on the host.** The owner accepted D-035: on 26 December 2026 he had it
-merged on his written instruction, after the design. It takes effect when it reaches `main`. No released api or execution
-provides its side yet ("What the other services must provide", below). Until both are there, every night this unit runs
-ends "did not arm", with its one message.
+**State, Mon 28 Dec 2026: released, installed on the host, and drilled; it has not armed a night yet.** The host side
+was installed on 27 December (`b6322d09`), with the api (5dc89103) and execution (30b4d4c4) that provide the other side.
+The drill below was run on 28 December and passed: "did not arm", one message on the phone, the outside check pinged. The
+owner's standing yes has not been given. What is still open, and today's state: [../handover/state-2026-12-28.md](../handover/state-2026-12-28.md).
+Steps marked "Untried" below were written before the install; that page says what has run since. D-035 is accepted and on
+`main`.
 
 **Installed before the rest is there it does no harm.** While the api, execution's program, the key, the standing yes
 or the outside check is missing, a night is red: no request, one message at normal priority with the reasons, exit 0,
@@ -21,6 +23,8 @@ Paper account only. The host never arms anything: it decides whether the night i
 container once, confirms, and tells the outcome. The api and execution check the night again on their side.
 
 ## The order of the one install (the same in auto-arm.md and quiet-hours.md)
+
+**Done on 27 December 2026. Do not run it again;** it is kept as the record and for a new host.
 
 The owner's steps, one at a time, while disarmed and flat. "Step" below is a step of "The install, in this order".
 
@@ -88,15 +92,28 @@ and what each reads are listed at the top of `bin/qd-arm-decide`.
 2026-12-26). The decision asks market-data's `/health` at its fixed address, for at most 5 s, and wants a report at most
 60 s old that holds each of `entitlement`, `stream_sip`, `stream_opra`, `halts` and `calendar` exactly once, every one
 `ok`. Its other checks (request budget, tape, single routes) cost no night, also when `/health` answers 503 because of
-one. It is read at 09:40, at 09:47 and once more right before the request; the message then says "live market data not
-ready", with "(no answer)", "(its report is old)", "(a check is missing)" or "(its report is not readable)" when that is
-the cause. The log names the checks.
+one. When that report is good, `/streams` at the same address is asked, for at most 5 s more: the last message of **both**
+streams (`sip` and `opra`, `last_message_at`) must be at most 60 s old by the host's clock and not more than 5 s ahead of
+it, and so must the answer (`served_at`). A stream that is connected and sends nothing does not arm the night (owner
+decision, 2026-12-27); the message then says "no live market data is arriving".
 
-**What this check cannot show.** `ok` for a stream means connected, signed in and subscribed, and that its socket has
-not been seen to fail. A stream that is all of that and sends nothing also reads `ok`, so a night can arm on it. "At
-most 60 s old" says nothing about the age of the facts in the report: market-data stamps the report's time when it is
-asked, so that limit only catches a wrong clock or a stored copy. The entitlement is probed about every 10 minutes, and
-the calendar may be up to 24 hours old. Between the request and the confirmation the report is not read again.
+Both are read at 09:40, at 09:47 and once more right before the request. For any other cause the message says "live
+market data not ready", with "(no answer)", "(its report is old)", "(a check is missing)" or "(its report is not
+readable)" when that is the cause. The log names the checks; for the streams it says `sip_no_data` or `opra_no_data`
+(sends nothing), `sip` or `opra` (its time is not there, or is not one), or `streams` (no good answer from `/streams`).
+
+Only during the session can this be green: with the market closed no option data arrives, so `sudo qd-arm-decide` by
+hand is then red on `gateway_ready`. The same for a market-data that was started a moment
+before and has had no message yet. **A stream that dropped, or was connected again, less than 60 s ago still counts as
+live:** only the time of its last message is read, not its state. A market-data without `/streams` (before its pull request 41) makes every night red,
+told as "live market data not ready (its report is not readable)".
+
+**What this check cannot show.** Which data arrives. The stock stream (`sip`) also carries every symbol's trading status
+and price bands; these alone keep its time fresh, so a fresh `sip` does not prove stock quotes or trades. The options
+stream (`opra`) carries only quotes and trades. "At most 60 s old" for the report says nothing about the age of its
+facts: market-data stamps the report's time when it is asked, so that limit only catches a wrong clock or a stored copy. The
+entitlement is probed about every 10 minutes, and the calendar may be up to 24 hours old. Between the request and the
+confirmation neither is read again.
 
 **Why `halts` is in the list.** It is `ok` once the SIP stream has acknowledged the subscription to trading halts and
 price bands, on any day, whether or not anything is halted. Without it market-data cannot say that a symbol is trading,
@@ -207,6 +224,8 @@ container cannot start, and that night does not arm. The command does not show w
 
 ## The install, in this order
 
+**Done on 27 December 2026. Do not run these steps again on the host that has them.**
+
 **The scopes come after the new api, never before.** The api refuses its whole scopes file when it holds one word it does
 not know, and answers 503 to every machine: the order service, market-data, the bot and the console. The api that runs
 before this release does not know `auto_arm`, `arm_taken` and `auto_suspended`.
@@ -295,6 +314,9 @@ day, that run requests nothing.
 
 ## A drill, on a day without a session
 
+**Never from 16:00 Sydney (midnight New York) before a session:** a red decision made by hand is final for that night.
+Run on 28 December 2026, before that hour, and passed.
+
 For a weekend or a holiday, by New York's date, with nothing armed. It proves that the programs start, that the host's
 calendar is read, and that a closed day sends nothing. It does not prove a request, a confirmation or a message. Every
 file it leaves carries its own date, so the next session's night starts clean. Both commands are **untried**.
@@ -339,6 +361,20 @@ switch.
   older `qd-lib.sh`. If it was forgotten, the unit is skipped every weekday (`ConditionPathExists` on the program in
   the checkout): nothing runs and nothing pages, but the outside check alarms on the silence. After the disable the
   files left behind start nothing.
+
+## What the owner does by hand, and what never (26 December 2026)
+
+- Nothing is bought, sold or cancelled by hand in the paper account: [kill-and-flatten.md](kill-and-flatten.md), "The hand rule".
+- **A Stop is pressed at once when it is needed**, also while another request still waits. Then look: the console must
+  show it as in force. If not, press it again, or press Disarm. If Stop gives no answer, press Disarm.
+- **After Disarm or Withdraw, look** that the console shows it as off, and once more about a minute later.
+- After a Disarm or a Withdraw in the night, do not arm by hand again in the same night.
+- "Suspended" is not "off": a new yes lifts it. Only Withdraw or a Stop is sure.
+- After a fault, switch automatic arming on again only once its cause is fixed.
+- The morning page says "entry outcome unknown": tell the lead first. Only when nothing is held, no order works and the
+  desk is disarmed is the order service restarted, before the next arming. Not after `DATABASE_LOST_NOT_LATCHED` or
+  `LATCH_UNREADABLE`, and a plan that is `unresolved` is not changed by it. Clearing the latch alone leaves the bot
+  blocked without a page.
 
 ## Suspended: two markers, one rule
 

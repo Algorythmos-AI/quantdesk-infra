@@ -195,7 +195,26 @@ cat "$STUB_STATE/chrony"
 CURL = """#!/usr/bin/env bash
 # Test double: market-data's /health. It prints $STUB_STATE/md.body (@NOW@ is the clock less md.age seconds), then the
 # code of md.code as curl's -w does. md.rc: curl's own failure, nothing printed. md.hangs: it never answers, so the
-# clock moves on by the limit the caller gave (an hour without one). Everything else is the shared double's.
+# clock moves on by the limit the caller gave (an hour without one). Its /streams the same way, from st.*: @SERVED@,
+# @SIP@ and @OPRA@ are the clock less st.age, st.sip and st.opra seconds, with a fraction of a second as the service
+# writes it. Everything else is the shared double's.
+if [[ " $* " == *" http://172.30.0.21:8081/streams "* ]]; then
+  S="$STUB_STATE"; now=$(cat "$S/clock"); echo "$now" >> "$S/at.md-streams"
+  if [[ -e "$S/st.hangs" ]]; then
+    limit=3600; while (( $# )); do [[ "$1" == --max-time ]] && limit="$2"; shift; done
+    echo $(( now + limit )) > "$S/clock"; echo "$limit" > "$S/st.limit"; exit 28
+  fi
+  [[ -e "$S/st.rc" ]] && exit "$(cat "$S/st.rc")"
+  body=$(cat "$S/st.body")
+  for x in SERVED:age SIP:sip OPRA:opra; do
+    t=$(( now - $(cat "$S/st.${x#*:}") ))
+    stamp=$(/bin/date -u -d "@$t" '+%Y-%m-%dT%H:%M:%S.250000+00:00' 2>/dev/null) \\
+      || stamp=$(/bin/date -u -r "$t" '+%Y-%m-%dT%H:%M:%S.250000+00:00')
+    body="${body//@${x%%:*}@/$stamp}"
+  done
+  printf '%s\n%s' "$body" "$(cat "$S/st.code")"
+  exit 0
+fi
 if [[ " $* " == *" http://172.30.0.21:8081/health "* ]]; then
   S="$STUB_STATE"; now=$(cat "$S/clock"); echo "$now" >> "$S/at.md-health"
   if [[ -e "$S/md.hangs" ]]; then
@@ -363,6 +382,20 @@ class World:
         (self.stub / "md.code").write_text(str(code or (503 if status == "down" else 200)))
         (self.stub / "md.age").write_text(str(age))
 
+    def streams(self, age: int = 0, code: int = 200, text: str | None = None, **over: Any) -> None:
+        """What market-data's /streams answers (its service.py streams_view, streams.py status). `sip` and `opra`: how
+        many seconds ago that stream's last message came, or, when not a number, what stands there in its place."""
+        doc: dict[str, Any] = {"p2": {"roots": 10, "contracts_held": 400, "failed_roots": 0}, "served_at": "@SERVED@"}
+        for n in ("sip", "opra"):
+            was = over.get(n, 0)
+            seconds = isinstance(was, int) and not isinstance(was, bool)
+            (self.stub / f"st.{n}").write_text(str(was if seconds else 0))
+            row = {"state": "live", "connects": 1, "last_error": None, "quotes_subscribed": 10}
+            doc[n] = {**row, "last_message_at": f"@{n.upper()}@"} if seconds else was
+        (self.stub / "st.body").write_text(json.dumps(doc) if text is None else text)
+        (self.stub / "st.code").write_text(str(code))
+        (self.stub / "st.age").write_text(str(age))
+
     def state(self, phase: str = "", k: int = 0, text: str | None = None, **over: Any) -> None:
         """What the requester's container prints of the api's state: the standing yes and tonight. With no phase it
         answers every read that has no answer of its own; `sent` answers from the request on, `late` from 09:59 on."""
@@ -407,6 +440,7 @@ class World:
         self.put("execution/pager-check.json", {**pager, "channels": {"pushover": "accepted", "telegram": "accepted"}})
         self.health()
         self.market_data()
+        self.streams()
         # ts: when the file was written; as_of: the last good read of the broker behind it (the reconcile's as_of)
         flat = {"schema": "quantdesk-execution/flat-view@1", "ts": iso(now - 3), "as_of": iso(now - 3)}
         self.put("execution/flat-view.json", {**flat, "positions": 0, "working_orders": 0})
@@ -1901,6 +1935,8 @@ MEASURED: dict[str, dict[str, str]] = {
         "stale market_data": "live market data not ready (its report is old)",
         "missing market_data": "live market data not ready (a check is missing)",
         "unreadable market_data": "live market data not ready (its report is not readable)",
+        "stale market_stream": "no live market data is arriving",
+        "silent market_stream": "no live market data is arriving",
     },
     "reconcile_clean": {
         "unclean": "reconcile not clean",
@@ -3628,12 +3664,12 @@ def md_rows(**over: str) -> list[dict[str, Any]]:
     return [{"name": n, "status": over.get(n, "ok"), "code": None, "observed_at": "@NOW@"} for n in names]
 
 
-def data_red(w: World, value: str) -> None:
+def data_red(w: World, value: str, source: str = "market_data") -> None:
     r = w.decide()
     doc = w.decision()
     assert r.rc == 3 and reds(doc) == ["gateway_ready"] == doc["red"] and len(doc["items"]) == 20
     e = doc["evidence"]["gateway_ready"]
-    assert (e["value"], e["from"]) == (value, "market_data")
+    assert (e["value"], e["from"]) == (value, source)
 
 
 @pytest.mark.parametrize("name", LIVE)
@@ -3753,6 +3789,149 @@ def test_a_kill_switch_set_while_the_data_is_awaited_is_still_seen(w: World) -> 
     double.write_text(CURL.replace("#!/usr/bin/env bash\n", "#!/usr/bin/env bash\n" + kill, 1))
     w.night()
     assert w.outcome()["reasons"] == ["stopped_before_request", "no_kill"] and w.calls("auto-arm-request") == 0
+
+
+# ---- a stream that is connected and sends nothing does not arm the night (the owner's answer to line o, 27 Dec)
+
+
+def _st(w: World, name: str, text: str) -> None:
+    (w.stub / f"st.{name}").write_text(text)
+
+
+NEVER = {"state": "live", "last_message_at": None}  # connected, and no message since market-data started
+
+
+@pytest.mark.parametrize("quiet", [("sip",), ("opra",), ("sip", "opra")])
+@pytest.mark.parametrize(("was", "value"), [(61, "stale"), (3600, "stale"), (NEVER, "silent")])
+def test_a_stream_that_sends_nothing_is_red(w: World, quiet: tuple[str, ...], was: Any, value: str) -> None:
+    w.streams(**dict.fromkeys(quiet, was))
+    data_red(w, value, "market_stream")
+    age = w.decision()["evidence"]["gateway_ready"]["age_s"]
+    assert age == (was if isinstance(was, int) else None)
+
+
+@pytest.mark.parametrize("name", ["sip", "opra"])
+@pytest.mark.parametrize("was", [0, 60, -5])
+def test_the_edges_of_a_live_stream_are_green(w: World, name: str, was: int) -> None:
+    seconds: dict[str, Any] = {name: was}
+    w.streams(**seconds)
+    assert w.decide().rc == 0 and w.decision()["evidence"]["gateway_ready"]["value"] == "ready"
+
+
+BAD_STREAM: dict[str, tuple[str, Any]] = {
+    "6-seconds-ahead": ("unreadable", -6),
+    "no-such-stream": ("missing", None),
+    "no-time-of-a-message": ("missing", {"state": "live"}),
+    "not-an-object": ("unreadable", "live"),
+    "a-list": ("unreadable", []),
+    "a-time-without-a-zone": ("unreadable", {"last_message_at": f"{DAY}T14:40:00"}),
+    "a-number-for-a-time": ("unreadable", {"last_message_at": epoch(DAY, "09:40:00")}),
+    "an-empty-time": ("unreadable", {"last_message_at": ""}),
+    "false-for-a-time": ("unreadable", {"last_message_at": False}),
+}
+
+
+@pytest.mark.parametrize("name", ["sip", "opra"])
+@pytest.mark.parametrize("case", BAD_STREAM)
+def test_a_stream_whose_last_message_is_not_known_is_red(w: World, name: str, case: str) -> None:
+    value, was = BAD_STREAM[case]
+    w.streams(**{name: was})
+    data_red(w, value)
+
+
+BAD_STREAMS: dict[str, tuple[str, Change]] = {
+    "404": ("unreadable", lambda w: w.streams(code=404)),
+    "503": ("unreadable", lambda w: w.streams(code=503)),
+    "no-answer": ("silent", lambda w: _st(w, "rc", "7")),
+    "not-json": ("unreadable", lambda w: w.streams(text="ok")),
+    "cut-off": ("unreadable", lambda w: w.streams(text='{"sip": {"last_message_at": "@SIP@"}')),
+    "empty": ("unreadable", lambda w: w.streams(text="")),
+    "a-list": ("unreadable", lambda w: w.streams(text="[]")),
+    "two-documents": ("unreadable", lambda w: _st(w, "body", (w.stub / "st.body").read_text() * 2)),
+    "served-61-seconds-ago": ("stale", lambda w: w.streams(age=61)),
+    "served-6-seconds-ahead": ("stale", lambda w: w.streams(age=-6)),
+    "no-serving-time": (
+        "unreadable",
+        lambda w: _st(w, "body", (w.stub / "st.body").read_text().replace('"@SERVED@"', "null")),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", BAD_STREAMS)
+def test_a_streams_answer_that_proves_nothing_is_red(w: World, case: str) -> None:
+    value, change = BAD_STREAMS[case]
+    change(w)
+    data_red(w, value)
+
+
+@pytest.mark.parametrize("age", [60, -5])
+def test_the_edges_of_a_fresh_streams_answer_are_green(w: World, age: int) -> None:
+    w.streams(age=age)
+    assert w.decide().rc == 0
+
+
+def test_streams_that_never_answer_cost_five_seconds_a_look(w: World) -> None:
+    _st(w, "hangs", "")
+    data_red(w, "silent")
+    assert (w.stub / "st.limit").read_text().strip() == "5" and w.now == epoch(DAY, "09:40:05")
+
+
+@pytest.mark.parametrize("name", LIVE)
+def test_live_streams_do_not_make_up_for_a_red_report(w: World, name: str) -> None:
+    w.market_data(checks=md_rows(**{name: "down"}), code=503)
+    data_red(w, "down")
+    assert not (w.stub / "at.md-streams").exists(), "not asked: the night is red already"
+
+
+def test_the_log_names_the_quiet_stream(w: World) -> None:
+    w.streams(opra=300)
+    assert "market-data: stale (opra_no_data)" in w.decide().out
+
+
+def test_the_streams_are_read_at_both_looks_and_right_before_the_request(w: World) -> None:
+    green_night(w)
+    w.night()
+    assert w.calls("auto-arm-request") == 1 and w.outcome()["outcome"] == "armed_confirmed"
+    assert w.started_at("md-streams") == ["09:40:00", "09:47:00", "09:48:05"]
+
+
+def _falls_quiet(w: World, name: str) -> str:
+    return f"echo 90 > '{w.stub}/st.{name}'"
+
+
+@pytest.mark.parametrize("name", ["sip", "opra"])
+def test_a_stream_that_falls_quiet_between_the_looks_stops_the_night_at_the_second(w: World, name: str) -> None:
+    green_night(w)
+    w.on_sleep(_falls_quiet(w, name))
+    r = w.night()
+    assert w.outcome()["reasons"] == ["gateway_ready"] and w.calls("auto-arm-request") == 0
+    assert w.started_at("md-streams") == ["09:40:00", "09:47:00"]
+    assert len(r.telegram) == 1 and f"{DAY}: no live market data is arriving. Details" in r.telegram[0]
+
+
+@pytest.mark.parametrize("name", ["sip", "opra"])
+def test_a_stream_that_falls_quiet_after_the_last_look_stops_the_night_before_the_request(w: World, name: str) -> None:
+    w.clock("09:46:10")
+    w.green()
+    green_night(w)
+    w.on_sleep(_falls_quiet(w, name))
+    r = w.night()
+    assert w.outcome()["outcome"] == "did_not_arm" and w.calls("auto-arm-request") == 0
+    assert w.outcome()["reasons"] == ["stopped_before_request", "gateway_ready"]
+    assert "stopped right before the request; no live market data is arriving. Details" in r.telegram[0]
+
+
+def test_slow_answers_at_every_look_still_leave_time_for_the_night(w: World) -> None:
+    """Each of the two calls takes almost its whole 5 s at each of the three looks; the night arms all the same."""
+    green_night(w)
+    double = w.bin / "curl"
+    slow = """if [[ " $* " == *" http://172.30.0.21:8081/"[hs]* ]]; then
+  echo $(( $(cat "$STUB_STATE/clock") + 4 )) > "$STUB_STATE/clock"
+fi
+"""
+    double.write_text(CURL.replace("#!/usr/bin/env bash\n", "#!/usr/bin/env bash\n" + slow, 1))
+    w.night()
+    assert w.outcome()["outcome"] == "armed_confirmed" and w.calls("auto-arm-request") == 1
 
 
 # ---- one run at a time: one lock over the whole run, taken before anything is read or removed

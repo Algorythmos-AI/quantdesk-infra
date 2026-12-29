@@ -243,16 +243,16 @@ def test_no_row_at_all(evening: Callable[[], Rows]) -> None:
 
 
 def test_actions_the_command_does_not_know(world: Any, evening: Callable[[], Rows]) -> None:
-    """In the span and between the grant and its start, by name where the name has the api's form; the five known ones
+    """In the span and between the grant and its start, by name where the name has the api's form; the six known ones
     that say nothing here are left out."""
     odd = ["Grant_Paused", "grant paused", "grant_paused2", "grant_paus\u00e9", "grant_paused\n", ""]
-    five = ["arm_refused", "step_up_failed", "step_up_used", "close_delivery", "grant_refused"]
+    six = ["arm_refused", "step_up_failed", "step_up_used", "close_delivery", "grant_refused", "kill_clear_refused"]
     w = paper(world, THU)
-    for action in ["grant_paused", *odd, *five]:
+    for action in ["grant_paused", *odd, *six]:
         append(w, action)
     arming = armed_at(w, MON)
     ok(t.take(w, arming, True))
-    for action in ["auto_suspended", *odd, *five]:
+    for action in ["auto_suspended", *odd, *six]:
         append(w, action, None)
     rows = evening()
     unread = [(None, "owner")] * len(odd)

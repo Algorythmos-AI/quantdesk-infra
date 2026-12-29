@@ -1,5 +1,8 @@
 # Automatic paper arming and unattended sessions: design and evidence
 
+**The design, with its history. Built, released and installed on 27 December 2026; today's state is in
+[../handover/state-2026-12-28.md](../handover/state-2026-12-28.md).** The notes below keep the state of their own date.
+
 Draft for the owner, Fri 25 Dec 2026. The owner accepted D-035: on 26 December 2026 he had it merged on
 his written instruction, after the design. It takes effect when it reaches `main`. What is built already is said in the
 notes "Code, 26 Dec". Times are New York unless they say Sydney (New York + 16 hours until 13 March 2027). Findings come from code, simulations and
@@ -107,7 +110,7 @@ the outcome is "did not arm", one message. No trade was possible before the conf
 and with a marker here a single late message would end all later automatic nights. **Every real fault or kill does write
 the marker, whenever it happens, armed or not:** before the take, between the take and the confirmation, and after the
 arming has ended (an end-of-day reconcile mismatch, a position held overnight). This is a reading of the owner's rules 1
-and 4 ("Open for the owner", line n).
+and 4; he said yes to it on 27 Dec ("Open for the owner", line n).
 
 **Changed 25 Dec.**
 
@@ -182,10 +185,15 @@ by trying the lock. Disk space and clock in tolerance, measured by the decision 
 there** (the owner's rule of 26 Dec): market-data's own health report, at most 60 s old, has its access, both of its
 live streams, the halt feed and the calendar, each exactly once and each `ok`; not `ok`, missing, stale, unreadable or
 no answer within 5 s is red. It is read at both looks and right before the request. Its other checks (request budget,
-tape, single routes) cost no night. This does not show a stream that is connected and subscribed and sends nothing: the
-report calls that `ok` ("Open for the owner", line o). And the 60 s say nothing about the age of the facts: market-data
-stamps the report (`ts`) when it is asked, so that limit only catches a wrong clock or a stored copy. The access is
-probed about every 10 minutes, and the calendar may be up to 24 hours old.
+tape, single routes) cost no night. **And it is arriving** (the owner's answer of 27 Dec, "Open for the owner", line o):
+the report calls a stream `ok` that is connected and subscribed and sends nothing, so when the report is good,
+market-data's `/streams` is asked too, for at most 5 s more. The last message of each of the two streams, stocks and
+options, must be at most 60 s old by the host's clock and not more than 5 s ahead of it, and so must the answer itself;
+anything else is red. This does not show which data arrives: the stock stream also carries every symbol's trading status
+and price bands, and those alone keep it fresh, so it does not prove stock quotes or trades. The options stream carries
+only quotes and trades. The 60 s on the report say nothing about the age of its facts: market-data stamps it (`ts`) when
+it is asked, so that limit only catches a wrong clock or a stored copy. The access is probed about every 10 minutes, and
+the calendar may be up to 24 hours old.
 
 The decision file carries today's session kind and its close, from the calendar, and the account's label. On a closed
 day no decision is written.
@@ -375,7 +383,8 @@ which holds the first measurements). It is to be built in execution only.
    price for the sell is in hand.
 5. **Afterwards:** no new entry that night. Execution's suspended marker is set (P8), so automatic arming stays off
    until the cause is fixed and the owner switches it on again. The marker must not need the database. The same when the
-   outage lasts 45 s with no trade open while armed: a reading of "after a fault it stays off" (line n).
+   outage lasts 45 s with no trade open while armed: a reading of "after a fault it stays off", which the owner
+   confirmed on 27 Dec (line n).
 6. **Only for "cannot be reached".** When another holder has the lease, send nothing, as today. `acquire()` answers
    False for both cases now; the rule must tell them apart.
 7. **Its own reason code,** shown in the night record as red: "the database failed; it closed the trade and stopped".
@@ -403,8 +412,9 @@ existing switch gives this (the arming holds no entry count, core `src/quantdesk
 counts entries, clone `limits.py:114`). It is new code in execution that counts from execution's own durable trade
 files. Its refusal code goes onto the scorer's registered list before it ships. The cap may not take the form of a
 disarm, because decision 4 would then stop the later nights. The scoring record has to say how the canary night is
-scored. Later nights follow the normal rules if that night was clean; what "clean" means is his answer in "Open for the
-owner", line h.
+scored. **Changed by the owner on 26 December 2026:** later nights do not follow the normal rules by themselves. Every
+automatic night makes one purchase of one contract at most, until he lifts it with his own file `policy/auto-arm-cap`
+(D-035 item 7). What "clean" means is his answer in "Open for the owner", line h.
 
 **Never:** a second sell for the same lots, a short position, a market order on an option, an automatic Kill 2. (The
 resting option stop is a plain stop order. What it becomes at the broker once triggered is under "Not checked by
@@ -659,7 +669,9 @@ standing yes.
 - **g. Decided by the owner, 26 Dec 2026: struck.** Said "one of the 20 outside checks is freed for the outcome ping".
   No outside alarm is taken from an existing job. The night's result gets its own, additional alarm. This is must-hold
   item F11: without that alarm there is no standing yes.
-- **h. Answered by the owner, 25 Dec 2026: what counts as a clean first night.** His rule: if the first night is clean, later nights use the
+- **h. Answered by the owner, 25 Dec 2026: what counts as a clean first night.** (The part "later nights use the normal
+  rules" was replaced by him on 26 Dec 2026: one purchase of one contract every automatic night until he lifts it, D-035
+  item 7.) His rule: if the first night is clean, later nights use the
   normal rules; if it is not, the system stays off until he switches it on again. Clean means, as he confirmed: the night
   ended flat, the end-of-day reconcile is clean, a stop was resting at the broker before any exit, no disarm, no kill,
   no lost page. A night with no trade is neither, as he confirmed: the one-contract mode stays on for the next night,
@@ -682,19 +694,24 @@ standing yes.
   broker's price is old and low while the real bid is fine, a healthy trade can be sold at its stop. How the broker
   sets that price, and how often it moves, is not checked (see "Not checked by anyone"). The other way, using the
   broker's price only when a poll has no bid at all, is a change of a registered rule and needs its own record.
-- **n. Four readings of his rules, not answered by him yet.** Merging this page does not accept them: he
-  answers each one before the standing yes. The code is built as written here. (1) A night whose confirmation is late or missing only did not arm, by analogy with
-  a red check (D-035, item 3); the next night is checked afresh. Cost: a fault that shows only as a late confirmation
-  costs one night after another, each with its message. (2) A real fault or a kill switches the system off also when
-  nothing is armed. Cost: a fault at the weekend or after the close ends the automatic nights until he switches on
-  again. (3) A database outage of 45 s while armed, with no trade open, is such a fault. Cost: the same, for an outage
-  that harmed no trade. (4) The bot's own daily entry rules, such as the pause after losses in a row, are trading rules
-  and not stops: they end that day's entries and leave the next night alone. Cost: after such a day the next night
-  still arms by itself.
-- **o. A stream that is connected and silent arms the night. Not answered by him yet.** Merging this page does not
-  accept it: he answers it before the standing yes, as in line n. Market-data calls a stream `ok` that is connected and
-  subscribed and sends nothing, so the night can arm on it. Cost: such a night is armed without live data and may pass without a trade. Execution still refuses every
-  entry on an option quote older than 5 s (`QUOTE_STALE`).
+- **n. Answered by the owner, 27 Dec 2026: "Yes" to all four readings of his rules, with two additions.** The code is
+  built as written here.
+  (1) A night whose confirmation is late or missing only did not arm, by analogy with a red check (D-035, item 3); the
+  next night is checked afresh. Cost: a fault that shows only as a late confirmation costs one night after another, each
+  with its message. **His addition, after Monday 28 Dec, not built yet:** after three such nights in a row automatic
+  arming stays off until he has looked at it.
+  (2) A real fault or a kill switches the system off also when nothing is armed. Cost: a fault at the weekend or after
+  the close ends the automatic nights until he switches on again.
+  (3) A database outage of 45 s while armed, with no trade open, is such a fault. Cost: the same, for an outage that
+  harmed no trade.
+  (4) The bot's own daily entry rules, such as the pause after losses in a row, are trading rules and not stops: they end
+  that day's entries and leave the next night alone. Cost: after such a day the next night still arms by itself. **His
+  addition, after Monday 28 Dec, not built yet:** when they trip on two days in a row, it stays off until he switches it
+  on again.
+- **o. Answered by the owner, 27 Dec 2026: "No".** The question was whether a stream that is connected and silent may arm
+  the night. It must not: when the arming decision is made the market is open, so live data must really be arriving, not
+  only be connected. Built: section 3, "Live market data is there". Until then market-data's report alone was asked, and
+  that calls a stream `ok` that is connected and subscribed and sends nothing.
 
 ## Not checked by anyone
 

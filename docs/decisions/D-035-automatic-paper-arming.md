@@ -3,8 +3,8 @@
 - **Date:** 2026-12-25
 - **Decided by:** the owner. He stated the decisions on 25 Dec 2026. This record is drafted from them and from a
   review of the design on 25 December.
-- **Status:** decided. The code does not follow it yet. This text is a draft until the owner merges it: he accepts
-  it by merging, and until then nothing of it is built into a release and no code may follow it.
+- **Status:** decided, and accepted by the owner; merged on 26 December 2026. The code follows it once the release of the
+  order service, the api and the host scripts is deployed. Item 7 was changed by the owner on 26 December 2026.
 - **Supersedes:** nothing. **Amends:** D-030, D-032 items 9 and 3, and D-031 (which messages ring at night), for the
   paper account only (the table below).
 
@@ -41,7 +41,9 @@ The design is [../design/auto-arm.md](../design/auto-arm.md) (pull request 185; 
    run's abort rule, under which he pressed the kill himself when a step did not read as written. In its place the
    system's own closers act without him: if the stop is not resting at the broker, the system closes the trade itself
    and then stays off under item 3.
-7. **Later nights.** If the first night is clean, later nights use the normal rules. If it is not, the system stays
+7. **Later nights.** *Changed by the owner on 26 December 2026.* Every automatic night makes one purchase of one contract
+   at most, until the owner lifts this limit with his own file `policy/auto-arm-cap`. An arming by hand is not covered.
+   (Before: "If the first night is clean, later nights use the normal rules.") If the first night is not clean, the system stays
    off until the owner switches it on again. **Clean means all four:** the night ended flat; the end-of-day reconcile
    is clean; a stop was resting at the broker before any exit; no disarm, no kill and no lost page. The system applies
    this by itself (the owner's answer of 25 Dec 2026). If a night in the one-contract test takes no trade, the test
