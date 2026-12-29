@@ -438,7 +438,8 @@ if [[ "$mode" == normal ]]; then
 #                            order type from `raw`, e.g. limit: R2), qty (the contracts an entry's `sent` row was sent
 #                            for, a whole number from `raw`; null when it holds none, and on every other row), and
 #                            broker_filled_at (the broker's own fill time, read from `raw` on a fill or
-#                            partial_fill; null when raw does not parse or holds none)
+#                            partial_fill; null when raw does not parse or holds none), and `lost` (on the last closing fill
+#                            of a trade of the clone bought that day: "yes", "no" or "unknown"; null on every other row)
 #   execution-evidence.json  R1-R5's inputs from execution #47 (design 19.0), one object: `eod` (eod/<day>.json:
 #                            date, ran_at, compared, mismatches, orphans, code; `not_flat`: true when the run says the
 #                            night did not end flat, false when its code is OK, null when it does not say; and
@@ -453,8 +454,11 @@ if [[ "$mode" == normal ]]; then
 #                            `journal_chain_ok`: execution's journal hash chain verified on the snapshot (R1-R5).
 #                            `auto_first_night`: the order service's mark of the first automatic night, its state and ts;
 #                            null when there is no mark yet, "unreadable" when there is one that cannot be read.
+#                            `auto_night`: the order service's record of its newest automatic arming: ny_date, status,
+#                            issued_at and capped (true, false, or null when the record does not say); null when there
+#                            is no such record, "unreadable" when there is one that cannot be read.
 #                            A file that is absent is null; one of any other shape is "unreadable"; a link refuses
-#                            (only the first night's mark never refuses: a link there is "unreadable" too).
+#                            (only these two files of the automatic nights never refuse: a link is "unreadable" too).
 #   execution-intents.jsonl  intent@1 rows of the New York day: intent_id, engine, kind, side, target_intent_id, reason_code,
 #                            created_at
 #   clone-plans.jsonl        the clone's plan files of the day (state/plans/plan_<day>-O-*.json), one line each
@@ -462,7 +466,39 @@ if [[ "$mode" == normal ]]; then
 #                            folder (var/options/plans), one line each; not staged when that folder is absent
 # A plan line holds trade_id, root (this run's token, never the ticker), side, setup, signal_bar, state, filled (fill is not null), filled_at, exit_reason,
 # exit_at, expiry (the contract's expiry date read from its OCC name, never the name itself; null if it is not one), and the clone's entry_id, exit_ids and protect_id or the paper desk's broker_stop.
-clean "$exec_journal" | jq -c --arg from "$ny_from" --arg to "$ny_to" "$inday"'
+# Whether each trade lost, by the order service's own fills: the word alone, held in memory with the row it goes on, never a
+# price or an amount. `qty_filled` and `avg_price` are running totals per order, so one row counts for each order: the one
+# with the largest quantity, and of those the last written (a price that came late or was corrected). "yes": sold for no
+# more than it cost (at the same price the fees make it a loss, as the bot counts it). "no": sold for a cent or more above
+# it, which is more than any fee the bot counts (research checks that against the bot's config). "unknown": all else, or
+# anything missing, of another shape, or not the same in the broker's own order. A trade bought on another day has no word.
+if ! lost_words=$(clean "$exec_journal" | jq -c --arg from "$ny_from" --arg to "$ny_to" "$inday"'
+    select(.schema == "quantdesk/order_event@1" and .engine == "options_clone" and (.event == "fill" or .event == "partial_fill"))
+    | (.intent_id | tostring) as $i | (.client_order_id // "" | tostring) as $c
+    | (if ($c | startswith($i + "-")) then ($c[($i | length) + 1:] | (match("^([epxf])[0-9]+$").captures[0].string) // null)
+       else null end) as $leg
+    | ((.raw // "") | try fromjson catch null | if type == "object" then . else {} end) as $b
+    | def num: if type == "number" then . elif type == "string" then (try tonumber catch null) else null end;
+      {i: $i, c: $c, leg: $leg, seq, day: (.ts | inday), q: .qty_filled, p: .avg_price,
+       ok: ((.qty_filled | type == "number" and . > 0 and . == floor) and (.avg_price | type == "number" and . > 0)
+            and (.seq | type == "number") and ($b.filled_qty | num) == .qty_filled and ($b.filled_avg_price | num) == .avg_price)}' 2>/dev/null \
+  | jq -sc 'def worth: map(.q * .p) | add;
+    def lots: map(.q) | add;
+    group_by(.i) | map(
+      . as $all
+      | (map(select(.leg != "e" and .leg != null and .day and (.seq | type == "number"))) | max_by(.seq)) as $on
+      | select($on != null and (any($all[]; .leg == "e" and (.day | not)) | not))
+      | (if any($all[]; .leg == null or (.day | not) or (.q | type) != "number" or (.seq | type) != "number") then "unknown"
+         else ($all | group_by(.c) | map(max_by([.q, .seq]))) as $last
+         | ($last | map(select(.leg == "e"))) as $in | ($last | map(select(.leg != "e"))) as $out
+         | if ($last | all(.ok) | not) or ($in | length) == 0 or ($in | lots) != ($out | lots) then "unknown"
+           else ((($out | worth) - ($in | worth)) / ($in | lots) * 1000000 | round) as $gain
+           | if $gain <= 0 then "yes" elif $gain >= 10000 then "no" else "unknown" end end end) as $word
+      | {key: ($on.c + " " + ($on.seq | tostring)), value: $word}) | from_entries' 2>/dev/null) || [[ -z "$lost_words" ]]; then
+  qd_log "whether the day's trades lost could not be read from the order service's fills: staged without that word"
+  lost_words='{}'
+fi
+clean "$exec_journal" | jq -c --argjson lost "$lost_words" --arg from "$ny_from" --arg to "$ny_to" "$inday"'
     select(.schema == "quantdesk/order_event@1" and (.ts | inday))
     | {event, seq, intent_id, engine, client_order_id, qty_filled, reason_code, reason_codes, ts,
        broker_status: (.broker_status | if type == "string" and test("^[a-z_]{1,32}$") then . else null end),
@@ -472,7 +508,9 @@ clean "$exec_journal" | jq -c --arg from "$ny_from" --arg to "$ny_to" "$inday"'
              then ((.raw // "") | try (fromjson | .qty) catch null
                    | if type == "number" and . >= 0 and . == floor then floor else null end) else null end),
        broker_filled_at: (if (.event == "fill" or .event == "partial_fill")
-                          then ((.raw // "") | try (fromjson | .filled_at // null) catch null) else null end)}
+                          then ((.raw // "") | try (fromjson | .filled_at // null) catch null) else null end),
+       lost: (if .event == "fill" or .event == "partial_fill"
+              then $lost[(.client_order_id | tostring) + " " + (.seq | tostring)] else null end)}
     | with_entries(if .value == "" then .value = null else . end)' \
   > "$new/execution-orders.jsonl" 2>/dev/null || qd_die "execution's order events could not be read: nothing staged"
 clean "$exec_journal" | jq -c --arg from "$ny_from" --arg to "$ny_to" "$inday"'
@@ -734,28 +772,39 @@ ev_deliv=$(jq -nc --argjson s "$ev_dserve" --argjson j "$ev_djob" '
 # the order service reads it): `state` and `ts` only. null says one thing, that there is no mark yet, which research
 # reads as "this is the first night"; so a mark that is there and cannot be read as one (a link, another shape, a
 # night later than its own time), or a data folder that cannot be looked into, is "unreadable". It never refuses.
-first_night() {
-  local p="$xd/auto-arm-first-night" c="$snap/evidence.first-night" out
+# own_file <file> <snapshot name> <most bytes> <what it is, for the log> <jq test> <jq object to stage>
+own_file() {
+  local p="$xd/$1" c="$snap/evidence.$2" out
   if [[ ! -L "$xd" ]] && ls -A "$xd" >/dev/null 2>&1 && [[ ! -e "$p" && ! -L "$p" ]]; then echo null; return 0; fi
   if [[ ! -L "$xd" && ! -L "$p" && -f "$p" ]] && cp -P -- "$p" "$c" 2>/dev/null && [[ -f "$c" && ! -L "$c" ]] \
-    && (( $(wc -c < "$c") <= 4096 )) && out=$(jq -R -n -c "[inputs] | join(\"\n\") | fromjson
-      | if type == \"object\" and (.state == \"pending\" or .state == \"passed\") and (.ts | $ts_ok)
-           and (.ny_date | type == \"string\" and test(\"^20[0-9]{2}-[01][0-9]-[0-3][0-9]$\")) and .ny_date <= .ts[0:10]
-        then {state, ts} else error(\"odd\") end" "$c" 2>/dev/null) && [[ -n "$out" ]]; then
+    && (( $(wc -c < "$c") <= $3 )) && out=$(jq -R -n -c "[inputs] | join(\"\n\") | fromjson
+      | if type == \"object\" and ($5) then $6 else error(\"odd\") end" "$c" 2>/dev/null) && [[ -n "$out" ]]; then
     printf '%s\n' "$out"
   else
-    qd_log "the first automatic night's mark is there and cannot be read, or its folder cannot: staged as unreadable"
+    qd_log "$4 is there and cannot be read, or its folder cannot: staged as unreadable"
     echo '"unreadable"'
   fi
 }
-ev_first=$(first_night)
+date_ok='type == "string" and test("^20[0-9]{2}-[01][0-9]-[0-3][0-9]$")'
+ev_first=$(own_file auto-arm-first-night first-night 4096 "the first automatic night's mark" \
+  "(.state == \"pending\" or .state == \"passed\") and (.ts | $ts_ok) and (.ny_date | $date_ok) and .ny_date <= .ts[0:10]" \
+  '{state, ts}')
+# The order service's record of its newest automatic arming (auto-arm-night, at most 16384 bytes as the order service
+# reads it): `ny_date`, `status`, `issued_at` and `capped` only. `capped` says whether that night was held to one entry
+# and one contract. It is staged only as a real true or false. Missing, or anything else, is null: the order service
+# holds the limit then, but research must not read a word that nobody wrote as proof. The next automatic arming writes
+# over the file, so a session staged after it finds another night's record; research compares the day and `issued_at`.
+ev_night=$(own_file auto-arm-night night 16384 "the order service's record of the night" \
+  "(.ny_date | $date_ok) and (.status | IN(\"judging\", \"taken\", \"refused\", \"dropped\", \"ended\"))
+   and (.issued_at == null or (.issued_at | $ts_ok))" \
+  '{ny_date, status, issued_at, capped: (if .capped == true or .capped == false then .capped else null end)}')
 block=false
 [[ ! -e "$xd/reconcile_block.json" && ! -L "$xd/reconcile_block.json" ]] || block=true
 jq -nc --argjson e "$ev_eod" --argjson b "$block" --argjson l "$ev_latch" --argjson g "$ev_pager" --argjson p "$ev_pages" \
   --argjson dl "$ev_deliv" \
-  --argjson c "$journal_chain_ok" --argjson f "$ev_first" \
+  --argjson c "$journal_chain_ok" --argjson f "$ev_first" --argjson n "$ev_night" \
   '{eod: $e, reconcile_block: $b, latch_unprotected: $l, pager_check: $g, pages: $p, deliveries: $dl,
-    journal_chain_ok: $c, auto_first_night: $f}' > "$new/execution-evidence.json" \
+    journal_chain_ok: $c, auto_first_night: $f, auto_night: $n}' > "$new/execution-evidence.json" \
   || qd_die "execution's evidence could not be put together: nothing staged"
 src execution-evidence.json "execution evidence"
 if [[ -f "$new/clone-decisions.jsonl" ]]; then src clone-decisions.jsonl "$decisions"; fi
