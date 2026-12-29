@@ -1,0 +1,33 @@
+name: standin
+on: [pull_request]
+permissions:
+  contents: read
+  packages: read
+env:
+  OLD_INFRA: "b6322d09f5db3bff9dfa403edd0dcdc889fa57fe"
+  NEW_INFRA: "63d07a0ac9c81c23cbdcd326457984286c02a7f8"
+  OLD_EXECUTION: "sha256:4c3ef265c7fb5b0f6c3f1a74a97cb1f3c8076ead884068a186515ffcbad47d07"
+  NEW_EXECUTION: "sha256:3020a711ed037d0002763c4d8b24857fdaee01783840d1c2b1ddcfbffded9c95"
+jobs:
+  standin:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The install on a stand-in host
+        env:
+          TOKEN: ${{ secrets.QD_PACKAGES_READ_TOKEN || github.token }}
+        run: |
+          printf '%s' "$TOKEN" | sudo docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          sudo env GITHUB_ACTIONS=true GHCR_USER="$GITHUB_ACTOR" GHCR_TOKEN="$TOKEN" \
+            standin/standin.sh "$PWD" "$OLD_INFRA" "$NEW_INFRA" "$OLD_EXECUTION" "$NEW_EXECUTION"
+      - name: What the services said
+        if: always()
+        run: |
+          sudo docker ps -a || true
+          sudo sh -c 'docker logs --tail 60 "$(docker ps -aq --filter name=qd-execution-execution | head -1)"' || true
+          sudo docker logout ghcr.io || true
