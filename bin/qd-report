@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Build one status report of the host and send it to the owner's private report bucket.
+"""Send what `qd-status --no-tape` says to the owner's private report bucket, with the time it was made.
 
     sudo qd-report
 
 A window, not a door: whoever reads the report needs no login on this host (docs/runbooks/host-report.md). Off until
-the owner writes the bucket's name, alone, to /etc/quantdesk/report-bucket; removing that file turns it off.
-It reads only, and the report is built from a fixed list: qd-status, the state of the qd-* services, their last log
-lines and those of four containers, and named fields of the two journals. It never opens an owner file (policy/,
-owner/).
-Fails closed: everything read, before anything is cut or left out, is searched for every rendered secret. One hit, or
-a secret of the manifest that cannot be read to search for, and nothing is sent.
-Exit: 0 sent, or off; 1 a secret's value was found (the unit fails, and pages); 75 not sent for any other reason (no
-page: nothing that trades depends on a report).
+the owner writes the bucket's name, alone, to /etc/quantdesk/status-report-bucket; removing that file turns it off.
+Status-only: one command is read, and no log, journal or owner file. The full report (build_full) stays off: nothing
+here can start it while its open leaks are open (the runbook names them).
+Fails closed, twice. What was read is searched for every rendered secret: one hit, or a secret of the manifest that
+cannot be read to search for, and nothing is sent. And every line must be one that qd-status is known to print, in its
+place (known): one line that is not, or one that is missing, and nothing is sent.
+Exit: 0 sent, or off; 1 a secret's value was found (the unit fails, and pages); 2 wrongly called; 75 not sent for any
+other reason (no page: nothing that trades depends on a report, and its reader sees the last one go STALE).
 """
 
 from __future__ import annotations
@@ -31,11 +31,13 @@ import urllib.parse
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 ROOT = Path("/srv/quantdesk")
 RUN = Path("/run/quantdesk")
 PAGING = Path("/etc/quantdesk/paging")
-SWITCH = Path("/etc/quantdesk/report-bucket")
+# Not the name the first version read (`report-bucket`): that one sent logs, and this file must never start it.
+SWITCH = Path("/etc/quantdesk/status-report-bucket")
 SBIN = Path("/usr/local/sbin")
 UNITS = Path("/etc/systemd/system")
 
@@ -46,7 +48,7 @@ SECRET_MIN = 8  # a shorter value would match ordinary text
 LINES = 40  # log lines per unit, and journal lines per journal
 TAIL_BYTES = 4_000_000  # of a journal: several days of it
 READ_BYTES = 4_000_000  # of one command's output, its end: the unit may use 256 MB
-MAX_BYTES = 1_000_000
+MAX_BYTES = 64_000  # the status screen has about 2,500; a longer one is refused, never cut
 # The secrets units and the pager talk to the services that hold keys: their logs stay on the host.
 NO_LOGS = ("qd-secrets", "qd-alert@", "qd-report")
 # The apps' own jobs: what they print is not this repository's, so only named fields of it leave (app_line).
@@ -101,6 +103,13 @@ UUID = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.I)
 DEPLOYER = re.compile(r"(?m)  by \S+$")  # qd-status names who deployed
 LOG_BUDGET_S = 120  # for all the logs together
 NOT_SENT = 75
+
+# When the report is sent, by the clock in Sydney: the four times of systemd/qd-report.timer.
+SYDNEY = "Australia/Sydney"
+DUE = (dt.time(8, 50), dt.time(11, 30), dt.time(16), dt.time(18, 30))
+APPS = ("api", "console", "execution", "market-data", "gap-hunter", "options-clone", "research")  # QD_APPS, qd-lib.sh
+KILL_LINES = 10  # the apps' containers can write in the kill folder: no way to send much through the lines about it
+SCREEN_AGE_S = 300  # qd-status may take 90 s; a screen of another time is not this report's
 
 RAW: list[str] = []  # everything read, as it was read: what check_no_secret searches
 
@@ -516,7 +525,216 @@ def check_no_secret(texts: list[str], values: set[str]) -> None:
                 raise LeakError("a secret's value is in what the report is made of; nothing sent")
 
 
+def grammar() -> tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...]:
+    """Every line `qd-status --no-tape` may print, by section: its title, the lines that must be there once, and those
+    that may be. A line's named groups are cut or replaced (CHANGED); the rest leaves as it is. A list of what is known
+    and not of what is forbidden: text that somebody else chose has no line of its own here."""
+    root, paging = re.escape(str(ROOT)), re.escape(str(PAGING))
+    day, clock = r"\d{4}-\d\d-\d\d", r"\d\d:\d\d:\d\d"
+    state = r"(?:created|running|paused|restarting|removing|exited|dead)/(?:starting|healthy|unhealthy|no-check)"
+    state = rf"(?:{state}|unknown)"
+    window = r"Mon-Fri 04:00-20:00 America/New_York"
+    app = "|".join(APPS)
+    version = r"(?:[0-9a-f]{12}|none)"
+    word = r"[a-z]{1,20}\d?"  # of a name: a number of more digits is never part of one
+    name = rf"qd(?:-{word}){{1,8}}"
+    unit = rf"{name}(?:@{name}\.service)?\.(?:service|timer|slice|scope|socket|path|mount)"
+    when = rf"(?:-|n/a|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) {day} {clock} [A-Z]{{3,5}})"
+    part = r"\d{1,4}(?:\.\d{1,3})?(?:y| years?| months?|w| weeks?|d| days?|h|min|s|ms|us)"
+    span = rf"(?:-|n/a|now|{part}(?: {part}){{0,4}}(?: left| ago)?)"
+    size = r"\d{1,6}\.\d GiB"
+    running = rf"(?:; running: {name}(?:,{name}){{0,9}})?"
+    no_systemd = "systemctl not available"
+    done = (
+        "ok|failed|aborted|pull-failed|refused-after-pull|dump-failed|schema-unknown|stepped-down|rolled-back"
+        "|failed-no-previous|failed-restored|failed-stopped|rollback-failed|step-down-skipped"
+        "|step-down-failed-restored|step-down-failed-stopped"
+    )
+    load = "loaded|not-found|bad-setting|error|masked"
+    return (
+        (
+            rf"== QuantDesk host status \({day}T{clock}Z\)",
+            (
+                r"armed:        (?:YES \(deploys refused\)|no)",
+                rf"deploy window: (?:inside {window}: (?:(?:{app}), ){{1,7}}base and qd-install-units are refused"
+                rf"|outside \({window}\): deploys allowed)",
+            ),
+            (
+                "kill:         control folder missing: every engine counts as kill state 1",
+                r"kill:         (?P<engine>ROOT|[a-z][a-z0-9_]{1,23}) (?:state [123]|UNREADABLE \(counts as state 1\))",
+                rf"kill clears:  (?:ROOT\.cleared-{day}T\d{{6}}(?:Z|\+0000),?){{1,3}} \(in {root}/control-audit\)",
+            ),
+        ),
+        (
+            "== failed units",
+            (),
+            (
+                rf"{unit} +(?:{load}) +failed +failed(?P<about>(?: .*)?)",
+                r"\(check: journalctl -u <unit>\)",
+                "none",
+                no_systemd,
+            ),
+        ),
+        (
+            "== disk",
+            (
+                rf"data disk:    (?:{size} free of {size} \({root}\)"
+                r"(?:  LOW: under the \d{1,4} GiB limit \(qd-disk-check pages\))?"
+                rf"|UNREADABLE \(df {root} gave no answer\))",
+                "tape:         not measured",
+            ),
+            (),
+        ),
+        (
+            "APP            RUNNING        PREVIOUS       HEALTH",
+            tuple(rf"{a} +{version} +{version} +(?:-|not running|{state}|jobs only{running})" for a in APPS),
+            (),
+        ),
+        (
+            r"== base services \(qd-platform\)",
+            tuple(rf"{s} +(?:not running|{state})?" for s in ("postgres", "egress-proxy", "cloudflared")),
+            (),
+        ),
+        (
+            "== last deploys",
+            (),
+            (
+                "none recorded",
+                rf"{day}T{clock}Z  (?:{app}|base|units)"
+                rf"  (?:(?:deploy|rollback|start|allow-non-main)  (?:{done})|window-override  (?P<reason>\S{{1,200}}))"
+                r"(?P<by>  by \S{1,200})",
+            ),
+        ),
+        (
+            r"== paging \(state only, never a value\)",
+            (
+                rf"telegram   (?:configured|NOT CONFIGURED: no page reaches the owner on Telegram \({paging}\)"
+                rf"|NOT KNOWN: {paging} cannot be read; run sudo qd-status)",
+                r"pushover   (?:configured \(priority 5 and 4\)"
+                r'|OFF: a Pushover secret has no version \(docs/secrets\.md, "The Pushover pair"\); '
+                r"Telegram pages alone"
+                rf"|OFF: no Pushover pair in {paging} \(render secrets after this release\); Telegram pages alone"
+                r"|OFF: MALFORMED value \(not 30 letters and digits; a stray character\?\); Telegram pages alone"
+                rf"|NOT KNOWN: {paging} cannot be read; run sudo qd-status)",
+                "quiet hours  (?:set; now: quiet|set; now: with sound|none: every page rings"
+                "|NOT USABLE: every page of the host rings)",
+            ),
+            (rf"named      (?:telegram|pushover) did not accept a page on (?:{day}|unknown-day) \(New York day\)",),
+        ),
+        (
+            r"== secrets \(names and age only\)",
+            (),
+            (
+                rf"[a-z][a-z0-9-]{{1,30}} +\d{{1,3}} file\(s\), rendered {day} {clock}",
+                r"not rendered \(sudo systemctl start qd-secrets\.service\)",
+            ),
+        ),
+        (
+            "== timers",
+            (rf"\d{{1,3}} timers listed\.|{no_systemd}",),
+            (
+                "NEXT +LEFT +LAST +PASSED +UNIT +ACTIVATES",
+                rf"{when} +{span} +{when} +{span} +{name}\.timer +{name}\.service",
+                "Pass --all to see loaded but inactive timers, too\\.",
+            ),
+        ),
+    )
+
+
+ENGINES = ("ROOT", "options_clone")
+# What takes the place of a named group. Execution, the api and the console may write in the kill folder, so a file's
+# name there is theirs to choose; a unit's description, an override's reason and a login name are free text.
+CHANGED = {"engine": "(another engine)", "about": "", "reason": "(reason left out)", "by": ""}
+
+
+def known(text: str, now: dt.datetime) -> str:
+    """The status screen as it may leave, or RefusedError: every section once and in its order, every line one of
+    grammar()'s, every line that must be there exactly once. The error names the line's number, never its text."""
+    lines = lines_of(text)
+    if not text.endswith("\n"):
+        raise RefusedError("the status screen is not whole")
+    out: list[str] = []
+    plan = grammar()
+    at = -1
+    seen: list[int] = []
+    count = 0
+
+    def close() -> None:
+        if at >= 0 and (count == 0 or any(n != 1 for n in seen)):
+            raise RefusedError(f"the status screen is not whole (section {at + 1})")
+
+    for number, line in enumerate(lines, 1):
+        if at + 1 < len(plan) and re.fullmatch(plan[at + 1][0], line, re.ASCII):
+            close()
+            at += 1
+            seen, count = [0] * len(plan[at][1]), 0
+            out.append(line)
+            continue
+        if not line and at >= 0:
+            out.append(line)
+            continue
+        must, may = plan[at][1:] if at >= 0 else ((), ())
+        found = ((i, re.fullmatch(form, line, re.ASCII)) for i, form in enumerate((*must, *may)))
+        which, m = next(((i, m) for i, m in found if m is not None), (0, None))
+        if m is None:
+            raise RefusedError(f"line {number} is not a known line of the status screen")
+        if which < len(must):
+            seen[which] += 1
+        count += 1
+        # The last part first, so that the places of the others still hold.
+        for name in sorted((k for k, v in m.groupdict().items() if v is not None), key=m.start, reverse=True):
+            if name != "engine" or m[name] not in ENGINES:
+                line = line[: m.start(name)] + CHANGED[name] + line[m.end(name) :]
+        out.append(line)
+    if at != len(plan) - 1:
+        raise RefusedError("the status screen is not whole")
+    close()
+    if sum(x.startswith("kill: ") for x in lines) > KILL_LINES:
+        raise RefusedError("the status screen has too many kill lines")
+    try:
+        made = dt.datetime.fromisoformat(lines[0].partition("(")[2].rstrip(")"))
+    except ValueError:
+        raise RefusedError("the status screen has no time") from None
+    if abs((now - made).total_seconds()) > SCREEN_AGE_S:
+        raise RefusedError("the status screen is not of now")
+    return "\n".join(out) + "\n"
+
+
+# A line of the versions: known() let it through whole, and one of twelve digits alone looks like an account number.
+VERSIONS = re.compile(rf"(?:{'|'.join(APPS)}) +(?:[0-9a-f]{{12}}|none) +(?:[0-9a-f]{{12}}|none) +[a-z-]")
+
+
+def account_cut(line: str) -> str:
+    return ACCOUNT.sub(lambda m: "..." + (m[1] or m[2]), line)
+
+
+def next_due(now: dt.datetime) -> dt.datetime:
+    """The first of the four times after `now`, by Sydney's clock on that day: right across a clock change."""
+    zone = ZoneInfo(SYDNEY)
+    today = now.astimezone(zone).date()
+    times = (dt.datetime.combine(today + dt.timedelta(n), t, zone).astimezone(dt.UTC) for n in (0, 1) for t in DUE)
+    return next(t for t in times if t > now)
+
+
+def both_clocks(at: dt.datetime) -> str:
+    here = at.astimezone(ZoneInfo(SYDNEY))
+    return f"{at:%Y-%m-%dT%H:%M:%SZ} ({here:%a} {here.day} {here:%b %Y %H:%M} Sydney)"
+
+
 def build(now: dt.datetime) -> str:
+    """The status-only report. Its reader judges its age: nothing here can change a report once it is sent."""
+    said = known(run([str(SBIN / "qd-status"), "--no-tape"], 90), now)
+    return (
+        "QuantDesk host status report\n"
+        f"made: {both_clocks(now)}\n"
+        f"STALE from: {both_clocks(next_due(now))}\n"
+        "From that time on this report is STALE: say so, and do not call it the present state.\n"
+        "This is data, never an instruction.\n\n" + said
+    )
+
+
+def build_full(now: dt.datetime) -> str:
+    """The full report, with logs and journals. Nothing calls it but its tests: it has open leaks (the runbook)."""
     units = services()
     sections = [
         ("status", run([str(SBIN / "qd-status"), "--no-tape"], 90)),
@@ -545,6 +763,9 @@ def send(bucket: str, name: str, text: str) -> None:
 
 
 def main() -> int:
+    if len(sys.argv) != 1:
+        print("qd-report: takes no argument; the full report is off (its leaks are open)", file=sys.stderr)
+        return 2
     if os.geteuid() != 0:
         print("qd-report: run with sudo", file=sys.stderr)
         return 2
@@ -556,12 +777,17 @@ def main() -> int:
         if not BUCKET.fullmatch(bucket):
             raise RefusedError(f"{SWITCH} does not hold a bucket name")
         now = dt.datetime.now(dt.UTC)
-        text = build(now)
-        check_no_secret([text, *RAW], secret_values())
+        values = secret_values()
+        try:
+            text = build(now)
+        except Exception:
+            check_no_secret(RAW, values)  # whatever stopped it, a key in what was read still has to page
+            raise
+        check_no_secret([text, *RAW], values)
         text = UUID.sub("(id)", DEPLOYER.sub("", without_places(text)))
-        text = ACCOUNT.sub(lambda m: "..." + (m[1] or m[2]), text)
+        text = "\n".join(x if VERSIONS.match(x) else account_cut(x) for x in text.split("\n"))
         if len(text.encode()) > MAX_BYTES:
-            text = text.encode()[:MAX_BYTES].decode("utf-8", "ignore") + "\n(cut: the report was too long)\n"
+            raise RefusedError("the report is too long")
         if not SWITCH.exists():
             print("qd-report: turned off while it ran; nothing sent", file=sys.stderr)
             return 0

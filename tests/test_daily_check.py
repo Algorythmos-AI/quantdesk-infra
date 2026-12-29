@@ -75,7 +75,13 @@ def test_a_day_is_flat_only_when_both_lines_say_so() -> None:
     assert "`armed`, `verify_flat` and `session_end` must be\n   there: a missing one is never good." in PROMPT
 
 
+def test_it_says_that_the_status_only_report_is_not_enough_for_it() -> None:
+    """It judges journals, logs and reports made every 10 minutes. The host sends none of them."""
+    page = " ".join((ROOT / "docs" / "runbooks" / "daily-check.md").read_text().split())
+    assert "OnCalendar=*:03/10" not in (ROOT / "systemd" / "qd-report.timer").read_text()
+    assert "**Do not schedule it.** It needs the full host report, every 10 minutes" in page
+
+
 def test_a_report_from_before_the_last_checks_is_refused() -> None:
-    """Reports are made at :03, :13 and so on: an older one passes the 20-minute rule but not the jobs it must show."""
-    assert "OnCalendar=*:03/10" in (ROOT / "systemd" / "qd-report.timer").read_text()
+    """The full report was made at :03, :13 and so on: an older one passes the 20-minute rule but not the jobs."""
     assert "before 09:21 New York in the MORNING, or before 16:51 New York in the EVENING" in PROMPT

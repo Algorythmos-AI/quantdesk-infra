@@ -3,16 +3,16 @@
 One page for the whole: what tells the owner that something is wrong, what lets an agent look, and what stays in the
 owner's hands. The details are in the pages it links to.
 
-**State on 24 December 2026.** The two alerts may go on the host today, before the first armed paper session, by the
-owner's hand. The host report comes with them switched off, and nobody has scheduled the daily check: both wait until that
-session is over. What is really there: `systemctl list-timers 'qd-*'` on the host shows `qd-clone-turnup.timer` or not.
+**State on 28 December 2026.** The two alerts are on the host. The host report is there in its first version, switched off;
+its status-only version is not installed yet. The daily check stays off. What is
+really there: `systemctl list-timers 'qd-*'` on the host shows `qd-clone-turnup.timer` or not.
 
 ```mermaid
 flowchart LR
   subgraph host["The server"]
     turnup["Turn-up check<br/>is the bot there, did it finish?"]
     failure["Failure alert<br/>a job ended badly"]
-    report["Host report<br/>every 10 minutes, read only"]
+    report["Host report<br/>four times a day, the status screen"]
   end
   phone["The owner's phone"]
   hc["Dead-man check<br/>outside the server"]
@@ -39,8 +39,8 @@ flowchart LR
 |---|---|---|---|
 | Turn-up check | reads what the options bot itself wrote, at 09:30, 13:30 and 16:30 New York, and pages when it is absent, died, or ended with a trade open | on the host once `qd-install-units` has run | [alert-tiers.md](runbooks/alert-tiers.md) |
 | Failure alert | a failed bot session pages URGENT, which rings through a silent phone | on the host once `qd-install-units` has run | [alert-tiers.md](runbooks/alert-tiers.md) |
-| Host report | every 10 minutes: states, run history, last log lines; searched for every key first, then sent to a private bucket | off; not to be switched on until its open leaks are closed and reviewed | [host-report.md](runbooks/host-report.md) |
-| Daily check | an agent reads the newest report before the open and in the evening, and says what is wrong | off until the owner schedules it, after the report is on | [daily-check.md](runbooks/daily-check.md) |
+| Host report | at 08:50, 11:30, 16:00 and 18:30 Sydney: the screen of `qd-status`, no log and no journal; checked line by line and searched for every key, then sent to a private bucket | off until the owner turns it on. The full report, with logs, stays off: its leaks are open | [host-report.md](runbooks/host-report.md) |
+| Daily check | an agent reads the newest report before the open and in the evening, and says what is wrong | off: it needs the full report | [daily-check.md](runbooks/daily-check.md) |
 | Repairs | an agent suggests one from a runbook; the owner runs it | proposed, record D-034; nothing is built | its own pull request |
 
 **Pages are the safety net. The report and the daily check are not:** they save the owner copying log lines, and they
@@ -117,8 +117,8 @@ the first armed session, each on its own evening:
    no page can wake the owner. Then merge, release to `main`, and `qd-install-units`. The same evening that check gets its
    new schedule and, if it was paused, one `sudo qd-hc-ping qd-options-clone-session` turns it green.
 2. Watch one full trading day of the turn-up check.
-3. The host report, once its open leaks are closed and reviewed: [host-report.md](runbooks/host-report.md).
+3. The host report, status-only: [host-report.md](runbooks/host-report.md).
    Read the first report yourself before any agent does.
-4. The daily check: [daily-check.md](runbooks/daily-check.md). Compare its first answer with your own reading.
+4. The daily check stays off: it needs the full report ([daily-check.md](runbooks/daily-check.md)).
 
 Each part can be turned off alone, and none of them is needed for a stop at the broker or for `qd-kill`.

@@ -47,6 +47,7 @@ def rep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     (tmp_path / "paging").write_text("QD_TOKEN='test-paging-token'\nQD_SHORT=abc\n")
     (tmp_path / "switch").write_text("test-reports\n")
     monkeypatch.setattr(m.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(m.sys, "argv", ["qd-report"])
     return m
 
 
@@ -171,7 +172,7 @@ def test_build_runs_reads_only(rep: ModuleType, monkeypatch: pytest.MonkeyPatch)
         return "qd-api-digest.service loaded inactive dead x\n" if "list-units" in argv else "ok\n"
 
     monkeypatch.setattr(rep, "run", fake)
-    rep.build(rep.dt.datetime(2026, 1, 5, tzinfo=rep.dt.UTC))
+    rep.build_full(rep.dt.datetime(2026, 1, 5, tzinfo=rep.dt.UTC))
     assert {(Path(c[0]).name, c[1] if c[0] in ("systemctl", "docker") else "") for c in calls} == {
         ("qd-status", ""),
         ("systemctl", "list-units"),
@@ -355,7 +356,7 @@ def test_send_fails_on_a_refusal_and_on_a_bad_bucket(tmp_path: Path) -> None:
 
 def test_the_unit_is_off_without_the_file_and_pages_for_a_leak_only() -> None:
     unit = (ROOT / "systemd" / "qd-report.service").read_text()
-    assert "ConditionPathExists=/etc/quantdesk/report-bucket\n" in unit
+    assert "ConditionPathExists=/etc/quantdesk/status-report-bucket\n" in unit
     assert "OnFailure=qd-alert@%n.service\n" in unit and "SuccessExitStatus=75\n" in unit
     assert "OnCalendar=" in (ROOT / "systemd" / "qd-report.timer").read_text()
 
