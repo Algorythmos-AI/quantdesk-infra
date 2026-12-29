@@ -992,8 +992,8 @@ rm -rf "$T"
 setup; for leg in p1 x1 f1 e; do sent_row "i1-$leg" "$(raw_of 2)"; done; sent_row i1-e1 "$(raw_of 2)" broker_response; sent_row i1-e1 "$(raw_of 2)" fill
 run "$LAB" "$D"
 check "the quantity is an entry's sent row's alone: null on a stop, an exit, a flatten, another id and every other event" \
-  bash -c "test $rc = 0 && jq -se 'length == 6 and all(.[]; has(\"qty\") and .qty == null)
-             and all(.[]; keys == [\"broker_filled_at\",\"broker_status\",\"client_order_id\",\"engine\",\"event\",\"intent_id\",\"order_type\",\"qty\",\"qty_filled\",\"reason_code\",\"reason_codes\",\"seq\",\"ts\"])' \
+  bash -c "test $rc = 0 && jq -se 'length == 6 and all(.[]; has(\"qty\") and .qty == null and .lost == null)
+             and all(.[]; keys == [\"broker_filled_at\",\"broker_status\",\"client_order_id\",\"engine\",\"event\",\"intent_id\",\"lost\",\"order_type\",\"qty\",\"qty_filled\",\"reason_code\",\"reason_codes\",\"seq\",\"ts\"])' \
     '$STAGE/execution-orders.jsonl' >/dev/null"
 rm -rf "$T"
 # The end-of-day run before this session's own (the newest result file of an earlier day) as `eod_previous_ran_at`, and
