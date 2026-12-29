@@ -1,0 +1,31 @@
+name: images
+on: [pull_request]
+permissions:
+  contents: read
+  packages: read
+env:  # what main's own runs pushed (their summaries name the digests), and main's commits
+  API: "ghcr.io/algorythmos-ai/quantdesk-api@sha256:2680eb2e064e68c1885233755aa54a967b37efd2f6cbf97e106e1a774000f59c"
+  API_SHA: "5dc89103aaaf6a41140313864d05d508d5b56db5"
+  XS: "ghcr.io/algorythmos-ai/quantdesk-execution@sha256:3020a711ed037d0002763c4d8b24857fdaee01783840d1c2b1ddcfbffded9c95"
+  XS_SHA: "30b4d4c48ea533903a986791bb6c3ae25d7b3be8"
+  RS: "ghcr.io/algorythmos-ai/quantdesk-research@sha256:6c311feda24f5007c4df97f0a30ba63b55ffab5ff0a58d1ea86ac2ad1e4abf79"
+  RS_SHA: "d0f6e1211fefe0910b93bb73c593bee901470a2a"
+  CS: "ghcr.io/algorythmos-ai/quantdesk-console@sha256:ee2b95c1e57382fef753e9cd89f3bd70ace3f5d3bc3ee71108003f9bca885303"
+  CS_SHA: "0873865088cf4e7c8cf7e3cdf6e5355d3da85513"
+jobs:
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Log in to the image registry (read only)
+        env:
+          QD_PACKAGES_READ_TOKEN: ${{ secrets.QD_PACKAGES_READ_TOKEN }}
+          JOB_TOKEN: ${{ github.token }}
+        run: printf '%s' "${QD_PACKAGES_READ_TOKEN:-$JOB_TOKEN}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: The real images
+        run: images/images.sh "$API" "$API_SHA" "$XS" "$XS_SHA" "$RS" "$RS_SHA" "$CS" "$CS_SHA"
+      - if: always()
+        run: docker logout ghcr.io || true
