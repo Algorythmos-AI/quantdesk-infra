@@ -24,7 +24,7 @@
 #   last_score_ok            the score lock: the newest armed session before today has a whole result of research's with the
 #                            verdict `pass`; or the owner approved this one night by name, after exactly that result
 #                            (qd-arm-after-score). `not_armed` is walked past and clears nothing. fail, insufficient,
-#                            closed, no result yet, unreadable, a pass older than the calendar's week, never scored: red
+#                            closed, no result yet, an armed half day (never scored), unreadable, a pass older than the calendar's week, never scored: red
 #                            (qd_arm_last_score, qd_arm_approved).
 #   no_reconcile_block, no_latch, no_kill, no_off_file
 #                            execution's block file, its loss and standing latches (its own rule: a dated latch ends

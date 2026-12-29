@@ -49,6 +49,7 @@ verdict=$(qd_arm_verdict_of "$word")
 case "$word" in
   pass) qd_die "nothing to approve: the last armed session ($session) scored pass" ;;
   not_scored) qd_die "refused: the full session of $session has no score yet. Score it first (sudo qd-rehearsal)" ;;
+  half_day_armed) qd_die "refused: the half day of $session was armed, and half days are never scored: there is no result to name. Arm by hand" ;;
   never_scored) qd_die "refused: no armed session has ever been scored, so there is no result to name. Arm by hand" ;;
 esac
 [[ -n "$verdict" && "$session" =~ $QD_DAY_RE && "$sum" =~ ^[0-9a-f]{64}$ ]] \

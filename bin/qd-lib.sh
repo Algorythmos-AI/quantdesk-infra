@@ -1154,20 +1154,49 @@ qd_arm_score() {
   esac
 }
 
+# qd_arm_half_day <half day>: did an arming of execution's touch that New York day? A half day is never scored, so an
+# armed one has nobody's verdict. Prints quiet, armed or unreadable, from execution's own journal, the authority on it
+# (qd-rehearsal reads the same rows): an `arm` record of any env, from issued_at to expires_at. One whose times cannot be
+# read may be that day's: armed. The whole journal must be whole, and begin before that day. 20 s at most.
+qd_arm_half_day() {
+  local dir="$QD_ROOT/execution/journal" got
+  local f="$dir/execution.jsonl"
+  if [[ -L "$QD_ROOT/execution" || -L "$dir" || -L "$f" || ! -f "$f" || ! -r "$f" ]]; then echo unreadable; return 0; fi
+  # shellcheck disable=SC2016  # jq's own variables
+  got=$(TZ=America/New_York timeout -k 2 20 jq -Rnr --arg d "$1" "$QD_JQ_TIME"'
+    reduce (inputs | (fromjson? // null)) as $r ({n: 0, bad: false, armed: false};
+      .n += 1
+      | if ($r | type) != "object" then .bad = true else . end
+      | if .n == 1 and .bad == false then
+          (($r.ts | qd_epoch) as $t | if $t == null or ($t | qd_nyday) >= $d then .bad = true else . end) else . end
+      | if .bad == false and $r.schema == "quantdesk/control@1" and $r.type == "arm" then
+          ($r.issued_at | qd_epoch) as $from | ($r.expires_at | qd_epoch) as $to
+          | if $from == null or $to == null or (($from | qd_nyday) <= $d and ($to | qd_nyday) >= $d) then .armed = true
+            else . end
+        else . end)
+    | if .n == 0 or .bad then "unreadable" elif .armed then "armed" else "quiet" end' "$f" 2>/dev/null) || got=unreadable
+  case "$got" in quiet|armed) echo "$got" ;; *) echo unreadable ;; esac
+}
+
 # qd_arm_last_score <night> <qd_arm_calendar's answer>: which result that night rests on. Prints "<word> <session, or ->
 # <sha256, or ->":
 #   pass, fail, insufficient, closed   the newest session before the night that is not `not_armed`
 #   not_scored    a full session with no result comes first: nobody knows how it went
-#   unreadable    a result that is not whole comes first, or the folder or (session "calendar") the calendar cannot be read
+#   half_day_armed  a half day that execution was armed on comes first: it is never scored, so nobody judged it
+#   unreadable    a result that is not whole, or of a day with no session, comes first, or a half day of which execution's
+#                 journal does not say whether it was armed, or the folder or (session "calendar") the calendar cannot be read
 #   too_old       a pass from before the days the calendar covers: whether a session since then has no result cannot be seen
 #   never_scored  no armed session has a result
 # not_armed is walked past: it neither blocks nor clears what is before it. `closed` is not: the closing report stands in
-# the place of that day's one result and is written before the day is looked at, so the session may have been armed. Half
-# days are never scored, so none is missed here; a result filed under one is judged all the same.
+# the place of that day's one result and is written before the day is looked at, so the session may have been armed. A half
+# day that was not armed is walked past; a result filed under one is judged all the same. Before the days the calendar
+# covers nothing can be checked, and nothing there is green.
 qd_arm_last_score() {
-  local night="$1" since full found names="" f d got word sha n=0
+  local night="$1" since full days found names="" f d got word sha n=0
   full=$(jq -r --arg n "$night" '.full | if type == "array" then ([.[] | select(. < $n)] | join(" ")) else error("no days") end' \
     <<<"$2" 2>/dev/null) || { echo "unreadable calendar -"; return 0; }
+  days=$(jq -r --arg n "$night" '[.days[] | select(. < $n)] | join(" ")' <<<"$2" 2>/dev/null) \
+    || { echo "unreadable calendar -"; return 0; }
   since=$(jq -r '.since // ""' <<<"$2" 2>/dev/null) || since=""
   [[ "$since" =~ $QD_DAY_RE ]] || { echo "unreadable calendar -"; return 0; }
   found=$(qd_arm_scores_seen)
@@ -1183,17 +1212,24 @@ qd_arm_last_score() {
   # shellcheck disable=SC2086  # dates, one word each
   while read -r d; do
     (( ++n <= QD_ARM_SCORES_BACK )) || break
+    if [[ ! "$d" < "$since" && " $days " != *" $d "* ]]; then echo "unreadable $d -"; return 0; fi
     got=$(qd_arm_score "$d")
     read -r word sha <<<"$got" || true
     case "$word" in
       not_armed) continue ;;
-      missing) echo "not_scored $d -"; return 0 ;;
+      missing)
+        [[ " $full " != *" $d "* ]] || { echo "not_scored $d -"; return 0; }
+        case "$(qd_arm_half_day "$d")" in
+          quiet) continue ;;
+          armed) echo "half_day_armed $d -"; return 0 ;;
+          *) echo "unreadable $d -"; return 0 ;;
+        esac ;;
       pass) [[ ! "$d" < "$since" ]] || word=too_old
             echo "$word $d $sha"; return 0 ;;
       fail|insufficient|closed) echo "$word $d $sha"; return 0 ;;
       *) echo "unreadable $d -"; return 0 ;;
     esac
-  done < <(printf '%s\n' $full $names | sort -ru)
+  done < <(printf '%s\n' $days $names | sort -ru)
   echo "never_scored - -"
 }
 

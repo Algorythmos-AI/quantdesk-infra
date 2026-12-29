@@ -199,6 +199,7 @@ item_words() {
     "last_score_ok insufficient "*) echo "the last armed session's score was INSUFFICIENT" ;;
     "last_score_ok closed "*) echo "the last session has a closing report in place of a score" ;;
     "last_score_ok not_scored "*) echo "a full session has no score yet" ;;
+    "last_score_ok half_day_armed "*) echo "a half day that was armed has no score" ;;
     "last_score_ok never_scored "*) echo "no armed session has ever been scored" ;;
     "last_score_ok too_old "*) echo "the last armed session's score is over a week old" ;;
     "last_score_ok unreadable calendar"*) echo "the last session's score not known: market calendar not readable" ;;

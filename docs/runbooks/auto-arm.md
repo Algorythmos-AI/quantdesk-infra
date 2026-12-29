@@ -188,7 +188,8 @@ research writes once for every full session, when the evening command (`sudo qd-
 | `closed` | red | `closed` | the last session has a closing report in place of a score |
 | `not_armed` | the one before it decides, and so on back | that one's | that one's |
 | a full session with no result | red | `not_scored` | a full session has no score yet |
-| a file that is a link, too large, not JSON, of another day or record, with an unknown verdict, or that contradicts itself; a folder that is a link or cannot be read | red | `unreadable` | the last session's score is not readable |
+| a half day that execution was armed on, by hand or by itself (its own journal says) | red | `half_day_armed` | a half day that was armed has no score |
+| a file that is a link, too large, not JSON, of another day or record, of a day with no session, with an unknown verdict, or that contradicts itself; a folder that is a link or cannot be read; a half day of which execution's journal cannot say whether it was armed | red | `unreadable` | the last session's score is not readable |
 | the calendar cannot be read | red | `unreadable` | the last session's score not known: market calendar not readable |
 | only `not_armed` for as long as the calendar goes back (a week), and before that a `pass` | red | `too_old` | the last armed session's score is over a week old |
 | no armed session was ever scored | red | `never_scored` | no armed session has ever been scored |
@@ -196,7 +197,8 @@ research writes once for every full session, when the evening command (`sudo qd-
 - `not_armed` neither blocks nor clears: a `fail` stays in force until an armed session after it passes.
 - `closed` is the closing report of a superseded experiment. It takes the place of that day's one result and is written
   before anything of the day is looked at, so that session may have been armed and gone wrong: red.
-- Half days are never scored, so none is waited for. **A half day that armed is judged by nobody here.**
+- Half days are never scored. One that was not armed is walked past. **One that was armed blocks, and cannot be
+  approved:** the way on is a full session the owner arms by hand, and its score.
 - `never_scored` cannot be approved, for there is no result to name. The way in is a session the owner arms by hand, and
   its score.
 - The records whose results are known are a fixed list (`QD_ARM_SCORE_RECORDS` in `bin/qd-lib.sh`). **A new experiment, or
@@ -204,7 +206,11 @@ research writes once for every full session, when the evening command (`sudo qd-
   night arms by itself, and no approval is possible.
 - The lock is only for the automatic arming. Arming by hand in the console is as it was.
 
-**Approving one night.** Only the owner, on the host, before 09:40 New York of that night. **Untried.**
+**Approving one night.** Only the owner, on the host. **The latest time is 09:39:59 New York of that night
+(01:39:59 the next morning in Sydney while Sydney is 16 hours ahead), and before any decision of that night is written:**
+`sudo qd-arm-decide` by hand that day writes one, and from then on an approval is refused. **Untried.**
+
+For the session of 29 December after the result of 28 December: before 01:40 Sydney on 30 December.
 
 1. Read that night first, all of it: what the evening command printed, the result file, and what was done about it. An
    approval without knowing why the night did not pass is the thing this lock is there to prevent.
