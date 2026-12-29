@@ -408,16 +408,17 @@ not_armed_words() {
   esac
 }
 
-# message_marked: makes the night's one message mark, before anything is sent. Fails when it is there or cannot be made.
+# message_marked <message|armed-message>: makes that mark of the night, before anything is sent. Fails when it is there or
+# cannot be made. "armed" has a mark of its own: it never stands for the message of a night that turns out otherwise.
 message_marked() {
-  local mark="$QD_ARM_STATE/$day.message"
+  local mark="$QD_ARM_STATE/$day.$1"
   ( set -o noclobber; printf 'sending\n' > "$mark" ) 2>/dev/null || return 1
   sync "$mark" "$QD_ARM_STATE" 2>/dev/null || sync 2>/dev/null || true
 }
-# message_kept <accepted|not_accepted>: what became of the message, in that mark.
+# message_kept <message|armed-message> <accepted|not_accepted>: what became of the message, in that mark.
 message_kept() {
-  local mark="$QD_ARM_STATE/$day.message" tmp="$QD_ARM_STATE/.$day.message.tmp"
-  if printf '%s\n' "$1" > "$tmp" 2>/dev/null && mv -f "$tmp" "$mark" 2>/dev/null; then
+  local mark="$QD_ARM_STATE/$day.$1" tmp="$QD_ARM_STATE/.$day.$1.tmp"
+  if printf '%s\n' "$2" > "$tmp" 2>/dev/null && mv -f "$tmp" "$mark" 2>/dev/null; then
     sync "$mark" "$QD_ARM_STATE" 2>/dev/null || sync 2>/dev/null || true
   else
     rm -f "$tmp" 2>/dev/null || true
@@ -430,8 +431,8 @@ message_kept() {
 # limit in qd_page), and nothing that disarms, and no off switch, waits for either. A run killed before the message leaves
 # the night without it; it is never sent twice.
 tell_armed() {
-  local body score=""
-  if ! message_marked; then
+  local body score="" told="$QD_ARM_STATE/$day.message"
+  if [[ -e "$told" || -L "$told" ]] || ! message_marked armed-message; then
     qd_log "$day: the message of an armed night is not sent: one was sent before, or its mark cannot be written"
     return 0
   fi
@@ -443,9 +444,9 @@ tell_armed() {
       else error("not known") end') || score="not known"
   body="$day: armed by itself, under your standing yes. The last armed session's score was $score.${note:+ Note: $note.}"
   qd_page "automatic arming: armed" "$body" 2 telegram
-  if [[ "$QD_PAGE_SENT_TELEGRAM" == yes ]]; then message_kept accepted
+  if [[ "$QD_PAGE_SENT_TELEGRAM" == yes ]]; then message_kept armed-message accepted
   else
-    message_kept not_accepted
+    message_kept armed-message not_accepted
     qd_log "$day: the message of an armed night was not accepted: nothing else changes"
   fi
 }
@@ -462,7 +463,7 @@ tell() {
     qd_log "$day: the night's message was handed to the pager by an earlier run ($message); not sent again"
     return 0
   fi
-  if ! message_marked; then
+  if ! message_marked message; then
     qd_log "$day: the message's mark cannot be written; the message is not sent"
     return 0
   fi
@@ -478,7 +479,7 @@ tell() {
   body+=". Details: the day's decision and outcome files on the server."
   qd_page "$title" "$body" 3 telegram
   [[ "$QD_PAGE_SENT_TELEGRAM" == yes ]] && message=accepted
-  message_kept "$message"
+  message_kept message "$message"
   return 0
 }
 

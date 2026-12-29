@@ -38,6 +38,7 @@ HOLIDAY_FILE_DAY = "2026-12-25"  # the reconcile job writes a file on a holiday 
 CLOSED = "2027-01-01"
 SESSIONS = [f"2026-12-{d}" for d in (21, 22, 23, 24, 28, 29, 30, 31)] + [f"2027-01-0{d}" for d in (4, 5, 6, 7, 8)]
 HALF = {"2026-12-24"}
+LAST_FULL = "2026-12-23"  # the full session before DAY: the 24th was a half day
 SLUG = "qd-auto-arm-outcome"
 KEY = "fake-ping-key-for-tests"
 PAGING = (
@@ -809,6 +810,10 @@ T_0856_PREV = iso(epoch(PREV, "08:56:30"))
 # (the item that must turn red, the value the file must give it, what was changed): one item false, stale, missing or
 # unreadable at a time; every other item stays true.
 RED: dict[str, tuple[str, str, Change]] = {
+    # the last armed session's score (test_score_lock.py has the rest of them)
+    "score-fail": ("last_score_ok", "fail", lambda w: w.score(LAST_FULL, "fail")),
+    "score-missing": ("last_score_ok", "never_scored", _rm(f"{SCORES}/{LAST_FULL}.json")),
+    "score-unreadable": ("last_score_ok", "unreadable", lambda w: w.put(f"{SCORES}/{LAST_FULL}.json", "{")),
     # the previous session's reconcile
     "eod-missing": ("previous_reconcile_ok", "missing", _rm(EOD)),
     "eod-mismatch": ("previous_reconcile_ok", "not_ok", _edit(EOD, code="RECONCILE_MISMATCH")),
@@ -1930,6 +1935,19 @@ MEASURED: dict[str, dict[str, str]] = {
         "missing": "previous session's reconcile result missing",
         "unreadable": "previous session's reconcile result not readable",
     },
+    "last_score_ok": {
+        "fail": "the last armed session's score was FAIL",
+        "fail approval_void": "the last armed session's score was FAIL"
+        " (the approval on the server does not count for tonight)",
+        "insufficient": "the last armed session's score was INSUFFICIENT",
+        "closed": "the last session has a closing report in place of a score",
+        "not_scored": "a full session has no score yet",
+        "half_day_armed": "a half day that was armed has no score",
+        "never_scored": "no armed session has ever been scored",
+        "too_old": "the last armed session's score is over a week old",
+        "unreadable": "the last session's score is not readable",
+        "unreadable calendar": "the last session's score not known: market calendar not readable",
+    },
     "no_reconcile_block": {"present": "reconcile block present", "unreadable": "reconcile block not readable"},
     "no_latch": {
         "in_force": "a loss latch in force",
@@ -2230,6 +2248,7 @@ def _confirm_answer_old(w: World) -> None:
 ITEM_WORDS = {
     "calendar": ("session_today", "market calendar not readable"),
     "eod-mismatch": ("previous_reconcile_ok", "previous session's reconcile not OK"),
+    "score-fail": ("last_score_ok", "the last armed session's score was FAIL"),
     "block": ("no_reconcile_block", "reconcile block present"),
     "latch-day": ("no_latch", "a loss latch in force"),
     "kill-root": ("no_kill", "kill switch in force"),

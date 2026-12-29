@@ -6,6 +6,7 @@ one a full session, with one of five verdicts."""
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import shutil
@@ -32,6 +33,7 @@ from test_auto_arm import (
     green_night,
     iso,
     reds,
+    told_armed,
 )
 from test_host_commands import ROOT
 
@@ -305,6 +307,21 @@ def test_a_result_of_a_day_with_no_session_is_red_and_hides_nothing(w: World, da
 def test_a_result_under_a_day_the_calendar_calls_no_full_session_is_judged_all_the_same(w: World) -> None:
     w.score("2026-12-24", "fail")
     assert looked(w)["of"] == "2026-12-24"
+
+
+@pytest.mark.parametrize(("older", "value"), [(55, "fail"), (56, "never_scored")])
+def test_sixty_sessions_are_looked_through_and_what_is_behind_them_is_never_green(
+    w: World, older: int, value: str
+) -> None:
+    """The four days of the calendar's week, `older` more, then the fail: the 60th is read, the 61st is not."""
+    for day in (LAST, "2026-12-22", "2026-12-21"):
+        w.score(day, "not_armed")
+    first = dt.date(2026, 12, 20)
+    for n in range(older):
+        w.score((first - dt.timedelta(days=n)).isoformat(), "not_armed")
+    w.score((first - dt.timedelta(days=older)).isoformat(), "fail")
+    got = looked(w)
+    assert (got["ok"], got["value"]) == (False, value)
 
 
 def test_a_result_of_today_says_nothing_of_the_sessions_before(w: World) -> None:
@@ -700,7 +717,7 @@ def test_a_night_that_armed_is_told_once_quietly_after_everything_else(w: World)
     assert told.startswith(f"{ARMED_TOLD}{DAY}: armed by itself, under your standing yes.")
     assert "The last armed session's score was PASS." in told and "silent=true" in told and not r.pushover
     assert r.hosts == ["hc-ping.com", "api.telegram.org"], "after the ping"
-    assert (w.marks / f"{DAY}.message").read_text() == "accepted\n"
+    assert (w.marks / f"{DAY}.armed-message").read_text() == "accepted\n"
 
 
 def test_a_night_armed_on_an_approval_says_so(w: World) -> None:
@@ -737,9 +754,21 @@ def test_the_message_is_never_sent_twice(w: World) -> None:
 def test_a_mark_that_cannot_be_written_sends_nothing_and_changes_nothing(w: World) -> None:
     green_night(w)
     w.marks.mkdir(parents=True, mode=0o700)
-    (w.marks / f"{DAY}.message").symlink_to(w.tmp / "nowhere" / "x")
+    (w.marks / f"{DAY}.armed-message").symlink_to(w.tmp / "nowhere" / "x")
     r = w.night()
     assert not r.telegram and r.rc == 0 and w.outcome()["outcome"] == "armed_confirmed"
+
+
+def test_a_night_told_as_armed_that_turns_out_otherwise_is_still_told(w: World) -> None:
+    """The outcome file is lost after the message left, and what is found then is another outcome. The mark of "armed"
+    never stands for that message: he would go on believing the first, and the night would end as a success."""
+    green_night(w)
+    assert told_armed(w.night())
+    (w.marks / f"{DAY}.outcome").unlink()
+    green_night(w, late={"attempted": True, "judged": True})
+    r = w.night()
+    assert w.outcome()["outcome"] != "armed_confirmed", r.out
+    assert len(r.telegram) == 2 and not r.telegram[1].startswith(ARMED_TOLD) and "NOTICE" in r.telegram[1], r.telegram
 
 
 def test_nothing_is_told_as_armed_on_any_other_outcome(w: World) -> None:
@@ -769,6 +798,6 @@ def test_the_runbook_tells_a_person_to_read_the_night_before_the_command() -> No
 def test_no_unit_or_job_or_other_helper_starts_the_approval() -> None:
     for d in ("systemd", "jobs", "compose", "bin"):
         for p in (ROOT / d).rglob("*"):
-            if p.is_file() and p.name != APPROVE:
+            if p.is_file() and p.name != APPROVE and "__pycache__" not in p.parts:
                 code = [x for x in p.read_text().splitlines() if not x.lstrip().startswith("#")]
                 assert not any(APPROVE in x for x in code), p
