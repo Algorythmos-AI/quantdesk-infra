@@ -156,7 +156,7 @@ check "with no lock file yet the kill is written, and the lock can be read by co
 check "a lock that core made at the same moment is not replaced" test ! -e "$T/replaced"
 rm -f "$T/bin/install"
 export T
-# shellcheck disable=SC2329  # called through LATE
+# shellcheck disable=SC2317,SC2329  # called through LATE
 new_lock() {   # another file takes the lock's name, at the first call for it only (once) or at each
   echo x >> "$T/flocks"
   [[ "${1:-}" != once || $(wc -l < "$T/flocks") -eq 1 ]] || return 0
