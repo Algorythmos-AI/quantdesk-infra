@@ -632,8 +632,7 @@ def test_a_night_that_armed_is_told_once_quietly_after_everything_else(w: World)
     (told,) = r.telegram
     assert told.startswith(f"{ARMED_TOLD}{DAY}: armed by itself, under your standing yes.")
     assert "The last armed session's score was PASS." in told and "silent=true" in told and not r.pushover
-    lines = w.pages.read_text().splitlines()
-    assert lines.index(told) > next(i for i, x in enumerate(lines) if "hc-ping.com" in x), "after the ping"
+    assert r.hosts == ["hc-ping.com", "api.telegram.org"], "after the ping"
     assert (w.marks / f"{DAY}.message").read_text() == "accepted\n"
 
 
