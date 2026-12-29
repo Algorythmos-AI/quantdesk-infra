@@ -13,9 +13,11 @@
 # also says who did it. The record names the night, the session, its
 # verdict and the sha256 of the result, so it can only be made after that result, and it counts for no other night and no
 # other result: a later session's score, or a changed file, ends it. It turns that one item green and no other.
-# The night must be a session of the calendar, today (before 09:40 New York, while no decision of today is written: a red
-# one is final) or at most QD_ARM_APPROVAL_DAYS days ahead. A session with no readable result cannot be approved: it is
-# scored first. When no armed session was ever scored there is nothing to name: the owner arms by hand.
+# The night must be a session that the calendar does not mark as a half day (the system does not arm by itself on one;
+# the closing time of a later day is judged by that night's own decision), today (before 09:40 New York, while no
+# decision of today is written: a red one is final) or at most QD_ARM_APPROVAL_DAYS days ahead. A session with no
+# readable result cannot be approved: it is scored first. When no armed session was ever scored there is nothing to
+# name: the owner arms by hand.
 # To take an approval back: sudo rm the record, before 09:40.
 # Exit: 0 approved (or it was already), 3 nothing written (the night alone was given), 2 refused.
 set -uo pipefail
@@ -44,6 +46,8 @@ fi
 cal=$(qd_arm_calendar "$today")
 jq -e --arg n "$night" '.days | type == "array" and any(.[]; . == $n)' <<<"$cal" >/dev/null 2>&1 \
   || qd_die "refused: the market calendar cannot be read, or has no session on $night: nothing written"
+jq -e --arg n "$night" '.full | type == "array" and any(.[]; . == $n)' <<<"$cal" >/dev/null 2>&1 \
+  || qd_die "refused: $night is a half day, and the system does not arm by itself on a half day: nothing written"
 read -r word session sum <<<"$(qd_arm_last_score "$night" "$cal")" || true
 verdict=$(qd_arm_verdict_of "$word")
 case "$word" in

@@ -111,7 +111,8 @@ outcome_ping() {
 }
 
 # verdict: reads today's decision back. Prints "green <figures sha256>", "red <items...>" or "unreadable". Green needs
-# the known schema, today's date, exactly the items of QD_ARM_ITEMS, every one of them exactly true, and the hash.
+# the known schema, today's date, a full session, exactly the items of QD_ARM_ITEMS, every one of them exactly true, and
+# the hash.
 verdict() {
   local f="$QD_ARM_DECISIONS/$day.json" out
   if [[ -L "$QD_ARM_DIR" || -L "$QD_ARM_DECISIONS" || -L "$f" || ! -f "$f" ]]; then echo unreadable; return; fi
@@ -123,7 +124,7 @@ verdict() {
       then [$n[] as $k | select(.items[$k] != true) | $k] as $red
         | if ($red | length) == 0 and .green == true and (.figures_sha256 | type) == "string"
              and (.figures_sha256 | test("^[0-9a-f]{64}$"))
-             and (.session_kind | IN("full", "half")) and (.session_close | type) == "string"
+             and .session_kind == "full" and (.session_close | type) == "string"
           then "green " + .figures_sha256
           elif ($red | length) > 0 and .green == false then "red " + ($red | join(" "))
           else "unreadable" end

@@ -1059,8 +1059,10 @@ QD_ARM_CALENDAR_URL=http://172.30.0.21:8081/calendar     # market-data's fixed a
 # (and after it, for closed: a calendar whose rows stop short of today shows no row today as well). half and full
 # need exactly one row today, with a boolean half_day and a close that is a time with an offset, on today's New York
 # date and not later than 16:00 New York (the api ends the arming at that close and refuses any other); close_at is
-# that close in seconds. 12 s: market-data asks execution
-# for the broker's time first, and gives it 10 s.
+# that close in seconds. full needs a close at 16:00 exactly: a row that says "no half day" and closes earlier disagrees
+# with itself, and is unknown. When only today's own row is bad, "unknown" comes with "prev": the rest of the answer is
+# good, and the session before today is known. It never comes with a close or with the lists below. 12 s: market-data
+# asks execution for the broker's time first, and gives it 10 s.
 # For closed, half and full also "days", every session of the answer, "full", those that were not half days, and "since",
 # the first day the answer covers: null, all three, when a row does not say which it was.
 qd_arm_calendar() {
@@ -1087,11 +1089,14 @@ qd_arm_calendar() {
           (if any(.sessions[]; .date > $d) then {word: "closed"} else {word: "unknown"} end)
         elif ($today | length) == 1 and ($today[0].half_day | type) == "boolean" then
           ($today[0].close | qd_epoch) as $at
-          | if $at != null and ($at | qd_nyday) == $d and ($at | strflocaltime("%H%M%S")) <= "160000"
+          | (if $at != null then $at | strflocaltime("%H%M%S") else null end) as $hms
+          | if $at != null and ($at | qd_nyday) == $d
+               and (if $today[0].half_day then $hms <= "160000" else $hms == "160000" end)
             then {word: (if $today[0].half_day then "half" else "full" end), close: $today[0].close, close_at: $at,
                   prev: $prev}
             else {word: "unknown"} end
         else {word: "unknown"} end)
+      | if .word == "unknown" and $prev != null and ($today | length) > 0 then . + {prev: $prev} else . end
       | if .word != "unknown" and all($all[]; (.half_day | type) == "boolean")
         then . + {days: [$all[].date], full: [$all[] | select(.half_day | not) | .date], since: ([$s, $since] | max)}
         else . end

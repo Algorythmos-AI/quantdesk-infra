@@ -14,7 +14,9 @@
 # is written.
 #
 #   session_today            market-data's calendar has exactly one row for today, with its kind and a close that is
-#                            today's, still ahead and not later than 16:00 New York, and rows before it. A calendar that cannot be read is red, never "closed" and never "open"
+#                            today's, still ahead and at 16:00 New York, and rows before it. A row that says "no half
+#                            day" and closes earlier disagrees with itself: red, `unreadable`. A calendar that cannot be
+#                            read is red, never "closed" and never "open"
 #                            (qd-session-today fails open: it is right for a check and is never asked here).
 #                            A half day is red, `half_day`: the system arms by itself on full sessions only.
 #   previous_reconcile_ok    the reconcile file of the PREVIOUS SESSION, which the calendar names (the reconcile job
@@ -156,7 +158,7 @@ rm -f "$out_file" 2>/dev/null || true       # nothing of an earlier run stands w
 
 cal=$(qd_arm_calendar "$day")
 word=$(jq -r '.word // "unknown"' <<<"$cal" 2>/dev/null) || word=unknown
-kind=""; close=""; close_at=""; prev=""
+kind=""; close=""; close_at=""; prev=""; bad_row=""
 case "$word" in
   closed)
     qd_log "$day: the calendar has no session today: no decision is written"
@@ -172,7 +174,11 @@ case "$word" in
       kind=""; close=""; close_at=""; prev=""
       put session_today false unreadable "market-data calendar" ""
     fi ;;
-  *) put session_today false unreadable "market-data calendar" "" ;;
+  *)
+    put session_today false unreadable "market-data calendar" ""
+    # Only today's own row is bad: the session before today is known, and is looked at as on any day. No kind, no close.
+    prev=$(jq -r '.prev // ""' <<<"$cal" 2>/dev/null) || prev=""
+    if [[ "$prev" =~ $QD_DAY_RE && "$prev" < "$day" ]]; then bad_row=yes; else prev=""; fi ;;
 esac
 
 looked_at=$(qd_arm_market_data)
@@ -666,6 +672,8 @@ fi
 # again, which is a NEW standing yes: the api's state, read above, shows one given later than the marker's ts
 # (qd_arm_marker_over, the one rule). A marker that is over is removed once its session is no longer the previous one.
 # A marker that cannot be read is never over and never touched: it stays red until the owner removes it.
+# On a day whose own calendar row is bad, a marker that is over is not removed either; a result that is missing is
+# written down as on any day.
 ours=absent; ours_of=""; ours_text=""
 if [[ -L "$QD_ARM_DIR" || -L "$QD_ARM_SUSPENDED" ]]; then ours=unreadable
 elif [[ ! -e "$QD_ARM_SUSPENDED" ]]; then
@@ -695,7 +703,7 @@ if [[ "$eod" == missing && ( "$ours" == absent || ( "$ours" == present && "$ours
   fi
 elif [[ "$ours" == present && -n "$state" ]] && qd_arm_marker_over "$ours_text" "$state"; then
   ours=over
-  if [[ -n "$prev" && "$ours_of" != "$prev" ]]; then
+  if [[ -n "$prev" && -z "$bad_row" && "$ours_of" != "$prev" ]]; then
     rm -f "$QD_ARM_SUSPENDED" 2>/dev/null || true
     qd_log "$day: the standing yes is newer than the host's suspended marker: the marker is removed"
   fi
