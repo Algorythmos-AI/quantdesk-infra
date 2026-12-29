@@ -77,13 +77,23 @@ not_written() {
 }
 if [[ "$act" != clear ]]; then trap not_written EXIT; fi
 
-# core's kill lock: created as core creates it (0664, api's uid) when no writer has made it yet; wait up to 10 s
+# core's kill lock: made as core makes it (0664, api's uid) when no writer has yet, and never replaced: core may have
+# just made and taken it, and two files would be two locks. Wait up to 10 s. A lock file that is no longer the one at
+# its path (someone replaced it meanwhile) keeps nobody out: take the one that is there now.
 lock="$dir/.lock"
-if [[ ! -e "$lock" ]]; then
-  install -m 0664 /dev/null "$lock"; chown 10010:10010 "$lock"
-fi
-exec 8<"$lock"
-flock -w 10 8 || { trap - EXIT; qd_die "the kill lock is held by another writer (the api); nothing was changed, try again"; }
+the_lock() {
+  local held at
+  held=$(stat -L -c '%d:%i' /proc/self/fd/8 2>/dev/null || stat -f '%d:%i' <&8)
+  at=$(stat -L -c '%d:%i' "$lock" 2>/dev/null || stat -L -f '%d:%i' "$lock" 2>/dev/null)
+  [[ -n "$held" && "$held" == "$at" ]]
+}
+for _ in 1 2 3 4 5; do
+  if [[ ! -e "$lock" ]] && (umask 002; set -C; : > "$lock") 2>/dev/null; then chown 10010:10010 "$lock"; fi
+  exec 8<"$lock"
+  flock -w 10 8 || { trap - EXIT; qd_die "the kill lock is held by another writer (the api); nothing was changed, try again"; }
+  if the_lock; then break; fi
+done
+the_lock || { echo "qd-kill: $lock is replaced again and again; nothing was changed" >&2; exit 1; }
 
 if [[ "$act" != clear ]]; then
   # the state in force; an unreadable ROOT is read by everyone as state 1, so it never stands in the way
@@ -92,6 +102,10 @@ if [[ "$act" != clear ]]; then
     trap - EXIT
     echo "qd-kill: ROOT is at kill state $cur; refusing to lower it to $act. To go down: sudo qd-kill clear, run the command it shows, then set the lower state" >&2
     exit 2
+  fi
+  if [[ -d "$file" ]]; then   # mv would put the record into it, where nobody reads it
+    echo "qd-kill: $file is a folder, not a kill file. Everyone counts it as state 1. Move it out of $dir, then run this again" >&2
+    exit 1
   fi
   # The temp file is written outside the kill folder (core would read a stray one as a kill), same filesystem.
   install -d -m 0750 "$audit"
@@ -104,6 +118,7 @@ if [[ "$act" != clear ]]; then
   kept=yes
   sync "$tmp" || kept=no
   mv -f "$tmp" "$file"
+  jq -e --argjson state "$act" '.type == "kill" and .state == $state' "$file" >/dev/null   # read back: it is there
   trap - EXIT   # from here on the kill is in force
   sync "$dir" || kept=no   # the rename itself: without this a power cut can bring the old folder back
   if [[ "$kept" == yes ]]; then

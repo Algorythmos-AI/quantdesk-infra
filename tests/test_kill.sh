@@ -126,13 +126,64 @@ for scope in root engine; do
   check "$scope: the kill that was shown is cleared, and kept" test "$rc" = 0 -a ! -e "$QD_ROOT/control/$f" -a -n "$(find "$QD_ROOT/control-audit" -name "$f.cleared-*")"
 done
 echo 'not json' > "$QD_ROOT/control/ROOT"
+out=$("$kill_cmd" clear 2>&1)
+check "a ROOT that cannot be read is shown as what it counts as, state 1" test -n "$(grep "in force in ROOT: kill state 1, its record cannot be read" <<< "$out")" -a -n "$(grep "sudo qd-kill clear 1 " <<< "$out")"
+read -ra named <<< "$(shown)"
+cp -p "$QD_ROOT/control/ROOT" "$T/before"; echo 'NOT JSON' > "$QD_ROOT/control/ROOT"; touch -r "$T/before" "$QD_ROOT/control/ROOT"
+"$kill_cmd" clear "${named[@]}" >/dev/null 2>&1; rc=$?
+check "the same file and time with other bytes is another kill, and stays" test "$rc" = 2 -a "$(cat "$QD_ROOT/control/ROOT")" = "NOT JSON"
+: > "$T/syncs"
 clear_shown >/dev/null 2>&1; rc=$?
 check "a ROOT that cannot be read can be cleared as shown" test "$rc" = 0 -a ! -e "$QD_ROOT/control/ROOT"
+check "a clear is synced too, once the file is gone: the evidence and the kill folder" grep -q "^sync $QD_ROOT/control-audit $QD_ROOT/control state= " "$T/syncs"
 mkdir -p "$T/user"; printf '#!/usr/bin/env bash\necho 1000\n' > "$T/user/id"; chmod +x "$T/user/id"
 "$kill_cmd" 1 >/dev/null 2>&1; read -ra named <<< "$(shown)"
 out=$(PATH="$T/user:$PATH" "$kill_cmd" clear "${named[@]}" 2>&1); rc=$?
 check "a clear is for root only" test "$rc" = 2 -a "$(state)" = 1 -a "$out" = "qd-kill: run with sudo"
 clear_shown >/dev/null 2>&1
+
+# ---- one lock for all: core's .lock is never replaced, and a lock that is no longer the one at its path is no lock
+cat > "$T/bin/install" <<SH
+#!/usr/bin/env bash
+# core makes the lock, and takes it, right before this one would
+[[ "\$*" != */control/.lock* ]] || { : > "$QD_ROOT/control/.lock"; touch "$T/replaced"; }
+exec /usr/bin/install "\$@"
+SH
+chmod +x "$T/bin/install"
+rm -f "$QD_ROOT/control/.lock"
+umask 077; "$kill_cmd" 1 >/dev/null 2>&1; rc=$?; umask 022
+check "with no lock file yet the kill is written, and the lock can be read by core's user" test "$rc" = 0 -a "$(state)" = 1 -a -n "$(find "$QD_ROOT/control/.lock" -perm 0664)"
+check "a lock that core made at the same moment is not replaced" test ! -e "$T/replaced"
+rm -f "$T/bin/install"
+export T
+# shellcheck disable=SC2329  # called through LATE
+new_lock() {   # another file takes the lock's name, at the first call for it only (once) or at each
+  echo x >> "$T/flocks"
+  [[ "${1:-}" != once || $(wc -l < "$T/flocks") -eq 1 ]] || return 0
+  : > "$QD_ROOT/control/.lock.new"; /bin/mv -f "$QD_ROOT/control/.lock.new" "$QD_ROOT/control/.lock"
+}
+export -f new_lock
+for act in 3 clear; do
+  read -ra named <<< "$(shown)"; [[ "$act" == clear ]] || named=()
+  : > "$T/flocks"
+  LATE='new_lock once' \
+    "$kill_cmd" "$act" ${named[@]+"${named[@]}"} >/dev/null 2>&1; rc=$?
+  check "$act: a lock that was replaced meanwhile is let go, and the one that is there now is taken" test "$rc" = 0 -a "$(wc -l < "$T/flocks" | tr -d ' ')" = 2
+done
+"$kill_cmd" 1 >/dev/null 2>&1
+out=$(LATE=new_lock "$kill_cmd" 3 2>&1); rc=$?
+check "a lock that is replaced every time: the kill is not said to be written" test "$rc" != 0 -a "$(state)" = 1 -a -n "$(grep "KILL STATE 3 WAS NOT WRITTEN" <<< "$out")"
+clear_shown >/dev/null 2>&1
+
+# ---- "written" is said only of a kill that is read back
+mkdir "$QD_ROOT/control/ROOT"; : > "$STUB_PAGES"
+out=$("$kill_cmd" 3 2>&1); rc=$?
+check "ROOT is a folder: not written, loud and paged, and nothing is put into it" \
+  test "$rc" != 0 -a -n "$(grep "KILL STATE 3 WAS NOT WRITTEN" <<< "$out")" -a -z "$(grep "written;" <<< "$out")" -a -z "$(ls -A "$QD_ROOT/control/ROOT")" -a -n "$(grep "NOT set on the host" "$STUB_PAGES")"
+rm -rf "$QD_ROOT/control/ROOT"
+mkdir -p "$T/lost"; printf '#!/usr/bin/env bash\nexit 0\n' > "$T/lost/mv"; chmod +x "$T/lost/mv"
+out=$(PATH="$T/lost:$PATH" "$kill_cmd" 3 2>&1); rc=$?
+check "a kill that is not there when read back is not said to be written" test "$rc" != 0 -a -n "$(grep "KILL STATE 3 WAS NOT WRITTEN" <<< "$out")" -a -z "$(grep "written;" <<< "$out")"
 
 # ---- a kill said to be written is on the disk, the rename too
 : > "$T/syncs"; "$kill_cmd" 2 > "$T/out" 2>&1; rc=$?
@@ -155,7 +206,13 @@ for fault in DISK_FULL MV_FAILS; do
   check "$fault: paged, with the lock given back first" test -n "$(grep "root kill state 3 NOT set on the host" "$STUB_PAGES")" -a ! -e "$T/fd8"
   check "$fault: nothing is left behind" test ! -e "$QD_ROOT/control/ROOT" -a -z "$(find "$QD_ROOT/control-audit" -name ".ROOT*")"
 done
-"$kill_cmd" 1 >/dev/null 2>&1
+"$kill_cmd" 1 >/dev/null 2>&1; before=$(cat "$QD_ROOT/control/ROOT")
+mkdir -p "$T/cut"; jq_real=$(command -v jq)
+# shellcheck disable=SC2016  # for the double, not for here
+printf '#!/usr/bin/env bash\nif [[ "$1" == -cn ]]; then "%s" "$@" | head -c 40; else exec "%s" "$@"; fi\n' "$jq_real" "$jq_real" > "$T/cut/jq"; chmod +x "$T/cut/jq"
+out=$(PATH="$T/cut:$PATH" "$kill_cmd" 3 2>&1); rc=$?
+check "a record that was cut short never takes the place of the kill in force" test "$rc" != 0 -a "$(cat "$QD_ROOT/control/ROOT")" = "$before" -a -n "$(grep "KILL STATE 3 WAS NOT WRITTEN" <<< "$out")"
+clear_shown >/dev/null 2>&1; "$kill_cmd" 1 >/dev/null 2>&1
 out=$(DISK_FULL=1 "$kill_cmd" 3 2>&1)
 check "a full disk over a kill 1: that one stays and is named" test "$(state)" = 1 -a -n "$(grep "in force in ROOT now: kill state 1" <<< "$out")"
 rm -rf "$T"
