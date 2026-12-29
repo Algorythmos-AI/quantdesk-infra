@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# OWNER ONLY (sudo). The score lock's one way round: the night does not arm by itself after a session whose score is not
+# `pass` (the item last_score_ok of qd-arm-decide), unless the owner approves that ONE night here, by name, after reading
+# the night before (docs/runbooks/auto-arm.md, "After a night that did not pass").
+#
+#   sudo qd-arm-after-score <night>                       writes nothing: says which result that night rests on, where to
+#                                                         read it, and the whole command to type afterwards (exit 3)
+#   sudo qd-arm-after-score <night> <session> <verdict>   approves <night> (a New York date) after the result of <session>
+#                                                         with that verdict: both must be what the result file says
+#
+# It arms nothing, starts nothing and sends nothing. It writes one record, root's alone,
+# $QD_ROOT/auto-arm/approvals/<night>.json, and one line in the deploy record, which
+# also says who did it. The record names the night, the session, its
+# verdict and the sha256 of the result, so it can only be made after that result, and it counts for no other night and no
+# other result: a later session's score, or a changed file, ends it. It turns that one item green and no other.
+# The night must be a session of the calendar, today (before 09:40 New York, while no decision of today is written: a red
+# one is final) or at most QD_ARM_APPROVAL_DAYS days ahead. A session with no readable result cannot be approved: it is
+# scored first. When no armed session was ever scored there is nothing to name: the owner arms by hand.
+# To take an approval back: sudo rm the record, before 09:40.
+# Exit: 0 approved (or it was already), 3 nothing written (the night alone was given), 2 refused.
+set -uo pipefail
+QD_PROG=qd-arm-after-score
+# shellcheck source=bin/qd-lib.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+umask 077
+[[ $# -eq 1 || $# -eq 3 ]] || qd_die "usage: sudo qd-arm-after-score <night> [<session> <verdict>]"
+[[ "$(id -u)" -eq 0 ]] || qd_die "run with sudo"
+night="$1"
+[[ "$night" =~ $QD_DAY_RE ]] || qd_die "the night is a New York date, YYYY-MM-DD"
+qd_ny_now || qd_die "the New York time cannot be read: nothing written"
+today="$QD_NY_DAY"
+ahead=$(jq -nr --arg a "$today" --arg b "$night" 'def n: strptime("%Y-%m-%d") | mktime / 86400;
+  if ($b | strptime("%Y-%m-%d") | mktime | strftime("%Y-%m-%d")) == $b then ($b | n) - ($a | n) else error("no date") end' 2>/dev/null) \
+  || qd_die "$night is no date"
+if [[ ! "$ahead" =~ ^[0-9]+$ ]] || (( ahead > QD_ARM_APPROVAL_DAYS )); then
+  qd_die "refused: $night is not from today ($today in New York) to $QD_ARM_APPROVAL_DAYS days ahead"
+fi
+if (( ahead == 0 )); then
+  (( QD_NY_SOD < 9 * 3600 + 40 * 60 )) || qd_die "refused: it is past 09:40 in New York, tonight is already decided"
+  [[ ! -e "$QD_ARM_DECISIONS/$night.json" && ! -L "$QD_ARM_DECISIONS/$night.json" ]] \
+    || qd_die "refused: a decision of today is already written, and a red one is final for the night"
+fi
+
+cal=$(qd_arm_calendar "$today")
+jq -e --arg n "$night" '.days | type == "array" and any(.[]; . == $n)' <<<"$cal" >/dev/null 2>&1 \
+  || qd_die "refused: the market calendar cannot be read, or has no session on $night: nothing written"
+read -r word session sum <<<"$(qd_arm_last_score "$night" "$cal")" || true
+verdict=$(qd_arm_verdict_of "$word")
+case "$word" in
+  pass) qd_die "nothing to approve: the last armed session ($session) scored pass" ;;
+  not_scored) qd_die "refused: the full session of $session has no score yet. Score it first (sudo qd-rehearsal)" ;;
+  half_day_armed) qd_die "refused: the half day of $session was armed, and half days are never scored: there is no result to name. Arm by hand" ;;
+  never_scored) qd_die "refused: no armed session has ever been scored, so there is no result to name. Arm by hand" ;;
+esac
+[[ -n "$verdict" && "$session" =~ $QD_DAY_RE && "$sum" =~ ^[0-9a-f]{64}$ ]] \
+  || qd_die "refused: the last session's result cannot be read ($session)"
+
+if [[ $# -eq 1 ]]; then
+  echo "The night of $night rests on the session of $session, scored: $verdict."
+  echo "Read that night first, all of it: $QD_ARM_SCORES/$session.json,"
+  echo "and docs/runbooks/auto-arm.md, \"After a night that did not pass\"."
+  echo "Only when you know why it did not pass, and want this one night all the same:"
+  echo "  sudo qd-arm-after-score $night $session $verdict"
+  echo "Nothing was written."
+  exit 3
+fi
+[[ "$2" == "$session" && "$3" == "$verdict" ]] \
+  || qd_die "refused: $night rests on another result than the one you named. Look: sudo qd-arm-after-score $night"
+
+if [[ "$(qd_arm_approved "$night" "$session" "$verdict" "$sum")" == yes ]]; then
+  echo "$night is already approved after the result of $session ($verdict); nothing written"
+  exit 0
+fi
+f="$QD_ARM_APPROVALS/$night.json"
+[[ ! -L "$QD_ARM_DIR" && ! -L "$QD_ARM_APPROVALS" && ! -L "$f" && ( ! -e "$f" || -f "$f" ) ]] \
+  || qd_die "refused: the place of the record is a link or no file: nothing written"
+qd_record_ready "the approval" || exit 2
+if ! install -d -m 0755 "$QD_ARM_DIR" || ! install -d -m 0700 "$QD_ARM_APPROVALS"; then
+  qd_die "the folder of the records cannot be made: nothing approved"
+fi
+tmp="$QD_ARM_APPROVALS/.$night.json.tmp"
+rm -f "$tmp"
+# shellcheck disable=SC2016
+if ! jq -nc --arg n "$night" --arg s "$session" --arg v "$verdict" --arg h "$sum" --argjson t "$QD_NY_EPOCH" \
+    '{schema: "quantdesk-infra/arm-approval@1", night: $n, session: $s, verdict: $v,
+      result_sha256: $h, approved_at: ($t | strftime("%Y-%m-%dT%H:%M:%S+00:00"))}' > "$tmp" \
+    || ! chmod 0600 "$tmp"; then
+  rm -f "$tmp"; qd_die "the record cannot be written: nothing approved"
+fi
+# the log first: an approval that nobody can find afterwards is not given
+if ! qd_record auto-arm arm-after-score approved "$session $verdict" "$night" "result sha256 $sum" || ! mv -f "$tmp" "$f"; then
+  rm -f "$tmp"; qd_die "the approval cannot be recorded: nothing approved"
+fi
+sync "$f" "$QD_ARM_APPROVALS" 2>/dev/null || sync 2>/dev/null || true
+echo "approved: the night of $night, once, after the result of $session ($verdict)."
+echo "It arms nothing by itself: every other item must be green, and your standing yes must be in force."
+echo "To take it back before 09:40 New York: sudo rm $f"

@@ -195,6 +195,11 @@ only quotes and trades. The 60 s on the report say nothing about the age of its 
 it is asked, so that limit only catches a wrong clock or a stored copy. The access is probed about every 10 minutes, and
 the calendar may be up to 24 hours old.
 
+**The last armed session passed** (the score lock, 29 Dec, built and not installed): research's result of the newest full
+session that was armed says `pass`, or the owner approved this one night by name after exactly that result
+(`qd-arm-after-score`). Until then the decision never looked at the score, and a night could arm after a `fail`. The rules,
+the words and the install order: [../runbooks/auto-arm.md](../runbooks/auto-arm.md), "After a night that did not pass".
+
 The decision file carries today's session kind and its close, from the calendar, and the account's label. On a closed
 day no decision is written.
 

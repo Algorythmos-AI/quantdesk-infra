@@ -15,9 +15,11 @@ no page.
 session morning at about 09:40 New York, one Telegram message `automatic arming: did not arm`, with what is missing (for
 example no standing yes, or a file that is missing). It makes a sound unless that time lies in the quiet hours
 ([quiet-hours.md](quiet-hours.md)). Nothing was armed and nothing has to be done. On a day without a session there is
-no message. A session morning without it means that the night armed, or that the server did not run: the outside check
-tells the two apart, so it is made before the standing yes is given. A third case: Telegram did not accept the message.
-Then the unit fails and `qd-alert@` pages it, and the outside check, once it is named, gets `/fail`.
+no message. Once this checkout is installed, a night that armed sends one message too, without sound, at about 10:00 New
+York: `INFO: automatic arming: armed`. A session morning with no message at all means that the server did not run, or
+that Telegram did not accept it: the outside check tells, so it is made before the standing yes is given. When Telegram
+did not accept a "did not arm", the unit fails and `qd-alert@` pages it, and the outside check, once it is named, gets
+`/fail`.
 
 Paper account only. The host never arms anything: it decides whether the night is green, starts the requester's own
 container once, confirms, and tells the outcome. The api and execution check the night again on their side.
@@ -80,7 +82,7 @@ The folder is made with the first file in it: none yet is no latch, as long as `
 
 ## The decision
 
-Green is every one of twenty items true, each measured at that moment from a file dated today or a live read. An item
+Green is every one of twenty-one items true, each measured at that moment from a file dated today or a live read. An item
 that is false, stale, missing or unreadable is red. The file gives every item its value, its source and its age, the
 session's kind and close from the calendar, the account label (`account_ref`) and the sha256 of the owner's figures. The
 label is the one `QD_ACCOUNT_REF` line of `/srv/quantdesk/owner/execution/account.env`, the file execution takes it from;
@@ -125,6 +127,8 @@ until a release with it runs. Every release of market-data so far has it.
 or on a later date. The job runs at 16:45 on every weekday, half days too. A run by hand before that is red with the
 value `before_close`, also when it said OK: it knows nothing of the rest of the day.
 
+`last_score_ok` is the score lock: "After a night that did not pass", below.
+
 The bot's `armed` line counts only with a time of today of its own, the arm-window check only if it ended at 09:15 or
 later today, and the clock only while chrony's last update is at most two hours old.
 
@@ -140,7 +144,7 @@ hand that morning with `sudo qd-arm-decide`, also before 09:40.
 
 | Outcome | Means | Message | Outside check |
 |---|---|---|---|
-| `armed_confirmed` | the api serves the arming as armed and taken after 09:59, its switch is on, execution left no "suspended" marker, and root confirmed it in time. Also when the owner withdrew the standing yes after the take: by rule tonight still runs and later nights do not (`note` in the file and the log says it) | none | success |
+| `armed_confirmed` | the api serves the arming as armed and taken after 09:59, its switch is on, execution left no "suspended" marker, and root confirmed it in time. Also when the owner withdrew the standing yes after the take: by rule tonight still runs and later nights do not (`note` in the file and the log says it) | ONE, `INFO: automatic arming: armed`: never a sound, sent last, and whether it leaves changes nothing (the file's `message` stays `none`; `<day>.armed-message` beside it says `accepted` or not) | success |
 | `closed_day` | no session today | none | success |
 | `did_not_arm` | with its reasons: the red items, or the window passed, the request refused, the arming not taken by 09:59, taken and let go again, taken and then suspended or stopped, or taken and not confirmed (stopped, too late, the api's answer more than 60 s old when the confirmation was to be written or was just in place, or the confirmation could not be written), or the night's lock held by another command. Not when execution saw a confirmation that was taken away again: it then keeps the arming, with every entry refused, and the night is `not_established` | ONE, `NOTICE: automatic arming: did not arm` (Telegram: silent in the owner's quiet hours, with sound outside them, [quiet-hours.md](quiet-hours.md)) | success when the pager accepted the message, otherwise `/fail` |
 | `not_established` | none of the three could be shown: the api was not readable after 09:59, its switch was not known, or it served as armed an arming root did not confirm | ONE, `NOTICE: automatic arming: not known`, with why; it does not claim that the night armed or did not | `/fail`, and the unit fails |
@@ -167,6 +171,79 @@ although the night's request is never answered with them; a test says when the a
 The message names each reason in fixed words, by what was measured: a file that is missing, old or not readable is said
 as that, never as "in force", "not flat" or "do not match". It carries no symbol, price, account or host name. A unit that fails is
 paged by `qd-alert@` as every failed unit is. A run that died without an outcome sends `/fail` from its `ExecStopPost`.
+
+## After a night that did not pass
+
+**The score lock.** The night arms by itself only when the last armed session was scored `pass`. The score is the result
+research writes once for every full session, when the evening command (`sudo qd-rehearsal`) is run:
+`/srv/quantdesk/research/research/reports/armed/options_clone/<day>.json`. **So every full session must be scored before
+09:40 New York of the next one.** Without a score that night does not arm.
+
+| The newest results before tonight | `last_score_ok` | The word in the decision | The message |
+|---|---|---|---|
+| `pass` | green | `pass` | |
+| `fail`, `insufficient` or `closed`, and the owner approved this night after it | green | `approved` | |
+| `fail` | red | `fail` | the last armed session's score was FAIL |
+| `insufficient` | red | `insufficient` | the last armed session's score was INSUFFICIENT |
+| `closed` | red | `closed` | the last session has a closing report in place of a score |
+| `not_armed` | the one before it decides, and so on back | that one's | that one's |
+| a full session with no result | red | `not_scored` | a full session has no score yet |
+| a half day that execution was armed on, by hand or by itself (its own journal says) | red | `half_day_armed` | a half day that was armed has no score |
+| a file that is a link, too large, not JSON, of another day or record, of a day with no session, with an unknown verdict, or that contradicts itself; a folder that is a link or cannot be read; a half day of which execution's journal cannot say whether it was armed | red | `unreadable` | the last session's score is not readable |
+| the calendar cannot be read | red | `unreadable` | the last session's score not known: market calendar not readable |
+| only `not_armed` for as long as the calendar goes back (a week), and before that a `pass` | red | `too_old` | the last armed session's score is over a week old |
+| no armed session was ever scored | red | `never_scored` | no armed session has ever been scored |
+
+- `not_armed` neither blocks nor clears: a `fail` stays in force until an armed session after it passes.
+- `closed` is the closing report of a superseded experiment. It takes the place of that day's one result and is written
+  before anything of the day is looked at, so that session may have been armed and gone wrong: red.
+- Half days are never scored. One that was not armed is walked past. **One that was armed blocks, and cannot be
+  approved:** the way on is a full session the owner arms by hand, and its score.
+- `never_scored` cannot be approved, for there is no result to name. The way in is a session the owner arms by hand, and
+  its score.
+- The records whose results are known are a fixed list (`QD_ARM_SCORE_RECORDS` in `bin/qd-lib.sh`). **A new experiment, or
+  a change to the shape of research's result, needs a change here first:** until then its results are `unreadable`, no
+  night arms by itself, and no approval is possible.
+- The lock is only for the automatic arming. Arming by hand in the console is as it was.
+
+**Approving one night.** Only the owner, on the host. **The latest time is 09:39:59 New York of that night
+(01:39:59 the next morning in Sydney while Sydney is 16 hours ahead), and before any decision of that night is written:**
+`sudo qd-arm-decide` by hand that day writes one, and from then on an approval is refused. **Untried.**
+
+For the session of 29 December after the result of 28 December: before 01:40 Sydney on 30 December.
+
+1. Read that night first, all of it: what the evening command printed, the result file, and what was done about it. An
+   approval without knowing why the night did not pass is the thing this lock is there to prevent.
+2. Ask what the coming night rests on (it writes nothing, exit 3):
+
+   ```
+   sudo qd-arm-after-score <night, YYYY-MM-DD, New York>
+   ```
+
+   *Pass:* it names a session, its verdict and the file, and prints the command of step 3 whole.
+3. Type that command:
+
+   ```
+   sudo qd-arm-after-score <night> <that session> <its verdict>
+   ```
+
+   *Pass:* `approved: the night of <night>, once, ...`, exit 0. Anything else: nothing was approved, and the line says why.
+
+It arms nothing by itself: every other item must be green and the standing yes in force. It counts for that night alone and
+after that result alone, and can be given at most four days ahead. The record is root's,
+`/srv/quantdesk/auto-arm/approvals/<night>.json`; the act is a line in `/srv/quantdesk/deploy/deploys.jsonl`
+(`arm-after-score`). A record that is not root's, not whole, of another night or another result, or too old is void: the
+night is red and the message adds "the approval on the server does not count for tonight". A session with no readable
+result cannot be approved: score it first. To take an approval back before 09:40: `sudo rm` that record; after that,
+the off switches above.
+
+**A red decision is final:** an approval given after 09:40, or after `sudo qd-arm-decide` by hand that day, comes too late.
+
+**Installing it (not done).** The api asks for exactly the items it knows (`ITEMS` in its `standing.py`), so its list needs
+`last_score_ok` as well. With only one side installed, whichever it is, the api refuses every request with `DECISION_RED`:
+no night arms by itself, one message says "arm request refused (DECISION_RED)", and arming by hand still works. Order:
+while disarmed and flat, outside the deploy window, this repository first (`qd-install-units`), then the api, both before
+the next 09:40. Going back: both, in any order; one alone arms nothing. Execution reads no item and needs no change.
 
 ## The outside check: its name is a setting
 

@@ -32,7 +32,7 @@ bin/                     qd-deploy, qd-rollback, qd-status, qd-render-units, qd-
                          qd-clock-check, qd-disk-check, qd-md-live, qd-deploy-notify, qd-proxy-check, qd-kill,
                          qd-session-today, qd-clone-turnup, qd-main-digest, qd-report, qd-report-send,
                          qd-trade-watch (docs/runbooks/quiet-hours.md),
-                         qd-arm-decide, qd-auto-arm (docs/runbooks/auto-arm.md),
+                         qd-arm-decide, qd-auto-arm, qd-arm-after-score (docs/runbooks/auto-arm.md),
                          qd-lib.sh
 jobs.schema.json         the jobs.yaml schema; jobs/<app>.yaml are the vendored copies the host renders
 monitoring/              healthchecks.io checks and the ping contract; SLO definitions
