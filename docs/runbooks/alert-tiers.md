@@ -94,7 +94,8 @@ others'). When an app adds, removes or re-prioritises a page, its row changes he
 | `automatic arming: did not arm` | `qd-auto-arm`, once a session, from 09:40 New York (NOTICE, Telegram only, no sound in the quiet hours) | WARN | read the reasons in it; nothing was armed. Expected every session morning until all of [auto-arm.md](auto-arm.md), "The install, in this order", is done |
 | `automatic arming: not known` | `qd-auto-arm`, once a session, by 10:03 New York (the same) | WARN | the console's Live page: is it armed? If that is not wanted, disarm there. Then the day's files, as the message says |
 | `root kill state <n> set on the host` | `qd-kill` | WARN | confirm it was you; [kill-and-flatten.md](kill-and-flatten.md), "After any kill" |
-| `root kill cleared on the host` | `qd-kill` | WARN | confirm it was you; name it in the incident (no api audit row is written) |
+| `root kill state <n> NOT set on the host` | `qd-kill` | WARN | the kill you asked for is not in force: read what the command said, use the console's kill; [kill-and-flatten.md](kill-and-flatten.md), section 2 |
+| `root kill cleared on the host`, `an engine's kill cleared on the host` | `qd-kill` | WARN | confirm it was you; name it in the incident (no api audit row is written) |
 | `deploy of <app> finished`, `rollback of <app> finished`, `deploy of base finished` | `qd-deploy`, `qd-rollback` | NOTICE | nothing: the session that started it ended and the run finished (best effort; a failure pages its own row) |
 | `arm-window-check skipped: market closed today`, `pipeline-check-pre-open skipped: market closed today` | `qd-session-today` (the ExecCondition of `qd-execution-arm-window-check` and of `qd-options-clone-pipeline-check-pre-open`), once per skip | INFO | nothing: market-data's calendar has no session today and sessions on both sides; `journalctl -u <the unit>` has the covers, fetched_at and row counts. A skip on a day that should trade is an incident: the check did not run |
 | `release ready` | `qd-deploy-notify` | INFO | run the `qd-deploy` lines it names, outside the window and disarmed, when you choose to |
@@ -241,7 +242,7 @@ seen without a sound).
 | Tier | How to raise one without touching trading |
 |---|---|
 | URGENT | the `qd-drill` check of healthchecks.md (unpause, wait for its alert, pause again); once `qd-trade-open` has its place, [quiet-hours.md](quiet-hours.md), C2 |
-| WARN | `sudo qd-kill 1` then `sudo qd-kill clear`, outside a session with nothing armed (two pages; the clear is kept in `control-audit`) |
+| WARN | `sudo qd-kill 1`, then `sudo qd-kill clear` and the command it prints, outside a session with nothing armed (two pages; the clear is kept in `control-audit`) |
 | INFO | the next `release ready` notice or 07:00 digest |
 
 A WARN raised inside the quiet hours arrives without sound: that is a pass there, and a fail by day.
