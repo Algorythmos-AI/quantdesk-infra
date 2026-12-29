@@ -294,6 +294,31 @@ def test_an_armed_half_day_is_told_in_plain_words(w: World) -> None:
     assert f"{DAY}: a half day that was armed has no score. Details" in w.night().telegram[0]
 
 
+def test_after_a_half_day_the_system_left_alone_the_next_session_may_arm(tmp_path: Path) -> None:
+    """The 23rd passed; the 24th, a half day, ended with no arming; Monday rests on the 23rd."""
+    half = World(tmp_path / "half", day="2026-12-24", prev=LAST)
+    green_night(half)
+    half.night()
+    assert half.outcome()["outcome"] == "did_not_arm" and half.calls("auto-arm-request") == 0
+    nxt = World(tmp_path / "next")
+    shutil.copytree(half.srv / "auto-arm", nxt.srv / "auto-arm")
+    green_night(nxt)
+    r = nxt.night()
+    got = nxt.decision()["evidence"]["last_score_ok"]
+    assert (got["value"], got["of"]) == ("pass", LAST), r.out
+    assert nxt.outcome()["outcome"] == "armed_confirmed" and nxt.calls("auto-arm-request") == 1
+
+
+def test_an_approval_does_not_make_a_half_day_arm(tmp_path: Path) -> None:
+    w = World(tmp_path, day="2026-12-24", prev=LAST)
+    w.score(LAST, "fail")
+    assert approve(w, "2026-12-24", LAST, "fail", day="2026-12-24").rc == 0
+    r = w.decide()
+    doc = w.decision()
+    assert r.rc == 3 and doc["evidence"]["last_score_ok"]["value"] == "approved", r.out
+    assert reds(doc) == ["session_today"] and doc["evidence"]["session_today"]["value"] == "half_day"
+
+
 @pytest.mark.parametrize("day", ["2026-12-27", "2026-12-25"])
 @pytest.mark.parametrize("verdict", ["pass", "not_armed", "fail"])
 def test_a_result_of_a_day_with_no_session_is_red_and_hides_nothing(w: World, day: str, verdict: str) -> None:

@@ -1509,12 +1509,27 @@ def test_a_day_the_calendar_now_calls_closed_keeps_no_earlier_decision(tmp_path:
     assert w.decide().rc == 4 and not w.decision_path.exists()
 
 
-def test_a_half_day_is_a_session_and_its_own_close_is_written(tmp_path: Path) -> None:
-    w = World(tmp_path, day="2026-12-24", prev="2026-12-23")
-    assert w.decide().rc == 0
+HALF_DAY, BEFORE_HALF = "2026-12-24", "2026-12-23"
+
+
+def test_a_half_day_is_never_green_and_says_so_with_its_own_word(tmp_path: Path) -> None:
+    """Every other item is green and the standing yes is given: a half day is a session, and is left to the owner."""
+    w = World(tmp_path, day=HALF_DAY, prev=BEFORE_HALF)
+    r = w.decide()
+    assert (r.rc, r.stdout) == (3, "red"), r.out
     doc = w.decision()
-    assert (doc["session_kind"], doc["session_close"]) == ("half", "2026-12-24T13:00:00-05:00")
-    assert w.decision()["evidence"]["session_today"]["value"] == "half"
+    assert doc["green"] is False and reds(doc) == ["session_today"] == doc["red"]
+    assert doc["evidence"]["session_today"]["value"] == "half_day"
+    assert doc["session_kind"] is None and doc["session_close"] is None, "as for every session that is not armed"
+    assert doc["evidence"]["previous_reconcile_ok"]["of"] == BEFORE_HALF, "the rest is measured as on any day"
+
+
+def test_a_full_day_is_green_with_its_kind_and_close(w: World) -> None:
+    r = w.decide()
+    assert (r.rc, r.stdout) == (0, "green"), r.out
+    doc = w.decision()
+    assert doc["evidence"]["session_today"]["value"] == "full"
+    assert (doc["session_kind"], doc["session_close"]) == ("full", f"{DAY}T16:00:00-05:00")
 
 
 def test_the_close_is_a_time_with_an_offset_today_and_is_written_as_the_calendar_gave_it(w: World) -> None:
@@ -1531,24 +1546,25 @@ def test_the_close_is_a_time_with_an_offset_today_and_is_written_as_the_calendar
 
 
 @pytest.mark.parametrize(
-    ("at", "day", "prev", "green"),
+    ("at", "day", "prev", "word"),
     [
-        ("15:59:59", DAY, PREV, True),
-        ("16:00:00", DAY, PREV, False),
-        ("12:59:59", "2026-12-24", "2026-12-23", True),
-        ("13:00:00", "2026-12-24", "2026-12-23", False),
+        ("15:59:59", DAY, PREV, "full"),
+        ("16:00:00", DAY, PREV, "over"),
+        ("12:59:59", HALF_DAY, BEFORE_HALF, "half_day"),
+        ("13:00:00", HALF_DAY, BEFORE_HALF, "over"),
     ],
 )
-def test_a_session_that_is_over_is_red(tmp_path: Path, at: str, day: str, prev: str, green: bool) -> None:
+def test_a_session_that_is_over_is_red(tmp_path: Path, at: str, day: str, prev: str, word: str) -> None:
     """From the close on (13:00 on a half day) there is no session left to arm: red, with no kind and no close."""
     w = World(tmp_path, day=day, at=at, prev=prev)
     r = w.decide()
-    assert r.rc == (0 if green else 3), r.out
+    assert r.rc == (0 if word == "full" else 3), r.out
     doc = w.decision()
-    if green:
+    assert doc["evidence"]["session_today"]["value"] == word
+    if word == "full":
         assert doc["session_close"] is not None
     else:
-        assert reds(doc) == ["session_today"] and doc["evidence"]["session_today"]["value"] == "over"
+        assert reds(doc) == ["session_today"]
         assert doc["session_kind"] is None and doc["session_close"] is None
 
 
@@ -1928,7 +1944,11 @@ def test_a_red_night_sends_no_request_and_one_message(w: World, case: str) -> No
 # What the owner is told for an item: the words for what was MEASURED, by the value in the decision file (and, where one
 # value has two sources, by which of them it is). In force, not flat, a working order, do not match: only when read.
 MEASURED: dict[str, dict[str, str]] = {
-    "session_today": {"unreadable": "market calendar not readable", "over": "today's session is over"},
+    "session_today": {
+        "unreadable": "market calendar not readable",
+        "over": "today's session is over",
+        "half_day": "half day: the system does not arm by itself",
+    },
     "previous_reconcile_ok": {
         "not_ok": "previous session's reconcile not OK",
         "before_close": "previous session's reconcile not OK (it ran before the close)",
@@ -2380,6 +2400,22 @@ def test_a_closed_day_is_an_outcome_with_no_decision_and_no_message(tmp_path: Pa
     assert r.rc == 0 and w.outcome()["outcome"] == "closed_day" and w.outcome()["reasons"] == []
     assert not w.decisions.exists() and not r.telegram and not r.pushover
     assert (r.ok, r.fail) == (1, 0) and w.calls("auto-arm-request") == 0 and w.calls("auto-arm-state") == 0
+
+
+def test_a_half_day_ends_as_did_not_arm_with_one_message_that_says_why(tmp_path: Path) -> None:
+    """The doubles answer as on a night that arms: nothing is requested. The day is not told as closed."""
+    w = World(tmp_path, day=HALF_DAY, prev=BEFORE_HALF)
+    green_night(w)
+    r = w.night()
+    assert r.rc == 0, r.out
+    assert (w.outcome()["outcome"], w.outcome()["reasons"]) == ("did_not_arm", ["session_today"])
+    (line,) = r.telegram
+    assert line.startswith(DID_NOT_ARM) and line.endswith("silent=false") and not r.pushover
+    assert f"{HALF_DAY}: half day: the system does not arm by itself. Details" in line
+    assert w.calls("auto-arm-request") == 0 and not w.confirm_path.exists()
+    assert (r.ok, r.fail) == (1, 0) and not (w.srv / HOST_MARKER).exists()
+    again = w.night()
+    assert len(again.telegram) == 1 and w.calls("auto-arm-request") == 0, "started again: the same end, nothing sent"
 
 
 # ---- the confirmation: root's second check, written for execution before 09:59

@@ -189,6 +189,7 @@ item_words() {
   case "$1 ${2:-} ${3:-}" in
     "session_today unreadable "*) echo "market calendar not readable" ;;
     "session_today over "*) echo "today's session is over" ;;
+    "session_today half_day "*) echo "half day: the system does not arm by itself" ;;
     "previous_reconcile_ok not_ok "*) echo "previous session's reconcile not OK" ;;
     "previous_reconcile_ok before_close "*) echo "previous session's reconcile not OK (it ran before the close)" ;;
     "previous_reconcile_ok missing "*) echo "previous session's reconcile result missing" ;;

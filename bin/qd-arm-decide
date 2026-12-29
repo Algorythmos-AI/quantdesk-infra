@@ -7,8 +7,8 @@
 # Green is every item of QD_ARM_ITEMS (qd-lib.sh) true, exactly. Each is measured here, now, from a file dated today or
 # a live read; never from the clock alone, never from a line remembered from an earlier run. An item that is false,
 # stale, missing or unreadable is red, and so is one this step did not get to: the file is built from a fixed list and
-# every item starts red. The file also gives the session's kind (full or half) and its close, from the calendar: the
-# api ends the arming at that close. Each item is written with its value (one of this step's own words), its source and its age in
+# every item starts red. The file also gives the session's kind (full) and its close, from the calendar, when
+# session_today is true: the api ends the arming at that close. Each item is written with its value (one of this step's own words), its source and its age in
 # seconds, so a red night names its reason. Nothing read from another service's file is copied into it: no secret, no
 # account number, no symbol and no price can reach it. The owner's figures stay in the owner's file; only their sha256
 # is written.
@@ -16,6 +16,7 @@
 #   session_today            market-data's calendar has exactly one row for today, with its kind and a close that is
 #                            today's, still ahead and not later than 16:00 New York, and rows before it. A calendar that cannot be read is red, never "closed" and never "open"
 #                            (qd-session-today fails open: it is right for a check and is never asked here).
+#                            A half day is red, `half_day`: the system arms by itself on full sessions only.
 #   previous_reconcile_ok    the reconcile file of the PREVIOUS SESSION, which the calendar names (the reconcile job
 #                            writes a file on holidays too, so the newest file is not it), says OK, from a run at or
 #                            after 16:00 New York on that session's own date, or on a later date. The job runs at 16:45
@@ -183,7 +184,9 @@ qd_ny_now || undecided "the New York time cannot be read"
 [[ "$QD_NY_DAY" == "$day" ]] || undecided "the day changed while the calendar was read"
 now="$QD_NY_EPOCH"
 if [[ -n "$kind" ]]; then
-  if (( close_at > now )); then
+  if (( close_at > now )) && [[ "$kind" == half ]]; then
+    put session_today false half_day "market-data calendar" 0     # a session, but not one the system arms by itself
+  elif (( close_at > now )); then
     put session_today true "$kind" "market-data calendar" 0
   else
     put session_today false over "market-data calendar" 0
