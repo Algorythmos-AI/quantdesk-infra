@@ -8,54 +8,151 @@
 # so a console write landing at the same moment can never undo this one, or this one undo it.
 #
 #   sudo qd-kill 1|2|3            write /srv/quantdesk/control/ROOT (atomic; 0644, owned by api's uid)
-#   sudo qd-kill clear            move ROOT to /srv/quantdesk/control-audit/ROOT.cleared-<UTC time> (kept as
-#                                 evidence, OUTSIDE the kill folder: core reads every other file there as a kill).
+#   sudo qd-kill clear [<engine>] show the kill in ROOT (or in that engine's own file) and the one command that removes
+#                                 exactly that kill. Changes nothing (exit 2).
+#   sudo qd-kill clear [<engine>] <state> <id>
+#                                 remove it, if it is still the kill that was shown: any kill set since, the same state
+#                                 again included, is refused (exit 2) and stays. The file moves to
+#                                 /srv/quantdesk/control-audit/<name>.cleared-<UTC time> (kept as evidence, OUTSIDE the
+#                                 kill folder: core reads every other file there as a kill).
 #                                 Prefer the console's kill_clear, which also writes the audit record.
+# A kill that could not be written says so, names what is in force instead, pages, and ends with an error.
 set -euo pipefail
 QD_PROG=qd-kill
 # shellcheck source=bin/qd-lib.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/qd-lib.sh"
+usage="usage: sudo qd-kill 1|2|3 | clear [<engine>] [<state> <id>]"
 [[ "$(id -u)" -eq 0 ]] || qd_die "run with sudo"
-[[ $# -eq 1 ]] || qd_die "usage: sudo qd-kill 1|2|3|clear"
+[[ $# -ge 1 ]] || qd_die "$usage"
+act="$1"; shift
+name=ROOT
+case "$act" in
+  1|2|3) [[ $# -eq 0 ]] || qd_die "$usage" ;;
+  clear)
+    if [[ "${1:-}" =~ ^[a-z][a-z0-9_]{1,23}$ ]]; then name="$1"; shift; fi
+    [[ $# -eq 0 || $# -eq 2 ]] || qd_die "$usage" ;;
+  *) qd_die "$usage" ;;
+esac
 dir="$QD_ROOT/control"
+audit="$QD_ROOT/control-audit"
 [[ -d "$dir" ]] || qd_die "$dir is missing (engines already count that as state 1)"
 ts=$(date -u '+%Y-%m-%dT%H:%M:%S+00:00')
+file="$dir/$name"
 
-# core's kill lock: created as core creates it (0664, api's uid) when no writer has made it yet; wait up to 10 s
+there() { [[ -e "$file" || -L "$file" ]]; }
+# the state in $file: 0 none; a file that is no readable kill record is read by everyone as state 1
+state_there() {
+  there || { echo 0; return 0; }
+  jq -er 'select(.type == "kill") | .state | select(. == 1 or . == 2 or . == 3)' "$file" 2>/dev/null || echo 1
+}
+# which kill it is: the very file (inode, time of last write) and what it holds, so the same state set again differs
+id_there() {
+  { stat -c '%i:%.9Y' "$file" 2>/dev/null || stat -f '%i:%Fm' "$file"; cat "$file" 2>/dev/null || true; } |
+    sha256sum | cut -c1-12
+}
+show_there() {
+  local what
+  what=$(jq -er '"set by \(.actor) at \(.ts), reason \(.reason_code)"' "$file" 2>/dev/null) ||
+    what="its record cannot be read, which counts as state 1"
+  echo "qd-kill: in force in $name: kill state $(state_there), $what" >&2
+}
+
+# However a kill ends before its file is in place (a full disk, a failed move), it is said, never silent.
+tmp=""
+# shellcheck disable=SC2317,SC2329  # called by the trap
+not_written() {
+  local rc=$? now
+  trap - EXIT
+  exec 8<&-
+  (( rc != 0 )) || rc=1
+  [[ -z "$tmp" ]] || rm -f "$tmp" 2>/dev/null || true
+  now=$(state_there) || now="not known"
+  {
+    echo "qd-kill: KILL STATE $act WAS NOT WRITTEN. Is the disk full? See: df -h $QD_ROOT; df -i $QD_ROOT"
+    echo "qd-kill: in force in ROOT now: kill state $now (0: no kill). Use the console's kill, or free space and run this again."
+    echo "qd-kill: with no kill there, 'sudo touch $dir/ROOT' may still work: an empty file counts as state 1, no entries."
+  } >&2 || true
+  qd_page_sure "root kill state $act NOT set on the host" "The owner's kill from the host could not be written. Look at what is in force." 4
+  exit "$rc"
+}
+if [[ "$act" != clear ]]; then trap not_written EXIT; fi
+
+# core's kill lock: made as core makes it (0664, api's uid) when no writer has yet, and never replaced: core may have
+# just made and taken it, and two files would be two locks. Wait up to 10 s. A lock file that is no longer the one at
+# its path (someone replaced it meanwhile) keeps nobody out: take the one that is there now.
 lock="$dir/.lock"
-if [[ ! -e "$lock" ]]; then
-  install -m 0664 /dev/null "$lock"; chown 10010:10010 "$lock"
-fi
-exec 8<"$lock"
-flock -w 10 8 || qd_die "the kill lock is held by another writer (the api); nothing was changed, try again"
+the_lock() {
+  local held at
+  held=$(stat -L -c '%d:%i' /proc/self/fd/8 2>/dev/null || stat -f '%d:%i' <&8)
+  at=$(stat -L -c '%d:%i' "$lock" 2>/dev/null || stat -L -f '%d:%i' "$lock" 2>/dev/null)
+  [[ -n "$held" && "$held" == "$at" ]]
+}
+for _ in 1 2 3 4 5; do
+  if [[ ! -e "$lock" ]] && (umask 002; set -C; : > "$lock") 2>/dev/null; then chown 10010:10010 "$lock"; fi
+  exec 8<"$lock"
+  flock -w 10 8 || { trap - EXIT; qd_die "the kill lock is held by another writer (the api); nothing was changed, try again"; }
+  if the_lock; then break; fi
+done
+the_lock || { echo "qd-kill: $lock is replaced again and again; nothing was changed" >&2; exit 1; }
 
-case "$1" in
-  1|2|3)
-    # the state in force; an unreadable ROOT is read by everyone as state 1, so it never stands in the way
-    cur=$(jq -er '.state | select(type == "number")' "$dir/ROOT" 2>/dev/null || echo 0)
-    if (( $1 < cur )); then
-      echo "qd-kill: ROOT is at kill state $cur; refusing to lower it to $1. To go down: sudo qd-kill clear, then set it" >&2
-      exit 2
-    fi
-    # The temp file is written outside the kill folder (core would read a stray one as a kill), same filesystem.
-    install -d -m 0750 "$QD_ROOT/control-audit"
-    tmp=$(mktemp "$QD_ROOT/control-audit/.ROOT.XXXXXX")
-    jq -cn --argjson state "$1" --arg ts "$ts" \
-      '{schema:"quantdesk/control@1", type:"kill", state:$state, scope:"root", engine:null,
-        actor:"owner.host", reason_code:"OWNER_HOST", ts:$ts}' > "$tmp"
-    chmod 0644 "$tmp"; chown 10010:10010 "$tmp"
-    sync -f "$tmp" 2>/dev/null || sync
-    mv -f "$tmp" "$dir/ROOT"
-    echo "qd-kill: ROOT kill state $1 written; watch the console or: sudo qd-status"
-    exec 8<&-   # release core's kill lock first: the page may take 48 s (qd_page_sure), and curl would inherit the lock
-    qd_page_sure "root kill state $1 set on the host" "The owner set kill state $1 for every engine from the host." 4 ;;
-  clear)
-    [[ -f "$dir/ROOT" ]] || qd_die "no ROOT kill in force"
-    audit="$QD_ROOT/control-audit"
-    install -d -m 0750 "$audit"
-    mv "$dir/ROOT" "$audit/ROOT.cleared-${ts//:/}"
-    echo "qd-kill: ROOT moved to $audit; record the reason in the incident note"
-    exec 8<&-   # release core's kill lock before paging, as above
-    qd_page "root kill cleared on the host" "The owner cleared the root kill from the host." 3 ;;
-  *) qd_die "usage: sudo qd-kill 1|2|3|clear" ;;
-esac
+if [[ "$act" != clear ]]; then
+  # the state in force; an unreadable ROOT is read by everyone as state 1, so it never stands in the way
+  cur=$(state_there)
+  if (( act < cur )); then
+    trap - EXIT
+    echo "qd-kill: ROOT is at kill state $cur; refusing to lower it to $act. To go down: sudo qd-kill clear, run the command it shows, then set the lower state" >&2
+    exit 2
+  fi
+  if [[ -d "$file" ]]; then   # mv would put the record into it, where nobody reads it
+    echo "qd-kill: $file is a folder, not a kill file. Everyone counts it as state 1. Move it out of $dir, then run this again" >&2
+    exit 1
+  fi
+  # The temp file is written outside the kill folder (core would read a stray one as a kill), same filesystem.
+  install -d -m 0750 "$audit"
+  tmp=$(mktemp "$audit/.ROOT.XXXXXX")
+  jq -cn --argjson state "$act" --arg ts "$ts" \
+    '{schema:"quantdesk/control@1", type:"kill", state:$state, scope:"root", engine:null,
+      actor:"owner.host", reason_code:"OWNER_HOST", ts:$ts}' > "$tmp"
+  jq -e --argjson state "$act" '.state == $state' "$tmp" >/dev/null   # a full disk can cut it short
+  chmod 0644 "$tmp"; chown 10010:10010 "$tmp"
+  kept=yes
+  sync "$tmp" || kept=no
+  mv -f "$tmp" "$file"
+  jq -e --argjson state "$act" '.type == "kill" and .state == $state' "$file" >/dev/null   # read back: it is there
+  trap - EXIT   # from here on the kill is in force
+  sync "$dir" || kept=no   # the rename itself: without this a power cut can bring the old folder back
+  if [[ "$kept" == yes ]]; then
+    echo "qd-kill: ROOT kill state $act written; watch the console or: sudo qd-status"
+  else
+    echo "qd-kill: ROOT kill state $act is IN FORCE, but the disk did not confirm it: a power cut may lose it. Check the disk, then run this again" >&2
+  fi
+  exec 8<&-   # release core's kill lock first: the page may take 48 s (qd_page_sure), and curl would inherit the lock
+  qd_page_sure "root kill state $act set on the host" "The owner set kill state $act for every engine from the host." 4
+  [[ "$kept" == yes ]] || exit 1
+  exit 0
+fi
+
+# clear: everything below is looked at and done with the lock held
+there || qd_die "no $name kill in force"
+state=$(state_there); id=$(id_there)
+[[ "$id" =~ ^[0-9a-f]{12}$ ]] || qd_die "cannot tell which kill is in $file; nothing was changed"
+again="sudo qd-kill clear $([[ "$name" == ROOT ]] || echo "$name ")$state $id"
+show_there
+if [[ $# -eq 0 ]]; then
+  echo "qd-kill: nothing was changed. To remove exactly this kill: $again" >&2
+  exit 2
+fi
+if [[ "$1" != "$state" || "$2" != "$id" ]]; then
+  echo "qd-kill: this is NOT the kill you named: it was set since you looked. It stays; nothing was changed. If this one may go too: $again" >&2
+  exit 2
+fi
+install -d -m 0750 "$audit"
+mv "$file" "$audit/$name.cleared-${ts//:/}"
+sync "$audit" "$dir" || echo "qd-kill: the disk did not confirm the clear: after a power cut the kill may be back" >&2
+echo "qd-kill: $name kill state $state moved to $audit; record the reason in the incident note"
+exec 8<&-   # release core's kill lock before paging, as above
+if [[ "$name" == ROOT ]]; then
+  qd_page "root kill cleared on the host" "The owner cleared the root kill from the host." 3
+else
+  qd_page "an engine's kill cleared on the host" "The owner cleared one engine's own kill from the host." 3
+fi
