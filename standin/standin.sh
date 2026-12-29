@@ -38,7 +38,7 @@ jq . /etc/docker/daemon.json || die "daemon.json"
 useradd --system --no-create-home qd-secrets 2>/dev/null || true
 install -d /etc/systemd/system/qd-secrets.service.d
 printf '[Service]\nExecStart=\nExecStart=/bin/true\nExecStopPost=\n' > /etc/systemd/system/qd-secrets.service.d/standin.conf
-python3 "$here/secrets.py" $R/infra
+python3 "$here/made_up.py" $R/infra || die "no made-up secrets"
 printf 'QD_TELEGRAM_BOT_TOKEN=1234:standin\nQD_TELEGRAM_CHAT_ID=1\n' > /etc/quantdesk/paging
 printf '%s\n' "$GHCR_USER" > /etc/quantdesk/ghcr-user
 ( umask 077; printf '%s\n' "$GHCR_TOKEN" > /run/quantdesk/secrets/host/ghcr_read_token ); unset GHCR_TOKEN
@@ -54,7 +54,8 @@ step "0a the host as it is now: infra $old, order service $olddig"
 $R/infra/bin/qd-install-units; echo "exit $? (1 is right here: no proxy runs yet)"
 ( set -o pipefail; cd $R/infra && /usr/local/sbin/qd-up ); echo "exit $?"
 want "postgres and proxy run" test "$(docker compose -p qd-platform ps --format '{{.Service}} {{.Health}}' | sort | tr '\n' ' ')" = "cloudflared healthy egress-proxy healthy postgres healthy "
-/usr/local/sbin/qd-install-units; rc=$?; want "the old infra installs clean once the proxy runs (exit $rc)" test $rc = 0
+systemctl reset-failed docker.service   # the runner's own starts count towards systemd's limit of three a minute
+/usr/local/sbin/qd-install-units; rc=$?; (( rc )) && journalctl -u docker.service --no-pager -n 40; want "the old infra installs clean once the proxy runs (exit $rc)" test $rc = 0
 docker pull -q "$(ref "$olddig")" || die "cannot pull the old order service"
 echo "QD_IMAGE_EXECUTION=$(ref "$olddig")" > $R/releases/execution.env
 docker run --rm --network none -e QD_ACCOUNT_REF=standin -v $R/execution:/data "$(ref "$olddig")" init; echo "journal: exit $?"
