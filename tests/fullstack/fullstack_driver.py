@@ -270,6 +270,12 @@ class Stack:
             raise ScenarioFailed(f"GET /control/state answered {r.status} {r.body[:200]}")
         return doc
 
+    def kill_seen(self) -> dict[str, Any]:
+        """The root kill as a page shows it now, which is what a clear must name."""
+        f = (self.control_state().get("kill_files") or {}).get("root") or {}
+        check(isinstance(f.get("id"), str), f"the control state names no root kill file: {f}")
+        return {"state": f.get("state"), "id": f["id"]}
+
     def api_python(self, code: str) -> str:
         r = self.compose("exec", "-T", "api", "python", "-I", "-c", code, check=False)
         return r.stdout.decode().strip()
@@ -547,7 +553,8 @@ def s12_kill3_with_stale_view(st: Stack) -> list[str]:
     # Refusals, each with the api's exact answer (quantdesk-api cfaccess.verify_owner, control._verify_step_up,
     # control.kill_clear), and the kill still at 3 after each. Three step-up failures stay under the lockout (5 in 10
     # minutes, 429 STEP_UP_LOCKED).
-    clear = {"scope": "root", "reason_code": "FULLSTACK_TEST"}
+    unnamed = {"scope": "root", "reason_code": "FULLSTACK_TEST"}
+    clear = {**unnamed, "seen": st.kill_seen()}  # as the console sends it: the kill its page showed
     other_key = st.work / "secrets" / "access_other_key.pem"
     subprocess.run(["openssl", "genrsa", "-out", str(other_key), "2048"], capture_output=True, check=True)
     refusals: list[tuple[str, Callable[[], Reply], int, str, str | None]] = [
@@ -588,6 +595,13 @@ def s12_kill3_with_stale_view(st: Stack) -> list[str]:
             "NOT_OWNER",
             None,
         ),
+        (
+            "no word of which kill was seen",  # a console from before that rule; the code is good and is not used up
+            lambda: st.owner_post("/control/kill_clear", unnamed, st.step_up_code()),
+            422,
+            "KILL_NOT_NAMED",
+            None,
+        ),
     ]
     for what, call, status, error, code in refusals:
         r = call()
@@ -608,7 +622,7 @@ def s12_kill3_with_stale_view(st: Stack) -> list[str]:
 
     r = st.owner_post("/control/kill", kill)
     check(r.status == 200 and st.root_kill() == 3, f"the second kill 3 answered {r.status} {r.body[:200]}")
-    r = st.owner_post("/control/kill_clear", clear, used)
+    r = st.owner_post("/control/kill_clear", {**unnamed, "seen": st.kill_seen()}, used)
     b = r.json() or {}
     check(
         r.status == 403 and b.get("error") == "STEP_UP_REFUSED" and "STEP_UP_REUSED" in (b.get("codes") or []),
@@ -618,9 +632,19 @@ def s12_kill3_with_stale_view(st: Stack) -> list[str]:
     notes.append("a reused step-up code 403 STEP_UP_REUSED, kill still 3")
 
     wait_for("the next TOTP step", lambda: st.step_up_code() != used, 40, 1)
-    r = st.owner_post("/control/kill_clear", clear, st.step_up_code())
+    fresh = st.step_up_code()
+    r = st.owner_post("/control/kill_clear", clear, fresh)  # the page still shows the first kill 3
+    b = r.json() or {}
+    check(
+        r.status == 422 and b.get("error") == "KILL_CLEAR_REFUSED" and "KILL_CHANGED" in (b.get("codes") or []),
+        f"kill_clear of a kill that is no longer the one there: {r.status} {r.body[:200]}",
+    )
+    check(st.root_kill() == 3, f"the root kill is {st.root_kill()} after a clear of the older one, not 3")
+    notes.append("a clear that names the first kill 3 leaves the second: 422 KILL_CHANGED, kill still 3")
+
+    r = st.owner_post("/control/kill_clear", {**unnamed, "seen": st.kill_seen()}, fresh)
     check(r.status == 200 and st.root_kill() is None, f"kill_clear with a fresh code: {r.status} {r.body[:200]}")
-    notes.append("a fresh code from the next step clears it")
+    notes.append("looked again, the same fresh code clears it")
     return notes
 
 

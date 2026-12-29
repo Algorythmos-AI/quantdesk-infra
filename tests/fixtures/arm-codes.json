@@ -1,6 +1,6 @@
 {
   "quantdesk-api": {
-    "commit": "3d63f28",
+    "commit": "1e3073c",
     "codes": [
       "AHEAD_OF_CLOCK",
       "ALREADY_ARMED",
@@ -43,10 +43,12 @@
       "INVALID",
       "KEYS_UNAVAILABLE",
       "KEY_SCOPE",
+      "KILL_CHANGED",
       "KILL_CLEAR_FAILED",
       "KILL_CLEAR_REFUSED",
       "KILL_IN_FORCE",
       "KILL_NOT_LOWER",
+      "KILL_NOT_NAMED",
       "KILL_SINCE_GRANT",
       "KILL_WOULD_LOWER",
       "KILL_WRITE_FAILED",
@@ -85,7 +87,7 @@
     ]
   },
   "quantdesk-core": {
-    "commit": "db5e664",
+    "commit": "76de37a",
     "codes": [
       "ACCOUNT_DENYLISTED",
       "ACCOUNT_IS_PAPER",
@@ -112,7 +114,7 @@
     ]
   },
   "quantdesk-execution": {
-    "commit": "31fd836",
+    "commit": "b43ce97",
     "codes": [
       "ACCOUNT_UNREADABLE",
       "ALREADY_ARMED",
@@ -162,6 +164,7 @@
       "PROTECT_MISSING",
       "RECONCILE_MISMATCH",
       "RECONCILE_NOT_CLEAN",
+      "RESULT_UNKNOWN",
       "STOP_NOT_BEFORE_EXIT",
       "SUSPENDED"
     ]

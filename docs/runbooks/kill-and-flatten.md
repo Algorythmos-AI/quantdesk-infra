@@ -48,12 +48,20 @@ way down is **Clear kill…** on the same bar: choose the scope (every engine, o
 **lower it to kill 1 or 2**. It calls
 `POST /control/kill_clear` (with `lower_to` when lowering) and the row is in the audit log. Host fallback when the
 console or the tunnel is down: `sudo qd-kill 1|2|3` only **raises** ROOT (a lower state over a higher one is refused,
-exit 2); to go down, `sudo qd-kill clear && sudo qd-kill <lower state>` on one line, since no kill is in force between
-the two (section 2 and "After any kill"). Lower a host kill only when the desk is disarmed: disarming is the
+exit 2). To go down, `sudo qd-kill clear` first: it changes nothing, shows the kill in force and prints the one command
+that removes exactly that kill, `sudo qd-kill clear <state> <id>`. Run that with `&& sudo qd-kill <lower state>` on the
+same line, since no kill is in force between the two (section 2 and "After any kill"). A kill set since it was shown, the
+same state again included, is refused and stays: look again. Lower a host kill only when the desk is disarmed: disarming is the
 console's (Live page, **Disarm**) and the host has no command for it, so while the desk is armed and the console is
 unreachable, keep the higher kill until the console is back (a higher kill only takes risk off). `clear` removes the
-ROOT file, which is also where the console's kill for every engine is written; a kill for one engine is outside
-`qd-kill`'s reach and is lowered from the console. Neither writes an api audit row.
+ROOT file, which is also where the console's kill for every engine is written; `sudo qd-kill clear <engine>` does the same
+for one engine's own kill (`gap_hunter`, `options_clone`). Setting or lowering one engine's kill is outside `qd-kill`'s
+reach and is the console's. None of these writes an api audit row.
+
+The console's clear also names the kill the dialog showed. `KILL_CHANGED` or `STOP_SINCE_REQUEST` in its answer:
+another kill (or a stop) came since, nothing was cleared; open the dialog again and read what is there. The answer says
+whether the one-time code was used (`STEP_UP_SPENT`: wait for the next one). `KILL_NOT_NAMED`: the page is older than the
+api; load it anew, and until the console is updated use the host.
 
 ## 2. From the host (console or tunnel down)
 
@@ -62,6 +70,10 @@ gcloud compute ssh <VM_NAME> --zone=<ZONE> --tunnel-through-iap
 sudo qd-kill 1          # or 2, or 3: writes the ROOT record in core's format, for every engine at once
 sudo qd-status          # shows each kill file and its state; armed? which apps run?
 ```
+`KILL STATE <n> WAS NOT WRITTEN` (also paged): the kill you asked for is not there, mostly because the disk is full. The
+lines after it say what is in force. Use the console's kill, or free space and run it again. `IN FORCE, but the disk did
+not confirm it`: the kill works now, and a power cut may lose it.
+
 Do not stop execution to "kill": stopping it does **not** flatten. Broker-side stops stay, but nothing manages the
 positions.
 
@@ -162,7 +174,8 @@ while the clone is armed or holds a position in the session. Exits stay managed 
 
 - Leave the kill in place until the cause is understood. Clear it from the console (Live page, **Clear kill…**:
   scope, reason code, clear or lower to 1 or 2; the api records the `kill_clear` in the audit log) only before the
-  next arming. `sudo qd-kill clear` is the host fallback for when the console is unreachable: it moves ROOT to
+  next arming. `sudo qd-kill clear`, then the command it prints, is the host fallback for when the console is
+  unreachable: it moves ROOT to
   `/srv/quantdesk/control-audit/ROOT.cleared-<time>` (kept as evidence, shown by `qd-status`) and writes no api audit
   row, so name it in the incident. Never leave any other file in `/srv/quantdesk/control`: core reads every file
   there except an engine's own as a kill.
